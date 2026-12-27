@@ -3,14 +3,18 @@
  * Package the unified `codepilot` binary:
  * - a single self-contained executable (via Bun `--compile`) that is both the
  *   interactive TUI and the command surface (`codepilot web` / `serve` / `run`
- *   / …). The web SPA is embedded in the binary (no separate web asset).
- * - npm .tgz for the kernel packages, protocol, and TUI.
+ *   / …). The web SPA, tree-sitter wasm, code_mode wasm, and target-specific
+ *   ripgrep binary are embedded in the binary (no separate assets).
+ * - npm packaging and publishing is the self-contained @codepilot/sdk tarball
+ *   (scripts/package/sdk.mjs); workspace packages are private.
  *
  * Bun is required: the entry is the TUI (ESM, Ink/yoga use top-level await), so
  * @yao-pkg/pkg cannot bundle it. Bun handles ESM + top-level await + native
  * addons. Native addons (better-sqlite3) are embedded host-arch; cross-compiled
  * targets carry the host arch but degrade fail-soft (the session index is
- * optional). CI builds each target on its own OS/arch runner for correctness.
+ * optional). The embedded ripgrep binary is placed per target from that
+ * target's @vscode/ripgrep platform package; cross-compiled targets require the
+ * target package installed (gen-ripgrep-vfs.mjs fails clearly when absent).
  */
 
 import { chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
@@ -33,6 +37,7 @@ import {
 const outDir = join(RELEASE_ROOT, "cli");
 const bundleScript = join(REPO_ROOT, "scripts", "package", "bundle-bun.mjs");
 const genWebVfs = join(REPO_ROOT, "scripts", "package", "gen-web-vfs.mjs");
+const genRipgrepVfs = join(REPO_ROOT, "scripts", "package", "gen-ripgrep-vfs.mjs");
 
 /** Locate the `bun` executable (PATH, or the default user install). */
 function findBun() {
@@ -133,6 +138,42 @@ function restoreEmptyShellWasmVfs() {
   );
 }
 
+function embedCodeModeWasm() {
+  run("node", [join(REPO_ROOT, "scripts", "package", "gen-codemode-wasm-vfs.mjs")], { cwd: REPO_ROOT });
+}
+
+function restoreEmptyCodeModeWasmVfs() {
+  const p = join(REPO_ROOT, "packages", "tools", "dist", "codeModeWasmVfs.generated.js");
+  if (!existsSync(p)) return;
+  writeFileSync(
+    p,
+    "// AUTO-GENERATED — do not edit by hand.\n" +
+      "// Restored to empty by scripts/package/cli.mjs after the Bun compile.\n" +
+      "export const codeModeWasmVfs = {};\n",
+  );
+}
+
+/** Embed the target's ripgrep binary right before its Bun compile. */
+function embedRipgrepForTarget(targetKey) {
+  run("node", [genRipgrepVfs, "--target", targetKey], { cwd: REPO_ROOT });
+}
+
+function restoreEmptyRipgrepVfs() {
+  const p = join(REPO_ROOT, "packages", "tools", "dist", "ripgrepVfs.generated.js");
+  if (!existsSync(p)) return;
+  writeFileSync(
+    p,
+    "// AUTO-GENERATED — do not edit by hand.\n" +
+      "// Restored to empty by scripts/package/cli.mjs after the Bun compile.\n" +
+      "export const ripgrepVfs = {};\n",
+  );
+}
+
+function targetKeyFor(t) {
+  const platform = t.family === "mac" ? "darwin" : t.family === "win" ? "win32" : "linux";
+  return `${platform}-${t.arch}`;
+}
+
 function packageBinaries() {
   ensureDir(outDir);
   const bun = findBun();
@@ -158,6 +199,9 @@ function packageBinaries() {
     const entry = join(REPO_ROOT, "apps", "tui", "dist", "cli.js");
     if (!existsSync(entry)) fail("apps/tui/dist/cli.js missing");
     const bunTarget = bunTargetFor(t.family, t.arch);
+    // Generate the VFS for this exact target before each compile: the target
+    // platform package may differ from the host (cross-compiled arch).
+    embedRipgrepForTarget(targetKeyFor(t));
     const r = spawnSync(bun, [bundleScript, entry, base, bunTarget], {
       cwd: REPO_ROOT,
       stdio: "inherit",
@@ -198,26 +242,6 @@ function packageBinaries() {
 }
 
 
-function packageNpm() {
-  const npmDir = ensureDir(join(outDir, "npm"));
-  const dirs = {
-    "@codepilot/contracts": join(REPO_ROOT, "packages", "contracts"),
-    "@codepilot/paths": join(REPO_ROOT, "packages", "paths"),
-    "@codepilot/session-store": join(REPO_ROOT, "packages", "session-store"),
-    "@codepilot/trust": join(REPO_ROOT, "packages", "trust"),
-    "@codepilot/sandbox": join(REPO_ROOT, "packages", "sandbox"),
-    "@codepilot/permissions": join(REPO_ROOT, "packages", "permissions"),
-    "@codepilot/ui-kit": join(REPO_ROOT, "packages", "ui-kit"),
-    "@codepilot/core": join(REPO_ROOT, "packages", "core"),
-    "@codepilot/protocol": join(REPO_ROOT, "packages", "protocol"),
-    "@codepilot/tui": join(REPO_ROOT, "apps", "tui"),
-  };
-  for (const [name, cwd] of Object.entries(dirs)) {
-    log(`pack ${name}`);
-    run("corepack", ["pnpm", "pack", "--pack-destination", npmDir], { cwd });
-  }
-  log(`npm packs → ${npmDir}`);
-}
 
 async function main() {
   ensureDir(outDir);
@@ -237,6 +261,7 @@ async function main() {
     embedWeb();
     embedRuntimeWorker();
     embedShellWasm();
+    embedCodeModeWasm();
     packageBinaries();
   } finally {
     // The populated VFS must not linger in dist — it breaks the IDE plugin's
@@ -244,8 +269,9 @@ async function main() {
     restoreEmptyWebVfs();
     restoreEmptyWorkerEmbed();
     restoreEmptyShellWasmVfs();
+    restoreEmptyCodeModeWasmVfs();
+    restoreEmptyRipgrepVfs();
   }
-  packageNpm();
   log(`unified binary release → ${outDir}`);
 }
 

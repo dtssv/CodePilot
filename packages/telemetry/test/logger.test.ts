@@ -1,16 +1,14 @@
-import { describe, expect, it, beforeEach, afterEach } from "vitest";
+import { describe, expect, it, beforeEach } from "vitest";
 import {
   createLogger,
   initLoggerFromConfig,
   getLoggerState,
-  setLoggerState,
   rotateIfNeeded,
   defaultLogFilePath,
-  clearLogsDir,
   __resetLoggerForTests,
   LOG_LEVELS,
 } from "@codepilot/telemetry/logger.js";
-import { existsSync, readFileSync, mkdirSync, writeFileSync, statSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, statSync, readdirSync, rmSync } from "node:fs";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,7 +16,7 @@ import { join } from "node:path";
 describe("createLogger", () => {
   beforeEach(() => {
     __resetLoggerForTests();
- // Make sure CODEPILOT_LOG_LEVEL is unset between tests.
+    // Make sure CODEPILOT_LOG_LEVEL is unset between tests.
     delete process.env.CODEPILOT_LOG_LEVEL;
   });
 
@@ -34,7 +32,7 @@ describe("createLogger", () => {
     const log = createLogger("agent");
     const child = log.child!("session");
     expect(child).toBeDefined();
- // Smoke: don't crash.
+    // Smoke: don't crash.
     child.info("hi");
   });
 });
@@ -80,7 +78,10 @@ describe("initLoggerFromConfig", () => {
     log.warn("careful", { bar: "x" });
 
     const text = readFileSync(file, "utf-8");
-    const lines = text.trim().split("\n").map((l) => JSON.parse(l));
+    const lines = text
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
     expect(lines.length).toBe(2);
     expect(lines[0].msg).toBe("hello");
     expect(lines[0].foo).toBe(1);
@@ -130,19 +131,19 @@ describe("rotateIfNeeded", () => {
   it("shifts generations and drops the oldest", () => {
     const dir = mkdtempSync(join(tmpdir(), "log-rotate-"));
     const file = join(dir, "active.log");
- // Seed existing rotations: .1 and .2 and .3
+    // Seed existing rotations: .1 and .2 and .3
     writeFileSync(`${file}.1`, "one", "utf-8");
     writeFileSync(`${file}.2`, "two", "utf-8");
     writeFileSync(`${file}.3`, "three", "utf-8");
     writeFileSync(file, "x".repeat(200), "utf-8");
     rotateIfNeeded(file, 100, 3);
- // Active renamed to .1
+    // Active renamed to .1
     expect(existsSync(file)).toBe(false);
     expect(readFileSync(`${file}.1`, "utf-8").startsWith("x")).toBe(true);
- // .1 -> .2, .2 -> .3
+    // .1 -> .2, .2 -> .3
     expect(readFileSync(`${file}.2`, "utf-8")).toBe("one");
     expect(readFileSync(`${file}.3`, "utf-8")).toBe("two");
- // The old .3 is gone
+    // The old .3 is gone
     expect(existsSync(`${file}.4`)).toBe(false);
     rmSync(dir, { recursive: true, force: true });
   });
@@ -173,7 +174,7 @@ describe("file rotation end-to-end", () => {
     const dir = mkdtempSync(join(tmpdir(), "log-e2e-"));
     const file = join(dir, "rolling.log");
 
- // Tiny threshold so we can hit it with a handful of writes.
+    // Tiny threshold so we can hit it with a handful of writes.
     initLoggerFromConfig({
       level: "debug",
       file,
@@ -182,16 +183,16 @@ describe("file rotation end-to-end", () => {
       rotateKeep: 2,
     });
     const log = createLogger("agent");
- // Each line is ~250 bytes — a few writes will definitely cross 1 KB.
+    // Each line is ~250 bytes — a few writes will definitely cross 1 KB.
     for (let i = 0; i < 8; i++) {
       log.info("payload", { i, padding: "x".repeat(200) });
     }
 
     const names = readdirSync(dir).sort();
- // We expect at least the active file and one rotated generation.
+    // We expect at least the active file and one rotated generation.
     expect(names).toContain("rolling.log");
     expect(names.some((n) => n === "rolling.log.1")).toBe(true);
- // Rotated file should be non-empty.
+    // Rotated file should be non-empty.
     const rotatedSize = statSync(`${file}.1`).size;
     expect(rotatedSize).toBeGreaterThan(0);
     rmSync(dir, { recursive: true, force: true });

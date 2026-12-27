@@ -9,11 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { wrapCommand } from "@codepilot/sandbox/wrap.js";
-import {
-  capabilitySidForPath,
-  resetWinAclGrantCache,
-  setWinAclHelperRunnerForTests,
-} from "@codepilot/sandbox/winAcl.js";
+import { capabilitySidForPath, resetWinAclGrantCache, setWinAclHelperRunnerForTests } from "../src/winAcl.js";
 import { setWinAclNetProvisionedForTests } from "@codepilot/sandbox/backend.js";
 import type { ResolvedSandbox } from "@codepilot/contracts/sandbox.js";
 
@@ -51,7 +47,11 @@ describe("win32-acl wrap composition", () => {
     setWinAclHelperRunnerForTests(null);
     setWinAclNetProvisionedForTests(null);
     for (const dir of scratches.splice(0)) {
-      try { rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        /* best effort */
+      }
     }
   });
 
@@ -83,7 +83,7 @@ describe("win32-acl wrap composition", () => {
     const wsSid = capabilitySidForPath(workspace);
     const tmpSid = capabilitySidForPath(tmp);
     expect(args).toContain("--sid");
-    const sidValues = args.filter((a, i) => i > 0 && args[i - 1] === "--sid");
+    const sidValues = args.filter((_a, i) => i > 0 && args[i - 1] === "--sid");
     expect(sidValues).toContain(wsSid);
     expect(sidValues).toContain(tmpSid);
     // TEMP redirection into the granted scratch dir, then the separator.
@@ -96,15 +96,24 @@ describe("win32-acl wrap composition", () => {
   it("derives a stable SID per path across wraps", () => {
     setWinAclHelperRunnerForTests(grantFriendlyRunner());
     const helperPath = join(scratch, "codepilot-jobobject.exe");
-    const first = wrapCommand("a", makePolicy(workspace, tmp), { backend: "win32-acl", jobobjectPath: helperPath });
+    const first = wrapCommand("a", makePolicy(workspace, tmp), {
+      backend: "win32-acl",
+      jobobjectPath: helperPath,
+    });
     resetWinAclGrantCache();
-    const second = wrapCommand("b", makePolicy(workspace, tmp), { backend: "win32-acl", jobobjectPath: helperPath });
-    const sidsOf = (args: string[]) => args.filter((a, i) => i > 0 && args[i - 1] === "--sid");
+    const second = wrapCommand("b", makePolicy(workspace, tmp), {
+      backend: "win32-acl",
+      jobobjectPath: helperPath,
+    });
+    const sidsOf = (args: string[]) => args.filter((_a, i) => i > 0 && args[i - 1] === "--sid");
     expect(sidsOf(first.shellArgs!)).toEqual(sidsOf(second.shellArgs!));
   });
 
   it("fails closed when a grant cannot be established", () => {
-    setWinAclHelperRunnerForTests(() => ({ code: 1, stderr: "access denied writing SD" }));
+    setWinAclHelperRunnerForTests(() => ({
+      code: 1,
+      stderr: "access denied writing SD",
+    }));
     const helperPath = join(scratch, "codepilot-jobobject.exe");
     const wrapped = wrapCommand("echo hello", makePolicy(workspace, tmp), {
       backend: "win32-acl",
@@ -124,7 +133,12 @@ describe("win32-acl wrap composition", () => {
     const helperPath = join(scratch, "codepilot-jobobject.exe");
     const policy = makePolicy(workspace, tmp);
     policy.network = false;
-    policy.networkPolicy = { mode: "off", allow: [], allowPorts: [], denyLog: false };
+    policy.networkPolicy = {
+      mode: "off",
+      allow: [],
+      allowPorts: [],
+      denyLog: false,
+    };
     const wrapped = wrapCommand("echo hello", policy, {
       backend: "win32-acl",
       jobobjectPath: helperPath,
@@ -139,7 +153,12 @@ describe("win32-acl wrap composition", () => {
     const helperPath = join(scratch, "codepilot-jobobject.exe");
     const policy = makePolicy(workspace, tmp);
     policy.network = false;
-    policy.networkPolicy = { mode: "off", allow: [], allowPorts: [], denyLog: false };
+    policy.networkPolicy = {
+      mode: "off",
+      allow: [],
+      allowPorts: [],
+      denyLog: false,
+    };
     const wrapped = wrapCommand("echo hello", policy, {
       backend: "win32-acl",
       jobobjectPath: helperPath,
@@ -156,7 +175,12 @@ describe("win32-acl wrap composition", () => {
     setWinAclNetProvisionedForTests(true);
     const helperPath = join(scratch, "codepilot-jobobject.exe");
     const policy = makePolicy(workspace, tmp);
-    policy.networkPolicy = { mode: "proxy", allow: ["api.example.com"], allowPorts: [443], denyLog: false };
+    policy.networkPolicy = {
+      mode: "proxy",
+      allow: ["api.example.com"],
+      allowPorts: [443],
+      denyLog: false,
+    };
     (policy as { proxyUrl?: string }).proxyUrl = "http://127.0.0.1:48123";
     const wrapped = wrapCommand("echo hello", policy, {
       backend: "win32-acl",
@@ -165,7 +189,7 @@ describe("win32-acl wrap composition", () => {
     expect(wrapped.sandboxed).toBe(true);
     const args = wrapped.shellArgs!;
     expect(args[0]).toBe("run-net");
-    const setenvs = args.filter((a, i) => i > 0 && args[i - 1] === "--setenv");
+    const setenvs = args.filter((_a, i) => i > 0 && args[i - 1] === "--setenv");
     expect(setenvs).toContain("HTTP_PROXY=http://127.0.0.1:48123");
     expect(setenvs).toContain("https_proxy=http://127.0.0.1:48123");
     expect(setenvs).toContain("NO_PROXY=");
@@ -223,7 +247,11 @@ describe("win32-acl protected-subpath carve", () => {
   afterEach(() => {
     setWinAclHelperRunnerForTests(null);
     for (const dir of scratches.splice(0)) {
-      try { rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        /* best effort */
+      }
     }
   });
 
@@ -267,9 +295,7 @@ describe("win32-acl protected-subpath carve", () => {
   });
 
   it("fails closed when a carve cannot be established", () => {
-    setWinAclHelperRunnerForTests((_h, args) =>
-      args[1] === "carve" ? { code: 1, stderr: "access denied writing SD" } : { code: 0, stderr: "" },
-    );
+    setWinAclHelperRunnerForTests((_h, args) => (args[1] === "carve" ? { code: 1, stderr: "access denied writing SD" } : { code: 0, stderr: "" }));
     const wrapped = wrapCommand("echo hello", makePolicy(workspace, tmp, [hooks]), {
       backend: "win32-acl",
       jobobjectPath: join(scratch, "codepilot-jobobject.exe"),

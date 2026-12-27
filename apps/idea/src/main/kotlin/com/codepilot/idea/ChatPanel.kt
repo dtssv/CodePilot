@@ -1,6 +1,7 @@
 package com.codepilot.idea
 
 import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.intellij.codeInsight.daemon.impl.DaemonCodeAnalyzerImpl
 import com.intellij.lang.annotation.HighlightSeverity
@@ -23,6 +24,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.swing.Swing
 import java.awt.BorderLayout
 import java.awt.Dimension
@@ -120,6 +122,33 @@ class ChatPanel(private val project: com.intellij.openapi.project.Project) : Cha
             override fun actionPerformed(e: ActionEvent?) { sendCurrentInput() }
         })
     }
+    /** Timestamp of the last composer edit; permission dialogs wait for typing to settle. */
+    private val lastTypingAt = java.util.concurrent.atomic.AtomicLong(0L)
+
+    private fun noteTyping() {
+        lastTypingAt.set(System.currentTimeMillis())
+    }
+
+    /** Mirror the web/TUI 800ms typing gate so an approval dialog never steals a keystroke mid-sentence. */
+    private fun awaitTypingSettled() {
+        while (System.currentTimeMillis() - lastTypingAt.get() < 800L) {
+            try {
+                Thread.sleep(50)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                break
+            }
+        }
+    }
+
+    init {
+        inputArea.document.addDocumentListener(object : javax.swing.event.DocumentListener {
+            override fun insertUpdate(e: javax.swing.event.DocumentEvent?) { noteTyping() }
+            override fun removeUpdate(e: javax.swing.event.DocumentEvent?) { noteTyping() }
+            override fun changedUpdate(e: javax.swing.event.DocumentEvent?) { noteTyping() }
+        })
+    }
+
     private val sendButton = JButton(CodePilotBundle.message("chat.send")).apply {
         addActionListener { sendCurrentInput() }
         isEnabled = false
@@ -315,7 +344,11 @@ class ChatPanel(private val project: com.intellij.openapi.project.Project) : Cha
                 val requestId = msg.params.get("requestId").asString
                 val toolName = msg.params.get("toolName").asString
                 val reason = msg.params.get("reason")?.asString ?: ""
+                val pluginName = msg.params.get("pluginName")?.asString ?: ""
                 val input = msg.params.get("input")?.toString() ?: ""
+                val provenance = parsePermissionProvenance(msg.params.get("provenance"))
+                val alwaysProposal = parseAlwaysProposal(msg.params.get("alwaysProposal"))
+                val sandboxEscalation = msg.params.get("sandboxEscalation")?.takeIf { it.isJsonPrimitive }?.asBoolean == true
                 val profile = msg.params.get("profile")
                 val profileSummary = profile?.takeIf { it.isJsonObject }
                     ?.asJsonObject?.get("summary")?.takeIf { it.isJsonArray }
@@ -327,15 +360,31 @@ class ChatPanel(private val project: com.intellij.openapi.project.Project) : Cha
  // Ack the reverse call first so the server-side promise
  // resolves, then deliver the decision via permission/respond.
                     client?.ackServerRequest(msg.id)
-                    val decision = askUserPermission(toolName, reason, input, profileSummary, profileWarnings)
-                    client?.respondPermission(requestId, decision)
+                    awaitTypingSettled()
+                    val choice = withContext(Dispatchers.Swing) {
+                        askUserPermission(
+                            toolName,
+                            reason,
+                            input,
+                            profileSummary,
+                            profileWarnings,
+                            pluginName,
+                            provenance,
+                            alwaysProposal,
+                            sandboxEscalation,
+                        )
+                    }
+                    client?.respondPermission(requestId, choice.decision, choice.feedback)
                 }
             }
             "question/request" -> {
                 val requestId = msg.params.get("requestId").asString
                 scope.launch(Dispatchers.IO) {
                     client?.ackServerRequest(msg.id)
-                    val answers = askUserQuestions(msg.params.getAsJsonArray("questions"))
+                    val answers = askUserQuestions(
+                        msg.params.getAsJsonArray("questions"),
+                        msg.params.get("source"),
+                    )
                     client?.respondQuestion(requestId, answers)
                 }
             }
@@ -364,9 +413,16 @@ class ChatPanel(private val project: com.intellij.openapi.project.Project) : Cha
  * yields an empty answer — fail-closed (plan_done reads a missing "Approve"
  * as "not approved"). Returns the answers map keyed by question id.
  */
-    private fun askUserQuestions(questions: com.google.gson.JsonArray?): JsonObject {
+    private fun askUserQuestions(
+        questions: com.google.gson.JsonArray?,
+        source: com.google.gson.JsonElement? = null,
+    ): JsonObject {
         val answers = JsonObject()
         if (questions == null) return answers
+        val mcpServer = source?.takeIf { it.isJsonObject }?.asJsonObject
+            ?.takeIf { it.get("kind")?.asString == "mcp" }
+            ?.get("server")?.asString
+        val sourceTitle = if (!mcpServer.isNullOrEmpty()) "MCP: $mcpServer" else "CodePilot"
         for (el in questions) {
             val q = el.asJsonObject
             val id = q.get("id")?.asString ?: continue
@@ -374,7 +430,7 @@ class ChatPanel(private val project: com.intellij.openapi.project.Project) : Cha
             val question = q.get("question")?.asString ?: ""
             val options = q.getAsJsonArray("options")
             val multiSelect = q.get("multiSelect")?.asBoolean ?: false
-            val title = if (header != null) "CodePilot: $header" else "CodePilot"
+            val title = if (header != null) "$sourceTitle: $header" else sourceTitle
             appendSystem("❓ $question")
             if (options != null && options.size() > 0) {
                 val labels = options.map { it.asJsonObject.get("label").asString }.toTypedArray()
@@ -427,40 +483,72 @@ class ChatPanel(private val project: com.intellij.openapi.project.Project) : Cha
         appendSystem("Response id=${msg.result}")
     }
 
- /** Permission dialog with Allow / Always / Deny buttons. */
+ /** Permission dialog: Deny (default focus), Deny with feedback, Allow once, and
+     * the always-grant buttons the server proposal actually supports. */
     private fun askUserPermission(
         toolName: String,
         reason: String,
         input: String,
         profileSummary: List<String>,
         profileWarnings: List<String>,
-    ): String {
+        pluginName: String = "",
+        provenance: PermissionProvenance? = null,
+        alwaysProposal: PermissionAlwaysProposal? = null,
+        sandboxEscalation: Boolean = false,
+    ): PermissionChoice {
         val detail = buildPermissionDetail(
             toolName,
             reason,
             if (input.isNotEmpty()) prettyJson(input).take(1024) else input,
             profileSummary,
             profileWarnings,
+            pluginName,
+            provenance,
+            alwaysProposal,
+            sandboxEscalation,
         )
-        val options = arrayOf(
-            CodePilotBundle.message("chat.permission.allow"),
-            CodePilotBundle.message("chat.permission.always"),
+        val alwaysAvailable = alwaysProposal?.rules?.isNotEmpty() == true
+        val options = mutableListOf(
             CodePilotBundle.message("chat.permission.deny"),
+            CodePilotBundle.message("chat.permission.denyWithFeedback"),
+            CodePilotBundle.message("chat.permission.allowOnce"),
         )
-        val choice = JOptionPane.showOptionDialog(
-            component,
-            detail,
-            CodePilotBundle.message("chat.permission.title", toolName),
-            JOptionPane.DEFAULT_OPTION,
-            JOptionPane.WARNING_MESSAGE,
-            null,
-            options,
-            options[0],
-        )
+        if (alwaysAvailable) {
+            options.add(CodePilotBundle.message("chat.permission.alwaysSession"))
+            options.add(CodePilotBundle.message("chat.permission.alwaysProject"))
+            options.add(CodePilotBundle.message("chat.permission.alwaysGlobal"))
+        }
+        val choice = try {
+            JOptionPane.showOptionDialog(
+                component,
+                detail,
+                CodePilotBundle.message("chat.permission.title", toolName),
+                JOptionPane.DEFAULT_OPTION,
+                JOptionPane.WARNING_MESSAGE,
+                null,
+                options.toTypedArray(),
+                options[0],
+            )
+        } finally {
+            SwingUtilities.invokeLater { inputArea.requestFocusInWindow() }
+        }
         return when (choice) {
-            0 -> "allow"
-            1 -> "always"
-            else -> "deny"
+            0 -> PermissionChoice("deny")
+            1 -> {
+                val feedback = JOptionPane.showInputDialog(
+                    component,
+                    CodePilotBundle.message("chat.permission.feedback.prompt"),
+                    CodePilotBundle.message("chat.permission.feedback.title", toolName),
+                    JOptionPane.QUESTION_MESSAGE,
+                ) as? String
+                val trimmed = feedback?.trim().orEmpty()
+                PermissionChoice("deny", trimmed.takeIf { it.isNotEmpty() })
+            }
+            2 -> PermissionChoice("allow")
+            3 -> if (alwaysAvailable) PermissionChoice("always") else PermissionChoice("deny")
+            4 -> if (alwaysAvailable) PermissionChoice("always-project") else PermissionChoice("deny")
+            5 -> if (alwaysAvailable) PermissionChoice("always-user") else PermissionChoice("deny")
+            else -> PermissionChoice("deny")
         }
     }
 
@@ -976,10 +1064,42 @@ class ChatPanel(private val project: com.intellij.openapi.project.Project) : Cha
             input: String,
             profileSummary: List<String>,
             profileWarnings: List<String>,
+            pluginName: String = "",
+            provenance: PermissionProvenance? = null,
+            alwaysProposal: PermissionAlwaysProposal? = null,
+            sandboxEscalation: Boolean = false,
         ): String = buildString {
             append(CodePilotBundle.message("chat.permission.tool")).append(" ").append(toolName).append("\n")
+            if (sandboxEscalation) {
+                append(CodePilotBundle.message("chat.permission.sandboxEscalation")).append("\n")
+            }
+            if (pluginName.isNotEmpty()) {
+                append(CodePilotBundle.message("chat.permission.plugin", pluginName)).append("\n")
+            }
             if (reason.isNotEmpty()) {
                 append(CodePilotBundle.message("chat.permission.reason")).append(" ").append(reason).append("\n")
+            }
+            provenance?.let { p ->
+                permissionProvenanceLine(p)?.let { append(it).append("\n") }
+            }
+            alwaysProposal?.let { proposal ->
+                if (proposal.triggers.isNotEmpty()) {
+                    append(CodePilotBundle.message("chat.permission.triggeredBy"))
+                        .append(" ")
+                        .append(proposal.triggers.joinToString("  ·  "))
+                        .append("\n")
+                }
+                if (proposal.rules.isNotEmpty()) {
+                    val exact = if (proposal.exact) " " + CodePilotBundle.message("chat.permission.exactOnly") else ""
+                    append(CodePilotBundle.message("chat.permission.alwaysGrants"))
+                        .append(" ")
+                        .append(proposal.rules.joinToString("  ·  ") { ruleDisplay(it) })
+                        .append(exact)
+                        .append("\n")
+                    append(CodePilotBundle.message("chat.permission.alwaysConsequence"))
+                        .append(if (!proposal.why.isNullOrBlank()) " (${proposal.why})" else "")
+                        .append("\n")
+                }
             }
             for (line in profileSummary + profileWarnings) {
                 append(line).append("\n")
@@ -987,6 +1107,74 @@ class ChatPanel(private val project: com.intellij.openapi.project.Project) : Cha
             if (input.isNotEmpty()) {
                 append(CodePilotBundle.message("chat.permission.input")).append("\n").append(input)
             }
+        }
+
+        /** Display form of a stored rule: `bash(npm test *)` → `npm test *`. */
+        fun ruleDisplay(rule: String): String =
+            if (rule.startsWith("bash(") && rule.endsWith(")")) rule.substring(5, rule.length - 1) else rule
+
+        fun parsePermissionProvenance(el: JsonElement?): PermissionProvenance? {
+            val obj = el?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+            val kind = obj.get("kind")?.takeIf { it.isJsonPrimitive }?.asString ?: return null
+            return PermissionProvenance(
+                kind = kind,
+                detail = obj.get("detail")?.takeIf { it.isJsonPrimitive }?.asString,
+                ruleScope = obj.get("ruleScope")?.takeIf { it.isJsonPrimitive }?.asString,
+            )
+        }
+
+        fun parseAlwaysProposal(el: JsonElement?): PermissionAlwaysProposal? {
+            val obj = el?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+            val rules = obj.get("rules")?.takeIf { it.isJsonArray }?.asJsonArray
+                ?.mapNotNull { if (it.isJsonPrimitive) it.asString else null } ?: return null
+            val triggers = obj.get("triggers")?.takeIf { it.isJsonArray }?.asJsonArray
+                ?.mapNotNull { if (it.isJsonPrimitive) it.asString else null } ?: emptyList()
+            return PermissionAlwaysProposal(
+                rules = rules,
+                exact = obj.get("exact")?.takeIf { it.isJsonPrimitive }?.asBoolean == true,
+                triggers = triggers,
+                why = obj.get("why")?.takeIf { it.isJsonPrimitive }?.asString,
+            )
+        }
+
+        fun permissionProvenanceLine(p: PermissionProvenance): String? {
+            val kind = p.kind
+            if (kind == "ask-rule" || kind == "deny-rule" || kind == "allow-rule") {
+                val verbKey = when (kind) {
+                    "deny-rule" -> "chat.permission.trigger.verb.deny"
+                    "allow-rule" -> "chat.permission.trigger.verb.allow"
+                    else -> "chat.permission.trigger.verb.ask"
+                }
+                val verb = CodePilotBundle.message(verbKey)
+                val rule = p.detail ?: ""
+                val scopeKey = p.ruleScope
+                if (scopeKey != null) {
+                    val scope = CodePilotBundle.message("chat.permission.trigger.scope.$scopeKey")
+                    val consequence = CodePilotBundle.message("chat.permission.trigger.consequence.$scopeKey")
+                    if (scopeKey == "policy") {
+                        val action = if (kind == "ask-rule") CodePilotBundle.message("chat.permission.trigger.required") else verb
+                        return CodePilotBundle.message("chat.permission.trigger.rule.policy", action, scope, rule)
+                    }
+                    return CodePilotBundle.message("chat.permission.trigger.rule.scoped", verb, scope, rule, consequence)
+                }
+                return CodePilotBundle.message("chat.permission.trigger.rule.plain", verb, rule)
+            }
+            if (kind == "sensitive-floor") {
+                val floorKeys = setOf(
+                    "sensitive-path",
+                    "git-metadata",
+                    "git-config",
+                    "sensitive-read",
+                    "system-root",
+                    "unresolved-command",
+                    "dangerous-command",
+                )
+                val detail = if (p.detail != null && p.detail in floorKeys) p.detail else "default"
+                return CodePilotBundle.message("chat.permission.trigger.floor.$detail")
+            }
+            if (kind == "workspace-boundary") return CodePilotBundle.message("chat.permission.trigger.workspace")
+            if (kind == "escalation") return CodePilotBundle.message("chat.permission.trigger.escalation")
+            return null
         }
     }
 }
@@ -998,4 +1186,22 @@ data class UsageInfo(
     val cacheRead: Long? = null,
     val cacheWrite: Long? = null,
     val costUSD: Double? = null,
+)
+
+data class PermissionProvenance(
+    val kind: String,
+    val detail: String? = null,
+    val ruleScope: String? = null,
+)
+
+data class PermissionAlwaysProposal(
+    val rules: List<String>,
+    val exact: Boolean = false,
+    val triggers: List<String> = emptyList(),
+    val why: String? = null,
+)
+
+data class PermissionChoice(
+    val decision: String,
+    val feedback: String? = null,
 )

@@ -1,10 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  assertConsistency,
-  ConsistencyError,
-  consistencyAssertEnabled,
-} from "@codepilot/agentloop/consistency.js";
-import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agent-messages.js";
+import { assertConsistency, ConsistencyError, consistencyAssertEnabled } from "@codepilot/agentloop/consistency.js";
+import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agentMessages.js";
 import type { Event } from "../src/types.js";
 import type { ProviderMessage } from "@codepilot/contracts/chatProvider.js";
 
@@ -81,7 +77,7 @@ describe("assertConsistency", () => {
   it("throws ConsistencyError on role mismatch", () => {
     const events: Event[] = [textEvent("m1", "user", "hi"), textEvent("a1", "assistant", "ok")];
     const providerMessages = exactProviderMessages(events);
- // Corrupt the role of the last message.
+    // Corrupt the role of the last message.
     providerMessages[providerMessages.length - 1] = {
       role: "user",
       content: providerMessages[providerMessages.length - 1]!.content,
@@ -107,16 +103,19 @@ describe("assertConsistency", () => {
         role: "assistant",
         content: [
           { type: "text", text: "thinking" },
-          { type: "tool_use", id: "tc1", name: "bash", input: { command: "ls" } },
+          {
+            type: "tool_use",
+            id: "tc1",
+            name: "bash",
+            input: { command: "ls" },
+          },
         ],
       },
       toolResultEvent("tc1", "bash", "out"),
     ];
     const providerMessages = exactProviderMessages(events);
- // Remove a block from the assistant message (2 blocks -> 1).
-    const assistantIdx = providerMessages.findIndex(
-      (m) => m.role === "assistant" && m.content.length > 1
-    );
+    // Remove a block from the assistant message (2 blocks -> 1).
+    const assistantIdx = providerMessages.findIndex((m) => m.role === "assistant" && m.content.length > 1);
     providerMessages[assistantIdx] = {
       role: "assistant",
       content: providerMessages[assistantIdx]!.content.slice(0, 1),
@@ -160,13 +159,9 @@ describe("assertConsistency", () => {
       toolResultEvent("tc1", "bash", "out"),
     ];
     const providerMessages = exactProviderMessages(events);
- // Find the tool_use block and corrupt its name.
-    const assistant = providerMessages.find(
-      (m) => m.role === "assistant" && m.content.some((b) => b.type === "tool_use")
-    )!;
-    assistant.content = assistant.content.map((b) =>
-      b.type === "tool_use" ? { ...b, name: "read_file" } : b
-    );
+    // Find the tool_use block and corrupt its name.
+    const assistant = providerMessages.find((m) => m.role === "assistant" && m.content.some((b) => b.type === "tool_use"))!;
+    assistant.content = assistant.content.map((b) => (b.type === "tool_use" ? { ...b, name: "read_file" } : b));
     let err: unknown;
     try {
       assertConsistency(providerMessages, events);
@@ -187,12 +182,8 @@ describe("assertConsistency", () => {
       toolResultEvent("tc1", "bash", "out"),
     ];
     const providerMessages = exactProviderMessages(events);
-    const assistant = providerMessages.find(
-      (m) => m.role === "assistant" && m.content.some((b) => b.type === "tool_use")
-    )!;
-    assistant.content = assistant.content.map((b) =>
-      b.type === "tool_use" ? { ...b, input: { command: "rm -rf /" } } : b
-    );
+    const assistant = providerMessages.find((m) => m.role === "assistant" && m.content.some((b) => b.type === "tool_use"))!;
+    assistant.content = assistant.content.map((b) => (b.type === "tool_use" ? { ...b, input: { command: "rm -rf /" } } : b));
     let err: unknown;
     try {
       assertConsistency(providerMessages, events);
@@ -213,12 +204,8 @@ describe("assertConsistency", () => {
       toolResultEvent("tc1", "bash", "original output"),
     ];
     const providerMessages = exactProviderMessages(events);
-    const toolResultMsg = providerMessages.find((m) =>
-      m.content.some((b) => b.type === "tool_result")
-    )!;
-    toolResultMsg.content = toolResultMsg.content.map((b) =>
-      b.type === "tool_result" ? { ...b, content: "tampered output" } : b
-    );
+    const toolResultMsg = providerMessages.find((m) => m.content.some((b) => b.type === "tool_result"))!;
+    toolResultMsg.content = toolResultMsg.content.map((b) => (b.type === "tool_result" ? { ...b, content: "tampered output" } : b));
     let err: unknown;
     try {
       assertConsistency(providerMessages, events);
@@ -243,13 +230,14 @@ describe("assertConsistency", () => {
       toolResultEvent("tc1", "bash", "a very long original output that got folded"),
     ];
     const providerMessages = exactProviderMessages(events);
-    const toolResultMsg = providerMessages.find((m) =>
-      m.content.some((b) => b.type === "tool_result")
-    )!;
+    const toolResultMsg = providerMessages.find((m) => m.content.some((b) => b.type === "tool_result"))!;
     toolResultMsg.content = toolResultMsg.content.map((b) =>
       b.type === "tool_result"
-        ? { ...b, content: "[folded tool_result of bash (44 chars) — already seen]" }
-        : b
+        ? {
+            ...b,
+            content: "[folded tool_result of bash (44 chars) — already seen]",
+          }
+        : b,
     );
     expect(() => assertConsistency(providerMessages, events)).not.toThrow();
   });
@@ -263,13 +251,14 @@ describe("assertConsistency", () => {
       toolResultEvent("tc1", "bash", full),
     ];
     const providerMessages = exactProviderMessages(events);
-    const toolResultMsg = providerMessages.find((m) =>
-      m.content.some((b) => b.type === "tool_result")
-    )!;
+    const toolResultMsg = providerMessages.find((m) => m.content.some((b) => b.type === "tool_result"))!;
     toolResultMsg.content = toolResultMsg.content.map((b) =>
       b.type === "tool_result"
-        ? { ...b, content: full.slice(0, 200) + "\n… [truncated to fit context window.]\n" + full.slice(-50) }
-        : b
+        ? {
+            ...b,
+            content: `${full.slice(0, 200)}\n… [truncated to fit context window.]\n${full.slice(-50)}`,
+          }
+        : b,
     );
     expect(() => assertConsistency(providerMessages, events)).not.toThrow();
   });
@@ -284,12 +273,8 @@ describe("assertConsistency", () => {
       toolResultEvent("tc1", "bash", "original output"),
     ];
     const providerMessages = exactProviderMessages(events);
-    const toolResultMsg = providerMessages.find((m) =>
-      m.content.some((b) => b.type === "tool_result")
-    )!;
-    toolResultMsg.content = toolResultMsg.content.map((b) =>
-      b.type === "tool_result" ? { ...b, content: "a totally different output" } : b
-    );
+    const toolResultMsg = providerMessages.find((m) => m.content.some((b) => b.type === "tool_result"))!;
+    toolResultMsg.content = toolResultMsg.content.map((b) => (b.type === "tool_result" ? { ...b, content: "a totally different output" } : b));
     expect(() => assertConsistency(providerMessages, events)).toThrow(ConsistencyError);
   });
 
@@ -304,19 +289,20 @@ describe("assertConsistency", () => {
       toolResultEvent("tc1", "bash", "short"),
     ];
     const providerMessages = exactProviderMessages(events);
-    const toolResultMsg = providerMessages.find((m) =>
-      m.content.some((b) => b.type === "tool_result")
-    )!;
+    const toolResultMsg = providerMessages.find((m) => m.content.some((b) => b.type === "tool_result"))!;
     toolResultMsg.content = toolResultMsg.content.map((b) =>
       b.type === "tool_result"
-        ? { ...b, content: "much longer content … [truncated to fit context window.] with extra appended text" }
-        : b
+        ? {
+            ...b,
+            content: "much longer content … [truncated to fit context window.] with extra appended text",
+          }
+        : b,
     );
     expect(() => assertConsistency(providerMessages, events)).toThrow(ConsistencyError);
   });
 
   it("allows folded head to differ (only checks tail)", () => {
- // Build a long transcript so the head is outside the checked tail window.
+    // Build a long transcript so the head is outside the checked tail window.
     const events: Event[] = [];
     for (let i = 0; i < 12; i++) {
       events.push(textEvent(`m${i}`, "user", `prompt ${i}`));
@@ -325,17 +311,13 @@ describe("assertConsistency", () => {
       events.push(toolResultEvent(`tc${i}`, "bash", `output ${i}`));
     }
     const providerMessages = exactProviderMessages(events);
- // Simulate micro-compaction: fold the oldest tool_result into a stub.
- // This is outside the tail window and must NOT trigger an error.
-    const firstToolResult = providerMessages.find((m) =>
-      m.content.some((b) => b.type === "tool_result")
-    )!;
-    firstToolResult.content = firstToolResult.content.map((b) =>
-      b.type === "tool_result" ? { ...b, content: "[folded]" } : b
-    );
+    // Simulate micro-compaction: fold the oldest tool_result into a stub.
+    // This is outside the tail window and must NOT trigger an error.
+    const firstToolResult = providerMessages.find((m) => m.content.some((b) => b.type === "tool_result"))!;
+    firstToolResult.content = firstToolResult.content.map((b) => (b.type === "tool_result" ? { ...b, content: "[folded]" } : b));
     expect(() => assertConsistency(providerMessages, events)).not.toThrow();
 
- // Sanity: corrupting the TAIL should still throw.
+    // Sanity: corrupting the TAIL should still throw.
     const tail = providerMessages[providerMessages.length - 1]!;
     tail.content = [{ type: "text", text: "tampered tail" }];
     expect(() => assertConsistency(providerMessages, events)).toThrow(ConsistencyError);

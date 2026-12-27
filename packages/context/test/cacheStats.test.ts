@@ -6,12 +6,7 @@
 // compaction boundary. These pin the attribution rules.
 
 import { describe, expect, it } from "vitest";
-import {
-  analyzeCacheWaste,
-  DEFAULT_CACHE_TTL_MS,
-  CACHE_MISS_NOISE_FLOOR,
-  type CacheTurn,
-} from "@codepilot/context/cacheStats.js";
+import { analyzeCacheWaste, DEFAULT_CACHE_TTL_MS, CACHE_MISS_NOISE_FLOOR, type CacheTurn } from "@codepilot/context/cacheStats.js";
 
 const MODEL = "claude-sonnet-4-5";
 
@@ -45,10 +40,7 @@ describe("analyzeCacheWaste", () => {
   });
 
   it("attributes an idle gap over the TTL to idle_expiry", () => {
-    const r = analyzeCacheWaste([
-      turn({ at: 0 }),
-      turn({ at: DEFAULT_CACHE_TTL_MS + 1, input: 10_000, cacheRead: 0 }),
-    ]);
+    const r = analyzeCacheWaste([turn({ at: 0 }), turn({ at: DEFAULT_CACHE_TTL_MS + 1, input: 10_000, cacheRead: 0 })]);
     const miss = r.misses.find((m) => m.turnIndex === 1)!;
     expect(miss.cause).toBe("idle_expiry");
     expect(miss.missedTokens).toBe(10_000);
@@ -57,36 +49,24 @@ describe("analyzeCacheWaste", () => {
   });
 
   it("attributes a model switch within the TTL to model_switch", () => {
-    const r = analyzeCacheWaste([
-      turn({ at: 0 }),
-      turn({ at: 1000, model: "claude-opus-4-1", input: 10_000, cacheRead: 0 }),
-    ]);
+    const r = analyzeCacheWaste([turn({ at: 0 }), turn({ at: 1000, model: "claude-opus-4-1", input: 10_000, cacheRead: 0 })]);
     expect(r.misses.find((m) => m.turnIndex === 1)!.cause).toBe("model_switch");
   });
 
   it("does not count an expected re-bill at a compaction boundary as waste", () => {
-    const r = analyzeCacheWaste([
-      turn({ at: 0 }),
-      turn({ at: 1000, input: 10_000, cacheRead: 0, contextChanged: true }),
-    ]);
+    const r = analyzeCacheWaste([turn({ at: 0 }), turn({ at: 1000, input: 10_000, cacheRead: 0, contextChanged: true })]);
     expect(r.wastedTokens).toBe(0);
     expect(r.expectedRebills).toBe(1);
     expect(r.misses.find((m) => m.turnIndex === 1)).toBeUndefined();
   });
 
   it("falls back to 'unknown' for a miss with no idle/model explanation", () => {
-    const r = analyzeCacheWaste([
-      turn({ at: 0 }),
-      turn({ at: 1000, input: 10_000, cacheRead: 0 }),
-    ]);
+    const r = analyzeCacheWaste([turn({ at: 0 }), turn({ at: 1000, input: 10_000, cacheRead: 0 })]);
     expect(r.misses.find((m) => m.turnIndex === 1)!.cause).toBe("unknown");
   });
 
   it("respects the noise floor for tiny re-bills", () => {
-    const r = analyzeCacheWaste([
-      turn({ at: 0 }),
-      turn({ at: 1000, input: CACHE_MISS_NOISE_FLOOR, cacheRead: 0 }),
-    ]);
+    const r = analyzeCacheWaste([turn({ at: 0 }), turn({ at: 1000, input: CACHE_MISS_NOISE_FLOOR, cacheRead: 0 })]);
     // Re-bill exactly at the floor is not a miss.
     expect(r.wastedTokens).toBe(0);
   });

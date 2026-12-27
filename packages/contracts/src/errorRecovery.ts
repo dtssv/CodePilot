@@ -11,7 +11,7 @@
  * noise, and their embedded copy is already the next step.
  */
 
-import { classifyFailover, classifyProviderFailure } from "./provider.js";
+import { CERTIFICATE_FIX_HINT, classifyFailover, classifyProviderFailure, isCertificateFailure } from "./provider.js";
 
 /** Engine-composed errors that carry their own next step end in an imperative
  * addressed at the user; detect that shape conservatively. */
@@ -23,6 +23,7 @@ function embedsOwnGuidance(message: string): boolean {
  * null when the message already carries its own. */
 export function errorRecoveryCopy(message: string): string | null {
   if (embedsOwnGuidance(message)) return null;
+  if (isCertificateFailure(message)) return CERTIFICATE_FIX_HINT;
   // The engine failure taxonomy wins where it is specific: context overflow,
   // oversized payloads, and policy blocks all read as generic bad requests in
   // failover terms, but their recovery is distinct and the user can act on it.

@@ -1,5 +1,6 @@
 {
   "name": "@codepilot/jsonstream",
+  "private": true,
   "version": "1.0.0",
   "description": "Incremental, tolerant parsing of streamed JSON text.",
   "type": "module",
@@ -20,7 +21,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
   },
   "license": "Apache-2.0"
 }

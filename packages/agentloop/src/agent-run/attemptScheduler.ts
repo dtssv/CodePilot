@@ -6,16 +6,12 @@ import type { ToolUseBlock } from "@codepilot/contracts/blocks.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
 import type { ReviewEvidence } from "@codepilot/permissions/permissionClassifier.js";
-import type { DoomLoopDetector } from "@codepilot/agentkernel/doomLoop.js";
-import type { AgentDeps } from "@codepilot/agentkernel/types.js";
-import { effectiveToolInterrupt } from "@codepilot/toolkernel/types.js";
-import { runOneTool } from "../agent-tools.js";
-import { hasUnparsedInput } from "../agent-resume.js";
-import {
-  ToolScheduler,
-  cancelledExclusiveStub,
-  parallelSafeFromTools,
-} from "../toolScheduler.js";
+import type { DoomLoopDetector } from "@codepilot/kernel/doomLoop.js";
+import type { AgentDeps } from "@codepilot/kernel/agentTypes.js";
+import { effectiveToolInterrupt } from "@codepilot/kernel/types.js";
+import { runOneTool } from "../agentTools.js";
+import { hasUnparsedInput } from "../agentResume.js";
+import { ToolScheduler, cancelledExclusiveStub, parallelSafeFromTools, sideEffectsFromTools } from "../toolScheduler.js";
 import { withExecLedger, type ExecLedger } from "./execLedger.js";
 
 /** Constructed fresh each attempt — the settled-id set and the tool-call
@@ -38,6 +34,7 @@ export function createAttemptScheduler(
   const settledIds = new Set<string>();
   return new ToolScheduler({
     isParallelSafe: parallelSafeFromTools((name) => deps.tools.get(name)),
+    hasSideEffects: sideEffectsFromTools((name) => deps.tools.get(name)),
     mayEarlyStart: (tc) => !hasUnparsedInput(tc),
     isNonExecutable: (tc) => hasUnparsedInput(tc),
     interruptForTool: (tc) => effectiveToolInterrupt(deps.tools.get(tc.name)),
@@ -48,9 +45,7 @@ export function createAttemptScheduler(
       settledIds.add(tc.id);
       // Notify UI of remaining in-flight tools while keeping batch-level
       // redaction and result budget intact until awaitAll completes.
-      const remaining = toolCalls
-        .filter((c) => !settledIds.has(c.id))
-        .map((c) => c.name);
+      const remaining = toolCalls.filter((c) => !settledIds.has(c.id)).map((c) => c.name);
       if (remaining.length > 0) {
         void emitAux({
           type: "activity",

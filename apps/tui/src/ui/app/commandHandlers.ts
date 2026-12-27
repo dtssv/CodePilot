@@ -18,10 +18,7 @@ export type {
 } from "./slashTypes.js";
 export { turnTouchedPaths, pathsMatch } from "./handlersShared.js";
 
-export async function executeSlashCommand(
-  text: string,
-  host: SlashCommandHost,
-): Promise<SlashCommandOutcome | null> {
+export async function executeSlashCommand(text: string, host: SlashCommandHost): Promise<SlashCommandOutcome | null> {
   if (!isCommand(text)) return null;
   const result = runCommandWithCustom(text, { controller: host.controller, cwd: host.cwd }, host.customCommands);
   const handler = SLASH_HANDLERS[result.kind];

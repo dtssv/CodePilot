@@ -6,14 +6,14 @@
 // single oracle every consumer derives from.
 
 import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { createSession, getSessionsDir, deleteSession } from "../src/session/session.js";
+import { createSession, getSessionsDir, deleteSession } from "@codepilot/session/session.js";
 import { foldSessionProjection } from "@codepilot/session-store/projection.js";
 import { readFileSync } from "node:fs";
-import { sessionPath } from "../src/session/session-utils.js";
+import { sessionPath } from "@codepilot/session/sessionUtils.js";
 import type { Event } from "../src/types.js";
 
 const tempHome = process.env.HOME ?? tmpdir();
@@ -27,14 +27,24 @@ afterEach(() => {
 function seed(id: string, events: object[]): void {
   ids.push(id);
   mkdirSync(getSessionsDir(), { recursive: true });
-  writeFileSync(sessionPath(id), events.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf-8");
+  writeFileSync(sessionPath(id), `${events.map((e) => JSON.stringify(e)).join("\n")}\n`, "utf-8");
 }
 
 function user(id: string, text = "q"): object {
-  return { type: "message", id, role: "user", content: [{ type: "text", text }] };
+  return {
+    type: "message",
+    id,
+    role: "user",
+    content: [{ type: "text", text }],
+  };
 }
 function assistant(id: string, text = "a"): object {
-  return { type: "message", id, role: "assistant", content: [{ type: "text", text }] };
+  return {
+    type: "message",
+    id,
+    role: "assistant",
+    content: [{ type: "text", text }],
+  };
 }
 
 function freshId(suffix: string): string {
@@ -59,7 +69,11 @@ describe("projection corpus — interruption classes", () => {
     // SIGKILL leaves behind (killMatrix covers the real signal end-to-end).
     seed(id, [
       user("u1"),
-      { type: "status", status: "running", claim: { executionId: "x1", turn: 1, model: "m", startedAt: 1 } },
+      {
+        type: "status",
+        status: "running",
+        claim: { executionId: "x1", turn: 1, model: "m", startedAt: 1 },
+      },
       { type: "tool_call", id: "tc1", name: "bash", input: { command: "ls" } },
     ]);
     const before = projectPersisted(id);
@@ -67,7 +81,11 @@ describe("projection corpus — interruption classes", () => {
     expect(before.tools.unansweredCallIds).toContain("tc1");
 
     // Loading the session runs crash recovery (seal + idle) in-process.
-    const s = await createSession({ cwd, sessionId: id, config: { resumeInterruptedTurns: false } });
+    const s = await createSession({
+      cwd,
+      sessionId: id,
+      config: { resumeInterruptedTurns: false },
+    });
     const after = foldSessionProjection(s.history.getEvents());
     expect(after.run.interruptedMidFlight).toBe(false);
     // The orphan is sealed — no longer an unanswered call awaiting a result.
@@ -83,13 +101,9 @@ describe("projection corpus — interruption classes", () => {
     const cwd = mkdtempSync(join(tempHome, "pc-torn-"));
     ids.push(id);
     mkdirSync(getSessionsDir(), { recursive: true });
-    const good = [
-      user("u1"),
-      assistant("a1"),
-      user("u2"),
-    ].map((e) => JSON.stringify(e)).join("\n");
+    const good = [user("u1"), assistant("a1"), user("u2")].map((e) => JSON.stringify(e)).join("\n");
     // A write torn mid-line — power loss between write and flush.
-    writeFileSync(sessionPath(id), good + "\n" + '{"type":"message","id":"a2","role":"ass', "utf-8");
+    writeFileSync(sessionPath(id), `${good}\n{"type":"message","id":"a2","role":"ass`, "utf-8");
 
     const s = await createSession({ cwd, sessionId: id });
     const p = foldSessionProjection(s.history.getEvents());
@@ -104,12 +118,7 @@ describe("projection corpus — interruption classes", () => {
   it("fork class: child projection inherits parent structure at the cutoff", async () => {
     const parentId = freshId("forkp");
     const cwd = mkdtempSync(join(tempHome, "pc-fork-"));
-    seed(parentId, [
-      user("u1", "first"),
-      assistant("a1"),
-      user("u2", "second"),
-      assistant("a2"),
-    ]);
+    seed(parentId, [user("u1", "first"), assistant("a1"), user("u2", "second"), assistant("a2")]);
     const parent = await createSession({ cwd, sessionId: parentId });
     const child = await parent.history.fork();
     const childEvents = child.history.getEvents();
@@ -126,7 +135,13 @@ describe("projection corpus — interruption classes", () => {
     const id = freshId("compact");
     const cwd = mkdtempSync(join(tempHome, "pc-compact-"));
     seed(id, [
-      { type: "compaction", kind: "summary", summary: "## Goals\n- earlier work", level: "summarize", keepFrom: 4 },
+      {
+        type: "compaction",
+        kind: "summary",
+        summary: "## Goals\n- earlier work",
+        level: "summarize",
+        keepFrom: 4,
+      },
       user("u5"),
       assistant("a5"),
       { type: "status", status: "idle" },
@@ -147,7 +162,11 @@ describe("projection corpus — interruption classes", () => {
     // error — a cancel is not a failure, so no retry affordance.
     seed(id, [
       user("u1"),
-      { type: "status", status: "running", claim: { executionId: "x1", turn: 1, model: "m", startedAt: 1 } },
+      {
+        type: "status",
+        status: "running",
+        claim: { executionId: "x1", turn: 1, model: "m", startedAt: 1 },
+      },
       assistant("a1", "partial"),
       { type: "status", status: "idle" },
     ]);
@@ -178,7 +197,7 @@ describe("projection corpus — interruption classes", () => {
     // projection is input-faithful: exactly the three nodes of that path, the
     // abandoned branch nowhere in sight. Pinning this matters — a projection
     // that quietly re-inflated dead branches would double-count turns.
-    expect(p.branch.tree.order).toHaveLength(3);
+    expect(p.branch.tree.order.filter((id) => p.branch.tree.nodes.get(id)?.event.type !== "context_injection")).toHaveLength(3);
     expect(p.turns.userTurns).toBe(2); // u1 shared trunk + u3 the rewind branch, not u2
     expect(p.branch.leafNodeId).toBeDefined();
     await s.lifecycle.dispose();

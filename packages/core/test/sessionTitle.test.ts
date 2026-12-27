@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  sanitizeTitle,
-  deriveTitleFromText,
-  isWeakTitleSource,
-  firstTitleWorthyUserText,
-} from "../src/session/session-utils.js";
+import { sanitizeTitle, deriveTitleFromText, isWeakTitleSource, firstTitleWorthyUserText } from "@codepilot/session/sessionUtils.js";
 import type { Event } from "../src/types.js";
 
 describe("sanitizeTitle", () => {
@@ -13,9 +8,7 @@ describe("sanitizeTitle", () => {
   });
 
   it("rejects incomplete think-only model dumps", () => {
-    expect(
-      sanitizeTitle('<think>We need answer to user Chinese: "查看一下我的飞书有哪些文档" =…'),
-    ).toBeNull();
+    expect(sanitizeTitle('<think>We need answer to user Chinese: "查看一下我的飞书有哪些文档" =…')).toBeNull();
   });
 
   it("rejects English meta-reasoning leftovers", () => {

@@ -27,9 +27,9 @@ const client = await RpcClient.connect({
   url,
   token,
   clientInfo: { name: "rpc-example", version: "1" },
-  // Unattended default: permissions are declined. This example is interactive
+  // Unattended default: permissions are denied. This example is interactive
   // in spirit, so auto-approve once — real integrations decide per request.
-  onPermissionRequest: () => ({ decision: "once" }),
+  onPermissionRequest: () => "allow",
 });
 
 const { sessionId } = await client.sessionNew({});

@@ -75,9 +75,9 @@ describe("reconcileBlocks", () => {
     } as unknown as Row;
     const rows2 = [rows1[0]!, updatedTool, rows1[2]!];
     const pass2 = reconcileBlocks(pass1, groupRows(rows2));
- // The user bubble is untouched and must be reused…
+    // The user bubble is untouched and must be reused…
     expect(pass2[0]).toBe(pass1[0]);
- // …but the turn containing the updated tool must change identity.
+    // …but the turn containing the updated tool must change identity.
     const turn1 = pass1.find((b) => b.kind === "assistant_turn");
     const turn2 = pass2.find((b) => b.kind === "assistant_turn");
     expect(turn2).not.toBe(turn1);
@@ -95,7 +95,11 @@ describe("reconcileBlocks", () => {
     // A second plan arrives later: the first plan is no longer latest, and
     // the turn containing it must not be reused.
     const rows2 = [...rows1, assistantMsg("a1b", "more", true)];
-    const planRow2 = { kind: "plan", at: 0, steps: [{ text: "s2", status: "pending" }] } as unknown as Row;
+    const planRow2 = {
+      kind: "plan",
+      at: 0,
+      steps: [{ text: "s2", status: "pending" }],
+    } as unknown as Row;
     const rows3 = [...rows2, planRow2, assistantMsg("a2", "y", true)];
     const pass2 = reconcileBlocks(pass1, groupRows(rows2));
     const pass3 = reconcileBlocks(pass2, groupRows(rows3));

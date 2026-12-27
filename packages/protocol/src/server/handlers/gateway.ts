@@ -22,9 +22,9 @@ import { clampDays, loadStats, type GatewayStatsSummary } from "../../gateway/st
 /** Token as the UI sees it: identity + hint, never the hash or the plaintext. */
 interface GatewayTokenView {
   id: string;
-  label?: string;
+  label?: string | undefined;
   /** Last 4 characters of the plaintext, so several tokens stay tellable apart. */
-  hint?: string;
+  hint?: string | undefined;
   /**
    * Whether the plaintext is still recoverable. Tokens minted before the
    * plaintext was retained cannot be revealed and must be re-minted.
@@ -32,8 +32,8 @@ interface GatewayTokenView {
   hasPlaintext: boolean;
   createdAt: string;
   /** ISO instant after which the token is refused; absent means never. */
-  expiresAt?: string;
-  revokedAt?: string;
+  expiresAt?: string | undefined;
+  revokedAt?: string | undefined;
 }
 
 /** A model the gateway will serve, straight from the configured providers. */
@@ -49,8 +49,8 @@ export interface GatewayGetResult {
   enabled: boolean;
   /** Path that serves every dialect. */
   endpoint: string;
-  maxBodyBytes?: number;
-  rateLimit?: { rpm?: number; tpm?: number };
+  maxBodyBytes?: number | undefined;
+  rateLimit?: { rpm?: number | undefined; tpm?: number | undefined } | undefined;
   /** Every model reachable through this endpoint — no separate route table. */
   models: GatewayModelView[];
   tokens: GatewayTokenView[];
@@ -95,10 +95,7 @@ function modelsOf(config: Parameters<typeof listSelectableModels>[0]): GatewayMo
   }));
 }
 
-export async function handleGatewayGet(
-  ctx: ServerContext,
-  _params: Record<string, never> = {},
-): Promise<GatewayGetResult> {
+export async function handleGatewayGet(ctx: ServerContext, _params: Record<string, never> = {}): Promise<GatewayGetResult> {
   assertInitialized(ctx);
   try {
     const loaded = await loadConfigWithSources(ctx.defaultCwd);
@@ -110,14 +107,11 @@ export async function handleGatewayGet(
 
 /** Replace the whole `gateway` block. Validation happens against the same
  * schema the config loader uses, so an invalid write can never land on disk. */
-export async function handleGatewaySet(
-  ctx: ServerContext,
-  params: { gateway?: unknown },
-): Promise<GatewayGetResult> {
+export async function handleGatewaySet(ctx: ServerContext, params: { gateway?: unknown | undefined }): Promise<GatewayGetResult> {
   assertInitialized(ctx);
   const { raw } = await readUserConfigFile();
   const existing = (raw.gateway as GatewayConfig | undefined) ?? {};
-  const incoming = params?.gateway as (Record<string, unknown> & { tokens?: unknown }) | undefined;
+  const incoming = params?.gateway as (Record<string, unknown> & { tokens?: unknown | undefined }) | undefined;
   // `models` is a read-only projection of `providers`, not part of the stored
   // block — a round-trip save echoes it back, so drop it before strict parsing.
   if (incoming) delete incoming.models;
@@ -146,10 +140,7 @@ export async function handleGatewaySet(
   const parsed = GatewayConfigSchema.safeParse(incoming ?? {});
   if (!parsed.success) {
     const first = parsed.error.issues[0];
-    throw new RpcError(
-      ErrorCode.InvalidParams,
-      first ? `${first.path.join(".") || "gateway"}: ${first.message}` : "invalid gateway config",
-    );
+    throw new RpcError(ErrorCode.InvalidParams, first ? `${first.path.join(".") || "gateway"}: ${first.message}` : "invalid gateway config");
   }
   const next = { ...raw };
   if (params.gateway === undefined) delete next.gateway;
@@ -171,8 +162,16 @@ export async function handleGatewaySet(
  */
 export async function handleGatewayTokenCreate(
   ctx: ServerContext,
-  params: { label?: string; expiresInDays?: number } = {},
-): Promise<{ token: string; id: string; hint: string; gateway: GatewayGetResult }> {
+  params: {
+    label?: string | undefined;
+    expiresInDays?: number | undefined;
+  } = {},
+): Promise<{
+  token: string;
+  id: string;
+  hint: string;
+  gateway: GatewayGetResult;
+}> {
   assertInitialized(ctx);
   const plaintext = randomBytes(24).toString("base64url");
   const { raw } = await readUserConfigFile();
@@ -183,10 +182,7 @@ export async function handleGatewayTokenCreate(
   // Absent / 0 / negative means "never expires" — the default, so the plain
   // "New token" button keeps minting non-expiring tokens.
   const days = Number(params?.expiresInDays);
-  const expiresAt =
-    Number.isFinite(days) && days > 0
-      ? new Date(Date.now() + Math.min(days, 3650) * 86_400_000).toISOString()
-      : undefined;
+  const expiresAt = Number.isFinite(days) && days > 0 ? new Date(Date.now() + Math.min(days, 3650) * 86_400_000).toISOString() : undefined;
   const created: GatewayToken = {
     id,
     label: params?.label?.trim() || undefined,
@@ -208,10 +204,7 @@ export async function handleGatewayTokenCreate(
  * this method is absent from `REMOTE_METHOD_CAPS`, so a paired phone cannot pull
  * the master token off the host.
  */
-export async function handleGatewayTokenReveal(
-  ctx: ServerContext,
-  params: { id: string },
-): Promise<{ id: string; token: string; hint?: string }> {
+export async function handleGatewayTokenReveal(ctx: ServerContext, params: { id: string }): Promise<{ id: string; token: string; hint?: string | undefined }> {
   assertInitialized(ctx);
   if (!params?.id) throw new RpcError(ErrorCode.InvalidParams, "id required");
   const { raw } = await readUserConfigFile();
@@ -219,10 +212,7 @@ export async function handleGatewayTokenReveal(
   const found = (existing.tokens ?? []).find((t) => t.id === params.id);
   if (!found) throw new RpcError(ErrorCode.InvalidParams, `unknown token ${params.id}`);
   if (!found.token) {
-    throw new RpcError(
-      ErrorCode.InvalidParams,
-      `token ${params.id} was minted before plaintext retention; create a new one to copy it`,
-    );
+    throw new RpcError(ErrorCode.InvalidParams, `token ${params.id} was minted before plaintext retention; create a new one to copy it`);
   }
   return { id: found.id, token: found.token, hint: found.hint };
 }
@@ -230,10 +220,7 @@ export async function handleGatewayTokenReveal(
 /** Revoke a token by deleting it. A revoked token has no further use, and
  * keeping the row only grew the config with dead entries the panel had to grey
  * out — so the entry is removed outright. */
-export async function handleGatewayTokenRevoke(
-  ctx: ServerContext,
-  params: { id: string },
-): Promise<GatewayGetResult> {
+export async function handleGatewayTokenRevoke(ctx: ServerContext, params: { id: string }): Promise<GatewayGetResult> {
   assertInitialized(ctx);
   if (!params?.id) throw new RpcError(ErrorCode.InvalidParams, "id required");
   const { raw } = await readUserConfigFile();
@@ -257,7 +244,11 @@ export async function handleGatewayTokenRevoke(
  */
 export async function handleGatewayStats(
   ctx: ServerContext,
-  params: { days?: number; now?: number; tzOffsetMinutes?: number } = {},
+  params: {
+    days?: number | undefined;
+    now?: number | undefined;
+    tzOffsetMinutes?: number | undefined;
+  } = {},
 ): Promise<GatewayStatsSummary & { days: number }> {
   assertInitialized(ctx);
   const days = clampDays(params?.days);

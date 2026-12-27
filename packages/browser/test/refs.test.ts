@@ -42,13 +42,19 @@ describe("RefTable", () => {
   test("reports no_such_ref for an unknown ref", () => {
     const table = new RefTable();
     table.assign(1, [node("button", "a")]);
-    expect(table.resolve("e99", 1)).toEqual({ ok: false, error: "no_such_ref" });
+    expect(table.resolve("e99", 1)).toEqual({
+      ok: false,
+      error: "no_such_ref",
+    });
   });
 
   test("preserves role/name/box metadata through resolution", () => {
     const table = new RefTable();
     table.assign(1, [
-      { ...node("textbox", "password"), box: { x: 1, y: 2, width: 3, height: 4 } },
+      {
+        ...node("textbox", "password"),
+        box: { x: 1, y: 2, width: 3, height: 4 },
+      },
     ]);
     const resolved = table.resolve("e1", 1);
     if (!resolved.ok) throw new Error("expected resolution");

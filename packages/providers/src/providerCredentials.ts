@@ -4,22 +4,13 @@
 // sign-in paths.
 
 import type { ProviderPreset, ProvidersConfig } from "./schemaModels.js";
-import {
-  PROVIDER_TEMPLATES,
-  readUserConfigFile,
-  templateToPreset,
-  upsertUserProvider,
-  writeUserConfigFile,
-} from "./providerCatalog.js";
+import { PROVIDER_TEMPLATES, readUserConfigFile, templateToPreset, upsertUserProvider, writeUserConfigFile } from "./providerCatalog.js";
 
 /** Persist a minted credential as the provider preset's apiKey, falling back
  * to the catalog template when no preset exists yet — every other field of
  * an existing preset (model choice, capabilities) survives. Shared by the
  * daemon's device-flow handler and in-process sign-in paths. */
-export async function persistProviderApiKey(
-  id: string,
-  apiKey: string,
-): Promise<void> {
+export async function persistProviderApiKey(id: string, apiKey: string): Promise<void> {
   let preset: ProviderPreset | undefined;
   try {
     const { raw } = await readUserConfigFile();
@@ -50,4 +41,3 @@ export async function clearProviderCredential(id: string): Promise<boolean> {
   await writeUserConfigFile(raw);
   return true;
 }
-

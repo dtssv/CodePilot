@@ -7,7 +7,7 @@
 // matrix entry must change with it.
 
 import type { SandboxBackend } from "@codepilot/contracts/sandbox.js";
-import { jobObjectLauncherPath, winAclNetProvisioned } from "./backend.js";
+import { detectSandboxBackend, probeFilesystemEnforcement, winAclNetworkProvisioned } from "./backend.js";
 
 type CapabilityLevel =
   /** Enforced by the OS mechanism itself — bypass requires breaking the kernel primitive. */
@@ -32,6 +32,9 @@ interface BackendCapabilities {
   /** Human-readable degradation notes for capabilities below "enforced". */
   degradations: string[];
 }
+
+const WIN32_ACL_NETWORK_UNPROVISIONED_NOTE =
+  "network enforcement is provisioning-conditional: after the one-time elevated `codepilot-jobobject.exe setup-elevated` install, the dedicated sandbox account plus its WFP policy confine egress at enforcement quality (deny/proxy both real); before it, restricted network postures fail closed at wrap time instead of running with advisory egress — only an explicit full network policy runs, without OS egress confinement; the runtime layer reports which state this machine is in";
 
 const MATRIX: Record<SandboxBackend, Omit<BackendCapabilities, "backend">> = {
   seatbelt: {
@@ -63,19 +66,22 @@ const MATRIX: Record<SandboxBackend, Omit<BackendCapabilities, "backend">> = {
     envScrub: "partial",
     resourceLimits: "none",
     degradations: [
-      "NETWORK NOT ENFORCED: Landlock is filesystem-only — a sandboxed command retains full network access; the network policy is advisory only on this backend",
+      "NETWORK NOT ENFORCED: Landlock is filesystem-only — it cannot isolate network. Restricted network modes (off/proxy) fail closed at wrap time instead of running with full egress; only an explicitly full (or escalated single-command) network posture runs, without OS egress confinement",
+      "process hardening (ptrace / process_vm / io_uring / AF_UNIX socket denial) is armed through setpriv --seccomp-filter before the Landlock launcher; it is not available when the host's util-linux lacks that option and the backend then fails closed",
       "credential masking partial: the launcher grants access rather than masking paths — sensitive reads fall back to the file-tool floor and bash token ask",
       "no resource limits",
     ],
   },
   "win32-acl": {
     filesystem: "enforced",
+    // Unprovisioned baseline. backendCapabilities raises this to "enforced"
+    // when this machine has completed the elevated network provisioning.
     network: "none",
     credentialMasking: "partial",
     envScrub: "partial",
     resourceLimits: "partial",
     degradations: [
-      "network enforcement is provisioning-conditional: after the one-time elevated `codepilot-jobobject.exe setup-elevated` install, the dedicated sandbox account plus its WFP policy confine egress at enforcement quality (deny/proxy both real); before it, ACL/integrity-level confinement is filesystem-only and the network policy is advisory — the runtime layer reports which state this machine is in",
+      WIN32_ACL_NETWORK_UNPROVISIONED_NOTE,
       "READS NOT CONFINED: the token is write-restricted by necessity — a fully restricted token cannot initialize a process (verified: dies before main) — so even user-only-DACL credential files remain readable inside the jail; sensitive reads rely entirely on the file-tool floor and bash token ask",
       "env scrub is cooperative (launch-time filtering): the confined child inherits exactly what the launcher was spawned with — the scrub lives in the spawn call chain, not in the token",
       "resource limits partial: the job object caps concurrent process count, but memory is unbounded — a balloon inside the jail still consumes the host",
@@ -112,16 +118,37 @@ const MATRIX: Record<SandboxBackend, Omit<BackendCapabilities, "backend">> = {
     credentialMasking: "none",
     envScrub: "none",
     resourceLimits: "none",
-    degradations: [
-      "NO BACKEND AVAILABLE: nothing is enforced — with fallback=deny bash is refused, with fallback=allow commands run bare on the host",
-    ],
+    degradations: ["NO BACKEND AVAILABLE: nothing is enforced — with fallback=deny bash is refused, with fallback=allow commands run bare on the host"],
   },
 };
 
-/** The capability matrix entry for a backend. Pure lookup — the matrix is
- * static data because the backends' OS primitives are static facts. */
+/** The capability matrix entry for a backend. Design levels are the ceiling;
+ * the live backend is then measured through the production wrap path, and a
+ * failed probe can only lower a claim, never raise one. */
 export function backendCapabilities(backend: SandboxBackend): BackendCapabilities {
-  return { backend, ...MATRIX[backend] };
+  const caps: BackendCapabilities = {
+    backend,
+    ...MATRIX[backend],
+    degradations: [...MATRIX[backend].degradations],
+  };
+  if (backend === "win32-acl") {
+    // Machine state, not backend design, decides the network ceiling: WFP
+    // confinement is real only after the elevated provisioning install.
+    if (winAclNetworkProvisioned()) {
+      caps.network = "enforced";
+      caps.degradations = caps.degradations.filter((d) => d !== WIN32_ACL_NETWORK_UNPROVISIONED_NOTE);
+    } else {
+      caps.network = "none";
+    }
+  }
+  if (backend === "none" || backend !== detectSandboxBackend()) return caps;
+  if (backend === "seatbelt" || backend === "bwrap" || backend === "wsl-bwrap" || backend === "win32-acl") {
+    if (!probeFilesystemEnforcement(backend) && caps.filesystem === "enforced") {
+      caps.filesystem = "none";
+      caps.degradations = [...caps.degradations, "measured: the filesystem confinement probe failed on this host, so write isolation is not claimed"];
+    }
+  }
+  return caps;
 }
 
 /** Degradation notes that must surface when the network policy claims
@@ -130,15 +157,15 @@ export function networkDegradationNotes(backend: SandboxBackend, networkConfigur
   if (!networkConfigured) return [];
   if (backend === "win32-acl") {
     // Machine state decides, not backend design: provisioned machines confine
-    // egress for real (the wrap layer itself fail-closes when the policy
-    // demands confinement without provisioning, so reaching this note means
-    // the caller is asking about the advisory posture).
-    const helper = jobObjectLauncherPath();
-    if (helper && winAclNetProvisioned(helper)) return [];
+    // egress for real. Without provisioning the wrap layer fail-closes any
+    // restricted posture; only an explicit full network policy can run, with
+    // no OS egress confinement.
+    if (winAclNetworkProvisioned()) return [];
     return [
       `sandbox backend "win32-acl" cannot enforce the network policy until the sandbox network identity ` +
-        `is provisioned (one-time elevated: codepilot-jobobject.exe setup-elevated) — egress is unrestricted ` +
-        `despite the configuration. Treat the sandbox as filesystem-only on this host.`,
+        `is provisioned (one-time elevated: codepilot-jobobject.exe setup-elevated) — restricted network ` +
+        `postures fail closed at wrap time; an explicit full network policy runs without OS egress confinement. ` +
+        `Treat the sandbox as filesystem-only on this host.`,
     ];
   }
   const caps = backendCapabilities(backend);

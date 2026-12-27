@@ -8,14 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { Session } from "../src/session/session.js";
-import { sessionPath } from "../src/session/session-utils.js";
-import { projectStateRoot } from "@codepilot/paths/projectState.js";
-import {
-  readPersistedEvents,
-  toolCallTurn,
-  ScriptedChatProvider,
-} from "./helpers/sessionTestkit.js";
+import { Session } from "@codepilot/session/session.js";
+import { projectStateRoot } from "@codepilot/platform/projectState.js";
+import { readPersistedEvents, toolCallTurn, ScriptedChatProvider } from "./helpers/sessionTestkit.js";
 import type { StreamEvent } from "../src/types.js";
 
 let dir = "";
@@ -54,18 +49,20 @@ function burningToolTurn(id: string, input: number, output: number, costUSD?: nu
   return [
     {
       kind: "usage",
-      usage: { input, output, cacheRead: 0, cacheWrite: 0, ...(costUSD !== undefined ? { costUSD } : {}) },
+      usage: {
+        input,
+        output,
+        cacheRead: 0,
+        cacheWrite: 0,
+        ...(costUSD !== undefined ? { costUSD } : {}),
+      },
     } as StreamEvent,
     toolCallTurn({ type: "tool_use", id, name: "glob", input: { pattern: "*.ts" } }, `m_${id}`)[0]!,
     { kind: "done", finishReason: "tool_use" },
   ];
 }
 
-async function runWithBudget(
-  name: string,
-  script: StreamEvent[][],
-  budget: { maxCostUSD?: number; maxTotalTokens?: number },
-): Promise<Session> {
+async function runWithBudget(name: string, script: StreamEvent[][], budget: { maxCostUSD?: number; maxTotalTokens?: number }): Promise<Session> {
   dir = mkdtempSync(join(tmpdir(), `budget-${name}-`));
   const provider = new ScriptedChatProvider(script);
   session = new Session(`test_budget_${name}`, {
@@ -99,15 +96,9 @@ async function runWithBudget(
 
 describe("session budget fuse", () => {
   it("cost budget: fuse fires at the turn boundary with audit frame and error", async () => {
-    const s = await runWithBudget(
-      "cost",
-      [
-        burningToolTurn("c1", 100, 50, 0.6),
-        burningToolTurn("c2", 100, 50, 0.6),
-        burningToolTurn("c3", 100, 50, 0.6),
-      ],
-      { maxCostUSD: 1.0 },
-    );
+    const s = await runWithBudget("cost", [burningToolTurn("c1", 100, 50, 0.6), burningToolTurn("c2", 100, 50, 0.6), burningToolTurn("c3", 100, 50, 0.6)], {
+      maxCostUSD: 1.0,
+    });
     const events = readPersistedEvents(s.id);
     const fuse = events.find((e) => e.type === "budget_exceeded");
     expect(fuse, "budget_exceeded audit frame persisted").toBeDefined();
@@ -126,15 +117,9 @@ describe("session budget fuse", () => {
   }, 20000);
 
   it("token budget: provider-independent fuse on cumulative input+output", async () => {
-    const s = await runWithBudget(
-      "tokens",
-      [
-        burningToolTurn("c1", 600, 100),
-        burningToolTurn("c2", 600, 100),
-        burningToolTurn("c3", 600, 100),
-      ],
-      { maxTotalTokens: 1000 },
-    );
+    const s = await runWithBudget("tokens", [burningToolTurn("c1", 600, 100), burningToolTurn("c2", 600, 100), burningToolTurn("c3", 600, 100)], {
+      maxTotalTokens: 1000,
+    });
     const events = readPersistedEvents(s.id);
     const fuse = events.find((e) => e.type === "budget_exceeded");
     expect(fuse).toBeDefined();
@@ -145,21 +130,16 @@ describe("session budget fuse", () => {
   }, 20000);
 
   it("under budget: no fuse, run completes normally", async () => {
-    const s = await runWithBudget(
-      "under",
-      [usageTurn(100, 50, 0.01)],
-      { maxCostUSD: 5.0, maxTotalTokens: 100_000 },
-    );
+    const s = await runWithBudget("under", [usageTurn(100, 50, 0.01)], {
+      maxCostUSD: 5.0,
+      maxTotalTokens: 100_000,
+    });
     const events = readPersistedEvents(s.id);
     expect(events.find((e) => e.type === "budget_exceeded")).toBeUndefined();
   }, 20000);
 
   it("uncapped: expensive run never fuses", async () => {
-    const s = await runWithBudget(
-      "uncapped",
-      [usageTurn(900_000, 100_000, 42.0)],
-      {},
-    );
+    const s = await runWithBudget("uncapped", [usageTurn(900_000, 100_000, 42.0)], {});
     const events = readPersistedEvents(s.id);
     expect(events.find((e) => e.type === "budget_exceeded")).toBeUndefined();
   }, 20000);

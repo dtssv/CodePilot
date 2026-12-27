@@ -5,8 +5,14 @@
 
 export type { NetworkUploadCheck } from "./commandChecks.js";
 export { checkDangerousCommand, checkNetworkUpload } from "./commandChecks.js";
-export { looksLikeSandboxNetworkDenial, looksLikeSandboxWriteDenial, windowsIsmInWslHint } from "./denialDetection.js";
-export { assertPathAllowed, assertPathAllowedAsync } from "./pathEnforcement.js";
+export {
+  widenSandboxForDenial,
+  windowsIsmInWslHint,
+} from "./denialDetection.js";
+export {
+  assertPathAllowed,
+  assertPathAllowedAsync,
+} from "./pathEnforcement.js";
 export {
   addWritableRoot,
   cloneSandbox,
@@ -29,6 +35,7 @@ export {
   SENSITIVE_READ_PATHS,
   SENSITIVE_READ_TOOL_PATHS,
   SENSITIVE_WRITE_PATHS,
+  controlPathHit,
   sensitivePathHit,
   sensitiveReadPathsForJail,
 } from "./sensitivePaths.js";

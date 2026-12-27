@@ -1,19 +1,11 @@
 // User-authored JSON themes (~/.codepilot/themes/*.json): strict validation,
 // fail-soft loading, builtin-shadow rejection, dynamic registry.
 
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-  listThemeNames,
-  loadCustomThemes,
-  parseCustomTheme,
-  registerCustomThemes,
-  resolveTheme,
-  themeLabel,
-  THEMES,
-} from "../src/ui/themes.js";
+import { listThemeNames, loadCustomThemes, parseCustomTheme, registerCustomThemes, resolveTheme, themeLabel, THEMES } from "../src/ui/themes.js";
 
 const VALID = {
   accent: "#ff0000",

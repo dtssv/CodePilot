@@ -22,7 +22,13 @@ function codeModeResultEvent(toolCallId: string, filesWritten: unknown): Event {
 }
 
 function ctx(event: Event, previous?: unknown) {
-  return { at: 0, event, replay: false, platform: undefined, previous } as never;
+  return {
+    at: 0,
+    event,
+    replay: false,
+    platform: undefined,
+    previous,
+  } as never;
 }
 
 describe("web projection: code_mode filesWritten", () => {
@@ -60,11 +66,7 @@ describe("web projection: code_mode filesWritten", () => {
   it("ignores a result event for a different tool call", () => {
     const row = webTranscriptProjection.fromSkeleton(
       { kind: "tool", tool: skeleton("code_mode", { code: "..." }, "tcMine") },
-      ctx(
-        codeModeResultEvent("tcOther", [
-          { tool: "write_file", input: { path: "a.txt", content: "x" } },
-        ]),
-      ),
+      ctx(codeModeResultEvent("tcOther", [{ tool: "write_file", input: { path: "a.txt", content: "x" } }])),
     );
     const change = (row as { tool: { change: unknown } }).tool.change;
     expect(change ?? null).toBeNull();
@@ -90,10 +92,7 @@ describe("web projection: code_mode filesWritten", () => {
 
   it("tolerates absent or malformed manifests", () => {
     for (const bad of [undefined, null, "x", [{ nope: true }]]) {
-      const row = webTranscriptProjection.fromSkeleton(
-        { kind: "tool", tool: skeleton("code_mode", { code: "..." }) },
-        ctx(codeModeResultEvent("tc1", bad)),
-      );
+      const row = webTranscriptProjection.fromSkeleton({ kind: "tool", tool: skeleton("code_mode", { code: "..." }) }, ctx(codeModeResultEvent("tc1", bad)));
       const change = (row as { tool: { change: unknown } }).tool.change;
       expect(change ?? null).toBeNull();
     }

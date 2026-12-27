@@ -1,16 +1,12 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
-
-import { Session } from "../src/session/session.js";
-import { SESSIONS_DIR, sessionPath } from "../src/session/session-utils.js";
-import { clearSessionInbox } from "../src/session/session-inbox.js";
-import {
-  mergeLiveBackgroundSubagentJobs,
-  projectBackgroundSubagentJobs,
-} from "@codepilot/subagent/backgroundJobs.js";
+import { Session } from "@codepilot/session/session.js";
+import { clearSessionInbox } from "@codepilot/session/sessionInbox.js";
+import { SESSIONS_DIR, sessionPath } from "@codepilot/session/sessionUtils.js";
+import { mergeLiveBackgroundSubagentJobs, projectBackgroundSubagentJobs } from "@codepilot/subagent/backgroundJobs.js";
+import { afterEach, describe, expect, it } from "vitest";
 import type { Event } from "../src/types.js";
 
 function bg(partial: {
@@ -41,7 +37,13 @@ describe("background sub-agent job projection", () => {
   it("folds lifecycle rows into one durable job with terminal metadata", () => {
     const jobs = projectBackgroundSubagentJobs([
       bg({ sessionId: "sub_a", state: "running", ts: 100 }),
-      bg({ sessionId: "sub_a", state: "ok", ts: 180, summary: "done", steps: 4 }),
+      bg({
+        sessionId: "sub_a",
+        state: "ok",
+        ts: 180,
+        summary: "done",
+        steps: 4,
+      }),
     ]);
     expect(jobs).toHaveLength(1);
     expect(jobs[0]).toMatchObject({
@@ -76,19 +78,69 @@ describe("background sub-agent job projection", () => {
     expect(jobs[0]?.finishedAt).toBe(180);
   });
 
+  it("ignores a completion notice from an older run after a newer run started", () => {
+    const jobs = projectBackgroundSubagentJobs([
+      bg({ sessionId: "sub_reused", state: "running", ts: 100, runSeq: 1 }),
+      bg({ sessionId: "sub_reused", state: "running", ts: 200, runSeq: 2, objective: "newer objective" }),
+      {
+        type: "system_notice",
+        id: "bg_1_sub_reused_180",
+        kind: "background_subagent_completion",
+        text: "[background sub-agent sub_reused finished] objective: old",
+        subagentSessionId: "sub_reused",
+        subagentRunSeq: 1,
+        subagentStatus: "ok",
+        ts: 180,
+      },
+    ]);
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]).toMatchObject({
+      sessionId: "sub_reused",
+      status: "running",
+      runSeq: 2,
+      objective: "newer objective",
+    });
+    expect(jobs[0]?.finishedAt).toBeUndefined();
+  });
+
+  it("applies a completion notice whose sequence matches the current run", () => {
+    const jobs = projectBackgroundSubagentJobs([
+      bg({ sessionId: "sub_match", state: "running", ts: 100, runSeq: 2 }),
+      {
+        type: "system_notice",
+        id: "bg_2_sub_match_220",
+        kind: "background_subagent_completion",
+        text: "[background sub-agent sub_match finished] objective: current",
+        subagentSessionId: "sub_match",
+        subagentRunSeq: 2,
+        subagentStatus: "failed",
+        ts: 220,
+      },
+    ]);
+    expect(jobs[0]).toMatchObject({
+      sessionId: "sub_match",
+      status: "failed",
+      runSeq: 2,
+      finishedAt: 220,
+    });
+  });
+
   it("merges live registry state over the durable projection", () => {
-    const merged = mergeLiveBackgroundSubagentJobs(
-      projectBackgroundSubagentJobs([bg({ sessionId: "sub_a", state: "ok", ts: 100, summary: "old" })]),
-      [{
+    const merged = mergeLiveBackgroundSubagentJobs(projectBackgroundSubagentJobs([bg({ sessionId: "sub_a", state: "ok", ts: 100, summary: "old" })]), [
+      {
         sessionId: "sub_b",
         objective: "new job",
         startedAt: 200,
         status: "running",
         runSeq: 2,
-      }],
-    );
+      },
+    ]);
     expect(merged.map((j) => j.sessionId)).toEqual(["sub_a", "sub_b"]);
-    expect(merged[1]).toMatchObject({ status: "running", live: true, objective: "new job" });
+    expect(merged[1]).toMatchObject({
+      status: "running",
+      live: true,
+      objective: "new job",
+    });
   });
 });
 
@@ -150,10 +202,12 @@ describe("background sub-agent reload reconciliation", () => {
     const s = await open(id);
     const jobs = await s.subagents.listBackgroundSubagents();
     expect(jobs).toHaveLength(1);
-    expect(jobs[0]).toMatchObject({ sessionId: "sub_dead", status: "interrupted", live: false });
-    const terminal = persisted(id).filter((e) =>
-      e.type === "subagent" && e.sessionId === "sub_dead" && e.state === "interrupted"
-    );
+    expect(jobs[0]).toMatchObject({
+      sessionId: "sub_dead",
+      status: "interrupted",
+      live: false,
+    });
+    const terminal = persisted(id).filter((e) => e.type === "subagent" && e.sessionId === "sub_dead" && e.state === "interrupted");
     expect(terminal).toHaveLength(1);
   });
 
@@ -175,9 +229,7 @@ describe("background sub-agent reload reconciliation", () => {
     ]);
     const s = await open(id);
     expect((await s.subagents.listBackgroundSubagents())[0]?.status).toBe("ok");
-    const terminal = persisted(id).filter((e) =>
-      e.type === "subagent" && e.sessionId === "sub_done" && e.state === "interrupted"
-    );
+    const terminal = persisted(id).filter((e) => e.type === "subagent" && e.sessionId === "sub_done" && e.state === "interrupted");
     expect(terminal).toHaveLength(0);
   });
 });

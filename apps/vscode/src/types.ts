@@ -46,9 +46,7 @@ export interface UsageInfo {
   costUSD?: number;
 }
 
-export type MessageDelta =
-  | { type: "text"; text: string }
-  | { type: "tool_input_json"; toolCallId: string; partialJson: string };
+export type MessageDelta = { type: "text"; text: string } | { type: "tool_input_json"; toolCallId: string; partialJson: string };
 
 export type Event =
   | {
@@ -75,7 +73,10 @@ export type Event =
   | { type: "plan"; steps: PlanStep[] }
   | { type: "usage"; usage: UsageInfo }
   | { type: "compaction"; summary: string; kind?: "summary" | "micro-fold" }
-  | { type: "status"; status: "idle" | "running" | "waiting_permission" | "compacting" }
+  | {
+      type: "status";
+      status: "idle" | "running" | "waiting_permission" | "compacting";
+    }
   | { type: "error"; message: string; recoverable: boolean }
   | { type: "mode"; mode: AgentMode };
 
@@ -94,6 +95,7 @@ export interface PermissionRequestParams {
   reason: string;
   sandboxExpand?: { path: string };
   preview?: string;
+  pluginName?: string;
 }
 
 /** Server -> client `session/usage` notification payload. */
@@ -121,6 +123,7 @@ export interface QuestionRequestParams {
   sessionId: string;
   requestId: string;
   questions: QuestionSpec[];
+  source?: { kind: "mcp"; server: string };
 }
 
 export interface QuestionRespondParams {
@@ -132,7 +135,7 @@ export interface QuestionRespondParams {
 export interface ServerCapabilities {
   tools: string[];
   providers: string[];
- /** Supported collaboration modes (subset of {@link AgentMode}). */
+  /** Supported collaboration modes (subset of {@link AgentMode}). */
   modes?: AgentMode[];
 }
 
@@ -183,7 +186,7 @@ export interface SessionNewParams {
   cwd?: string;
   model?: string;
   systemPromptExtra?: string;
- /** Initial collaboration mode. Defaults to `agent`. */
+  /** Initial collaboration mode. Defaults to `agent`. */
   agentMode?: AgentMode;
 }
 

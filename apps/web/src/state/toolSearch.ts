@@ -22,11 +22,7 @@ function inputText(input: unknown): string {
 /** True when `query` appears anywhere in the tool's searchable corpus.
  * Empty queries never match — expansion is opt-in per keystroke, not a
  * default state. */
-export function toolMatchesQuery(
-  tool: Pick<ToolSkeleton, "name" | "input" | "result" | "liveOutput">,
-  query: string,
-  caseSensitive: boolean,
-): boolean {
+export function toolMatchesQuery(tool: Pick<ToolSkeleton, "name" | "input" | "result" | "liveOutput">, query: string, caseSensitive: boolean): boolean {
   if (query === "") return false;
   const corpus = [tool.name, inputText(tool.input), tool.result ?? "", tool.liveOutput?.tail ?? ""].join("\n");
   if (caseSensitive) return corpus.includes(query);

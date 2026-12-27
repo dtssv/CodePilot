@@ -7,7 +7,7 @@ import { runAgent, type AgentDeps } from "@codepilot/agentloop/agent.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { fingerprintProviderRequestComponents } from "@codepilot/providers/requestInspection.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import { redactSecrets } from "@codepilot/trust/redact.js";
 import type { ProviderMessage } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
@@ -89,7 +89,9 @@ describe("request input manifest", () => {
       expect(suffixPayload.kind).toBe("generated-suffixes");
       expect(suffixPayload.messages).toHaveLength(1);
       expect(suffixPayload.messages[0]).toMatchObject({ role: "system" });
-      expect(suffixPayload.messages[0].content[0]).toMatchObject({ type: "text" });
+      expect(suffixPayload.messages[0].content[0]).toMatchObject({
+        type: "text",
+      });
       const suffixText = suffixPayload.messages[0].content[0].type === "text" ? suffixPayload.messages[0].content[0].text : "";
       expect(suffixText).toContain("<runtime_context>");
       expect(suffixText).toContain("now: 2026-01-01T00:00:00Z");
@@ -125,7 +127,10 @@ describe("request input manifest", () => {
         composition: { volatile: Array<{ name: string; reason?: string }> };
       };
       expect(payload.kind).toBe("prompt-composition");
-      expect(payload.composition.volatile[0]).toMatchObject({ name: "runtime", reason: "clock changes" });
+      expect(payload.composition.volatile[0]).toMatchObject({
+        name: "runtime",
+        reason: "clock changes",
+      });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -190,12 +195,11 @@ describe("request input manifest", () => {
       const events: Event[] = [];
       const deps = {
         ...baseDeps(dir, provider, events),
-        contextTransform: (view: ProviderMessage[]) => view.map((message) => ({
-          ...message,
-          content: message.content.map((block) => block.type === "text"
-            ? { ...block, text: `${block.text}\nplugin-visible` }
-            : block),
-        })),
+        contextTransform: (view: ProviderMessage[]) =>
+          view.map((message) => ({
+            ...message,
+            content: message.content.map((block) => (block.type === "text" ? { ...block, text: `${block.text}\nplugin-visible` } : block)),
+          })),
       } satisfies AgentDeps;
       await runOne(deps);
 

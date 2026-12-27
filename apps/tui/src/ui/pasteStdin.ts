@@ -27,7 +27,7 @@ export function createPasteReassembler(): (chunk: string) => string {
       const out = buffered.slice(0, end + PASTE_END.length);
       const rest = buffered.slice(end + PASTE_END.length);
       buffered = null;
-      return out + (rest ? chunk0(  rest) : "");
+      return out + (rest ? chunk0(rest) : "");
     }
     return chunk0(chunk);
     function chunk0(text: string): string {

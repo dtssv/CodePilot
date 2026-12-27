@@ -4,15 +4,7 @@
 // Levels: debug < info < warn < error. `CODEPILOT_LOG_LEVEL` overrides;
 // `config.logging.level` wins when set. Lazy mutable state; sinks wired at init.
 
-import {
-  existsSync,
-  mkdirSync,
-  appendFileSync,
-  statSync,
-  renameSync,
-  readdirSync,
-  unlinkSync,
-} from "node:fs";
+import { existsSync, mkdirSync, appendFileSync, statSync, renameSync, readdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 
@@ -32,17 +24,17 @@ export const LOG_LEVELS: Record<LogLevel, number> = {
 type LogSink = (record: LogRecord) => void;
 
 interface LogRecord {
- /** ISO-8601 timestamp, always UTC. */
+  /** ISO-8601 timestamp, always UTC. */
   ts: string;
- /** Numeric level for cheap filtering. */
+  /** Numeric level for cheap filtering. */
   level: number;
- /** String form of the level (`info` / `warn` / ...). */
+  /** String form of the level (`info` / `warn` / ...). */
   levelName: LogLevel;
- /** Namespace — e.g. "agent", "session", "mcp", "tool". */
+  /** Namespace — e.g. "agent", "session", "mcp", "tool". */
   ns: string;
- /** Free-form message. */
+  /** Free-form message. */
   msg: string;
- /** Structured key/value pairs attached to the record. */
+  /** Structured key/value pairs attached to the record. */
   [extra: string]: unknown;
 }
 
@@ -51,24 +43,24 @@ export interface Logger {
   info(msg: string, kv?: Record<string, unknown>): void;
   warn(msg: string, kv?: Record<string, unknown>): void;
   error(msg: string, kv?: Record<string, unknown>): void;
- /** Test / debug hook — return a snapshot of the in-memory buffer. */
+  /** Test / debug hook — return a snapshot of the in-memory buffer. */
   child?(suffix: string): Logger;
 }
 
 interface LoggerConfig {
-  level?: LogLevel;
-  file?: string;
-  console?: boolean;
- /** Override the default rotation size in bytes (default 10 MB). */
-  rotateBytes?: number;
- /** Override the number of generations to keep (default 3). */
-  rotateKeep?: number;
+  level?: LogLevel | undefined;
+  file?: string | undefined;
+  console?: boolean | undefined;
+  /** Override the default rotation size in bytes (default 10 MB). */
+  rotateBytes?: number | undefined;
+  /** Override the number of generations to keep (default 3). */
+  rotateKeep?: number | undefined;
 }
 
 interface LoggerState {
   level: LogLevel;
   consoleEnabled: boolean;
-  filePath?: string;
+  filePath?: string | undefined;
   rotateBytes: number;
   rotateKeep: number;
   sinks: LogSink[];
@@ -128,8 +120,8 @@ function makeStderrSink(): LogSink {
   return (record: LogRecord) => {
     if (!state.consoleEnabled) return;
     if (record.level < LOG_LEVELS[state.level]) return;
- // TUI-friendly: one JSON object per line, on stderr.
-    process.stderr.write(JSON.stringify(record) + "\n");
+    // TUI-friendly: one JSON object per line, on stderr.
+    process.stderr.write(`${JSON.stringify(record)}\n`);
   };
 }
 
@@ -140,20 +132,18 @@ function makeStderrSink(): LogSink {
 function makeFileSink(filePath: string): LogSink {
   ensureDir(filePath);
   return (record: LogRecord) => {
- // File always captures everything regardless of the active level,
- // unless the active level is higher than the record's level.
+    // File always captures everything regardless of the active level,
+    // unless the active level is higher than the record's level.
     if (record.level < LOG_LEVELS[state.level]) return;
     try {
       rotateIfNeeded(filePath, state.rotateBytes, state.rotateKeep);
-      appendFileSync(filePath, JSON.stringify(record) + "\n", "utf-8");
+      appendFileSync(filePath, `${JSON.stringify(record)}\n`, "utf-8");
     } catch (err) {
- // Never let logging crash the host program.
+      // Never let logging crash the host program.
       try {
-        process.stderr.write(
-          `[logger] failed to write log: ${(err as Error).message}\n`
-        );
+        process.stderr.write(`[logger] failed to write log: ${(err as Error).message}\n`);
       } catch {
- /* ignore */
+        /* ignore */
       }
     }
   };
@@ -171,11 +161,7 @@ function ensureDir(filePath: string): void {
  * (deleting the oldest past `keep`), foo.log → foo.log.1. The active file is
  * recreated lazily on the next write.
  */
-export function rotateIfNeeded(
-  filePath: string,
-  maxBytes: number,
-  keep: number
-): void {
+export function rotateIfNeeded(filePath: string, maxBytes: number, keep: number): void {
   if (!existsSync(filePath)) return;
   let size: number;
   try {
@@ -185,16 +171,16 @@ export function rotateIfNeeded(
   }
   if (size < maxBytes) return;
 
- // Shift the oldest generation off the end.
+  // Shift the oldest generation off the end.
   const oldest = `${filePath}.${keep}`;
   if (existsSync(oldest)) {
     try {
       unlinkSync(oldest);
     } catch {
- /* ignore */
+      /* ignore */
     }
   }
- // Shift .(N-1) → .N, .(N-2) → .(N-1), ..., .1 → .2
+  // Shift .(N-1) → .N, .(N-2) → .(N-1), ..., .1 → .2
   for (let i = keep - 1; i >= 1; i--) {
     const from = `${filePath}.${i}`;
     const to = `${filePath}.${i + 1}`;
@@ -202,15 +188,15 @@ export function rotateIfNeeded(
       try {
         renameSync(from, to);
       } catch {
- /* ignore */
+        /* ignore */
       }
     }
   }
- // Active → .1
+  // Active → .1
   try {
     renameSync(filePath, `${filePath}.1`);
   } catch {
- /* ignore */
+    /* ignore */
   }
 }
 
@@ -219,12 +205,7 @@ export function defaultLogFilePath(now: Date = new Date()): string {
   const yyyy = now.getUTCFullYear();
   const mm = String(now.getUTCMonth() + 1).padStart(2, "0");
   const dd = String(now.getUTCDate()).padStart(2, "0");
-  return join(
-    homedir(),
-    ".codepilot",
-    "logs",
-    `codepilot-${yyyy}-${mm}-${dd}.log`
-  );
+  return join(homedir(), ".codepilot", "logs", `codepilot-${yyyy}-${mm}-${dd}.log`);
 }
 
 // ---------------------------------------------------------------------------
@@ -236,17 +217,11 @@ export function defaultLogFilePath(now: Date = new Date()): string {
  * block (or a raw `LoggerConfig`). Idempotent — calling it twice with
  * the same args is a no-op aside from a sink rewire.
  */
-export function initLoggerFromConfig(
-  config: LoggerConfig | undefined,
-  options: { now?: Date } = {}
-): void {
+export function initLoggerFromConfig(config: LoggerConfig | undefined, options: { now?: Date | undefined } = {}): void {
   const now = options.now ?? new Date();
   const envLevel = readEnvLevel();
   const cfgLevel = config?.level;
-  const resolvedLevel: LogLevel =
-    (cfgLevel && cfgLevel in LOG_LEVELS ? cfgLevel : undefined) ??
-    envLevel ??
-    "info";
+  const resolvedLevel: LogLevel = (cfgLevel && cfgLevel in LOG_LEVELS ? cfgLevel : undefined) ?? envLevel ?? "info";
 
   const consoleEnabled = config?.console !== false; // default true
   const filePath = config?.file ?? defaultLogFilePath(now);
@@ -280,12 +255,7 @@ export function createLogger(ns: string): Logger {
   };
 }
 
-function emit(
-  levelName: LogLevel,
-  ns: string,
-  msg: string,
-  kv?: Record<string, unknown>
-): void {
+function emit(levelName: LogLevel, ns: string, msg: string, kv?: Record<string, unknown>): void {
   const record: LogRecord = {
     ts: new Date().toISOString(),
     level: LOG_LEVELS[levelName],
@@ -298,7 +268,7 @@ function emit(
     try {
       sink(record);
     } catch {
- /* never let a bad sink kill the caller */
+      /* never let a bad sink kill the caller */
     }
   }
 }
@@ -310,7 +280,7 @@ export function clearLogsDir(dir: string): void {
     try {
       unlinkSync(join(dir, name));
     } catch {
- /* ignore */
+      /* ignore */
     }
   }
 }

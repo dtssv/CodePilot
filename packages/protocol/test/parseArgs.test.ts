@@ -35,7 +35,11 @@ describe("parseArgs", () => {
   it("mixed forms coexist", () => {
     const out = parseArgs(["serve", "--port=8080", "--host", "0.0.0.0", "--no-open"]);
     expect(out.positional).toEqual(["serve"]);
-    expect(out.flags).toEqual({ port: "8080", host: "0.0.0.0", "no-open": true });
+    expect(out.flags).toEqual({
+      port: "8080",
+      host: "0.0.0.0",
+      "no-open": true,
+    });
   });
 
   it("empty argv yields empty parse", () => {

@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  applyUsageSnapshot,
-  buildRequestEvent,
-  emptyRequestUsage,
-} from "@codepilot/agentloop/agent-run/streamAccounting.js";
+import { applyUsageSnapshot, buildRequestEvent, emptyRequestUsage } from "@codepilot/agentloop/agent-run/streamAccounting.js";
 import { dropDiscardedPartialEvents } from "@codepilot/agentloop/agent-run/attemptSealing.js";
 import type { Event } from "../src/types.js";
 
@@ -15,20 +11,56 @@ describe("stream usage accounting", () => {
       lastInputTokens: 0,
     };
     const request = emptyRequestUsage();
-    const deltas: Array<{ input: number; output: number; cacheRead: number; cacheWrite: number }> = [];
+    const deltas: Array<{
+      input: number;
+      output: number;
+      cacheRead: number;
+      cacheWrite: number;
+    }> = [];
 
     const first = applyUsageSnapshot(state, request, { input: 100, output: 7, cacheRead: 40, cacheWrite: 5 }, (d) => deltas.push(d));
-    expect(first).toMatchObject({ input: 100, output: 7, cacheRead: 40, cacheWrite: 5 });
+    expect(first).toMatchObject({
+      input: 100,
+      output: 7,
+      cacheRead: 40,
+      cacheWrite: 5,
+    });
     expect(deltas).toEqual([{ input: 100, output: 7, cacheRead: 40, cacheWrite: 5 }]);
-    expect(state.totalUsage).toEqual({ input: 100, output: 7, cacheRead: 40, cacheWrite: 5 });
+    expect(state.totalUsage).toEqual({
+      input: 100,
+      output: 7,
+      cacheRead: 40,
+      cacheWrite: 5,
+    });
     // Request size is the whole prompt: lanes sum when no promptTokens is given.
     expect(state.lastInputTokens).toBe(145);
 
     expect(applyUsageSnapshot(state, request, { input: 100, output: 7, cacheRead: 40, cacheWrite: 5 }, (d) => deltas.push(d))).toBeUndefined();
-    const second = applyUsageSnapshot(state, request, { input: 130, output: 9, cacheRead: 50, cacheWrite: 5, cacheBreakpoints: 2 }, (d) => deltas.push(d));
+    const second = applyUsageSnapshot(
+      state,
+      request,
+      {
+        input: 130,
+        output: 9,
+        cacheRead: 50,
+        cacheWrite: 5,
+        cacheBreakpoints: 2,
+      },
+      (d) => deltas.push(d),
+    );
     expect(second?.cacheBreakpoints).toBe(2);
-    expect(deltas[1]).toEqual({ input: 30, output: 2, cacheRead: 10, cacheWrite: 0 });
-    expect(state.totalUsage).toEqual({ input: 130, output: 9, cacheRead: 50, cacheWrite: 5 });
+    expect(deltas[1]).toEqual({
+      input: 30,
+      output: 2,
+      cacheRead: 10,
+      cacheWrite: 0,
+    });
+    expect(state.totalUsage).toEqual({
+      input: 130,
+      output: 9,
+      cacheRead: 50,
+      cacheWrite: 5,
+    });
     expect(state.lastInputTokens).toBe(185);
   });
 
@@ -58,7 +90,13 @@ describe("stream usage accounting", () => {
       lastInputTokens: 0,
     };
     const request = emptyRequestUsage();
-    const deltas: Array<{ input: number; output: number; cacheRead: number; cacheWrite: number; costUSD?: number }> = [];
+    const deltas: Array<{
+      input: number;
+      output: number;
+      cacheRead: number;
+      cacheWrite: number;
+      costUSD?: number;
+    }> = [];
 
     applyUsageSnapshot(state, request, { input: 100, output: 7, costUSD: 0.01 }, (d) => deltas.push(d));
     const second = applyUsageSnapshot(state, request, { input: 100, output: 7, costUSD: 0.02 }, (d) => deltas.push(d));
@@ -78,7 +116,13 @@ describe("stream usage accounting", () => {
       ttftMs: 25,
       model: "mock",
       provider: "backup",
-      usage: { input: 10, output: 2, cacheRead: 3, cacheWrite: 4, cacheBreakpoints: 1 },
+      usage: {
+        input: 10,
+        output: 2,
+        cacheRead: 3,
+        cacheWrite: 4,
+        cacheBreakpoints: 1,
+      },
       ok: false,
       systemNoticeIds: ["notice1"],
       error: "429 rate limit",
@@ -104,8 +148,16 @@ describe("stream usage accounting", () => {
 describe("attempt orphan sealing helpers", () => {
   it("drops only the discarded attempt's deltas and streamed tool_call rows", () => {
     const events: Event[] = [
-      { type: "message_delta", messageId: "keep", delta: { type: "text", text: "k" } },
-      { type: "message_delta", messageId: "drop", delta: { type: "text", text: "d" } },
+      {
+        type: "message_delta",
+        messageId: "keep",
+        delta: { type: "text", text: "k" },
+      },
+      {
+        type: "message_delta",
+        messageId: "drop",
+        delta: { type: "text", text: "d" },
+      },
       { type: "tool_call", id: "keep_call", name: "read_file", input: {} },
       { type: "tool_call", id: "drop_call", name: "write_file", input: {} },
       { type: "usage", usage: { input: 1, output: 1 } },

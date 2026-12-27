@@ -36,7 +36,7 @@ export function QueueDock({ items, width = 100 }: QueueDockProps): React.ReactEl
       ))}
       {hidden > 0 ? (
         <Text color={color.faint}>
-          {glyph.bar}   … {hidden} more
+          {glyph.bar} … {hidden} more
         </Text>
       ) : null}
     </Box>

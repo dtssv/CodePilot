@@ -215,6 +215,18 @@ ${String(err.stderr ?? err.stdout ?? err.message)}`);
   }
 }
 
+// Thin clients must not import engine internals or TUI capability/write APIs.
+{
+  const { execFileSync } = await import("node:child_process");
+  try {
+    execFileSync(process.execPath, [join(root, "scripts", "check-client-imports.mjs")], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (err) {
+    failures.push(`client import gate violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
+  }
+}
+
 // Architecture-declaration freshness: AGENTS.md package/app claims must match
 // disk — a gate that exists but never runs is not a gate.
 {
@@ -238,6 +250,105 @@ ${String(err.stderr ?? err.stdout ?? err.message)}`);
     });
   } catch (err) {
     failures.push(`package test-ownership gate violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
+  }
+}
+
+{
+  const { execFileSync } = await import("node:child_process");
+  try {
+    execFileSync(process.execPath, [join(root, "scripts", "check-function-length.mjs")], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (err) {
+    failures.push(`function-length gate violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
+  }
+}
+
+{
+  const { execFileSync } = await import("node:child_process");
+  try {
+    execFileSync(process.execPath, [join(root, "scripts", "check-file-naming.mjs")], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (err) {
+    failures.push(`file-naming gate violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
+  }
+}
+
+{
+  const { execFileSync } = await import("node:child_process");
+  try {
+    execFileSync(process.execPath, [join(root, "scripts", "test-shards.mjs"), "--shards", "4", "--verify"], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (err) {
+    failures.push(`test-shard balance violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
+  }
+}
+
+{
+  const { execFileSync } = await import("node:child_process");
+  try {
+    execFileSync(process.execPath, [join(root, "scripts", "check-export-budget.mjs")], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (err) {
+    failures.push(`export budget violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
+  }
+}
+
+{
+  const { execFileSync } = await import("node:child_process");
+  try {
+    execFileSync(process.execPath, [join(root, "scripts", "check-no-package-output.mjs")], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (err) {
+    failures.push(`package output gate violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
+  }
+}
+
+{
+  const { execFileSync } = await import("node:child_process");
+  try {
+    execFileSync(process.execPath, [join(root, "scripts", "check-host-width.mjs")], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (err) {
+    failures.push(`host-width gate violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
+  }
+}
+
+{
+  const { execFileSync } = await import("node:child_process");
+  try {
+    execFileSync(process.execPath, [join(root, "scripts", "check-coverage-contract.mjs")], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (err) {
+    failures.push(`coverage contract gate violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
+  }
+}
+
+{
+  const { execFileSync } = await import("node:child_process");
+  try {
+    execFileSync(process.execPath, [join(root, "scripts", "check-version-sync.mjs")], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (err) {
+    failures.push(`version sync violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
+  }
+}
+
+{
+  const { execFileSync } = await import("node:child_process");
+  try {
+    execFileSync(process.execPath, [join(root, "scripts", "check-release-packaging.mjs")], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (err) {
+    failures.push(`release packaging gate violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
   }
 }
 

@@ -3,23 +3,26 @@
 // wiring with the new factory, tools, transform or sink. Reload refuses busy
 // sessions, so the cached instance is always idle here.
 
-import type { AgentRuntime } from "@codepilot/agentkernel/runtimeContract.js";
-import type { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import type { AgentRuntime } from "@codepilot/kernel/runtimeContract.js";
+import type { ToolRegistry } from "@codepilot/kernel/types.js";
 import type { BoundedSinkQueue } from "@codepilot/session-store/sink.js";
 import type { ProviderMessage } from "@codepilot/contracts/chatProvider.js";
 
 interface RuntimeRebindHost {
   runtimeName: string | undefined;
-  runtime: AgentRuntime | undefined;
-  pluginRuntimeOwners?: Record<string, string>;
+  setRuntimeName(value: string | undefined): void;
+  runtime: AgentRuntime | null;
+  setRuntime(value: AgentRuntime | null): void;
+  pluginRuntimeOwners?: Readonly<Record<string, string>> | undefined;
   /** Live era's registration set — revoked here so a stashed toolkit firing
    * after teardown is refused instead of leaking orphan tools. */
-  pluginToolRegistrations?: import("@codepilot/contracts/registration.js").RegistrationSet;
+  pluginToolRegistrations?: import("@codepilot/contracts/registration.js").RegistrationSet | undefined;
   toolRegistry: ToolRegistry;
-  pluginContextTransform:
-    | ((view: ProviderMessage[]) => ProviderMessage[])
-    | undefined;
+  pluginState: {
+    setContextTransform(transform: ((view: ProviderMessage[]) => ProviderMessage[]) | undefined): void;
+  };
   eventSink: BoundedSinkQueue | undefined;
+  setEventSink(value: BoundedSinkQueue | undefined): void;
 }
 
 interface RuntimeRebindReport {
@@ -41,7 +44,7 @@ interface RuntimeRebindReport {
 export function unwirePluginSurface(host: RuntimeRebindHost): void {
   // The outgoing runtime instance is never reused once unwired: release its
   // workers/timers/listeners before dropping the reference, best-effort.
-  const outgoing = host.runtime as { dispose?: () => void | Promise<void> } | undefined;
+  const outgoing = host.runtime as { dispose?: (() => void | Promise<void>) | undefined } | undefined;
   if (outgoing && typeof outgoing.dispose === "function") {
     try {
       void Promise.resolve(outgoing.dispose()).catch(() => {});
@@ -65,9 +68,9 @@ export function unwirePluginSurface(host: RuntimeRebindHost): void {
     const tool = host.toolRegistry.get(name);
     if (tool?.source === "plugin") host.toolRegistry.unregister(name);
   }
-  host.pluginContextTransform = undefined;
+  host.pluginState.setContextTransform(undefined);
   const sink = host.eventSink;
-  host.eventSink = undefined;
+  host.setEventSink(undefined);
   if (sink) {
     // Teardown is best-effort: a plugin sink whose close throws or rejects
     // must not abort the rebind halfway and must not surface as an
@@ -108,16 +111,24 @@ export function rebindPluginRuntime(
     configuredRuntime: string | undefined;
   },
 ): RuntimeRebindReport {
-  const noop: RuntimeRebindReport = { rebound: false, degraded: false, note: "" };
+  const noop: RuntimeRebindReport = {
+    rebound: false,
+    degraded: false,
+    note: "",
+  };
   const current = host.runtimeName;
 
- // An explicit config edit outranks everything: it is the user's own
+  // An explicit config edit outranks everything: it is the user's own
   // statement of which engine the session runs on.
   if (opts.configuredRuntime !== undefined && opts.configuredRuntime !== current) {
     unwirePluginSurface(host);
-    host.runtime = undefined;
-    host.runtimeName = opts.configuredRuntime;
-    return { rebound: true, degraded: false, note: `runtime switched to "${opts.configuredRuntime}"` };
+    host.setRuntime(null);
+    host.setRuntimeName(opts.configuredRuntime);
+    return {
+      rebound: true,
+      degraded: false,
+      note: `runtime switched to "${opts.configuredRuntime}"`,
+    };
   }
 
   if (!current || current === "default") return noop;
@@ -126,15 +137,26 @@ export function rebindPluginRuntime(
 
   if (!opts.present.has(owner)) {
     unwirePluginSurface(host);
-    host.runtime = undefined;
-    host.runtimeName = undefined;
-    return { rebound: false, degraded: true, note: `plugin "${owner}" removed — fell back to the default runtime` };
+    host.setRuntime(null);
+    host.setRuntimeName(undefined);
+    return {
+      rebound: false,
+      degraded: true,
+      note: `plugin "${owner}" removed — fell back to the default runtime`,
+    };
   }
   if (opts.errors.has(owner)) {
-    return { ...noop, note: `plugin "${owner}" failed to reload (${opts.errors.get(owner)}) — keeping the in-memory runtime` };
+    return {
+      ...noop,
+      note: `plugin "${owner}" failed to reload (${opts.errors.get(owner)}) — keeping the in-memory runtime`,
+    };
   }
 
   unwirePluginSurface(host);
-  host.runtime = undefined;
-  return { rebound: true, degraded: false, note: `runtime "${current}" rebound` };
+  host.setRuntime(null);
+  return {
+    rebound: true,
+    degraded: false,
+    note: `runtime "${current}" rebound`,
+  };
 }

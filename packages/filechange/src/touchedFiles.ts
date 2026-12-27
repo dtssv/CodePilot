@@ -5,7 +5,7 @@
 // already describes the whole file, so per-path accumulation is order-aware.
 
 import type { Event } from "@codepilot/contracts/events.js";
-import { pathsFromPatchHeaders } from "@codepilot/paths/patchPaths.js";
+import { pathsFromPatchHeaders } from "@codepilot/platform/patchPaths.js";
 import { FILE_MUTATION_TOOLS, readFilesWrittenManifest } from "@codepilot/contracts/fileWrites.js";
 import { fileChangeFromManifest, fileChangeFromToolCall, type FileChange } from "./fileChange.js";
 
@@ -26,11 +26,7 @@ export type Accumulator = TouchedFile & { wholeFile: boolean };
 
 /** `write_file` with `append: true` adds lines instead of defining the body. */
 function isAppendWrite(input: unknown): boolean {
-  return (
-    typeof input === "object" &&
-    input !== null &&
-    (input as Record<string, unknown>).append === true
-  );
+  return typeof input === "object" && input !== null && (input as Record<string, unknown>).append === true;
 }
 
 /** Paths a mutation input touches — apply_patch may touch many files through
@@ -60,13 +56,15 @@ export interface TouchedFileMutation {
  * is exposed (not hidden inside a one-shot helper) because the client seeds it
  * with the authoritative resume baseline and then keeps feeding live rows —
  * the merge is just continued accumulation. */
-export function accumulateTouchedFiles(
-  byPath: Map<string, Accumulator>,
-  mutations: Iterable<TouchedFileMutation>,
-): void {
+export function accumulateTouchedFiles(byPath: Map<string, Accumulator>, mutations: Iterable<TouchedFileMutation>): void {
   for (const m of mutations) {
     const c = m.change;
-    const expansion: Array<{ path: string; added: number; removed: number; wholeFile: boolean }> =
+    const expansion: Array<{
+      path: string;
+      added: number;
+      removed: number;
+      wholeFile: boolean;
+    }> =
       c.files ??
       (() => {
         const paths = mutationInputPaths(m.input);
@@ -116,7 +114,12 @@ export function accumulateTouchedFiles(
  * went through a file tool still appears. */
 export function applyWorkspaceFiles(
   byPath: Map<string, Accumulator>,
-  files: ReadonlyArray<{ path: string; status: "added" | "modified" | "deleted"; added: number; removed: number }>,
+  files: ReadonlyArray<{
+    path: string;
+    status: "added" | "modified" | "deleted";
+    added: number;
+    removed: number;
+  }>,
   at: number,
 ): void {
   for (const file of files) {
@@ -151,9 +154,7 @@ export function touchedFilesSorted(byPath: Map<string, Accumulator>): TouchedFil
  * server ships at resume — live rows then continue accumulating on top of it.
  * Baseline entries reconstruct the accumulator state exactly (wholeFile rides
  * along on the wire for this reason). */
-export function seedTouchedFiles(
-  baseline: readonly (TouchedFile & { wholeFile?: boolean })[],
-): Map<string, Accumulator> {
+export function seedTouchedFiles(baseline: readonly (TouchedFile & { wholeFile?: boolean })[]): Map<string, Accumulator> {
   const byPath = new Map<string, Accumulator>();
   for (const f of baseline) {
     byPath.set(f.path, {
@@ -173,11 +174,7 @@ export function seedTouchedFiles(
  * server full-log pass and the client's incremental reducer accumulation,
  * so both count exactly the same writes. `errored` holds tool-call ids whose
  * result reports failure; callers accumulate it across the stream. */
-export function mutationsFromEvent(
-  e: Event,
-  ordinal: number,
-  errored?: ReadonlySet<string>,
-): TouchedFileMutation[] {
+export function mutationsFromEvent(e: Event, ordinal: number, errored?: ReadonlySet<string>): TouchedFileMutation[] {
   if (e.type === "tool_result" && e.name === "code_mode") {
     const entries = readFilesWrittenManifest((e as { structuredContent?: unknown }).structuredContent);
     if (entries.length === 0) return [];

@@ -7,9 +7,9 @@ import { estimateCostUSD } from "@codepilot/context/tokens.js";
 interface UsageCostSlice {
   input: number;
   output: number;
-  cacheRead?: number;
-  cacheWrite?: number;
-  costUSD?: number;
+  cacheRead?: number | undefined;
+  cacheWrite?: number | undefined;
+  costUSD?: number | undefined;
 }
 
 interface CostLedger {
@@ -65,7 +65,7 @@ export function createCostLedger(opts: {
   model: string | undefined;
   /** Shared tree-wide accumulator; every priced usage report also feeds it,
    * and its exhaustion trips this run's ceiling exactly like a local breach. */
-  tree?: TreeCostLedger;
+  tree?: TreeCostLedger | undefined;
   /** Fired once when cumulative spend crosses the ceiling — wire the run abort. */
   onExceeded: () => void;
   /** Fired once when the ceiling is configured but the model is unpriced
@@ -112,7 +112,10 @@ export function createCostLedger(opts: {
 /** The operator-visible degraded-enforcement record: budget configured but
  * the model unpriced. Persisted in the sub-agent transcript and surfaced live
  * so a ceiling never appears to hold when it cannot. */
-export function unpricedCeilingEvent(budgetUsd: number, model: string | undefined): {
+export function unpricedCeilingEvent(
+  budgetUsd: number,
+  model: string | undefined,
+): {
   type: "error";
   message: string;
   recoverable: true;

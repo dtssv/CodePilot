@@ -7,11 +7,21 @@
 // (truncation / overflow resume); agent-plan.ts (plan / soft-stop heuristics).
 
 import { runAgent } from "./agent-run/index.js";
-import type { AgentDeps, AgentRunInput, AgentRunResult } from "@codepilot/agentkernel/types.js";
+import type { AgentDeps, AgentRunInput, AgentRunResult } from "@codepilot/kernel/agentTypes.js";
 import type { StepPolicy } from "./stepPolicy.js";
 
-export type { AgentDeps, AgentRunInput, AgentRunResult } from "@codepilot/agentkernel/types.js";
-export type { AttributedPolicyVerdict, PolicyContext, PolicyVerdict, StepOutcomeSummary, StepPolicy } from "./stepPolicy.js";
+export type {
+  AgentDeps,
+  AgentRunInput,
+  AgentRunResult,
+} from "@codepilot/kernel/agentTypes.js";
+export type {
+  AttributedPolicyVerdict,
+  PolicyContext,
+  PolicyVerdict,
+  StepOutcomeSummary,
+  StepPolicy,
+} from "./stepPolicy.js";
 export {
   defaultStepPolicies,
   noExplorationPolicy,
@@ -30,10 +40,10 @@ export interface Agent {
 
 export interface AgentFactoryOptions {
   /** Convergence/heuristic policy set. Undefined = all default policies. */
-  readonly policies?: readonly StepPolicy[];
+  readonly policies?: readonly StepPolicy[] | undefined;
   /** Headless specialization: suppresses interactive wrap-up guidance once
    * the consuming policies are migrated. Wiring only; default behavior is unchanged. */
-  readonly headless?: boolean;
+  readonly headless?: boolean | undefined;
 }
 
 export type AgentFactory = (opts?: AgentFactoryOptions) => Agent;
@@ -49,23 +59,23 @@ export {
   isAbortMessage,
   isParallelSafeTool,
   runToolsWithBarrier,
-} from "./agent-barrier.js";
+} from "./agentBarrier.js";
 export {
   enforceToolResultBudget,
   MAX_TOOL_RESULT_CHARS_PER_MESSAGE,
-} from "./agent-toolBudget.js";
+} from "./agentToolBudget.js";
 export {
   buildLiveContext,
   buildProgressLedger,
   windowEventsForProgressLedger,
   LEDGER_USER_TURN_WINDOW,
-} from "./agent-convergence.js";
+} from "./agentConvergence.js";
 export {
   looksLikePseudoToolCall,
   isContextOverflowError,
-} from "./agent-resume.js";
+} from "./agentResume.js";
 export {
   hasUnfinishedPlan,
   isWaitingForUser,
   looksLikeIncompleteTurn,
-} from "./agent-plan.js";
+} from "./agentPlan.js";

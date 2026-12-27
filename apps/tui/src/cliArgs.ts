@@ -8,14 +8,7 @@ import { resolve } from "node:path";
 export const AGENT_MODES = ["chat", "plan", "agent"] as const;
 export type AgentMode = (typeof AGENT_MODES)[number];
 
-export const PROVIDER_KINDS = [
-  "anthropic",
-  "openai",
-  "copilot",
-  "gemini",
-  "azure",
-  "bedrock",
-] as const;
+export const PROVIDER_KINDS = ["anthropic", "openai", "copilot", "gemini", "azure", "bedrock"] as const;
 export type ProviderKind = (typeof PROVIDER_KINDS)[number];
 
 /** Words that, when they appear as the first argv token, select a subcommand. */
@@ -24,20 +17,7 @@ export const SUBCOMMANDS = ["bundle"] as const;
 /** First-token command words handled by the protocol CLI, not the TUI. The
  * unified binary routes these to `runProtocolCli`; a bare invocation (or any
  * other first token) opens the interactive TUI. */
-export const CLI_COMMANDS = new Set([
-  "__subagent",
-  "web",
-  "serve",
-  "acp",
-  "run",
-  "goal",
-  "agent",
-  "config",
-  "plugin",
-  "export",
-  "update",
-  "connect",
-]);
+export const CLI_COMMANDS = new Set(["__subagent", "web", "serve", "acp", "run", "goal", "agent", "config", "plugin", "export", "update", "connect"]);
 
 export type ParsedArgs = {
   cwd: string;
@@ -62,8 +42,13 @@ export type ParsedArgs = {
   /** Headless / print mode. When true, skip the Ink UI
    * and run a single prompt to completion, writing to stdout. */
   print: boolean;
+  /** Append-only linear transcript for screen readers. */
+  screenReader: boolean;
   /** Output format for print mode (text | json | stream-json). */
   outputFormat?: string;
+  /** JSON Schema for structured print output (`--output-schema`). */
+  outputSchema?: string;
+  permissionMode?: string;
   /** Restrict which tools the agent can use (comma-separated tool names). */
   allowedTools?: string[];
   /** Maximum number of agent turns. */
@@ -92,16 +77,13 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     showHelp: false,
     showVersion: false,
     print: false,
+    screenReader: false,
     subcommandArgs: [],
   };
   // Subcommand detection: `codepilot bundle export ./x.json`. The subcommand
   // word and everything after it are captured separately and NOT parsed as
   // flags (a bundle path may legitimately start with "-" in exotic cases).
-  if (
-    argv.length > 0 &&
-    !argv[0]!.startsWith("-") &&
-    (SUBCOMMANDS as readonly string[]).includes(argv[0]!)
-  ) {
+  if (argv.length > 0 && !argv[0]!.startsWith("-") && (SUBCOMMANDS as readonly string[]).includes(argv[0]!)) {
     out.subcommand = argv[0];
     // Split subcommand args into positionals (kept verbatim) and recognised
     // global flags (--profile, --config-patch) that may appear after them.
@@ -176,15 +158,17 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
         if (v && (AGENT_MODES as readonly string[]).includes(v)) {
           out.mode = v as AgentMode;
         } else if (v !== undefined) {
-          process.stderr.write(
-            `codepilot-tui: --mode must be one of ${AGENT_MODES.join(", ")} (got: ${v})\n`,
-          );
+          process.stderr.write(`codepilot-tui: --mode must be one of ${AGENT_MODES.join(", ")} (got: ${v})\n`);
           process.exit(2);
         }
         break;
       }
       case a === "--yolo": {
         out.yolo = true;
+        break;
+      }
+      case a === "--screen-reader": {
+        out.screenReader = true;
         break;
       }
       case a === "-p" || a === "--print" || a.startsWith("--print="): {
@@ -199,11 +183,26 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
         if (v) out.outputFormat = v;
         break;
       }
+      case a === "--output-schema":
+      case a.startsWith("--output-schema="): {
+        const v = takeValue();
+        if (v) out.outputSchema = v;
+        break;
+      }
+      case a === "--permission-mode":
+      case a.startsWith("--permission-mode="): {
+        const v = takeValue();
+        if (v) out.permissionMode = v;
+        break;
+      }
       case a === "--allowed-tools":
       case a.startsWith("--allowed-tools="): {
         const v = takeValue();
         if (v) {
-          out.allowedTools = v.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
+          out.allowedTools = v
+            .split(",")
+            .map((s) => s.trim())
+            .filter((s) => s.length > 0);
         }
         break;
       }
@@ -215,9 +214,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
           if (Number.isFinite(n) && n > 0) {
             out.maxTurns = n;
           } else {
-            process.stderr.write(
-              `codepilot-tui: --max-turns must be a positive integer (got: ${v})\n`,
-            );
+            process.stderr.write(`codepilot-tui: --max-turns must be a positive integer (got: ${v})\n`);
             process.exit(2);
           }
         }
@@ -233,9 +230,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       case a.startsWith("--config-patch="): {
         const v = takeValue();
         if (v === undefined) {
-          process.stderr.write(
-            "codepilot-tui: --config-patch requires a JSON argument (e.g. --config-patch '{\"model\":\"gpt-4o\"}')\n",
-          );
+          process.stderr.write('codepilot-tui: --config-patch requires a JSON argument (e.g. --config-patch \'{"model":"gpt-4o"}\')\n');
           process.exit(2);
         }
         out.configPatch = v;
@@ -275,14 +270,10 @@ export function parseConfigPatch(raw: string): Record<string, unknown> {
   try {
     parsed = JSON.parse(raw);
   } catch (err) {
-    throw new Error(
-      `--config-patch is not valid JSON: ${(err as Error).message}`,
-    );
+    throw new Error(`--config-patch is not valid JSON: ${(err as Error).message}`);
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    throw new Error(
-      "--config-patch must be a JSON object (e.g. '{\"model\":\"gpt-4o\"}')",
-    );
+    throw new Error('--config-patch must be a JSON object (e.g. \'{"model":"gpt-4o"}\')');
   }
   return parsed as Record<string, unknown>;
 }

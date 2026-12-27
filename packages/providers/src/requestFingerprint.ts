@@ -9,10 +9,9 @@ import { writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { StreamChatOptions } from "@codepilot/contracts/chatProvider.js";
-import { projectStateRoot } from "@codepilot/paths/projectState.js";
+import { projectStateRoot } from "@codepilot/platform/projectState.js";
 
-const EMBEDDED_ID =
-  /(?:msg_|tc_|call_|perm_|sub_|inv_|hook_|inbox_|node_)[0-9A-Za-z_-]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
+const EMBEDDED_ID = /(?:msg_|tc_|call_|perm_|sub_|inv_|hook_|inbox_|node_)[0-9A-Za-z_-]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 
 const VOLATILE_KEYS = new Set([
   "ts",
@@ -28,11 +27,7 @@ const VOLATILE_KEYS = new Set([
   "ms",
 ]);
 
-export function normalizeValue(
-  value: unknown,
-  ids: Map<string, string>,
-  paths: ReadonlyArray<[string, string]>,
-): unknown {
+export function normalizeValue(value: unknown, ids: Map<string, string>, paths: ReadonlyArray<[string, string]>): unknown {
   if (typeof value === "string") {
     // Machine-specific absolute paths (scenario cwd, per-project state root)
     // → placeholders, so goldens are identical across machines and runs.
@@ -58,10 +53,11 @@ export function normalizeValue(
     // through WSL — true, but a host fact no other platform emits. Fold it to
     // the base note so the volatile runtime_context fingerprints the same way
     // on every runner.
-    text = text.replace(
-      /Sandbox: mode=off \(no OS confinement\)\.[^\n]*/g,
-      "Sandbox: mode=off (no OS confinement).",
-    );
+    text = text.replace(/Sandbox: mode=off \(no OS confinement\)\.[^\n]*/g, "Sandbox: mode=off (no OS confinement).");
+    // The runtime block names the calendar date so the model can reason about
+    // "today". That date is real request content, but it rolls at midnight and
+    // would rewrite every golden overnight.
+    text = text.replace(/(^|\n)today: \d{4}-\d{2}-\d{2}/g, "$1today: <today>");
     // Tool results and paths keep the host separator. Goldens are written
     // with forward slashes; fold Windows separators so both runners hash
     // the same request.
@@ -130,10 +126,7 @@ function canonicalFingerprintText(value: unknown, ids: Map<string, string>, cwd:
   // Wall-clock embedded in runtime_context strings (`now: <iso>`) is real
   // request content but volatile noise for drift detection — normalize to a
   // placeholder just like ids/timestamps in structural fields.
-  return stableStringify(normalized).replace(
-    /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:?\d{2})/g,
-    "<iso-ts>",
-  );
+  return stableStringify(normalized).replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:?\d{2})/g, "<iso-ts>");
 }
 
 function digestCanonical(canonical: string): string {
@@ -164,14 +157,7 @@ export function fingerprintProviderCalls(calls: readonly StreamChatOptions[], cw
     // derivation metadata whose wire-affecting result is already represented
     // by maxTokens; callbacks/abort state would otherwise serialize as null or
     // empty objects and make identical provider inputs differ by attachment.
-    const {
-      inputFit: _inputFit,
-      signal: _signal,
-      onRetry: _onRetry,
-      onRateLimit: _onRateLimit,
-      auxiliary: _auxiliary,
-      ...wireCall
-    } = call;
+    const { inputFit: _inputFit, signal: _signal, onRetry: _onRetry, onRateLimit: _onRateLimit, auxiliary: _auxiliary, ...wireCall } = call;
     const canonical = canonicalFingerprintText(wireCall as unknown, ids, cwd);
     if (process.env.FP_DEBUG === "1") {
       writeFileSync(`/tmp/fpdebug-call${idx}.json`, canonical, "utf8");

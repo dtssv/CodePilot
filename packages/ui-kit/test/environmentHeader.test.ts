@@ -17,7 +17,12 @@ function env(overrides: Record<string, unknown> = {}) {
       enforcement: "full" as const,
       missing: [],
       network: { mode: "proxy" as const, allowCount: 3 },
-      filesystem: { strictReadModel: true, writableRootCount: 1, readableRootCount: 1, protectedSubpathCount: 0 },
+      filesystem: {
+        strictReadModel: true,
+        writableRootCount: 1,
+        readableRootCount: 1,
+        protectedSubpathCount: 0,
+      },
       classifierActive: false,
       ignoringPersistedAllows: false,
       summary: [],
@@ -45,7 +50,9 @@ describe("environmentHeaderSegments", () => {
 
   it("explicit search resolution does not say auto", () => {
     const segs = environmentHeaderSegments(
-      env({ search: { backend: "brave", mode: "explicit", keyed: true } }) as never,
+      env({
+        search: { backend: "brave", mode: "explicit", keyed: true },
+      }) as never,
     );
     const searchSeg = segs.find((s) => s.includes("brave"))!;
     expect(searchSeg).not.toContain("auto");
@@ -53,7 +60,14 @@ describe("environmentHeaderSegments", () => {
 
   it("custom engine id surfaces in the search segment", () => {
     const segs = environmentHeaderSegments(
-      env({ search: { backend: "custom", mode: "explicit", keyed: false, engineId: "searxng" } }) as never,
+      env({
+        search: {
+          backend: "custom",
+          mode: "explicit",
+          keyed: false,
+          engineId: "searxng",
+        },
+      }) as never,
     );
     expect(segs.some((s) => s.includes("searxng"))).toBe(true);
   });
@@ -73,9 +87,7 @@ describe("environmentHeaderSegments", () => {
   });
 
   it("sandbox mode off renders honestly rather than implying confinement", () => {
-    const segs = environmentHeaderSegments(
-      env({ profile: { ...env().profile, sandboxMode: "off" } }) as never,
-    );
+    const segs = environmentHeaderSegments(env({ profile: { ...env().profile, sandboxMode: "off" } }) as never);
     expect(segs.some((s) => /sandbox off|unsandboxed/.test(s))).toBe(true);
   });
 

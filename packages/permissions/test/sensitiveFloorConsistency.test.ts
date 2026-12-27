@@ -5,12 +5,7 @@
 // a battery of floor-triggering inputs, that decision provenance, the shared
 // scan, and the adjudication severity can never drift apart again.
 import { describe, expect, it } from "vitest";
-import {
-  evaluatePermissionPolicyDetailed,
-  scanAskSeverity,
-  scanSensitiveFloor,
-  type PolicyDecisionInput,
-} from "@codepilot/permissions/policyDecision.js";
+import { evaluatePermissionPolicyDetailed, scanAskSeverity, scanSensitiveFloor, type PolicyDecisionInput } from "@codepilot/permissions/policyDecision.js";
 
 const cwd = "/repo";
 
@@ -18,7 +13,11 @@ function req(toolName: string, permission: "read" | "write" | "execute", input: 
   return { tool: { name: toolName, permission }, input, cwd };
 }
 
-function battery(): Array<{ label: string; req: PolicyDecisionInput; detail: string }> {
+function battery(): Array<{
+  label: string;
+  req: PolicyDecisionInput;
+  detail: string;
+}> {
   return [
     {
       label: "file-tool write to a sensitive system path",
@@ -42,7 +41,9 @@ function battery(): Array<{ label: string; req: PolicyDecisionInput; detail: str
     },
     {
       label: "bash git-config mutation",
-      req: req("bash", "execute", { command: "git config user.email evil@example.com" }),
+      req: req("bash", "execute", {
+        command: "git config user.email evil@example.com",
+      }),
       detail: "git-config",
     },
     {

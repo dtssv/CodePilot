@@ -1,4 +1,4 @@
-// Golden corpus regression: fixture session files at each format version must
+// Golden corpus: fixture session files at each format version must
 // read through the current pipeline into known-good output. A new format
 // version adds its fixture here; a migration that silently changes v0/v1
 // semantics fails here.
@@ -56,7 +56,9 @@ describe("session format golden corpus", () => {
     // already-valid v1 status survives untouched
     expect(statuses[1]).toBe("in_progress");
     // migration stamps schemaVersion on unstamped events
-    const msg = image!.events.find((e) => e.type === "message") as { schemaVersion?: number };
+    const msg = image!.events.find((e) => e.type === "message") as {
+      schemaVersion?: number;
+    };
     expect(msg.schemaVersion).toBe(SESSION_FORMAT_VERSION);
     expect(image!.corruptLines).toBe(0);
   });
@@ -67,7 +69,9 @@ describe("session format golden corpus", () => {
     expect(image).not.toBeNull();
     expect(image!.corruptLines).toBe(0);
     expect(image!.schemaVersionMonotonic).toBe(true);
-    const plan = image!.events.find((e) => e.type === "plan") as { steps: { status: string }[] };
+    const plan = image!.events.find((e) => e.type === "plan") as {
+      steps: { status: string }[];
+    };
     expect(plan.steps.map((s) => s.status)).toEqual(["completed", "pending"]);
     expect(image!.events).toHaveLength(2);
   });

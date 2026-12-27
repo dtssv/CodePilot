@@ -5,12 +5,8 @@ import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-import {
-  waitForLiveServeInfo,
-  discoverOrSpawnDaemon,
-  type Spawner,
-} from "../src/engineConnect.js";
-import { clearServeInfo, writeServeInfo } from "../src/serve-info.js";
+import { waitForLiveServeInfo, discoverOrSpawnDaemon, type Spawner } from "../src/engineConnect.js";
+import { clearServeInfo, writeServeInfo } from "../src/serveInfo.js";
 
 describe("engineConnect / serve discovery", () => {
   // Isolate serve.json / server.json in a temp directory so tests never touch ~/.codepilot.

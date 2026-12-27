@@ -4,16 +4,12 @@
 // language server's verdict without running a full build.
 
 import { z } from "zod";
-import type { ToolDef } from "@codepilot/toolkernel/types.js";
+import type { ToolDef } from "@codepilot/kernel/types.js";
 import type { Diagnostic, DiagnosticsProvider } from "@codepilot/contracts/diagnostics.js";
 export type { Diagnostic, DiagnosticsProvider };
 
-
-
 /** Ask each provider in order; the first non-null answer wins. */
-export function chainDiagnostics(
-  ...providers: (DiagnosticsProvider | undefined)[]
-): DiagnosticsProvider | undefined {
+export function chainDiagnostics(...providers: (DiagnosticsProvider | undefined)[]): DiagnosticsProvider | undefined {
   const list = providers.filter((p): p is DiagnosticsProvider => p !== undefined);
   if (list.length <= 1) return list[0];
   return {
@@ -62,30 +58,22 @@ const outputSchema = z.object({
   /** Present for a single-file query (severity-filtered, uncapped). */
   diagnostics: z.array(diagnosticSchema).optional(),
   /** Present for a workspace query: per-file groups after severity filtering. */
-  files: z
-    .array(z.object({ path: z.string(), diagnostics: z.array(diagnosticSchema) }))
-    .optional(),
+  files: z.array(z.object({ path: z.string(), diagnostics: z.array(diagnosticSchema) })).optional(),
 });
 
 const schema = z.object({
   path: z
     .string()
     .optional()
-    .describe(
-      "File path to fetch diagnostics for. Omit to fetch workspace-wide " +
-        "diagnostics (may be capped by the host)."
-    ),
+    .describe("File path to fetch diagnostics for. Omit to fetch workspace-wide " + "diagnostics (may be capped by the host)."),
   severity: z
     .enum(["error", "warning", "info", "hint"])
     .optional()
-    .describe(
-      "Filter to a minimum severity. `error` (default) returns errors only; " +
-        "`warning` returns warnings + errors; etc."
-    ),
+    .describe("Filter to a minimum severity. `error` (default) returns errors only; " + "`warning` returns warnings + errors; etc."),
 });
 
 export const diagnosticsTool: ToolDef<typeof schema> & {
-  provider?: DiagnosticsProvider;
+  provider?: DiagnosticsProvider | undefined;
 } = {
   name: "diagnostics",
   exposure: "deferred",
@@ -106,8 +94,8 @@ export const diagnosticsTool: ToolDef<typeof schema> & {
     const order = { error: 0, warning: 1, info: 2, hint: 3 } as const;
 
     const format = (path: string, d: Diagnostic): string => {
-      const loc = `${path}:${d.line}${d.column ? ":" + d.column : ""}`;
-      const src = d.source ? ` [${d.source}${d.code !== undefined ? ":" + d.code : ""}]` : "";
+      const loc = `${path}:${d.line}${d.column ? `:${d.column}` : ""}`;
+      const src = d.source ? ` [${d.source}${d.code !== undefined ? `:${d.code}` : ""}]` : "";
       return `${loc} ${d.severity}${src} ${d.message}`;
     };
 
@@ -123,10 +111,7 @@ export const diagnosticsTool: ToolDef<typeof schema> & {
         const rendered = filtered.map((d) => format(filePath, d)).sort();
         const shown = rendered.slice(0, MAX_FILE_ENTRIES);
         const omitted = rendered.length - shown.length;
-        const footer =
-          omitted > 0
-            ? `\n…and ${omitted} more (capped at ${MAX_FILE_ENTRIES}; raise the severity filter to narrow).`
-            : "";
+        const footer = omitted > 0 ? `\n…and ${omitted} more (capped at ${MAX_FILE_ENTRIES}; raise the severity filter to narrow).` : "";
         return {
           content: shown.join("\n") + footer,
           structuredContent: { path: filePath, diagnostics: filtered },
@@ -140,9 +125,7 @@ export const diagnosticsTool: ToolDef<typeof schema> & {
       let cappedFiles = false;
       let cappedEntries = false;
       for (const g of groups) {
-        const filtered = g.diagnostics.filter(
-          (d) => order[d.severity] <= order[minSeverity]
-        );
+        const filtered = g.diagnostics.filter((d) => order[d.severity] <= order[minSeverity]);
         if (filtered.length === 0) continue;
         if (files >= MAX_WORKSPACE_FILES) {
           cappedFiles = true;
@@ -171,9 +154,7 @@ export const diagnosticsTool: ToolDef<typeof schema> & {
       const structuredFiles = groups
         .map((g) => ({
           path: g.path,
-          diagnostics: g.diagnostics.filter(
-            (d) => order[d.severity] <= order[minSeverity],
-          ),
+          diagnostics: g.diagnostics.filter((d) => order[d.severity] <= order[minSeverity]),
         }))
         .filter((g) => g.diagnostics.length > 0);
       return {

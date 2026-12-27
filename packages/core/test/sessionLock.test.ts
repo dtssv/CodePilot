@@ -9,16 +9,15 @@ import { existsSync, writeFileSync, rmSync, readFileSync, unlinkSync } from "nod
 import {
   acquireSessionLock,
   isLockOwnerLive,
-  LOCK_HEARTBEAT_TTL_MS,
   readSessionLock,
   liveSessionLockOwner,
   sessionLockPath,
   SessionLockedError,
 } from "@codepilot/session-store/sessionLock.js";
-import { SESSIONS_DIR, sessionPath } from "../src/session/session-utils.js";
+import { SESSIONS_DIR, sessionPath } from "@codepilot/session/sessionUtils.js";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { Session } from "../src/session/session.js";
+import { Session } from "@codepilot/session/session.js";
 import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 
@@ -68,11 +67,7 @@ describe("sessionLock — single-writer lease", () => {
     // alive but is NOT ours (process.ppid, the test runner's parent).
     const ppid = process.ppid;
     mkdirSync(SESSIONS_DIR, { recursive: true });
-    writeFileSync(
-      sessionLockPath(id),
-      JSON.stringify({ pid: ppid, acquiredAt: Date.now() }),
-      "utf-8",
-    );
+    writeFileSync(sessionLockPath(id), JSON.stringify({ pid: ppid, acquiredAt: Date.now() }), "utf-8");
     try {
       acquireSessionLock(id);
       throw new Error("expected SessionLockedError");
@@ -95,13 +90,16 @@ describe("sessionLock — single-writer lease", () => {
     expect(existsSync(sessionLockPath(id))).toBe(false);
   });
 
-
   it("joins leniently when the lock file is owned by this pid but unknown to the registry", () => {
     const id = freshId("foreign");
     mkdirSync(SESSIONS_DIR, { recursive: true });
     writeFileSync(
       sessionLockPath(id),
-      JSON.stringify({ pid: process.pid, leaseId: "foreign-lease", acquiredAt: Date.now() }),
+      JSON.stringify({
+        pid: process.pid,
+        leaseId: "foreign-lease",
+        acquiredAt: Date.now(),
+      }),
       "utf-8",
     );
     const lease = acquireSessionLock(id);
@@ -114,11 +112,7 @@ describe("sessionLock — single-writer lease", () => {
     const id = freshId("stale");
     mkdirSync(SESSIONS_DIR, { recursive: true });
     // A dead pid: 2^31-1 is never a running process.
-    writeFileSync(
-      sessionLockPath(id),
-      JSON.stringify({ pid: 2147483646, acquiredAt: 1 }),
-      "utf-8",
-    );
+    writeFileSync(sessionLockPath(id), JSON.stringify({ pid: 2147483646, acquiredAt: 1 }), "utf-8");
     expect(liveSessionLockOwner(id)).toBeNull(); // dead → not live
     const lease = acquireSessionLock(id); // reclaimed
     expect(lease.owner.pid).toBe(process.pid);
@@ -138,7 +132,10 @@ describe("sessionLock — single-writer lease", () => {
   it("liveSessionLockOwner returns the live owner and null when free", () => {
     const id = freshId("live");
     expect(liveSessionLockOwner(id)).toBeNull();
-    const lease = acquireSessionLock(id, { url: "ws://127.0.0.1:1/rpc", token: "t" });
+    const lease = acquireSessionLock(id, {
+      url: "ws://127.0.0.1:1/rpc",
+      token: "t",
+    });
     const owner = liveSessionLockOwner(id);
     expect(owner?.pid).toBe(process.pid);
     expect(owner?.url).toBe("ws://127.0.0.1:1/rpc");
@@ -151,11 +148,7 @@ describe("sessionLock — single-writer lease", () => {
     const id = freshId("reclaimed");
     const lease = acquireSessionLock(id);
     // Simulate a reclaim by a different pid overwriting the lock file.
-    writeFileSync(
-      sessionLockPath(id),
-      JSON.stringify({ pid: process.pid + 1, acquiredAt: Date.now() }),
-      "utf-8",
-    );
+    writeFileSync(sessionLockPath(id), JSON.stringify({ pid: process.pid + 1, acquiredAt: Date.now() }), "utf-8");
     lease.release(); // must NOT delete the other owner's lock
     expect(existsSync(sessionLockPath(id))).toBe(true);
     // Cleanup the foreign lock ourselves.
@@ -228,7 +221,11 @@ describe("Session — write-lease integration", () => {
     sessions.splice(sessions.indexOf(second), 1);
     writeFileSync(
       sessionLockPath(id),
-      JSON.stringify({ pid: process.ppid, acquiredAt: Date.now(), url: "ws://127.0.0.1:1/rpc" }),
+      JSON.stringify({
+        pid: process.ppid,
+        acquiredAt: Date.now(),
+        url: "ws://127.0.0.1:1/rpc",
+      }),
       "utf-8",
     );
     const third = makeSession(id);
@@ -244,7 +241,12 @@ describe("Session — write-lease integration", () => {
     // Seed a crash transcript whose tail is `running` with a dangling call.
     mkdirSync(SESSIONS_DIR, { recursive: true });
     const seed: Event[] = [
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "go" }] },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "go" }],
+      },
       { type: "status", status: "running" },
       {
         type: "message",
@@ -254,7 +256,7 @@ describe("Session — write-lease integration", () => {
       },
       { type: "tool_call", id: "call_1", name: "bash", input: {} },
     ];
-    writeFileSync(sessionPath(id), seed.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf-8");
+    writeFileSync(sessionPath(id), `${seed.map((e) => JSON.stringify(e)).join("\n")}\n`, "utf-8");
     const before = seed.length;
 
     const ro = makeSession(id, { readOnly: true });
@@ -301,7 +303,14 @@ describe("in-process refcounted ownership", () => {
     const id = `lockref-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const a = acquireSessionLock(id);
     // Simulate a reclaimer rewriting the file under a different lease.
-    writeFileSync(a.path, JSON.stringify({ pid: process.pid, leaseId: "other-lease", acquiredAt: Date.now() }));
+    writeFileSync(
+      a.path,
+      JSON.stringify({
+        pid: process.pid,
+        leaseId: "other-lease",
+        acquiredAt: Date.now(),
+      }),
+    );
     // Forcefully expire the in-process entry by releasing all holders.
     a.release();
     expect(existsSync(a.path)).toBe(true);
@@ -309,7 +318,7 @@ describe("in-process refcounted ownership", () => {
   });
 });
 
-describe("sessionLock — heartbeat lease", () => {
+describe("sessionLock — kernel lease", () => {
   const ids: string[] = [];
   afterEach(() => {
     vi.useRealTimers();
@@ -321,72 +330,43 @@ describe("sessionLock — heartbeat lease", () => {
   });
 
   function freshId(suffix: string): string {
-    const id = `lockhb_${Date.now()}_${Math.random().toString(36).slice(2, 8)}_${suffix}`;
+    const id = `lockk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}_${suffix}`;
     ids.push(id);
     return id;
   }
 
-  it("is born heartbeat-aware with heartbeatAt set", () => {
+  it("records a kernel lock and writes no heartbeat", () => {
     const id = freshId("birth");
     const lease = acquireSessionLock(id, { host: "cli" });
     const onDisk = readSessionLock(id);
-    expect(onDisk?.heartbeatAt).toBeTypeOf("number");
-    expect(onDisk!.heartbeatAt!).toBeGreaterThanOrEqual(onDisk!.acquiredAt);
+    expect(onDisk?.lockKind).toBe("kernel");
+    expect(onDisk?.heartbeatAt).toBeUndefined();
     lease.release();
   });
 
-  it("refreshes heartbeatAt on the interval and stops after release", () => {
-    vi.useFakeTimers();
-    const id = freshId("beat");
-    const lease = acquireSessionLock(id, { host: "cli" });
-    const first = readSessionLock(id)!.heartbeatAt!;
-    vi.advanceTimersByTime(16_000);
-    const second = readSessionLock(id)!.heartbeatAt!;
-    expect(second).toBeGreaterThan(first);
-    lease.release();
-    // Released: the file is gone, and nothing resurrects it.
-    vi.advanceTimersByTime(30_000);
-    expect(existsSync(sessionLockPath(id))).toBe(false);
-  });
-
-  it("a stale heartbeat is dead even while the pid is alive (pid-reuse protection)", () => {
-    const id = freshId("stale");
+  it("a leftover kernel record with a live pid is free once the kernel lock is gone", () => {
+    const id = freshId("reuse");
     mkdirSync(SESSIONS_DIR, { recursive: true });
-    // Simulate the pid-reuse accident: a foreign process now runs under a pid
-    // whose original owner died mid-lease. The lock file is real but nothing
-    // refreshes it — the heartbeat ages out.
     writeFileSync(
       sessionLockPath(id),
       JSON.stringify({
-        pid: process.pid, // alive — this is what fools pid-only liveness
+        pid: process.pid,
         leaseId: "dead-lease",
-        acquiredAt: Date.now() - LOCK_HEARTBEAT_TTL_MS - 60_000,
-        heartbeatAt: Date.now() - LOCK_HEARTBEAT_TTL_MS - 1_000,
+        acquiredAt: Date.now() - 60_000,
+        lockKind: "kernel",
       }),
     );
-    expect(isLockOwnerLive(readSessionLock(id)!)).toBe(false);
     expect(liveSessionLockOwner(id)).toBeNull();
-    // Acquire reclaims the stale lock instead of wedging on the live pid.
     const lease = acquireSessionLock(id, { host: "cli" });
     expect(lease.owner.leaseId).not.toBe("dead-lease");
     lease.release();
   });
 
-  it("a fresh heartbeat keeps the lease alive", () => {
-    const live = {
-      pid: process.pid,
-      leaseId: "live-lease",
-      acquiredAt: Date.now() - 10_000,
-      heartbeatAt: Date.now(),
-    };
-    expect(isLockOwnerLive(live)).toBe(true);
-  });
-
-  it("legacy locks without heartbeatAt fall back to pid-only liveness", () => {
+  it("a live older-format holder is not reclaimed", () => {
     const legacy = {
       pid: process.pid,
       leaseId: "legacy",
-      acquiredAt: Date.now() - 30 * 24 * 3600_000, // ancient — would fail any TTL
+      acquiredAt: Date.now() - 30 * 24 * 3600_000,
     };
     expect(isLockOwnerLive(legacy)).toBe(true);
     expect(isLockOwnerLive({ ...legacy, pid: 999_999_999 })).toBe(false);

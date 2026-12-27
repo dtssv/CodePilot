@@ -1,20 +1,19 @@
-import { interpretDecision } from "./hooks-handlers.js";
+import { interpretDecision } from "./hooksHandlers.js";
 import { hookLabel, type PreHookResult, type PostHookResult } from "./hookEvents.js";
 import { HookEventContext } from "./hookEventContext.js";
 
 export class HookToolEvents {
   constructor(private readonly ctx: HookEventContext) {}
 
- /** Run PreToolUse hooks. First blocking hook wins. A hook may also
- * rewrite the tool input via JSON `{"updatedInput": {...}}`. */
-  async runPreToolUse(
-    toolName: string,
-    input: unknown,
-  ): Promise<PreHookResult> {
+  /** Run PreToolUse hooks. First blocking hook wins. A hook may also
+   * rewrite the tool input via JSON `{"updatedInput": {...}}`. */
+  async runPreToolUse(toolName: string, input: unknown): Promise<PreHookResult> {
     const warnings: string[] = [];
     let current = input;
     let updated: unknown | undefined;
-    for (const h of this.ctx.matching("PreToolUse", toolName, { tool: toolName })) {
+    for (const h of this.ctx.matching("PreToolUse", toolName, {
+      tool: toolName,
+    })) {
       const r = await this.ctx.runner.runHook(h, {
         event: "PreToolUse",
         tool: toolName,
@@ -25,8 +24,7 @@ export class HookToolEvents {
       if (decision.action === "block") {
         return {
           action: "block",
-          reason:
-            decision.reason ?? `blocked by PreToolUse hook (${hookLabel(h)})`,
+          reason: decision.reason ?? `blocked by PreToolUse hook (${hookLabel(h)})`,
           warnings,
         };
       }
@@ -49,32 +47,26 @@ export class HookToolEvents {
         current = updated;
       }
       if (r.code !== 0 && r.code !== null) {
-        warnings.push(
-          `PreToolUse hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
-        );
+        warnings.push(`PreToolUse hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`);
       }
-      if (r.timedOut)
-        warnings.push(`PreToolUse hook "${hookLabel(h)}" timed out`);
+      if (r.timedOut) warnings.push(`PreToolUse hook "${hookLabel(h)}" timed out`);
     }
     return { action: "allow", updatedInput: updated, warnings };
   }
 
- /**
-  * Run PostToolUse hooks. Appends stdout feedback to the result; a hook may
-  * REPLACE the result via `{"updatedResult":"…"}` (first wins, later hooks see
-  * the rewritten text; feedback still appends on top). Rewritten text ≤ 50k.
-  */
-  async runPostToolUse(
-    toolName: string,
-    input: unknown,
-    result: string,
-    isError: boolean,
-  ): Promise<PostHookResult> {
+  /**
+   * Run PostToolUse hooks. Appends stdout feedback to the result; a hook may
+   * REPLACE the result via `{"updatedResult":"…"}` (first wins, later hooks see
+   * the rewritten text; feedback still appends on top). Rewritten text ≤ 50k.
+   */
+  async runPostToolUse(toolName: string, input: unknown, result: string, isError: boolean): Promise<PostHookResult> {
     const warnings: string[] = [];
     const feedback: string[] = [];
     let current = result;
     let updatedResult: string | undefined;
-    for (const h of this.ctx.matching("PostToolUse", toolName, { tool: toolName })) {
+    for (const h of this.ctx.matching("PostToolUse", toolName, {
+      tool: toolName,
+    })) {
       const r = await this.ctx.runner.runHook(h, {
         event: "PostToolUse",
         tool: toolName,
@@ -94,25 +86,22 @@ export class HookToolEvents {
         feedback.push(r.stdout.trim());
       }
       if (r.code !== 0 && r.code !== null) {
-        warnings.push(
-          `PostToolUse hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
-        );
+        warnings.push(`PostToolUse hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`);
       }
-      if (r.timedOut)
-        warnings.push(`PostToolUse hook "${hookLabel(h)}" timed out`);
+      if (r.timedOut) warnings.push(`PostToolUse hook "${hookLabel(h)}" timed out`);
     }
-    return { feedback: feedback.join("\n") || undefined, updatedResult, warnings };
+    return {
+      feedback: feedback.join("\n") || undefined,
+      updatedResult,
+      warnings,
+    };
   }
   /**
    * Fires after a tool finishes with an error (failed result or thrown).
    * Matcher: tool name. Observational; hooks may append feedback or replace
    * the error text shown to the model (first `updatedResult` wins).
    */
-  async runPostToolUseFailure(
-    toolName: string,
-    input: unknown,
-    result: string,
-  ): Promise<PostHookResult> {
+  async runPostToolUseFailure(toolName: string, input: unknown, result: string): Promise<PostHookResult> {
     const warnings: string[] = [];
     const feedback: string[] = [];
     let current = result;
@@ -138,14 +127,16 @@ export class HookToolEvents {
         feedback.push(r.stdout.trim());
       }
       if (r.code !== 0 && r.code !== null) {
-        warnings.push(
-          `PostToolUseFailure hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
-        );
+        warnings.push(`PostToolUseFailure hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`);
       }
       if (r.timedOut) {
         warnings.push(`PostToolUseFailure hook "${hookLabel(h)}" timed out`);
       }
     }
-    return { feedback: feedback.join("\n") || undefined, updatedResult, warnings };
+    return {
+      feedback: feedback.join("\n") || undefined,
+      updatedResult,
+      warnings,
+    };
   }
 }

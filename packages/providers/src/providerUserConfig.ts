@@ -2,13 +2,12 @@
 // 0600 hardening, preset normalization, upsert/delete/active-endpoint mutation,
 // and template→preset conversion.
 
-import { chmod, mkdir, readFile } from "node:fs/promises";
-import { dirname } from "node:path";
-import { atomicWriteFile } from "@codepilot/paths/atomicWrite.js";
+import { readFile } from "node:fs/promises";
+import { writeSensitiveFile } from "@codepilot/platform/sensitiveWrite.js";
 import type { ProviderName } from "@codepilot/contracts/provider.js";
 import type { ModelCapabilities, ModelModality, ProviderPreset, ProvidersConfig } from "./schemaModels.js";
 import { clampContextWindow } from "./providerRedact.js";
-import { getUserConfigPath } from "@codepilot/paths/configPaths.js";
+import { getUserConfigPath } from "@codepilot/platform/configPaths.js";
 import { decryptSecretFields, encryptSecretFields } from "@codepilot/trust/secretCrypto.js";
 import type { ProviderTemplate } from "./providerTemplates.js";
 
@@ -35,19 +34,11 @@ export async function readUserConfigFile(): Promise<UserConfigFile> {
   }
 }
 
-export async function writeUserConfigFile(
-  raw: Record<string, unknown>,
-): Promise<string> {
+export async function writeUserConfigFile(raw: Record<string, unknown>): Promise<string> {
   const path = getUserConfigPath();
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const { value } = await encryptSecretFields(raw);
-  const body = JSON.stringify(value, null, 2) + "\n";
-  await atomicWriteFile(path, body, "utf-8");
-  try {
-    await chmod(path, 0o600);
-  } catch {
-    /* best-effort */
-  }
+  const body = `${JSON.stringify(value, null, 2)}\n`;
+  await writeSensitiveFile(path, body);
   return path;
 }
 
@@ -58,23 +49,20 @@ export function normalizeProviderPreset(preset: ProviderPreset): ProviderPreset 
   for (const [modelId, caps] of Object.entries(preset.modelCapabilities)) {
     modelCapabilities[modelId] = {
       ...caps,
-      contextWindow:
-        caps.contextWindowMax !== undefined
-          ? clampContextWindow(caps.contextWindow, caps.contextWindowMax)
-          : Math.max(1, Math.floor(caps.contextWindow)),
-      modalities: caps.modalities.includes("text")
-        ? caps.modalities
-        : (["text", ...caps.modalities] as ModelModality[]),
+      ...(caps.contextWindow !== undefined
+        ? {
+            contextWindow:
+              caps.contextWindowMax !== undefined ? clampContextWindow(caps.contextWindow, caps.contextWindowMax) : Math.max(1, Math.floor(caps.contextWindow)),
+          }
+        : {}),
+      modalities: caps.modalities.includes("text") ? caps.modalities : (["text", ...caps.modalities] as ModelModality[]),
     };
   }
   return { ...preset, modelCapabilities };
 }
 
 /** Upsert a provider preset into the user-level config.json. */
-export async function upsertUserProvider(
-  id: string,
-  preset: ProviderPreset,
-): Promise<ProvidersConfig> {
+export async function upsertUserProvider(id: string, preset: ProviderPreset): Promise<ProvidersConfig> {
   const normalized = normalizeProviderPreset(preset);
   const { raw } = await readUserConfigFile();
   const providers = {
@@ -103,17 +91,17 @@ export async function deleteUserProvider(id: string): Promise<ProvidersConfig> {
  * (and optionally stamp `activeProvider`).
  */
 export async function setUserActiveEndpoint(opts: {
-  providerId?: string;
-  provider?: ProviderName;
-  model?: string;
-  smallModel?: string;
-  baseURL?: string;
-  apiKey?: string;
-  apiStyle?: "chat" | "responses";
-  bedrockApi?: "openai" | "messages";
-  headers?: Record<string, string>;
- /** Effective context budget for the active model (≤ provider max). */
-  contextWindow?: number;
+  providerId?: string | undefined;
+  provider?: ProviderName | undefined;
+  model?: string | undefined;
+  smallModel?: string | undefined;
+  baseURL?: string | undefined;
+  apiKey?: string | undefined;
+  apiStyle?: "chat" | "responses" | undefined;
+  bedrockApi?: "openai" | "messages" | undefined;
+  headers?: Record<string, string> | undefined;
+  /** Effective context budget for the active model (≤ provider max). */
+  contextWindow?: number | undefined;
 }): Promise<void> {
   const { raw } = await readUserConfigFile();
   if (opts.provider !== undefined) raw.provider = opts.provider;

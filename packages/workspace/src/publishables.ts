@@ -20,16 +20,16 @@ interface ArtifactInfo {
   id: string;
   title: string;
   entry: string;
-  sessionId?: string;
+  sessionId?: string | undefined;
   /** Project cwd the artifact was published from — list scoping key. */
-  cwd?: string;
+  cwd?: string | undefined;
   createdAt: number;
   updatedAt: number;
 }
 
 interface ArtifactStoreOptions {
   /** Storage root override (tests). Defaults to ~/.codepilot/artifacts. */
-  root?: string;
+  root?: string | undefined;
 }
 
 export class ArtifactError extends Error {}
@@ -149,11 +149,11 @@ async function replaceDirectoryFiles(dir: string, files: Map<string, string>): P
 }
 
 export class ArtifactStore {
- // Millisecond timestamps tie constantly in practice (two artifacts created in
- // one agent turn land in the same ms). Ordering must still reflect the real
- // sequence of operations, so stamps are monotonic per store instance: each
- // one is at least one tick after the previous. Cross-process ties fall back
- // to the deterministic id comparison in the listing sort.
+  // Millisecond timestamps tie constantly in practice (two artifacts created in
+  // one agent turn land in the same ms). Ordering must still reflect the real
+  // sequence of operations, so stamps are monotonic per store instance: each
+  // one is at least one tick after the previous. Cross-process ties fall back
+  // to the deterministic id comparison in the listing sort.
   private lastStamp = 0;
   private stamp(): number {
     const now = Date.now();
@@ -195,9 +195,9 @@ export class ArtifactStore {
   async create(input: {
     title: string;
     files: Record<string, string>;
-    entry?: string;
-    sessionId?: string;
-    cwd?: string;
+    entry?: string | undefined;
+    sessionId?: string | undefined;
+    cwd?: string | undefined;
   }): Promise<ArtifactInfo> {
     const title = input.title.trim();
     if (!title) throw new ArtifactError("artifact title must not be empty");
@@ -223,7 +223,11 @@ export class ArtifactStore {
    * when omitted; a file absent from the new map stops being served. */
   async update(
     id: string,
-    input: { title?: string; files: Record<string, string>; entry?: string },
+    input: {
+      title?: string | undefined;
+      files: Record<string, string>;
+      entry?: string | undefined;
+    },
   ): Promise<ArtifactInfo> {
     const existing = await this.info(id);
     if (!existing) throw new ArtifactError(`artifact not found: ${id}`);
@@ -232,7 +236,12 @@ export class ArtifactStore {
     const files = normalizeFiles(input.files);
     const entry = resolveEntry(files, input.entry ?? (files.has(existing.entry) ? existing.entry : undefined));
     await replaceDirectoryFiles(this.dir(id), files);
-    const info: ArtifactInfo = { ...existing, title, entry, updatedAt: this.stamp() };
+    const info: ArtifactInfo = {
+      ...existing,
+      title,
+      entry,
+      updatedAt: this.stamp(),
+    };
     await this.writeMeta(info);
     return info;
   }
@@ -245,16 +254,14 @@ export class ArtifactStore {
   }
 
   /** Newest first. `cwd` filters to one project's artifacts. */
-  async list(filter?: { cwd?: string; sessionId?: string }): Promise<ArtifactInfo[]> {
+  async list(filter?: { cwd?: string | undefined; sessionId?: string | undefined }): Promise<ArtifactInfo[]> {
     let names: string[];
     try {
       names = await readdir(this.root);
     } catch {
       return [];
     }
-    const infos = await Promise.all(
-      names.filter((n) => n.endsWith(".json")).map((n) => this.info(n.slice(0, -".json".length))),
-    );
+    const infos = await Promise.all(names.filter((n) => n.endsWith(".json")).map((n) => this.info(n.slice(0, -".json".length))));
     return infos
       .filter((i): i is ArtifactInfo => i !== null)
       .filter((i) => (filter?.cwd === undefined || i.cwd === filter.cwd) && (filter?.sessionId === undefined || i.sessionId === filter.sessionId))
@@ -273,7 +280,9 @@ export class ArtifactStore {
       return null;
     }
     const target = join(this.dir(id), ...rel.split("/"));
-    const isFile = await stat(target).then((s) => s.isFile()).catch(() => false);
+    const isFile = await stat(target)
+      .then((s) => s.isFile())
+      .catch(() => false);
     if (!isFile) return null;
     return { path: target, mime: mimeForPath(rel) };
   }
@@ -307,9 +316,9 @@ export async function daemonBaseUrl(): Promise<string | null> {
     const override = process.env.CODEPILOT_HOME?.trim();
     const home = override || join(homedir(), ".codepilot");
     const parsed = JSON.parse(await readFile(join(home, "serve.json"), "utf-8")) as {
-      host?: string;
-      port?: number;
-      pid?: number;
+      host?: string | undefined;
+      port?: number | undefined;
+      pid?: number | undefined;
     };
     if (typeof parsed.port !== "number" || typeof parsed.pid !== "number") return null;
     // A stale discovery file outlives its daemon on crash; a dead pid means

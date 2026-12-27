@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SlashCommand } from "@codepilot/core";
-import {
-  runCommandWithCustom,
-  buildCommandList,
-  BUILTIN_COMMAND_NAMES,
-  COMMANDS,
-} from "../src/ui/commands.js";
+import { runCommandWithCustom, buildCommandList, BUILTIN_COMMAND_NAMES, COMMANDS } from "../src/ui/commands.js";
 
 function makeCmd(over: Partial<SlashCommand> = {}): SlashCommand {
   return {
@@ -19,7 +14,14 @@ function makeCmd(over: Partial<SlashCommand> = {}): SlashCommand {
   };
 }
 
-const ctx = { controller: { kind: "mock" as const, listSessions: async () => [], runGoal: async () => ({ status: "blocked" as const, reason: "mock" }) }, cwd: "/tmp" };
+const ctx = {
+  controller: {
+    kind: "mock" as const,
+    listSessions: async () => [],
+    runGoal: async () => ({ status: "blocked" as const, reason: "mock" }),
+  },
+  cwd: "/tmp",
+};
 
 describe("runCommandWithCustom", () => {
   it("built-in commands still resolve through runCommand", () => {

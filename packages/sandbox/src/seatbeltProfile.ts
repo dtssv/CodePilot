@@ -5,9 +5,10 @@
 
 import { existsSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 import { networkDenied, sensitiveReadPathsForJail } from "./policy.js";
+
 import type { ResolvedSandbox } from "@codepilot/contracts/sandbox.js";
 
 /**
@@ -18,13 +19,13 @@ import type { ResolvedSandbox } from "@codepilot/contracts/sandbox.js";
  * escape only what is structural and pass everything else through.
  */
 export function sbplString(s: string): string {
-  return '"' + s.replace(/["\\\n\r\t]/g, (c) => {
+  return `"${s.replace(/["\\\n\r\t]/g, (c) => {
     if (c === '"') return '\\"';
     if (c === "\\") return "\\\\";
     if (c === "\n") return "\\n";
     if (c === "\r") return "\\r";
     return "\\t";
-  }) + '"';
+  })}"`;
 }
 
 /** Extract the port from a loopback proxy URL (http://127.0.0.1:PORT). */
@@ -36,7 +37,6 @@ function proxyPort(url: string): number | null {
     return null;
   }
 }
-
 
 /** The ssh-agent socket to forward into the sandbox, or null. Forwarding
  * grants signing capability without ever exposing key material — the agent
@@ -124,17 +124,17 @@ export function buildSeatbeltProfile(policy: ResolvedSandbox): string {
     lines.push("(deny network*)");
     if (port) lines.push(`(allow network-outbound (remote ip "localhost:${port}"))`);
   }
- // Sensitive reads are denied even though default allows reads. Seatbelt
- // matches resolved paths, so list both the logical and realpath forms —
- // otherwise `/tmp` / `/var` symlinks silently bypass the floor.
+  // Sensitive reads are denied even though default allows reads. Seatbelt
+  // matches resolved paths, so list both the logical and realpath forms —
+  // otherwise `/tmp` / `/var` symlinks silently bypass the floor.
   for (const p of sensitiveReadPathsForJail()) {
     for (const form of pathForms(p)) {
       lines.push(`(deny file-read* (subpath ${sbplString(form)}))`);
     }
   }
   lines.push("(deny file-write*)");
- // Seatbelt matches resolved paths, so a root behind a symlink (/tmp,
- // /var/folders on macOS) must be listed under its real path too.
+  // Seatbelt matches resolved paths, so a root behind a symlink (/tmp,
+  // /var/folders on macOS) must be listed under its real path too.
   const roots = new Set<string>();
   for (const root of policy.writableRoots) {
     roots.add(root);
@@ -160,16 +160,26 @@ export function buildSeatbeltProfile(policy: ResolvedSandbox): string {
     try {
       forms.add(realpathSync(p));
     } catch {
-      /* may not resolve — the literal form still applies */
+      try {
+        forms.add(join(realpathSync(dirname(p)), p.slice(dirname(p).length + 1)));
+      } catch {
+        /* parent may not resolve either — the literal form still applies */
+      }
     }
     for (const form of forms) {
       lines.push(`(deny file-write* (subpath ${sbplString(form)}))`);
+      lines.push(`(deny file-write* (literal ${sbplString(form)}))`);
     }
   }
- // `>/dev/null`, `2>&1 | tee /dev/stderr` etc. are not real writes.
+  lines.push('(deny file-write* (regex #"/\\.codepilot(/|$)"))');
+  lines.push('(deny file-write* (regex #"/\\.mcp\\.json$"))');
+  for (const slice of [policy.scratchDir, policy.privateTmpDir]) {
+    if (slice) lines.push(`(allow file-write* (subpath ${sbplString(slice)}))`);
+  }
+  // `>/dev/null`, `2>&1 | tee /dev/stderr` etc. are not real writes.
   lines.push(
     '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") ' +
-      '(literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))'
+      '(literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))',
   );
   return lines.join("\n");
 }
@@ -311,35 +321,15 @@ function buildStrictSeatbeltProfile(policy: ResolvedSandbox): string {
   for (const root of writeRoots) openChain(root);
   for (const root of runtimeToolchainRoots(home)) openChain(root);
   if (chainLiterals.size > 0) {
-    lines.push(
-      `(allow file-read* ${[...chainLiterals].map((d) => `(literal ${sbplString(d)})`).join(" ")})`,
-    );
+    lines.push(`(allow file-read* ${[...chainLiterals].map((d) => `(literal ${sbplString(d)})`).join(" ")})`);
   }
   // Login shells source these; they are ordinary user config, not credentials.
-  for (const rel of [
-    ".zshrc",
-    ".zprofile",
-    ".zshenv",
-    ".zlogin",
-    ".bashrc",
-    ".bash_profile",
-    ".profile",
-    ".gitconfig",
-  ]) {
+  for (const rel of [".zshrc", ".zprofile", ".zshenv", ".zlogin", ".bashrc", ".bash_profile", ".profile", ".gitconfig"]) {
     lines.push(`(allow file-read* (literal ${sbplString(resolve(home, rel))}))`);
   }
   // Loader mappings for system/toolchain dylibs and frameworks.
-  const mapRoots = [
-    "/System",
-    "/usr/lib",
-    "/Library",
-    "/opt/homebrew",
-    "/usr/local",
-    ...runtimeToolchainRoots(home),
-  ];
-  lines.push(
-    `(allow file-map-executable ${mapRoots.map((p) => `(subpath ${sbplString(p)})`).join(" ")})`,
-  );
+  const mapRoots = ["/System", "/usr/lib", "/Library", "/opt/homebrew", "/usr/local", ...runtimeToolchainRoots(home)];
+  lines.push(`(allow file-map-executable ${mapRoots.map((p) => `(subpath ${sbplString(p)})`).join(" ")})`);
   lines.push("(deny file-write*)");
   for (const root of writeRoots) {
     lines.push(`(allow file-write* (subpath ${sbplString(root)}))`);
@@ -356,13 +346,23 @@ function buildStrictSeatbeltProfile(policy: ResolvedSandbox): string {
   for (const p of [...policy.protectedSubpaths, ...(policy.controlPaths ?? [])]) {
     for (const form of pathForms(p)) {
       lines.push(`(deny file-write* (subpath ${sbplString(form)}))`);
+      lines.push(`(deny file-write* (literal ${sbplString(form)}))`);
+    }
+  }
+  lines.push('(deny file-write* (regex #"/\\.codepilot(/|$)"))');
+  lines.push('(deny file-write* (regex #"/\\.mcp\\.json$"))');
+  for (const slice of [policy.scratchDir, policy.privateTmpDir]) {
+    if (!slice) continue;
+    for (const form of pathForms(slice)) {
+      lines.push(`(allow file-read* (subpath ${sbplString(form)}))`);
+      lines.push(`(allow file-write* (subpath ${sbplString(form)}))`);
     }
   }
   const agentSockStrict = sshAgentForwardTarget(policy);
   if (agentSockStrict) seatbeltSocketAccess(lines, agentSockStrict);
   lines.push(
     '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") ' +
-      '(literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))'
+      '(literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))',
   );
   return lines.join("\n");
 }

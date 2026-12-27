@@ -2,8 +2,8 @@
  * Shared path-reference parsing — single source of truth for turning a string
  * from assistant text/tool results into an openable path + optional anchor.
  * Centralises the `path:line[:col]` anchor (grep's `file:line: snippet` form,
- * the model's `src/foo.ts:42` cite form) so clients no longer resolve the
- * whole string and get a non-existent path. Lives in the dependency-light
+ * the model's `src/foo.ts:42` cite form) so clients resolve the path without
+ * the anchor instead of looking up a non-existent path. Lives in the dependency-light
  * protocol surface so server + every client parse identically.
  */
 
@@ -11,11 +11,11 @@ export interface ParsedReference {
   /** The path with any `:line[:col]` anchor stripped. */
   path: string;
   /** 1-based line number parsed from the anchor, if present. */
-  line?: number;
+  line?: number | undefined;
   /** 1-based column parsed from the anchor, if present. */
-  column?: number;
+  column?: number | undefined;
   /** 1-based last line when the anchor is a list (`:4,19`) or range (`:4-19`). */
-  endLine?: number;
+  endLine?: number | undefined;
 }
 
 // A trailing anchor. Accepted forms:
@@ -103,10 +103,7 @@ export function looksLikeWorkspacePath(raw: string): boolean {
  * - **`~` home expansion** — node's resolver treats `~` as a literal directory
  *   name; a model writing `~/notes.md` means the home directory.
  */
-export function normalizeInputPath(
-  raw: string,
-  env: { platform: NodeJS.Platform; homedir: string },
-): string {
+export function normalizeInputPath(raw: string, env: { platform: NodeJS.Platform; homedir: string }): string {
   let s = raw;
   if (env.platform === "win32") {
     const msys = /^\/([a-zA-Z])(\/|$)/.exec(s);

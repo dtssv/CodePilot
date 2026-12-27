@@ -9,7 +9,6 @@ export function structuredOutputBlock(schema: Record<string, unknown>): string {
 
 export const STRUCTURED_OUTPUT_FOOTER = `This is your only task. Deliver the result with one report_result tool call matching the schema in your system prompt, then end your turn.`;
 
-
 // ---------------------------------------------------------------------------
 // JSON Schema validation (zero-dependency subset)
 // ---------------------------------------------------------------------------
@@ -23,10 +22,7 @@ export const STRUCTURED_OUTPUT_FOOTER = `This is your only task. Deliver the res
  * path-precise (`items[2].name`) so the model can correct a failed
  * report_result call without re-reading the whole schema.
  */
-export function validateAgainstJsonSchema(
-  value: unknown,
-  schema: Record<string, unknown>,
-): { ok: true } | { ok: false; errors: string[] } {
+export function validateAgainstJsonSchema(value: unknown, schema: Record<string, unknown>): { ok: true } | { ok: false; errors: string[] } {
   const errors: string[] = [];
   validateNode(value, schema, "", errors);
   return errors.length === 0 ? { ok: true } : { ok: false, errors };
@@ -38,12 +34,7 @@ function typeOf(value: unknown): string {
   return typeof value;
 }
 
-function validateNode(
-  value: unknown,
-  schema: Record<string, unknown>,
-  path: string,
-  errors: string[],
-): void {
+function validateNode(value: unknown, schema: Record<string, unknown>, path: string, errors: string[]): void {
   if (schema.$ref !== undefined) {
     errors.push(`${path || "root"}: schema uses $ref, which structured output does not support`);
     return;
@@ -60,18 +51,19 @@ function validateNode(
   }
 
   if (Array.isArray(schema.anyOf) || Array.isArray(schema.oneOf) || Array.isArray(schema.allOf)) {
-    for (const [key, mode] of [["anyOf", "any"], ["oneOf", "one"], ["allOf", "all"]] as const) {
+    for (const [key, mode] of [
+      ["anyOf", "any"],
+      ["oneOf", "one"],
+      ["allOf", "all"],
+    ] as const) {
       const subs = schema[key] as Array<Record<string, unknown>> | undefined;
       if (!Array.isArray(subs)) continue;
-      const matches = subs.filter(
-        (sub) => {
-          const subErrors: string[] = [];
-          validateNode(value, sub, path, subErrors);
-          return subErrors.length === 0;
-        },
-      ).length;
-      const pass =
-        mode === "any" ? matches >= 1 : mode === "one" ? matches === 1 : matches === subs.length;
+      const matches = subs.filter((sub) => {
+        const subErrors: string[] = [];
+        validateNode(value, sub, path, subErrors);
+        return subErrors.length === 0;
+      }).length;
+      const pass = mode === "any" ? matches >= 1 : mode === "one" ? matches === 1 : matches === subs.length;
       if (!pass) {
         errors.push(`${here}: does not satisfy ${key} (${matches}/${subs.length} branches match)`);
       }
@@ -82,8 +74,7 @@ function validateNode(
   const expected = schema.type;
   if (typeof expected === "string") {
     const actual = typeOf(value);
-    const numericOk =
-      expected === "integer" ? typeof value === "number" && Number.isInteger(value) : actual === expected;
+    const numericOk = expected === "integer" ? typeof value === "number" && Number.isInteger(value) : actual === expected;
     if (!numericOk) {
       errors.push(`${here}: expected type ${expected}, got ${actual}`);
       return;
@@ -114,7 +105,9 @@ function validateNode(
 
   if (Array.isArray(value) && typeof schema.items === "object") {
     const itemsSchema = schema.items as Record<string, unknown>;
-    value.forEach((item, i) => validateNode(item, itemsSchema, `${here}[${i}]`, errors));
+    value.forEach((item, i) => {
+      validateNode(item, itemsSchema, `${here}[${i}]`, errors);
+    });
   }
 
   if (typeof value === "string") {
@@ -152,12 +145,7 @@ function deepEqual(a: unknown, b: unknown): boolean {
   if (typeof a === "object") {
     const ka = Object.keys(a as object);
     const kb = Object.keys(b as object);
-    return (
-      ka.length === kb.length &&
-      ka.every((k) =>
-        deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]),
-      )
-    );
+    return ka.length === kb.length && ka.every((k) => deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
   }
   return false;
 }
@@ -166,29 +154,29 @@ function deepEqual(a: unknown, b: unknown): boolean {
  * whitespace, a surrounding ```json fence, and trailing prose. Returns
  * {ok, value} on success or {ok:false, error} on failure. */
 export function extractStructuredJson(text: string): { ok: true; value: unknown } | { ok: false; error: string } {
- // Try direct parse first.
+  // Try direct parse first.
   try {
     return { ok: true, value: JSON.parse(text) };
   } catch {
- /* fall through */
+    /* fall through */
   }
- // Try a fenced ```json ... ``` block.
+  // Try a fenced ```json ... ``` block.
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (fenced) {
     try {
       return { ok: true, value: JSON.parse(fenced[1]!.trim()) };
     } catch {
- /* fall through */
+      /* fall through */
     }
   }
- // Try the first {...} balanced span.
+  // Try the first {...} balanced span.
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
   if (start >= 0 && end > start) {
     try {
       return { ok: true, value: JSON.parse(text.slice(start, end + 1)) };
     } catch {
- /* fall through */
+      /* fall through */
     }
   }
   return { ok: false, error: "no JSON object found in the conclusion" };
@@ -232,7 +220,7 @@ function countSteps(events: Event[]): number {
  */
 export function assessSubagentOutcome(
   events: Event[],
-  opts: { degenerationEnabled?: boolean } = {},
+  opts: { degenerationEnabled?: boolean | undefined } = {},
 ): {
   conclusion: string;
   steps: number;
@@ -302,23 +290,17 @@ export function assessSubagentOutcome(
       conclusion:
         `### Blocker\n` +
         `Sub-agent produced no final text` +
-        (steps === 0
-          ? " and took 0 tool steps — the model likely returned an empty/error response."
-          : ` after ${steps} tool step(s).`),
+        (steps === 0 ? " and took 0 tool steps — the model likely returned an empty/error response." : ` after ${steps} tool step(s).`),
     };
   }
 
   if (errors.length > 0) {
- // Model recovered enough to write a conclusion; keep ok but append errors
- // so the parent can see transient failures that happened mid-run.
+    // Model recovered enough to write a conclusion; keep ok but append errors
+    // so the parent can see transient failures that happened mid-run.
     return {
       ok: true,
       steps,
-      conclusion:
-        text +
-        `\n\n(note: sub-agent also recorded error event(s):\n` +
-        errors.map((m) => `- ${m}`).join("\n") +
-        `)`,
+      conclusion: `${text}\n\n(note: sub-agent also recorded error event(s):\n${errors.map((m) => `- ${m}`).join("\n")})`,
     };
   }
 

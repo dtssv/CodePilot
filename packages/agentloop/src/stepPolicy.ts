@@ -1,13 +1,25 @@
 // StepPolicy contract: convergence/stall heuristics as pure, ablatable units.
 
-import type { AgentRunResult } from "@codepilot/agentkernel/types.js";
+import type { AgentRunResult } from "@codepilot/kernel/agentTypes.js";
 import type { StepCarry, StepContext } from "./agent-run/stepRunner.js";
 import type { TurnProgressState } from "./agent-run/executeTurnTools.js";
 
 export type PolicyVerdict =
-  | { readonly kind: "notice"; readonly text: string; readonly budgetWarning?: boolean }
-  | { readonly kind: "lockTools"; readonly scope: "turn"; readonly budgetWarning?: boolean }
-  | { readonly kind: "wrapUp"; readonly text: string; readonly budgetWarning?: boolean };
+  | {
+      readonly kind: "notice";
+      readonly text: string;
+      readonly budgetWarning?: boolean | undefined;
+    }
+  | {
+      readonly kind: "lockTools";
+      readonly scope: "turn";
+      readonly budgetWarning?: boolean | undefined;
+    }
+  | {
+      readonly kind: "wrapUp";
+      readonly text: string;
+      readonly budgetWarning?: boolean | undefined;
+    };
 
 export interface AttributedPolicyVerdict {
   readonly policy: string;
@@ -27,7 +39,7 @@ export interface PolicyContext {
 /** Dispatch outcome summary handed to afterStep for progress accounting. */
 export interface StepOutcomeSummary {
   readonly kind: "continue" | "break" | "end";
-  readonly result?: AgentRunResult;
+  readonly result?: AgentRunResult | undefined;
   readonly sawToolCalls: boolean;
   readonly turnToolSuccesses: number;
   readonly turnToolFailures: number;

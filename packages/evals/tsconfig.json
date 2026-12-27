@@ -2,7 +2,46 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "outDir": "dist",
-    "rootDir": "src"
+    "rootDir": "src",
+    "composite": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
   },
-  "include": ["src/**/*"]
+  "include": ["src/**/*"],
+  "references": [
+    {
+      "path": "../agentloop"
+    },
+    {
+      "path": "../browser"
+    },
+    {
+      "path": "../context"
+    },
+    {
+      "path": "../core"
+    },
+    {
+      "path": "../kernel"
+    },
+    {
+      "path": "../memory"
+    },
+    {
+      "path": "../sandbox"
+    },
+    {
+      "path": "../session"
+    },
+    {
+      "path": "../skills"
+    },
+    {
+      "path": "../system-prompt"
+    }
+  ]
 }

@@ -13,12 +13,7 @@ import { DEFAULT_HOST } from "./wsServer.js";
  * One-time QR landing page: redeem `code`+`s`, then redirect into the SPA with
  * a scoped grant token (not the master serve token).
  */
-export async function serveRemotePair(
-  req: IncomingMessage,
-  res: ServerResponse,
-  url: URL,
-  portOf: () => number,
-): Promise<void> {
+export async function serveRemotePair(req: IncomingMessage, res: ServerResponse, url: URL, portOf: () => number): Promise<void> {
   const code = url.searchParams.get("code") ?? "";
   const secret = url.searchParams.get("s") ?? "";
   if (!code || !secret) {
@@ -138,11 +133,7 @@ export function withHostConnectSrc(html: string, host: string | undefined): stri
  * verbatim. Artifacts are user-published pages on a loopback daemon — the
  * serving is unauthenticated for the same reason the SPA statics are, and
  * nosniff keeps the declared content type authoritative. */
-export async function serveArtifact(
-  req: IncomingMessage,
-  res: ServerResponse,
-  url: URL,
-): Promise<void> {
+export async function serveArtifact(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
   const rest = url.pathname.slice("/artifacts/".length);
   const slash = rest.indexOf("/");
   const id = slash === -1 ? rest : rest.slice(0, slash);
@@ -192,16 +183,12 @@ export async function serveArtifact(
   }
 }
 
-export async function serveStatic(
-  root: string,
-  req: IncomingMessage,
-  res: ServerResponse,
-): Promise<void> {
+export async function serveStatic(root: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = new URL(req.url ?? "/", "http://localhost");
   let pathname = decodeURIComponent(url.pathname);
   if (pathname.endsWith("/")) pathname += "index.html";
   const candidate = normalize(join(root, pathname));
- // Containment check: the normalized path must stay inside the root.
+  // Containment check: the normalized path must stay inside the root.
   if (candidate !== root && !candidate.startsWith(root + sep)) {
     res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
     res.end("forbidden\n");
@@ -210,8 +197,7 @@ export async function serveStatic(
   const send = async (filePath: string): Promise<boolean> => {
     try {
       let body = await readFile(filePath);
-      const type = STATIC_CONTENT_TYPES[extname(filePath).toLowerCase()] ??
-        "application/octet-stream";
+      const type = STATIC_CONTENT_TYPES[extname(filePath).toLowerCase()] ?? "application/octet-stream";
       // The SPA's CSP only allows a ws connection back to loopback. When the
       // page is loaded over a LAN IP (phone remote control), the SPA dials
       // `ws://<that-host>/rpc`, which loopback-only CSP would block. Rewrite the
@@ -223,11 +209,9 @@ export async function serveStatic(
       res.writeHead(200, {
         "content-type": type,
         "content-length": body.length,
- // Fingerprinted assets (Vite hashes) may be cached forever; the
- // entry HTML must always revalidate so new deploys show up.
-        "cache-control": filePath.endsWith(".html")
-          ? "no-cache"
-          : "public, max-age=31536000, immutable",
+        // Fingerprinted assets (Vite hashes) may be cached forever; the
+        // entry HTML must always revalidate so new deploys show up.
+        "cache-control": filePath.endsWith(".html") ? "no-cache" : "public, max-age=31536000, immutable",
       });
       if (req.method === "HEAD") res.end();
       else res.end(body);
@@ -237,7 +221,7 @@ export async function serveStatic(
     }
   };
   if (await send(candidate)) return;
- // SPA fallback: extensionless paths are client-side routes.
+  // SPA fallback: extensionless paths are client-side routes.
   if (!extname(pathname)) {
     if (await send(join(root, "index.html"))) return;
   }

@@ -10,32 +10,27 @@ import { describe, expect, it } from "vitest";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const readSeed = (rel: string): unknown => {
-  const src = readFileSync(
-    rel.startsWith("..") ? join(here, rel) : join(here, "..", "src", rel),
-    "utf-8",
-  );
+  const src = readFileSync(rel.startsWith("..") ? join(here, rel) : join(here, "..", "src", rel), "utf-8");
   const eq = src.indexOf(" = ");
   expect(eq).toBeGreaterThan(-1);
-  return JSON.parse(src.slice(eq + 3).trim().replace(/;\s*$/, ""));
+  return JSON.parse(
+    src
+      .slice(eq + 3)
+      .trim()
+      .replace(/;\s*$/, ""),
+  );
 };
-const readCatalog = (name: string): unknown =>
-  JSON.parse(readFileSync(join(here, "..", "catalog", name), "utf-8"));
+const readCatalog = (name: string): unknown => JSON.parse(readFileSync(join(here, "..", "catalog", name), "utf-8"));
 
 describe("inlined catalog seeds mirror their catalogs", () => {
   it("connectors", () => {
-    expect(readSeed(join("..", "..", "providers", "src", "connectorsSeed.ts"))).toEqual(
-      (readCatalog("connectors.json") as { connectors: unknown }).connectors,
-    );
+    expect(readSeed(join("..", "..", "providers", "src", "connectorsSeed.ts"))).toEqual((readCatalog("connectors.json") as { connectors: unknown }).connectors);
   });
   it("mcp-markets", () => {
-    expect(readSeed(join("..", "..", "mcp", "src", "mcpMarketsSeed.ts"))).toEqual(
-      (readCatalog("mcp-markets.json") as { markets: unknown }).markets,
-    );
+    expect(readSeed(join("..", "..", "mcp", "src", "mcpMarketsSeed.ts"))).toEqual((readCatalog("mcp-markets.json") as { markets: unknown }).markets);
   });
   it("search-engines", () => {
-    expect(readSeed(join("..", "..", "tools", "src", "searchEnginesSeed.ts"))).toEqual(
-      (readCatalog("search-engines.json") as { engines: unknown }).engines,
-    );
+    expect(readSeed(join("..", "..", "tools", "src", "searchEnginesSeed.ts"))).toEqual((readCatalog("search-engines.json") as { engines: unknown }).engines);
   });
   it("plugins", () => {
     expect(readSeed(join("..", "..", "plugins", "src", "pluginsSeed.ts"))).toEqual(readCatalog("plugins.json"));

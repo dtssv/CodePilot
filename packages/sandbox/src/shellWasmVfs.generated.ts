@@ -4,4 +4,7 @@
 // COMPILED output of this file so the bytes embed in the Bun binary, and
 // scripts/package/cli.mjs restores this empty shape after the compile.
 
-export const shellWasmVfs: { parser?: string; bash?: string } = {};
+export const shellWasmVfs: {
+  parser?: string | undefined;
+  bash?: string | undefined;
+} = {};

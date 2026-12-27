@@ -18,7 +18,12 @@ function frame(panelId: string, extra: Record<string, unknown> = {}) {
 
 function harness(allowed: string[] = ["plug"]) {
   const emitted: PluginUiLifecycleEvent[] = [];
-  const audit: Array<{ kind: string; subject: string; outcome: string; detail: string }> = [];
+  const audit: Array<{
+    kind: string;
+    subject: string;
+    outcome: string;
+    detail: string;
+  }> = [];
   const host = new PluginUiHost({
     allowsUi: (plugin) => allowed.includes(plugin),
     emit: (e) => emitted.push(e),
@@ -35,7 +40,12 @@ describe("PluginUiHost capability gate", () => {
     const refusal = host.render("plug", frame("p1"), noopSink);
     expect(refusal).toBeNull();
     expect(emitted).toHaveLength(1);
-    expect(emitted[0]).toMatchObject({ type: "plugin_ui", plugin: "plug", panelId: "p1", op: "render" });
+    expect(emitted[0]).toMatchObject({
+      type: "plugin_ui",
+      plugin: "plug",
+      panelId: "p1",
+      op: "render",
+    });
     expect(audit).toHaveLength(0);
   });
 
@@ -45,7 +55,11 @@ describe("PluginUiHost capability gate", () => {
     expect(refusal).toContain("without declaring");
     expect(emitted).toHaveLength(0);
     expect(audit).toHaveLength(1);
-    expect(audit[0]).toMatchObject({ kind: "capability_denied", outcome: "denied", subject: "plug" });
+    expect(audit[0]).toMatchObject({
+      kind: "capability_denied",
+      outcome: "denied",
+      subject: "plug",
+    });
   });
 
   it("fails closed for plugins unknown to the inventory", () => {
@@ -68,16 +82,15 @@ describe("PluginUiHost schema validation", () => {
     const refusal = host.render("plug", { v: 1, panelId: "p1", root: { type: "script", text: "x" } }, noopSink);
     expect(refusal).toContain("invalid UI frame");
     expect(emitted).toHaveLength(0);
-    expect(audit[0]).toMatchObject({ kind: "schema_validation", outcome: "rejected" });
+    expect(audit[0]).toMatchObject({
+      kind: "schema_validation",
+      outcome: "rejected",
+    });
   });
 
   it("rejects frames with input outside a form", () => {
     const { host } = harness();
-    const refusal = host.render(
-      "plug",
-      frame("p1", { root: { type: "input", key: "loose", label: "x" } }),
-      noopSink,
-    );
+    const refusal = host.render("plug", frame("p1", { root: { type: "input", key: "loose", label: "x" } }), noopSink);
     expect(refusal).toContain("outside a form");
   });
 });
@@ -86,11 +99,17 @@ describe("PluginUiHost panel lifecycle", () => {
   it("update replaces the tree wholesale and keeps the render-time title", () => {
     const { host, emitted } = harness();
     host.render("plug", frame("p1"), noopSink);
-    const refusal = host.update("plug", "p1", { type: "text", text: "replaced" });
+    const refusal = host.update("plug", "p1", {
+      type: "text",
+      text: "replaced",
+    });
     expect(refusal).toBeNull();
     const update = emitted.find((e) => e.op === "update");
     expect(update).toBeDefined();
-    const f = update!.frame as { title?: string; root: { type: string; text?: string } };
+    const f = update!.frame as {
+      title?: string;
+      root: { type: string; text?: string };
+    };
     expect(f.title).toBe("T");
     expect(f.root.text).toBe("replaced");
   });
@@ -104,7 +123,10 @@ describe("PluginUiHost panel lifecycle", () => {
   it("a plugin cannot update another plugin's panel", () => {
     const { host } = harness(["plug", "other"]);
     host.render("plug", frame("p1"), noopSink);
-    const refusal = host.update("other", "p1", { type: "text", text: "hijack" });
+    const refusal = host.update("other", "p1", {
+      type: "text",
+      text: "hijack",
+    });
     expect(refusal).toContain("has not rendered");
   });
 
@@ -142,7 +164,10 @@ describe("PluginUiHost interaction reverse channel", () => {
     const { host } = harness();
     const seen: Array<{ panelId: string; event: unknown }> = [];
     host.render("plug", frame("p1"), (panelId, event) => seen.push({ panelId, event }));
-    const refusal = host.deliverEvent("plug", "p1", { type: "press", key: "go" });
+    const refusal = host.deliverEvent("plug", "p1", {
+      type: "press",
+      key: "go",
+    });
     expect(refusal).toBeNull();
     expect(seen).toHaveLength(1);
     expect(seen[0].event).toMatchObject({ type: "press", key: "go" });
@@ -151,7 +176,10 @@ describe("PluginUiHost interaction reverse channel", () => {
   it("refuses malformed events at the boundary", () => {
     const { host } = harness();
     host.render("plug", frame("p1"), noopSink);
-    const refusal = host.deliverEvent("plug", "p1", { type: "press", key: "<script>" });
+    const refusal = host.deliverEvent("plug", "p1", {
+      type: "press",
+      key: "<script>",
+    });
     expect(refusal).toContain("invalid UI event");
   });
 

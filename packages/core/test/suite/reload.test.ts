@@ -26,7 +26,10 @@ describe("session reload behavior", () => {
   });
 
   it("reload while idle leaves the session usable for further turns", async () => {
-    const h = await bootHarness([{ type: "text", text: "first" }, { type: "text", text: "second" }]);
+    const h = await bootHarness([
+      { type: "text", text: "first" },
+      { type: "text", text: "second" },
+    ]);
     try {
       await h.prompt("one");
       await h.session.lifecycle.reload();

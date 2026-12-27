@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  compact,
-  COMPACTION_RUNGS,
-  estimateEventTokens,
-} from "@codepilot/context/compaction.js";
+import { compact, COMPACTION_RUNGS, estimateEventTokens } from "@codepilot/context/compaction.js";
 import { estimateTokens } from "@codepilot/context/tokens.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event, ToolResultBlock } from "../src/types.js";
@@ -15,21 +11,36 @@ function makeEvents(turns = 5): Event[] {
       type: "message",
       id: `m${i}`,
       role: "user",
-      content: [{ type: "text", text: "user prompt " + i + " ".repeat(200) }],
+      content: [{ type: "text", text: `user prompt ${i}${" ".repeat(200)}` }],
     });
     events.push({
       type: "message",
       id: `a${i}`,
       role: "assistant",
       content: [
-        { type: "text", text: "thinking " + "x".repeat(150) },
-        { type: "tool_use", id: `tc${i}`, name: "bash", input: { command: "ls" } },
+        { type: "text", text: `thinking ${"x".repeat(150)}` },
+        {
+          type: "tool_use",
+          id: `tc${i}`,
+          name: "bash",
+          input: { command: "ls" },
+        },
       ],
     });
     const big = "result line\n".repeat(800);
-    const r: ToolResultBlock = { type: "tool_result", toolCallId: `tc${i}`, content: big };
+    const r: ToolResultBlock = {
+      type: "tool_result",
+      toolCallId: `tc${i}`,
+      name: "bash",
+      content: big,
+    };
     void r;
-    events.push({ type: "tool_result", toolCallId: `tc${i}`, name: "bash", content: big });
+    events.push({
+      type: "tool_result",
+      toolCallId: `tc${i}`,
+      name: "bash",
+      content: big,
+    });
   }
   return events;
 }
@@ -66,7 +77,7 @@ function okProvider(): ReturnType<typeof scriptedProvider> {
 
 describe("compaction rung ladder", () => {
   it("declares the ordered ladder cheapest-first", () => {
-    expect(COMPACTION_RUNGS).toEqual(["offload", "prune", "summarize", "hard-trim"]);
+    expect(COMPACTION_RUNGS).toEqual(["offload", "summarize", "hard-trim"]);
   });
 
   it("traces every rung on a clean forced summarize run", async () => {
@@ -78,27 +89,21 @@ describe("compaction rung ladder", () => {
       summaryModel: "m",
     });
     expect(res.rungs).toBeDefined();
-    expect(res.rungs!.map((r) => r.rung)).toEqual(["prune", "summarize", "hard-trim"]);
+    expect(res.rungs!.map((r) => r.rung)).toEqual(["summarize", "hard-trim"]);
 
-    const [prune, summarize, hardTrim] = res.rungs!;
-    expect(prune.fired).toBe(true);
-    expect(prune.reason).toContain("folded");
-    expect(prune.tokensBefore).toBeGreaterThan(prune.tokensAfter);
-
+    const [summarize, hardTrim] = res.rungs!;
     expect(summarize.fired).toBe(true);
     expect(summarize.reason).toContain("summary applied");
     expect(summarize.tokensAfter).toBeLessThan(summarize.tokensBefore);
 
-    // Every rung reports coherent measurements.
     for (const r of res.rungs!) {
       expect(r.tokensAfter).toBeLessThanOrEqual(r.tokensBefore);
     }
     void hardTrim;
 
-    // The durable boundary carries the same trace for post-hoc audit.
     const boundary = res.events.find((e) => e.type === "compaction");
     expect(boundary).toBeDefined();
-    expect((boundary as { rungs?: unknown[] }).rungs).toHaveLength(3);
+    expect((boundary as { rungs?: unknown[] }).rungs).toHaveLength(2);
   });
 
   it("records why the summarize rung did not fire when no summariser is configured", async () => {
@@ -152,7 +157,7 @@ describe("compaction rung ladder", () => {
     expect(res.rungs).toBeUndefined();
   });
 
-  it("measurement sanity: prune tokensBefore matches the projected input size", async () => {
+  it("measurement sanity: first rung tokensBefore matches the projected input size", async () => {
     const events = makeEvents();
     const res = await compact(events, {
       contextWindow: 500,

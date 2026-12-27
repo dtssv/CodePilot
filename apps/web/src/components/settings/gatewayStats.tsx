@@ -3,9 +3,7 @@
  */
 
 import { t } from "../../i18n.js";
-import type {
-  GatewayStatsBucket,
-} from "../../protocol/clientGateway.js";
+import type { GatewayStatsBucket } from "../../protocol/clientGateway.js";
 
 export const WINDOWS = [1, 7, 14, 30] as const;
 
@@ -42,13 +40,8 @@ export const PROTOCOLS: ProtocolPreset[] = [
     id: "anthropic",
     label: "Anthropic Messages",
     path: "/v1/messages",
-    headers: (key) => [
-      `x-api-key: ${key}`,
-      "anthropic-version: 2023-06-01",
-      "Content-Type: application/json",
-    ],
-    body: (model) =>
-      `{"model":"${model}","max_tokens":1024,"messages":[{"role":"user","content":"hi"}]}`,
+    headers: (key) => [`x-api-key: ${key}`, "anthropic-version: 2023-06-01", "Content-Type: application/json"],
+    body: (model) => `{"model":"${model}","max_tokens":1024,"messages":[{"role":"user","content":"hi"}]}`,
   },
 ];
 
@@ -65,7 +58,14 @@ export type Agg = {
 };
 
 export function emptyAgg(): Agg {
-  return { requests: 0, failed: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0, cacheReadTokens: 0 };
+  return {
+    requests: 0,
+    failed: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    totalTokens: 0,
+    cacheReadTokens: 0,
+  };
 }
 
 export function addBucket(into: Agg, b: GatewayStatsBucket): void {
@@ -78,10 +78,7 @@ export function addBucket(into: Agg, b: GatewayStatsBucket): void {
 }
 
 /** Group buckets by one dimension, biggest traffic first. */
-export function groupBy(
-  buckets: GatewayStatsBucket[],
-  key: (b: GatewayStatsBucket) => string,
-): { name: string; agg: Agg }[] {
+export function groupBy(buckets: GatewayStatsBucket[], key: (b: GatewayStatsBucket) => string): { name: string; agg: Agg }[] {
   const map = new Map<string, Agg>();
   for (const b of buckets) {
     const k = key(b);
@@ -92,9 +89,7 @@ export function groupBy(
     }
     addBucket(agg, b);
   }
-  return [...map.entries()]
-    .map(([name, agg]) => ({ name, agg }))
-    .sort((a, b) => b.agg.totalTokens - a.agg.totalTokens);
+  return [...map.entries()].map(([name, agg]) => ({ name, agg })).sort((a, b) => b.agg.totalTokens - a.agg.totalTokens);
 }
 
 export function pct(v: number): string {
@@ -141,15 +136,11 @@ export function StatsTable({ title, rows }: { title: string; rows: { name: strin
               <span className="truncate font-mono text-[var(--color-ink)]" title={r.name}>
                 {r.name}
               </span>
-              <span className="text-right font-mono tabular-nums text-[var(--color-ink-dim)]">
-                {num(r.agg.requests)}
-              </span>
+              <span className="text-right font-mono tabular-nums text-[var(--color-ink-dim)]">{num(r.agg.requests)}</span>
               <span className="text-right font-mono tabular-nums text-[var(--color-ink-dim)]">
                 {pct(r.agg.requests === 0 ? 0 : 1 - r.agg.failed / r.agg.requests)}
               </span>
-              <span className="text-right font-mono tabular-nums text-[var(--color-ink-dim)]">
-                {compact(r.agg.totalTokens)}
-              </span>
+              <span className="text-right font-mono tabular-nums text-[var(--color-ink-dim)]">{compact(r.agg.totalTokens)}</span>
             </div>
           ))
         )}

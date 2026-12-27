@@ -5,12 +5,18 @@
 
 import { describe, expect, it } from "vitest";
 import { compact } from "@codepilot/context/compaction.js";
-import { assembleCompactionPrefix, carriedPins, HANDOFF_SECTION_ORDER } from "@codepilot/context/handoffContract.js";
+import { assembleCompactionPrefix, HANDOFF_SECTION_ORDER } from "@codepilot/context/handoffContract.js";
 import type { Event, PlanStep } from "../src/types.js";
 import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
 
 function msg(id: string, role: "user" | "assistant", text: string, pinned = false): Event {
-  return { type: "message", id, role, pinned: pinned || undefined, content: [{ type: "text", text }] } as Event;
+  return {
+    type: "message",
+    id,
+    role,
+    pinned: pinned || undefined,
+    content: [{ type: "text", text }],
+  } as Event;
 }
 
 function planEvent(steps: PlanStep[]): Event {
@@ -25,16 +31,38 @@ describe("handoff section order", () => {
   });
 
   it("assembles sections in contract order", () => {
-    const boundary = { type: "compaction", kind: "summary", summary: "s" } as Extract<Event, { type: "compaction" }>;
-    const ledger = { type: "file_ledger", read: ["a.ts"], modified: [] } as Extract<Event, { type: "file_ledger" }>;
+    const boundary = {
+      type: "compaction",
+      kind: "summary",
+      summary: "s",
+    } as Extract<Event, { type: "compaction" }>;
+    const ledger = {
+      type: "file_ledger",
+      read: ["a.ts"],
+      modified: [],
+    } as Extract<Event, { type: "file_ledger" }>;
     const pin = msg("p1", "user", "mandated", true);
-    const out = assembleCompactionPrefix({ boundary, ledger, pins: [pin], plan: steps, recentHasPlan: false });
+    const out = assembleCompactionPrefix({
+      boundary,
+      ledger,
+      pins: [pin],
+      plan: steps,
+      recentHasPlan: false,
+    });
     expect(out.map((e) => e.type)).toEqual(["compaction", "file_ledger", "message", "plan"]);
   });
 
   it("dedups the rescued plan when the retained tail already carries one", () => {
-    const boundary = { type: "compaction", kind: "summary", summary: "s" } as Extract<Event, { type: "compaction" }>;
-    const out = assembleCompactionPrefix({ boundary, plan: steps, recentHasPlan: true });
+    const boundary = {
+      type: "compaction",
+      kind: "summary",
+      summary: "s",
+    } as Extract<Event, { type: "compaction" }>;
+    const out = assembleCompactionPrefix({
+      boundary,
+      plan: steps,
+      recentHasPlan: true,
+    });
     expect(out.some((e) => e.type === "plan")).toBe(false);
   });
 });
@@ -71,9 +99,7 @@ describe("summary-path handoff composition", () => {
       summariser: fakeSummariser(structured("tiny handoff")),
       summaryModel: "s",
     });
-    const survived = r.events.find(
-      (e) => e.type === "message" && (e as { pinned?: boolean }).pinned === true,
-    );
+    const survived = r.events.find((e) => e.type === "message" && (e as { pinned?: boolean }).pinned === true);
     expect(survived).toBeTruthy();
     // The pin sits inside the replacement prefix, before the retained tail.
     const pinIdx = r.events.indexOf(survived!);

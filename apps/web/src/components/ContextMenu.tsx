@@ -17,13 +17,7 @@ export interface ContextMenuState {
 }
 
 /** Floating context menu anchored at the click point. */
-export function ContextMenu({
-  menu,
-  onClose,
-}: {
-  menu: ContextMenuState | null;
-  onClose(): void;
-}): React.ReactElement | null {
+export function ContextMenu({ menu, onClose }: { menu: ContextMenuState | null; onClose(): void }): React.ReactElement | null {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!menu) return;
@@ -83,7 +77,12 @@ export function ContextMenu({
 }
 
 export function openContextMenu(
-  e: { clientX: number; clientY: number; preventDefault(): void; stopPropagation(): void },
+  e: {
+    clientX: number;
+    clientY: number;
+    preventDefault(): void;
+    stopPropagation(): void;
+  },
   items: ContextMenuItem[],
   setMenu: (m: ContextMenuState | null) => void,
 ): void {

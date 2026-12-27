@@ -9,7 +9,12 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { startNetProxy, type RunningNetProxy } from "@codepilot/workspace/netProxy.js";
 
-const POLICY = { allow: ["example.com"], allowPorts: [443], denyLog: false, allowLocal: false };
+const POLICY = {
+  allow: ["example.com"],
+  allowPorts: [443],
+  denyLog: false,
+  allowLocal: false,
+};
 
 describe("netProxy port range binding", () => {
   const closables: Array<() => Promise<void>> = [];
@@ -26,7 +31,11 @@ describe("netProxy port range binding", () => {
   }
 
   it("binds inside the configured span", async () => {
-    const proxy = track(await startNetProxy(POLICY, undefined, { portRange: { low: 48200, high: 48210 } }));
+    const proxy = track(
+      await startNetProxy(POLICY, undefined, {
+        portRange: { low: 48200, high: 48210 },
+      }),
+    );
     expect(proxy.port).toBeGreaterThanOrEqual(48200);
     expect(proxy.port).toBeLessThanOrEqual(48210);
   });
@@ -39,7 +48,11 @@ describe("netProxy port range binding", () => {
       blocker.once("error", reject);
       blocker.listen(48220, "127.0.0.1", () => resolve());
     });
-    const proxy = track(await startNetProxy(POLICY, undefined, { portRange: { low: 48220, high: 48225 } }));
+    const proxy = track(
+      await startNetProxy(POLICY, undefined, {
+        portRange: { low: 48220, high: 48225 },
+      }),
+    );
     expect(proxy.port).toBeGreaterThan(48220);
     expect(proxy.port).toBeLessThanOrEqual(48225);
   });
@@ -52,7 +65,9 @@ describe("netProxy port range binding", () => {
       blocker.listen(48230, "127.0.0.1", () => resolve());
     });
     await expect(
-      startNetProxy(POLICY, undefined, { portRange: { low: 48230, high: 48230 } }),
+      startNetProxy(POLICY, undefined, {
+        portRange: { low: 48230, high: 48230 },
+      }),
     ).rejects.toThrow(/no free loopback port/);
   });
 

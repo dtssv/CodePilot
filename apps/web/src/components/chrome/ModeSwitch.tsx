@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { createPortal } from "react-dom";
 
 import type { AgentMode } from "@codepilot/core";
@@ -17,7 +16,6 @@ export function ModeSwitch({
   modes,
   onMode,
   disabled,
-  compact = false,
 }: {
   mode: AgentMode;
   modes: AgentMode[];
@@ -26,7 +24,10 @@ export function ModeSwitch({
   /** Narrow IDE sidebar: dropdown like ModelPicker (pick the mode explicitly). */
   compact?: boolean;
 }): React.ReactElement {
-  const { open, setOpen, pos, btnRef, menuRef } = useAnchoredMenu({ minWidth: 200, availFloor: 160 });
+  const { open, setOpen, pos, btnRef, menuRef } = useAnchoredMenu({
+    minWidth: 200,
+    availFloor: 160,
+  });
 
   const menu =
     open &&
@@ -50,9 +51,7 @@ export function ModeSwitch({
               disabled={disabled}
               title={modeHint(m)}
               className={`flex w-full flex-col px-3 py-2 text-left transition-colors ${
-                active
-                  ? "bg-[var(--color-surface-hover)] text-[var(--color-ink)]"
-                  : "text-[var(--color-ink)] hover:bg-[var(--color-surface-hover)]"
+                active ? "bg-[var(--color-surface-hover)] text-[var(--color-ink)]" : "text-[var(--color-ink)] hover:bg-[var(--color-surface-hover)]"
               } disabled:cursor-not-allowed`}
               onClick={() => {
                 setOpen(false);

@@ -34,12 +34,18 @@ export function lineEnd(value: string, at: number): number {
 
 export function insertText(s: EditState, text: string): EditState {
   const clean = sanitizeComposerText(text);
-  return { value: s.value.slice(0, s.cursor) + clean + s.value.slice(s.cursor), cursor: s.cursor + clean.length };
+  return {
+    value: s.value.slice(0, s.cursor) + clean + s.value.slice(s.cursor),
+    cursor: s.cursor + clean.length,
+  };
 }
 
 export function deleteBackward(s: EditState): EditState {
   if (s.cursor === 0) return s;
-  return { value: s.value.slice(0, s.cursor - 1) + s.value.slice(s.cursor), cursor: s.cursor - 1 };
+  return {
+    value: s.value.slice(0, s.cursor - 1) + s.value.slice(s.cursor),
+    cursor: s.cursor - 1,
+  };
 }
 
 export function deleteRange(s: EditState, from: number, to: number): EditState {
@@ -122,7 +128,12 @@ export interface VimState {
   undo: EditState[];
 }
 
-export const initialVim = (): VimState => ({ mode: "insert", pending: "", register: { text: "", linewise: false }, undo: [] });
+export const initialVim = (): VimState => ({
+  mode: "insert",
+  pending: "",
+  register: { text: "", linewise: false },
+  undo: [],
+});
 
 export type VimAction =
   | { kind: "edit"; state: EditState; vim: VimState }
@@ -220,7 +231,10 @@ export function vimNormalKey(s: EditState, vim: VimState, key: string): VimActio
     if (rest === op) {
       const span = lineSpan(s.value, s.cursor, count);
       const text = s.value.slice(span.from, span.to);
-      const register = { text: text.endsWith("\n") ? text : text.replace(/^\n/, "") + "\n", linewise: true };
+      const register = {
+        text: text.endsWith("\n") ? text : `${text.replace(/^\n/, "")}\n`,
+        linewise: true,
+      };
       if (op === "y") return done(s, { register }, false);
       if (op === "c") {
         const ls = lineStart(s.value, s.cursor);
@@ -241,14 +255,20 @@ export function vimNormalKey(s: EditState, vim: VimState, key: string): VimActio
     const register = { text: s.value.slice(from, to), linewise: false };
     if (op === "y") return done(moveTo(s, from), { register }, false);
     const after = deleteRange(s, from, to);
-    return done(op === "c" ? after : normalClamp(after), { register, ...(op === "c" ? insertMode : {}) });
+    return done(op === "c" ? after : normalClamp(after), {
+      register,
+      ...(op === "c" ? insertMode : {}),
+    });
   }
 
   if (rest.startsWith("r")) {
     if (rest.length < 2) return { kind: "edit", state: s, vim: { ...vim, pending: seq } };
     if (s.cursor >= lineEnd(s.value, s.cursor)) return done(s, {}, false);
     const ch = rest.slice(1);
-    return done({ value: s.value.slice(0, s.cursor) + ch + s.value.slice(s.cursor + 1), cursor: s.cursor });
+    return done({
+      value: s.value.slice(0, s.cursor) + ch + s.value.slice(s.cursor + 1),
+      cursor: s.cursor,
+    });
   }
   if (rest === "g") return { kind: "edit", state: s, vim: { ...vim, pending: seq } };
 
@@ -291,7 +311,9 @@ export function vimNormalKey(s: EditState, vim: VimState, key: string): VimActio
     case "X": {
       const from = Math.max(ls, s.cursor - count);
       if (from === s.cursor) return done(s, {}, false);
-      return done(deleteRange(s, from, s.cursor), { register: { text: s.value.slice(from, s.cursor), linewise: false } });
+      return done(deleteRange(s, from, s.cursor), {
+        register: { text: s.value.slice(from, s.cursor), linewise: false },
+      });
     }
     case "D":
     case "C": {
@@ -311,9 +333,9 @@ export function vimNormalKey(s: EditState, vim: VimState, key: string): VimActio
         const body = text.endsWith("\n") ? text.slice(0, -1) : text;
         if (rest === "p") {
           const at = lineEnd(s.value, s.cursor);
-          return done(moveTo(insertText(moveTo(s, at), "\n" + body), at + 1));
+          return done(moveTo(insertText(moveTo(s, at), `\n${body}`), at + 1));
         }
-        return done(moveTo(insertText(moveTo(s, ls), body + "\n"), ls));
+        return done(moveTo(insertText(moveTo(s, ls), `${body}\n`), ls));
       }
       const at = rest === "p" && s.value.length > 0 ? Math.min(le, s.cursor + 1) : s.cursor;
       const after = insertText(moveTo(s, at), text);
@@ -322,7 +344,11 @@ export function vimNormalKey(s: EditState, vim: VimState, key: string): VimActio
     case "u": {
       const prev = vim.undo[vim.undo.length - 1];
       if (!prev) return done(s, {}, false);
-      return { kind: "edit", state: normalClamp(prev), vim: { ...vim, pending: "", undo: vim.undo.slice(0, -1) } };
+      return {
+        kind: "edit",
+        state: normalClamp(prev),
+        vim: { ...vim, pending: "", undo: vim.undo.slice(0, -1) },
+      };
     }
     case "\r":
     case "\n":

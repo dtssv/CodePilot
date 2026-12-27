@@ -3,7 +3,7 @@
 
 import { resolveConfiguredModelCapabilities, type CapabilityConfigShape } from "./activeProvider.js";
 import type { ModelCapabilities } from "@codepilot/contracts/modelCapabilities.js";
-import type { ChatProvider, ProviderMessage, ProviderMessageContent } from "@codepilot/contracts/chatProvider.js";
+import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
 import { describeWrappedProviderConfiguration } from "./providerConfigDescription.js";
 
 // Narrow structural shape single-sourced from the resolution module — the
@@ -11,23 +11,15 @@ import { describeWrappedProviderConfiguration } from "./providerConfigDescriptio
 // runtime configs structurally satisfy it.
 type ProviderCapabilityConfig = CapabilityConfigShape<ModelCapabilities>;
 
-function capabilitiesFor(
-  config: ProviderCapabilityConfig,
-  model: string | undefined,
-): ModelCapabilities | undefined {
+function capabilitiesFor(config: ProviderCapabilityConfig, model: string | undefined): ModelCapabilities | undefined {
   if (!model || !config.provider) return undefined;
   return resolveConfiguredModelCapabilities(config, model);
 }
 
-
-
 /** Wrap a provider so declared per-model input modalities are enforced before
  * the adapter serializes a request. This is intentionally generic: providers
  * and models are not hard-coded, and unknown models keep existing behavior. */
-export function withProviderCapabilities(
-  provider: ChatProvider,
-  config: ProviderCapabilityConfig,
-): ChatProvider {
+export function withProviderCapabilities(provider: ChatProvider, config: ProviderCapabilityConfig): ChatProvider {
   const out: ChatProvider = {
     name: provider.name,
     get defaultModel() {
@@ -49,23 +41,14 @@ export function withProviderCapabilities(
       const wireOpts = capabilities
         ? {
             ...opts,
-            ...(capabilities.maxOutputTokens !== undefined
-              ? { maxOutputTokens: capabilities.maxOutputTokens }
-              : {}),
-            ...(capabilities.maxOutputTokens !== undefined &&
-            (opts.maxTokens === undefined || opts.maxTokens > capabilities.maxOutputTokens)
+            ...(capabilities.maxOutputTokens !== undefined ? { maxOutputTokens: capabilities.maxOutputTokens } : {}),
+            ...(capabilities.maxOutputTokens !== undefined && (opts.maxTokens === undefined || opts.maxTokens > capabilities.maxOutputTokens)
               ? { maxTokens: capabilities.maxOutputTokens }
               : {}),
-            ...(capabilities.retryBudget !== undefined && opts.retryBudget === undefined
-              ? { retryBudget: capabilities.retryBudget }
-              : {}),
+            ...(capabilities.retryBudget !== undefined && opts.retryBudget === undefined ? { retryBudget: capabilities.retryBudget } : {}),
           }
         : opts;
-      if (
-        capabilities &&
-        capabilities.maxOutputTokens !== undefined &&
-        (opts.maxTokens === undefined || opts.maxTokens > capabilities.maxOutputTokens)
-      ) {
+      if (capabilities && capabilities.maxOutputTokens !== undefined && (opts.maxTokens === undefined || opts.maxTokens > capabilities.maxOutputTokens)) {
         degradations.push({
           capability: "max_output_tokens",
           detail: `maxTokens clamped to ${capabilities.maxOutputTokens} for model "${opts.model}"`,

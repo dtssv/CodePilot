@@ -7,7 +7,7 @@ import { runAgent, type AgentDeps } from "@codepilot/agentloop/agent.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { FallbackProvider } from "@codepilot/providers/fallback.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import type { Event } from "../src/types.js";
 import { errorTurn, ScriptedChatProvider, textTurn } from "./helpers/sessionTestkit.js";
 import { redactSecrets } from "@codepilot/trust/redact.js";
@@ -39,7 +39,11 @@ describe("provider failover observability", () => {
       const result = await runAgent({ history: [], userText: "hello" }, deps);
       expect(result.finalText).toContain("backup answer");
       const request = events.find((e) => e.type === "request") as Extract<Event, { type: "request" }> | undefined;
-      expect(request).toMatchObject({ provider: "backup", model: "backup-model", ok: true });
+      expect(request).toMatchObject({
+        provider: "backup",
+        model: "backup-model",
+        ok: true,
+      });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

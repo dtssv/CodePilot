@@ -1,16 +1,16 @@
 /** Canonical tool invocation diagnostics: interactive audit timeline without tool inputs. */
 
-
 import type { ToolInvocationLedgerEntry, ToolInvocationOutcome } from "@codepilot/core";
 import {
   buildToolInvocationTimelineScale,
   collapseToolInvocationCausalRows,
   parseToolInvocationLedgerQuery,
   selectToolInvocationCausalRows,
+  type ToolInvocationCausalDisplayRow,
   type ToolInvocationCausalRow,
   toolInvocationLedgerEntryKey,
   toolInvocationTimelineSegment,
-} from "@codepilot/core/invocation-ledger";
+} from "@codepilot/session/invocationLedger.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { t } from "../../i18n.js";
 import { describeError } from "../../protocol/client.js";
@@ -62,6 +62,94 @@ function Detail({ label, value, mono = false }: { label: string; value: string; 
   );
 }
 
+function InvocationRow({
+  causal,
+  active,
+  segment,
+  onToggle,
+}: {
+  causal: ToolInvocationCausalDisplayRow;
+  active: boolean | undefined;
+  segment: ReturnType<typeof toolInvocationTimelineSegment> | undefined;
+  onToggle: (key: string, active: boolean | undefined, childCount: number) => void;
+}): React.ReactElement {
+  const row = causal.entry;
+  const key = toolInvocationLedgerEntryKey(row);
+  const branch = causal.depth === 0 ? (causal.relation === "orphan" ? "!" : "") : causal.relation === "subagent" ? "→" : "↳";
+  return (
+    <button
+      type="button"
+      aria-expanded={causal.childCount > 0 ? !causal.collapsed : undefined}
+      onClick={() => onToggle(key, active, causal.childCount)}
+      className={`flex w-full items-center gap-2 border-b border-[var(--color-edge-subtle)] py-2 pr-3 text-left last:border-b-0 ${active ? "bg-[var(--color-surface-hover)]" : "hover:bg-[var(--color-surface-hover)]"} ${causal.matched ? "" : "opacity-55"}`}
+      style={{ paddingLeft: `${12 + causal.depth * 16}px` }}
+    >
+      <span className={`w-20 shrink-0 rounded-sm border px-1.5 py-0.5 text-center text-[11px] ${outcomeClass(row.outcome)}`}>{t(row.outcome)}</span>
+      {branch && <span className="shrink-0 font-mono text-[12px] text-[var(--color-ink-faint)]">{branch}</span>}
+      {causal.childCount > 0 && <span className="shrink-0 font-mono text-[11px] text-[var(--color-ink-faint)]">{causal.collapsed ? "▸" : "▾"}</span>}
+      <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-[var(--color-ink)]">{row.name}</span>
+      {causal.childCount > 0 && (
+        <span className="shrink-0 rounded-sm border border-[var(--color-edge)] px-1.5 py-0.5 text-[11px] text-[var(--color-ink-faint)]">
+          {t("$1 children").replace("$1", String(causal.collapsed ? `+${causal.hiddenDescendants}` : causal.childCount))}
+        </span>
+      )}
+      {!causal.matched && <span className="shrink-0 text-[11px] uppercase text-[var(--color-ink-faint)]">{t("context")}</span>}
+      {segment && (
+        <span className="relative hidden h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-[var(--color-edge-subtle)] md:inline-block">
+          <span
+            className="absolute top-0 h-full rounded-sm"
+            style={{
+              left: `${segment.leftPct}%`,
+              width: `${segment.widthPct}%`,
+              backgroundColor: outcomeColorVar(row.outcome),
+            }}
+          />
+        </span>
+      )}
+      <span className="hidden shrink-0 text-[11px] text-[var(--color-ink-faint)] sm:inline">
+        {provenance(row)}
+        {row.durationMs !== undefined ? ` · ${row.durationMs}ms` : ""}
+      </span>
+    </button>
+  );
+}
+
+function InvocationDetail({ selected }: { selected: ToolInvocationCausalRow | undefined }): React.ReactElement {
+  return (
+    <aside className="min-h-0 overflow-auto rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] p-3">
+      {selected ? (
+        <div className="flex flex-col gap-3">
+          <div>
+            <div className="text-[13px] font-semibold text-[var(--color-ink)]">{selected.entry.name}</div>
+            <div className={`mt-1 inline-block rounded-sm border px-2 py-0.5 text-[11px] ${outcomeClass(selected.entry.outcome)}`}>
+              {selected.entry.outcome}
+            </div>
+          </div>
+          <Detail label="invocation" value={selected.entry.invocationId} mono />
+          <Detail label="causality" value={causality(selected)} mono />
+          <Detail label="children" value={String(selected.childCount)} />
+          <Detail label="provenance" value={provenance(selected.entry)} />
+          <Detail label="subagent" value={selected.entry.subagentSessionId ?? "—"} mono />
+          <Detail label="started" value={time(selected.entry.startedAt)} />
+          <Detail label="finished" value={time(selected.entry.finishedAt)} />
+          <Detail label="duration" value={selected.entry.durationMs !== undefined ? `${selected.entry.durationMs}ms` : "—"} />
+          <Detail
+            label="error"
+            value={
+              selected.entry.error
+                ? `${selected.entry.error.code} · ${selected.entry.error.retryable ? "retryable" : "not retryable"} · ${selected.entry.error.origin}`
+                : "—"
+            }
+          />
+          <Detail label="record" value={`${selected.entry.recordKind}${selected.matched ? "" : " · context"}`} />
+        </div>
+      ) : (
+        <div className="text-[12px] text-[var(--color-ink-dim)]">{t("No invocation selected.")}</div>
+      )}
+    </aside>
+  );
+}
+
 export function InvocationsSection({ cp, initialQuery }: { cp: Codepilot; initialQuery?: string }): React.ReactElement {
   const [entries, setEntries] = useState<ToolInvocationLedgerEntry[] | null>(null);
   const [error, setError] = useState<string | undefined>();
@@ -102,14 +190,8 @@ export function InvocationsSection({ cp, initialQuery }: { cp: Codepilot; initia
     return selectToolInvocationCausalRows(entries, parsedQuery);
   }, [entries, parsedQuery]);
 
-  const timelineScale = useMemo(
-    () => buildToolInvocationTimelineScale(entries ?? []),
-    [entries],
-  );
-  const displayRows = useMemo(
-    () => collapseToolInvocationCausalRows(causalRows, collapsedKeys),
-    [causalRows, collapsedKeys],
-  );
+  const timelineScale = useMemo(() => buildToolInvocationTimelineScale(entries ?? []), [entries]);
+  const displayRows = useMemo(() => collapseToolInvocationCausalRows(causalRows, collapsedKeys), [causalRows, collapsedKeys]);
   const renderCap = Math.max(200, parsedQuery.limit ?? 0);
   const visible = displayRows.slice(-renderCap);
   const hidden = displayRows.length - visible.length;
@@ -120,11 +202,22 @@ export function InvocationsSection({ cp, initialQuery }: { cp: Codepilot; initia
   for (const causal of causalRows) {
     if (causal.matched) counts.set(causal.entry.outcome, (counts.get(causal.entry.outcome) ?? 0) + 1);
   }
-  const interrupted = causalRows.filter((causal) =>
-    causal.matched && (causal.entry.outcome === "interrupted" || causal.entry.outcome === "unknown_outcome"),
-  );
+  const interrupted = causalRows.filter((causal) => causal.matched && (causal.entry.outcome === "interrupted" || causal.entry.outcome === "unknown_outcome"));
   const verify = interrupted.filter((causal) => causal.entry.error?.retryable !== true);
   const retry = interrupted.filter((causal) => causal.entry.error?.retryable === true);
+
+  const toggleRow = (key: string, active: boolean | undefined, childCount: number): void => {
+    if (active && childCount > 0) {
+      setCollapsedKeys((current) => {
+        const next = new Set(current);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      });
+    } else {
+      setSelectedKey(key);
+    }
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -162,9 +255,17 @@ export function InvocationsSection({ cp, initialQuery }: { cp: Codepilot; initia
       {interrupted.length > 0 && (
         <div className="rounded-sm border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/10 px-3 py-2 text-[12px] text-[var(--color-ink-dim)]">
           <span className="font-semibold">{t("Recovery attention")}: </span>
-          {verify.length > 0 && <span>{verify.length} {t("verify before replay")}</span>}
+          {verify.length > 0 && (
+            <span>
+              {verify.length} {t("verify before replay")}
+            </span>
+          )}
           {verify.length > 0 && retry.length > 0 && <span> · </span>}
-          {retry.length > 0 && <span>{retry.length} {t("safe to retry")}</span>}
+          {retry.length > 0 && (
+            <span>
+              {retry.length} {t("safe to retry")}
+            </span>
+          )}
         </div>
       )}
 
@@ -177,103 +278,18 @@ export function InvocationsSection({ cp, initialQuery }: { cp: Codepilot; initia
               const row = causal.entry;
               const key = keyOf(row);
               const active = selected && keyOf(selected.entry) === key;
-              const branch = causal.depth === 0
-                ? causal.relation === "orphan" ? "!" : ""
-                : causal.relation === "subagent" ? "→" : "↳";
-              const segment = timelineScale
-                ? toolInvocationTimelineSegment(row, timelineScale)
-                : undefined;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  aria-expanded={causal.childCount > 0 ? !causal.collapsed : undefined}
-                  onClick={() => {
-                    if (active && causal.childCount > 0) {
-                      setCollapsedKeys((current) => {
-                        const next = new Set(current);
-                        if (next.has(key)) next.delete(key);
-                        else next.add(key);
-                        return next;
-                      });
-                    } else {
-                      setSelectedKey(key);
-                    }
-                  }}
-                  className={`flex w-full items-center gap-2 border-b border-[var(--color-edge-subtle)] py-2 pr-3 text-left last:border-b-0 ${active ? "bg-[var(--color-surface-hover)]" : "hover:bg-[var(--color-surface-hover)]"} ${causal.matched ? "" : "opacity-55"}`}
-                  style={{ paddingLeft: `${12 + causal.depth * 16}px` }}
-                >
-                  <span className={`w-20 shrink-0 rounded-sm border px-1.5 py-0.5 text-center text-[11px] ${outcomeClass(row.outcome)}`}>
-                    {t(row.outcome)}
-                  </span>
-                  {branch && <span className="shrink-0 font-mono text-[12px] text-[var(--color-ink-faint)]">{branch}</span>}
-                  {causal.childCount > 0 && (
-                    <span className="shrink-0 font-mono text-[11px] text-[var(--color-ink-faint)]">
-                      {causal.collapsed ? "▸" : "▾"}
-                    </span>
-                  )}
-                  <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-[var(--color-ink)]">
-                    {row.name}
-                  </span>
-                  {causal.childCount > 0 && (
-                    <span className="shrink-0 rounded-sm border border-[var(--color-edge)] px-1.5 py-0.5 text-[11px] text-[var(--color-ink-faint)]">
-                      {t("$1 children").replace("$1", String(causal.collapsed ? `+${causal.hiddenDescendants}` : causal.childCount))}
-                    </span>
-                  )}
-                  {!causal.matched && <span className="shrink-0 text-[11px] uppercase text-[var(--color-ink-faint)]">{t("context")}</span>}
-                  {segment && (
-                    <span className="relative hidden h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-[var(--color-edge-subtle)] md:inline-block">
-                      <span
-                        className="absolute top-0 h-full rounded-sm"
-                        style={{
-                          left: `${segment.leftPct}%`,
-                          width: `${segment.widthPct}%`,
-                          backgroundColor: outcomeColorVar(row.outcome),
-                        }}
-                      />
-                    </span>
-                  )}
-                  <span className="hidden shrink-0 text-[11px] text-[var(--color-ink-faint)] sm:inline">
-                    {provenance(row)}{row.durationMs !== undefined ? ` · ${row.durationMs}ms` : ""}
-                  </span>
-                </button>
-              );
+              const segment = timelineScale ? toolInvocationTimelineSegment(row, timelineScale) : undefined;
+              return <InvocationRow key={key} causal={causal} active={active} segment={segment} onToggle={toggleRow} />;
             })}
           </div>
 
-          <aside className="min-h-0 overflow-auto rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] p-3">
-            {selected ? (
-              <div className="flex flex-col gap-3">
-                <div>
-                  <div className="text-[13px] font-semibold text-[var(--color-ink)]">{selected.entry.name}</div>
-                  <div className={`mt-1 inline-block rounded-sm border px-2 py-0.5 text-[11px] ${outcomeClass(selected.entry.outcome)}`}>
-                    {selected.entry.outcome}
-                  </div>
-                </div>
-                <Detail label="invocation" value={selected.entry.invocationId} mono />
-                <Detail label="causality" value={causality(selected)} mono />
-                <Detail label="children" value={String(selected.childCount)} />
-                <Detail label="provenance" value={provenance(selected.entry)} />
-                <Detail label="subagent" value={selected.entry.subagentSessionId ?? "—"} mono />
-                <Detail label="started" value={time(selected.entry.startedAt)} />
-                <Detail label="finished" value={time(selected.entry.finishedAt)} />
-                <Detail label="duration" value={selected.entry.durationMs !== undefined ? `${selected.entry.durationMs}ms` : "—"} />
-                <Detail
-                  label="error"
-                  value={selected.entry.error
-                    ? `${selected.entry.error.code} · ${selected.entry.error.retryable ? "retryable" : "not retryable"} · ${selected.entry.error.origin}`
-                    : "—"}
-                />
-                <Detail label="record" value={`${selected.entry.recordKind}${selected.matched ? "" : " · context"}`} />
-              </div>
-            ) : (
-              <div className="text-[12px] text-[var(--color-ink-dim)]">{t("No invocation selected.")}</div>
-            )}
-          </aside>
+          <InvocationDetail selected={selected} />
         </div>
       )}
       <div className="text-[11px] text-[var(--color-ink-faint)]">
-        {t("Causal lifecycle metadata only — tool inputs are never shown. Filters keep unmatched ancestors as context; click a selected parent again to fold its subtree.")}
+        {t(
+          "Causal lifecycle metadata only — tool inputs are never shown. Filters keep unmatched ancestors as context; click a selected parent again to fold its subtree.",
+        )}
       </div>
     </div>
   );

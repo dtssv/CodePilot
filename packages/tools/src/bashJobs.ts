@@ -1,78 +1,74 @@
 // Background job registry for the bash tool, keyed by cwd (shared by bash/
 // bash_output/bash_kill). Jobs are detached children streaming to
-// `~/.codepilot/projects/<hash>/jobs/`. Cancel/session dispose leaves jobs
-// running; engine exit cascade-stops them. A hard engine kill skips that
-// hook, so the next engine reaps leftover trees from the process ledger.
+// `~/.codepilot/projects/<hash>/jobs/`. User Stop and session dispose
+// cascade-stop jobs owned by that session; engine exit cascade-stops the
+// rest. A hard engine kill skips that hook, so the next engine reaps leftover
+// trees from the process ledger.
 // Stale "running" jobs whose process is already gone load as "unknown".
 
-import { JOB_DISPLAY_TOOLS } from "@codepilot/toolkernel/jobDisplay.js";
+import { JOB_DISPLAY_TOOLS } from "@codepilot/kernel/jobDisplay.js";
 export { JOB_DISPLAY_TOOLS };
 import { createWriteStream, existsSync, mkdirSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
-import { projectStatePath } from "@codepilot/paths/projectState.js";
+import { projectStatePath } from "@codepilot/platform/projectState.js";
 import { modelShellEnv, type ShellEnvOptions } from "@codepilot/sandbox/sandbox.js";
 import { spawnPtyCommand, type IPty } from "./ptyProcess.js";
 import { pruneOldJobs } from "./bashJobLogs.js";
 import { killBashProcessTree } from "./bashKillTree.js";
-import {
-  killOwnedBashProcesses,
-  noteBashProcessJob,
-  recordBashProcess,
-  releaseBashProcess,
-} from "./bashProcessLedger.js";
+import { killOwnedBashProcesses, noteBashProcessJob, recordBashProcess, releaseBashProcess } from "./bashProcessLedger.js";
 
 export interface JobMeta {
   id: string;
   command: string;
- /** The user-facing command (before sandbox wrapping). The `command` field
- * holds the actual spawned string, which for sandboxed jobs is a long
- * `sandbox-exec -p '...'` wrapper that is useless to show. Prefer this for
- * any UI/steering text. Falls back to `command` when absent (old jobs). */
-  displayCommand?: string;
+  /** The user-facing command (before sandbox wrapping). The `command` field
+   * holds the actual spawned string, which for sandboxed jobs is a long
+   * `sandbox-exec -p '...'` wrapper that is useless to show. Prefer this for
+   * any UI/steering text. Falls back to `command` when absent. */
+  displayCommand?: string | undefined;
   cwd: string;
- /** Session (or sub-agent) that started this job. The registry is keyed only
-  * by cwd, so parallel sub-agents sharing a fallback cwd would otherwise be
-  * able to reach each other's jobs. `write_stdin` checks this to refuse
-  * cross-owner writes. Absent on jobs started before this field existed (and
-  * in minimal contexts); treated as "unowned" (no restriction) for back-compat. */
-  ownerSessionId?: string;
-  pid?: number;
+  /** Session (or sub-agent) that started this job. The registry is keyed only
+   * by cwd, so parallel sub-agents sharing a fallback cwd would otherwise be
+   * able to reach each other's jobs. `write_stdin` checks this to refuse
+   * cross-owner writes. Absent when a persisted job lacks the field (and in
+   * minimal contexts); treated as "unowned" (no restriction). */
+  ownerSessionId?: string | undefined;
+  pid?: number | undefined;
   startedAt: string;
   status: "running" | "exited" | "killed" | "failed" | "unknown";
-  exitCode?: number | null;
-  finishedAt?: string;
+  exitCode?: number | null | undefined;
+  finishedAt?: string | undefined;
   sandboxed: boolean;
   sandboxBackend: string;
   /** Durable form of suppressCompletionSteer: the model already observed or
    * explicitly caused this terminal transition, so reopen recovery must not
    * manufacture a second completion notice. */
-  completionNoticeSuppressed?: boolean;
+  completionNoticeSuppressed?: boolean | undefined;
 }
 
 interface BackgroundJob {
   meta: JobMeta;
   /** Pipe-backed child (adopted FG timeout, or PTY fallback). */
-  proc?: ChildProcess;
+  proc?: ChildProcess | undefined;
   /** Interactive PTY session (preferred for run_in_background + write_stdin). */
-  pty?: IPty;
+  pty?: IPty | undefined;
   logPath: string;
   metaPath: string;
   /** Resolves after terminal process output has been flushed to the durable log. */
-  logFlushed?: Promise<void>;
+  logFlushed?: Promise<void> | undefined;
   /**
    * Skip session completion steer when the model already observed this job
    * via `bash_output` (terminal status) or explicitly `bash_kill`'d it — so
    * the same tail is not steered back into context after an explicit read.
    */
-  suppressCompletionSteer?: boolean;
+  suppressCompletionSteer?: boolean | undefined;
 }
 
 export interface Registry {
   jobs: Map<string, BackgroundJob>;
- /** Listeners fired when a job transitions to a terminal state. */
+  /** Listeners fired when a job transitions to a terminal state. */
   completionListeners: Set<(meta: JobMeta) => void>;
 }
 
@@ -136,10 +132,7 @@ function ensureExitHook(): void {
  * killed, or errors). Returns an unsubscribe function. The session uses
  * this to push a steering message into the agent loop so the model learns
  * the job is done without having to poll. */
-export function onJobCompletion(
-  cwd: string,
-  listener: (meta: JobMeta) => void
-): () => void {
+export function onJobCompletion(cwd: string, listener: (meta: JobMeta) => void): () => void {
   const r = registryFor(cwd);
   r.completionListeners.add(listener);
   return () => r.completionListeners.delete(listener);
@@ -152,24 +145,26 @@ export function jobsDir(cwd: string): string {
 /** Default retention for finished job logs on disk. */
 interface SpawnJobSpec {
   command: string;
- /** User-facing command before sandbox wrapping (for UI/steering text). */
-  displayCommand?: string;
+  /** User-facing command before sandbox wrapping (for UI/steering text). */
+  displayCommand?: string | undefined;
   cwd: string;
- /** Owner session/sub-agent id, stamped onto the job for `write_stdin`
-  * ownership checks. Optional — absent → job is unowned (no restriction). */
-  ownerSessionId?: string;
- /** Shell executable and args prefix (from the sandbox wrapper). */
+  /** Owner session/sub-agent id, stamped onto the job for `write_stdin`
+   * ownership checks. Optional — absent → job is unowned (no restriction). */
+  ownerSessionId?: string | undefined;
+  /** Turn/session abort signal. Abort cascade-stops this job. */
+  signal?: AbortSignal | undefined;
+  /** Shell executable and args prefix (from the sandbox wrapper). */
   shell: string;
   shellArgs: string[];
   sandboxed: boolean;
   sandboxBackend: string;
   /** `shellEnv` config: optional secret filtering for the job's environment. */
-  shellEnv?: ShellEnvOptions;
+  shellEnv?: ShellEnvOptions | undefined;
   /**
    * Allocate a PTY (default false). Pipe-backed jobs avoid ANSI/CR
    * noise in build logs; set true for interactive prompts + write_stdin.
    */
-  tty?: boolean;
+  tty?: boolean | undefined;
 }
 
 /** Spawn a detached background job. PTY only when `tty: true` (default
@@ -196,6 +191,7 @@ export async function spawnBackgroundJob(spec: SpawnJobSpec): Promise<Background
         ownerSessionId: spec.ownerSessionId,
         sandboxed: spec.sandboxed,
         sandboxBackend: spec.sandboxBackend,
+        signal: spec.signal,
       });
     }
   }
@@ -214,6 +210,7 @@ export async function spawnBackgroundJob(spec: SpawnJobSpec): Promise<Background
     ownerSessionId: spec.ownerSessionId,
     sandboxed: spec.sandboxed,
     sandboxBackend: spec.sandboxBackend,
+    signal: spec.signal,
   });
 }
 
@@ -221,13 +218,14 @@ interface AdoptJobSpec {
   /** Still-running child (typically a foreground bash that hit its wall clock). */
   proc: ChildProcess;
   command: string;
-  displayCommand?: string;
+  displayCommand?: string | undefined;
   cwd: string;
-  ownerSessionId?: string;
+  ownerSessionId?: string | undefined;
   sandboxed: boolean;
   sandboxBackend: string;
   /** Bytes already read from stdout/stderr before adoption (written to the log first). */
-  initialOutput?: string;
+  initialOutput?: string | undefined;
+  signal?: AbortSignal | undefined;
 }
 
 /**
@@ -242,15 +240,16 @@ export async function adoptBackgroundJob(spec: AdoptJobSpec): Promise<Background
 }
 
 async function registerBackgroundJob(spec: {
-  proc?: ChildProcess;
-  pty?: IPty;
+  proc?: ChildProcess | undefined;
+  pty?: IPty | undefined;
   command: string;
-  displayCommand?: string;
+  displayCommand?: string | undefined;
   cwd: string;
-  ownerSessionId?: string;
+  ownerSessionId?: string | undefined;
   sandboxed: boolean;
   sandboxBackend: string;
-  initialOutput?: string;
+  initialOutput?: string | undefined;
+  signal?: AbortSignal | undefined;
 }): Promise<BackgroundJob> {
   if (!spec.proc && !spec.pty) {
     throw new Error("registerBackgroundJob: need proc or pty");
@@ -319,9 +318,8 @@ async function registerBackgroundJob(spec: {
   if (spec.pty) {
     // A PTY merges stdout/stderr into one stream.
     spec.pty.onData((data) => log.write(data));
-    spec.pty.onExit(({ exitCode }) =>
-      complete(meta.status === "killed" ? "killed" : "exited", exitCode ?? null),
-    );
+    spec.pty.onExit(({ exitCode }) => complete(meta.status === "killed" ? "killed" : "exited", exitCode ?? null));
+    bindJobAbort(job, spec.signal);
     await persistMeta(job);
     return job;
   }
@@ -339,8 +337,20 @@ async function registerBackgroundJob(spec: {
   proc.on("close", (code) => complete(meta.status === "killed" ? "killed" : "exited", code));
   proc.on("error", () => complete("failed", null));
 
+  bindJobAbort(job, spec.signal);
   await persistMeta(job);
   return job;
+}
+
+function bindJobAbort(job: BackgroundJob, signal: AbortSignal | undefined): void {
+  if (!signal) return;
+  const onAbort = (): void => {
+    job.suppressCompletionSteer = true;
+    job.meta.completionNoticeSuppressed = true;
+    void terminateJob(job, KILL_GRACE_MS);
+  };
+  if (signal.aborted) onAbort();
+  else signal.addEventListener("abort", onAbort, { once: true });
 }
 
 function fireCompletion(cwd: string, meta: JobMeta): void {
@@ -350,7 +360,7 @@ function fireCompletion(cwd: string, meta: JobMeta): void {
     try {
       l(meta);
     } catch {
- /* listener errors must not crash the close handler */
+      /* listener errors must not crash the close handler */
     }
   }
 }
@@ -378,8 +388,8 @@ export async function getJob(cwd: string, id: string): Promise<BackgroundJob | n
   if (!existsSync(metaPath)) return null;
   try {
     const meta = JSON.parse(await readFile(metaPath, "utf-8")) as JobMeta;
- // The process that owned it is gone (CodePilot restarted) — we can no
- // longer know its true state.
+    // The process that owned it is gone (CodePilot restarted) — we can no
+    // longer know its true state.
     if (meta.status === "running") meta.status = "unknown";
     return {
       meta,
@@ -395,10 +405,7 @@ export async function getJob(cwd: string, id: string): Promise<BackgroundJob | n
  * consider for completion delivery. Unlike image generation, a crashed engine
  * cannot prove a detached child died, so stale `running`/`unknown` rows are not
  * turned into completion notices; only explicit terminal states qualify. */
-export async function recoverableJobCompletions(
-  cwd: string,
-  ownerSessionId: string,
-): Promise<JobMeta[]> {
+export async function recoverableJobCompletions(cwd: string, ownerSessionId: string): Promise<JobMeta[]> {
   const terminal = (status: JobMeta["status"]) => status === "exited" || status === "killed" || status === "failed";
   const recovered = new Map<string, JobMeta>();
   const liveRegistry = registries.get(cwd);
@@ -442,10 +449,7 @@ export function listJobs(cwd: string): JobMeta[] {
  * Fail-soft: unknown job or missing `job_id` returns `input` unchanged.
  * Does not remove `job_id` — callers that parse the schema still see it.
  */
-export async function attachJobCommandForDisplay(
-  cwd: string,
-  input: unknown,
-): Promise<unknown> {
+export async function attachJobCommandForDisplay(cwd: string, input: unknown): Promise<unknown> {
   if (!input || typeof input !== "object") return input;
   const o = input as Record<string, unknown>;
   if (typeof o.job_id !== "string" || !o.job_id) return input;
@@ -476,8 +480,7 @@ export function describeUnknownJob(cwd: string, requestedId: string): string {
   }
   const lines = jobs
     .map((j) => {
-      const exit =
-        j.exitCode !== undefined && j.exitCode !== null ? ` (exit ${j.exitCode})` : "";
+      const exit = j.exitCode !== undefined && j.exitCode !== null ? ` (exit ${j.exitCode})` : "";
       const cmd = j.command.replace(/\s+/g, " ").trim().slice(0, 60);
       return `  - ${j.id}: ${j.status}${exit} — ${cmd}`;
     })
@@ -502,9 +505,22 @@ export async function killJob(cwd: string, id: string): Promise<boolean> {
   return true;
 }
 
+/** Cascade-stop running jobs owned by one session. User Stop and dispose use this. */
+export async function killJobsOwnedBy(cwd: string, ownerSessionId: string): Promise<number> {
+  const running: BackgroundJob[] = [];
+  for (const job of registryFor(cwd).jobs.values()) {
+    if (job.meta.status !== "running" || (!job.proc && !job.pty)) continue;
+    if (job.meta.ownerSessionId !== ownerSessionId) continue;
+    job.suppressCompletionSteer = true;
+    job.meta.completionNoticeSuppressed = true;
+    running.push(job);
+  }
+  await Promise.all(running.map((job) => terminateJob(job, KILL_GRACE_MS)));
+  return running.length;
+}
+
 /**
- * Cascade-stop every running background job. Call on engine process exit only,
- * not on turn cancel or session dispose (those leave servers up for reconnect).
+ * Cascade-stop every running background job. Engine process exit uses this.
  * @returns number of jobs signaled.
  */
 export async function killAllJobs(): Promise<number> {
@@ -577,18 +593,13 @@ export type WriteJobStdinResult =
  * Status is re-checked here since a job can exit between the caller's check
  * and the write. `appendNewline` (default true) appends `\n`; false for raw.
  */
-export async function writeJobStdin(
-  cwd: string,
-  id: string,
-  data: string,
-  opts: { appendNewline?: boolean } = {},
-): Promise<WriteJobStdinResult> {
+export async function writeJobStdin(cwd: string, id: string, data: string, opts: { appendNewline?: boolean | undefined } = {}): Promise<WriteJobStdinResult> {
   const job = registryFor(cwd).jobs.get(id);
   if (!job || (!job.proc && !job.pty)) return { ok: false, reason: "no-such-job" };
   if (job.meta.status !== "running") {
     return { ok: false, reason: "not-running", status: job.meta.status };
   }
-  const payload = opts.appendNewline === false ? data : data + "\n";
+  const payload = opts.appendNewline === false ? data : `${data}\n`;
 
   if (job.pty) {
     try {
@@ -638,10 +649,7 @@ export async function writeJobStdin(
  * Refuse cross-owner job access when both the job and the caller carry a
  * session id (parallel sub-agents sharing a cwd).
  */
-export function assertJobOwner(
-  job: BackgroundJob,
-  sessionId: string | undefined,
-): string | null {
+export function assertJobOwner(job: BackgroundJob, sessionId: string | undefined): string | null {
   if (job.meta.ownerSessionId && sessionId && job.meta.ownerSessionId !== sessionId) {
     return `job ${job.meta.id} belongs to a different agent and cannot be accessed from here`;
   }

@@ -1,0 +1,50 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": "src",
+    "composite": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
+  },
+  "include": ["src/**/*"],
+  "references": [
+    {
+      "path": "../browser"
+    },
+    {
+      "path": "../contracts"
+    },
+    {
+      "path": "../hooks"
+    },
+    {
+      "path": "../mcp"
+    },
+    {
+      "path": "../permissions"
+    },
+    {
+      "path": "../platform"
+    },
+    {
+      "path": "../providers"
+    },
+    {
+      "path": "../sandbox"
+    },
+    {
+      "path": "../subagent"
+    },
+    {
+      "path": "../tools"
+    },
+    {
+      "path": "../trust"
+    }
+  ]
+}

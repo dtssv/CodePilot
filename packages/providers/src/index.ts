@@ -9,7 +9,10 @@ export type {
   StreamEvent,
   AssistantAccumulator,
 } from "@codepilot/contracts/chatProvider.js";
-export { renderContent, userMessage } from "@codepilot/contracts/chatProvider.js";
+export {
+  renderContent,
+  userMessage,
+} from "@codepilot/contracts/chatProvider.js";
 export { AnthropicProvider } from "./anthropic.js";
 export type { AnthropicProviderOptions } from "./anthropic.js";
 export { OpenAIProvider } from "./openai.js";
@@ -41,3 +44,4 @@ export * from "./connectors.js";
 export * from "./connectorsSeed.js";
 export * from "./remoteCatalog.js";
 export * from "./providerTemplates.js";
+export * from "./localDiscovery.js";

@@ -3,27 +3,21 @@
 // the package that owns them.
 
 import { describe, expect, it } from "vitest";
-import {
-  linkAbortSignal,
-  parseCsv,
-  Semaphore,
-  SubagentTimeoutError,
-  withSubagentTimeout,
-} from "@codepilot/subagent/subagentPrimitives.js";
-import {
-  annotateSubagentReport,
-  scanSubagentOutput,
-  SUBAGENT_AUTHORITY_DISCLAIMER,
-} from "@codepilot/subagent/outputScan.js";
+import { linkAbortSignal, parseCsv, Semaphore, SubagentTimeoutError, withSubagentTimeout } from "../src/subagentPrimitives.js";
+import { annotateSubagentReport, scanSubagentOutput, SUBAGENT_AUTHORITY_DISCLAIMER } from "../src/outputScan.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe("withSubagentTimeout", () => {
   it("passes an under-budget result through untouched", async () => {
-    const value = await withSubagentTimeout(async () => {
-      await sleep(5);
-      return "done";
-    }, 1_000, undefined);
+    const value = await withSubagentTimeout(
+      async () => {
+        await sleep(5);
+        return "done";
+      },
+      1_000,
+      undefined,
+    );
     expect(value).toBe("done");
   });
 
@@ -32,7 +26,9 @@ describe("withSubagentTimeout", () => {
     const err = await withSubagentTimeout(
       () => sleep(5_000).then(() => "late"),
       20,
-      () => { hookFired = true; },
+      () => {
+        hookFired = true;
+      },
     ).catch((e) => e);
     expect(err).toBeInstanceOf(SubagentTimeoutError);
     expect((err as SubagentTimeoutError).code).toBe("subagent_timeout");
@@ -43,19 +39,19 @@ describe("withSubagentTimeout", () => {
   it("observes a timeout even when the child eventually succeeds", async () => {
     // The contract is budget enforcement, not outcome racing: a late success
     // must not retroactively become the result.
-    const result = await withSubagentTimeout(
-      () => sleep(60).then(() => "late-success"),
-      10,
-      undefined,
-    ).catch((e) => e);
+    const result = await withSubagentTimeout(() => sleep(60).then(() => "late-success"), 10, undefined).catch((e) => e);
     expect(result).toBeInstanceOf(SubagentTimeoutError);
   });
 
   it("no budget means no timeout machinery", async () => {
-    const value = await withSubagentTimeout(async () => {
-      await sleep(10);
-      return "unbounded";
-    }, undefined, undefined);
+    const value = await withSubagentTimeout(
+      async () => {
+        await sleep(10);
+        return "unbounded";
+      },
+      undefined,
+      undefined,
+    );
     expect(value).toBe("unbounded");
   });
 });
@@ -104,12 +100,7 @@ describe("Semaphore", () => {
       await sleep(15);
       inFlight--;
     };
-    await Promise.all([
-      sem.withPermit(work),
-      sem.withPermit(work),
-      sem.withPermit(work),
-      sem.withPermit(work),
-    ]);
+    await Promise.all([sem.withPermit(work), sem.withPermit(work), sem.withPermit(work), sem.withPermit(work)]);
     expect(peak).toBe(2);
   });
 
@@ -125,10 +116,7 @@ describe("Semaphore", () => {
     // Once the holder finishes, a fresh acquire succeeds immediately — the
     // aborted waiter did not consume the released permit.
     await holder;
-    const acquired = await Promise.race([
-      sem.acquire().then(() => "acquired"),
-      sleep(50).then(() => "starved"),
-    ]);
+    const acquired = await Promise.race([sem.acquire().then(() => "acquired"), sleep(50).then(() => "starved")]);
     expect(acquired).toBe("acquired");
   });
 
@@ -153,7 +141,10 @@ describe("parseCsv", () => {
   });
 
   it("drops blank rows but keeps a trailing final row", () => {
-    expect(parseCsv("a,b\n\n\nc,d")).toEqual([["a", "b"], ["c", "d"]]);
+    expect(parseCsv("a,b\n\n\nc,d")).toEqual([
+      ["a", "b"],
+      ["c", "d"],
+    ]);
   });
 });
 

@@ -5,7 +5,7 @@
  */
 import type { UsageInfo } from "@codepilot/contracts/blocks.js";
 import type { Event } from "@codepilot/contracts/events.js";
-import { classifyRunExitCode, extractExitFrames } from "@codepilot/contracts/exitCodes.js";
+import { classifyStopReasonExit, extractExitFrames } from "@codepilot/contracts/exitCodes.js";
 
 /** The minimal session surface headless mode needs. The concrete `Session`
  * class (and any test fake) is structurally compatible; kept narrow so this
@@ -13,8 +13,14 @@ import { classifyRunExitCode, extractExitFrames } from "@codepilot/contracts/exi
 export interface HeadlessSession {
   readonly id: string;
   subscribe(listener: (ev: Event) => void): () => void;
-  turns: { prompt(text: string): Promise<unknown> };
-  introspection: { filterToolRegistry(allowed: string[]): void; getUsage(): UsageInfo };
+  turns: {
+    prompt(text: string): Promise<unknown>;
+    lastStopReason?: () => string | undefined;
+  };
+  introspection: {
+    filterToolRegistry(allowed: string[]): void;
+    getUsage(): UsageInfo;
+  };
 }
 
 export type OutputFormat = "text" | "json" | "stream-json";
@@ -30,7 +36,7 @@ export interface HeadlessResult {
   /** Aggregated token usage for the run. */
   usage: UsageInfo;
   /** Approximate USD cost, when computable. */
-  cost_usd?: number;
+  cost_usd?: number | undefined;
   /** Wall-clock duration of the run, in ms. */
   duration_ms: number;
   /** Number of assistant turns (messages) produced. */
@@ -52,11 +58,11 @@ export interface HeadlessOptions {
   /** Restrict which tools the agent can use. Turn limits are config-driven
    * (`config.maxTurns`, applied at session creation), so there is no maxTurns
    * option here. */
-  allowedTools?: string[];
+  allowedTools?: string[] | undefined;
   /** Sink for every output line (a trailing newline is appended per line).
    * Defaults to `process.stdout.write`. Injected in tests and reused by every
    * entry point so the contract is identical across surfaces. */
-  write?: (line: string) => void;
+  write?: ((line: string) => void) | undefined;
 }
 
 /**
@@ -66,7 +72,7 @@ export interface HeadlessOptions {
 export async function runHeadless(opts: HeadlessOptions): Promise<HeadlessResult> {
   const { session, prompt, format, allowedTools } = opts;
   const emit = opts.write ?? ((line: string) => void process.stdout.write(line));
-  const writeNdjson = (value: unknown): void => emit(JSON.stringify(value) + "\n");
+  const writeNdjson = (value: unknown): void => emit(`${JSON.stringify(value)}\n`);
   const startedAt = Date.now();
 
   // Apply tool restriction before prompting: filter the session's tool
@@ -112,9 +118,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<HeadlessResult
   const producedNothing = finalText.trim() === "" && errors.length > 0;
   const success = lastError === null && !producedNothing;
 
-  const exitCode = classifyRunExitCode(
-    extractExitFrames(events, { failed: !success }),
-  );
+  const exitCode = classifyStopReasonExit(session.turns.lastStopReason?.(), extractExitFrames(events, { failed: !success }));
 
   const result: HeadlessResult = {
     type: "result",
@@ -131,7 +135,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<HeadlessResult
   };
 
   if (format === "text") {
-    emit(result.result + "\n");
+    emit(`${result.result}\n`);
     return result;
   }
   // json: one result object. stream-json: events already streamed, close with

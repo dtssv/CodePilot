@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ModelCapabilitiesSchema } from "@codepilot/providers/schemaModels.js";
 import { resolveModelCapabilities } from "@codepilot/providers/providerCatalog.js";
-import { streamWithBodyRetry } from "@codepilot/providers/streamRetry.js";
+import { streamWithBodyRetry } from "../src/streamRetry.js";
 import { withProviderCapabilities } from "@codepilot/providers/capabilities.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
@@ -10,9 +10,17 @@ describe("model retry budget capabilities", () => {
     const parsed = ModelCapabilitiesSchema.parse({
       contextWindow: 100_000,
       modalities: ["text"],
-      retryBudget: { streamAttempts: 8, unreachableRetries: 20, timeoutRetries: 2 },
+      retryBudget: {
+        streamAttempts: 8,
+        unreachableRetries: 20,
+        timeoutRetries: 2,
+      },
     });
-    expect(parsed.retryBudget).toEqual({ streamAttempts: 8, unreachableRetries: 20, timeoutRetries: 2 });
+    expect(parsed.retryBudget).toEqual({
+      streamAttempts: 8,
+      unreachableRetries: 20,
+      timeoutRetries: 2,
+    });
   });
 
   it("preserves the configured retry budget when catalog capabilities are refreshed", () => {
@@ -179,7 +187,10 @@ describe("withProviderCapabilities retry budget injection", () => {
       },
     } as never);
     await drain(wrapped.stream({ model: "model-x", messages: [] }));
-    expect(captured.opts?.retryBudget).toEqual({ streamAttempts: 9, timeoutRetries: 1 });
+    expect(captured.opts?.retryBudget).toEqual({
+      streamAttempts: 9,
+      timeoutRetries: 1,
+    });
   });
 
   it("caller-explicit retryBudget wins over the model declaration", async () => {
@@ -199,7 +210,11 @@ describe("withProviderCapabilities retry budget injection", () => {
       },
     } as never);
     await drain(
-      wrapped.stream({ model: "model-x", messages: [], retryBudget: { streamAttempts: 2 } }),
+      wrapped.stream({
+        model: "model-x",
+        messages: [],
+        retryBudget: { streamAttempts: 2 },
+      }),
     );
     expect(captured.opts?.retryBudget).toEqual({ streamAttempts: 2 });
   });

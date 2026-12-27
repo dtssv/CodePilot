@@ -16,10 +16,7 @@ describe("HookEngine expanded events", () => {
     dir = mkdtempSync(join(tmpdir(), "hook-ev-"));
     const log = join(dir, "payload.log");
     const script = writeHookScript(dir, "hook.sh", `#!/bin/sh\ncat > "${log}"\nexit 0\n`).command;
-    const h = new HookEngine(
-      { PermissionRequest: [{ matcher: "bash", command: script }] },
-      dir,
-    );
+    const h = new HookEngine({ PermissionRequest: [{ matcher: "bash", command: script }] }, dir);
     h.setTrustFile(join(dir, "trust.json"));
     await h.approveHook(script);
     await h.loadTrustedHashes();
@@ -38,10 +35,7 @@ describe("HookEngine expanded events", () => {
   it("PostToolUseFailure can replace error text", async () => {
     dir = mkdtempSync(join(tmpdir(), "ptuf-"));
     const script = writeHookScript(dir, "sanitize.sh", `#!/bin/sh\necho '{"updatedResult":"[redacted failure]" }'\nexit 0\n`).command;
-    const h = new HookEngine(
-      { PostToolUseFailure: [{ matcher: "bash", command: script }] },
-      dir,
-    );
+    const h = new HookEngine({ PostToolUseFailure: [{ matcher: "bash", command: script }] }, dir);
     h.setTrustFile(join(dir, "trust.json"));
     await h.approveHook(script);
     await h.loadTrustedHashes();
@@ -58,34 +52,32 @@ describe("HookEngine expanded events", () => {
     await h.approveHook(script);
     await h.loadTrustedHashes();
     await h.runSetup({ resumed: true, sessionId: "sess_1" });
-    const payload = JSON.parse(
-      await import("node:fs/promises").then((fs) => fs.readFile(log, "utf8")),
-    ) as { event: string; resumed: boolean; session_id: string };
+    const payload = JSON.parse(await import("node:fs/promises").then((fs) => fs.readFile(log, "utf8"))) as {
+      event: string;
+      resumed: boolean;
+      session_id: string;
+    };
     expect(payload.event).toBe("Setup");
     expect(payload.resumed).toBe(true);
     expect(payload.session_id).toBe("sess_1");
   });
 
-  it("failClosed blocks a PreToolUse hook that exits non-zero; undeclared default now blocks too (flipped)", async () => {
+  it("failClosed blocks a PreToolUse hook that exits non-zero; an undeclared default blocks too", async () => {
     dir = mkdtempSync(join(tmpdir(), "hook-failclosed-"));
     const script = writeHookScript(dir, "fail.sh", "#!/bin/sh\nexit 1\n").command;
 
-    const open = new HookEngine(
-      { PreToolUse: [{ matcher: "bash", command: script }] },
-      dir,
-    );
+    const open = new HookEngine({ PreToolUse: [{ matcher: "bash", command: script }] }, dir);
     open.setTrustFile(join(dir, "trust-open.json"));
     await open.approveHook(script);
     await open.loadTrustedHashes();
-    const blockedDefault = await open.runPreToolUse("bash", { command: "echo hi" });
-    // The flipped default: an undeclared decision-gate hook that cannot run
-    // blocks — silent protection loss is the worse failure.
+    const blockedDefault = await open.runPreToolUse("bash", {
+      command: "echo hi",
+    });
+    // An undeclared decision-gate hook that cannot run blocks — silent
+    // protection loss is the worse failure.
     expect(blockedDefault.action).toBe("block");
 
-    const closed = new HookEngine(
-      { PreToolUse: [{ matcher: "bash", command: script, failClosed: true }] },
-      dir,
-    );
+    const closed = new HookEngine({ PreToolUse: [{ matcher: "bash", command: script, failClosed: true }] }, dir);
     closed.setTrustFile(join(dir, "trust-closed.json"));
     await closed.approveHook(script);
     await closed.loadTrustedHashes();
@@ -99,11 +91,17 @@ describe("HookEngine expanded events", () => {
     const script = writeHookScript(dir, "ok.sh", "#!/bin/sh\nexit 0\n").command;
     const h = new HookEngine(
       {
-        PreToolUse: [{
-          matcher: "bash",
-          command: script,
-          provenance: { kind: "config", layer: "repo", path: join(dir, "config.json") },
-        }],
+        PreToolUse: [
+          {
+            matcher: "bash",
+            command: script,
+            provenance: {
+              kind: "config",
+              layer: "repo",
+              path: join(dir, "config.json"),
+            },
+          },
+        ],
       },
       dir,
     );
@@ -135,12 +133,18 @@ describe("HookEngine expanded events", () => {
     const script = writeHookScript(dir, "fail.sh", "#!/bin/sh\nexit 1\n").command;
     const h = new HookEngine(
       {
-        PreToolUse: [{
-          matcher: "bash",
-          command: script,
-          failClosed: true,
-          provenance: { kind: "plugin", name: "guardian", path: "/tmp/guardian" },
-        }],
+        PreToolUse: [
+          {
+            matcher: "bash",
+            command: script,
+            failClosed: true,
+            provenance: {
+              kind: "plugin",
+              name: "guardian",
+              path: "/tmp/guardian",
+            },
+          },
+        ],
       },
       dir,
     );
@@ -155,10 +159,7 @@ describe("HookEngine expanded events", () => {
   it("failClosed blocks non-empty invalid JSON from a PreToolUse hook", async () => {
     dir = mkdtempSync(join(tmpdir(), "hook-json-"));
     const script = writeHookScript(dir, "bad-json.sh", "#!/bin/sh\necho not-json\nexit 0\n").command;
-    const h = new HookEngine(
-      { PreToolUse: [{ matcher: "bash", command: script, failClosed: true }] },
-      dir,
-    );
+    const h = new HookEngine({ PreToolUse: [{ matcher: "bash", command: script, failClosed: true }] }, dir);
     h.setTrustFile(join(dir, "trust.json"));
     await h.approveHook(script);
     await h.loadTrustedHashes();
@@ -181,7 +182,12 @@ describe("HookEngine SessionEnd", () => {
     const failing = writeHookScript(dir, "fail.sh", "#!/bin/sh\nexit 1\n").command;
 
     const h = new HookEngine(
-      { SessionEnd: [{ matcher: "*", command: script }, { matcher: "*", command: failing }] },
+      {
+        SessionEnd: [
+          { matcher: "*", command: script },
+          { matcher: "*", command: failing },
+        ],
+      },
       dir,
     );
     h.setTrustFile(join(dir, "trust.json"));
@@ -190,9 +196,7 @@ describe("HookEngine SessionEnd", () => {
     await h.loadTrustedHashes();
 
     const r = await h.runSessionEnd({ sessionId: "sess_42" });
-    const payload = JSON.parse(
-      await import("node:fs/promises").then((fs) => fs.readFile(log, "utf8")),
-    ) as { event: string; session_id: string };
+    const payload = JSON.parse(await import("node:fs/promises").then((fs) => fs.readFile(log, "utf8"))) as { event: string; session_id: string };
     expect(payload.event).toBe("SessionEnd");
     expect(payload.session_id).toBe("sess_42");
     // The failing hook surfaces as a warning, not a throw.

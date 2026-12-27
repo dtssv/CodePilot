@@ -55,7 +55,6 @@ function makeHost() {
   return { host: createBrowserHost(deps), events, webviews };
 }
 
-
 function fakeWebviewWithEvents(listeners: Map<string, Array<(event?: unknown) => void>>) {
   return {
     src: "about:blank",
@@ -74,7 +73,11 @@ function fakeWebviewWithEvents(listeners: Map<string, Array<(event?: unknown) =>
 describe("browser host executor", () => {
   test("openTab creates a webview, points it at the url, and answers state", async () => {
     const { host, webviews } = makeHost();
-    const result = (await host.execute({ kind: "openTab", tabId: "tab_a", url: "http://fixture/" })) as {
+    const result = (await host.execute({
+      kind: "openTab",
+      tabId: "tab_a",
+      url: "http://fixture/",
+    })) as {
       url: string;
     };
     expect(webviews.length).toBe(1);
@@ -84,9 +87,17 @@ describe("browser host executor", () => {
 
   test("evaluate forwards source to the owning tab's webview", async () => {
     const { host, webviews } = makeHost();
-    await host.execute({ kind: "openTab", tabId: "tab_a", url: "http://fixture/" });
+    await host.execute({
+      kind: "openTab",
+      tabId: "tab_a",
+      url: "http://fixture/",
+    });
     webviews[0]!.evaluateResponse = 42;
-    const result = await host.execute({ kind: "evaluate", tabId: "tab_a", source: "1+1" });
+    const result = await host.execute({
+      kind: "evaluate",
+      tabId: "tab_a",
+      source: "1+1",
+    });
     expect(webviews[0]!.evaluatelog).toContain("1+1");
     expect(result).toBe(42);
   });
@@ -98,7 +109,11 @@ describe("browser host executor", () => {
 
   test("click dispatches real input events at the given coordinates", async () => {
     const { host, webviews } = makeHost();
-    await host.execute({ kind: "openTab", tabId: "tab_a", url: "http://fixture/" });
+    await host.execute({
+      kind: "openTab",
+      tabId: "tab_a",
+      url: "http://fixture/",
+    });
     await host.execute({ kind: "click", tabId: "tab_a", x: 25, y: 30 });
     const events = webviews[0]!.inputEvents;
     const down = events.find((e) => e.type === "mouseDown");
@@ -109,7 +124,11 @@ describe("browser host executor", () => {
 
   test("key commands map named keys to keyDown/keyUp pairs", async () => {
     const { host, webviews } = makeHost();
-    await host.execute({ kind: "openTab", tabId: "tab_a", url: "http://fixture/" });
+    await host.execute({
+      kind: "openTab",
+      tabId: "tab_a",
+      url: "http://fixture/",
+    });
     await host.execute({ kind: "key", tabId: "tab_a", key: "Enter" });
     const events = webviews[0]!.inputEvents;
     expect(events.some((e) => e.type === "keyDown" && e.keyCode === "Enter")).toBe(true);
@@ -118,7 +137,11 @@ describe("browser host executor", () => {
 
   test("single-character keys go out as char events", async () => {
     const { host, webviews } = makeHost();
-    await host.execute({ kind: "openTab", tabId: "tab_a", url: "http://fixture/" });
+    await host.execute({
+      kind: "openTab",
+      tabId: "tab_a",
+      url: "http://fixture/",
+    });
     await host.execute({ kind: "key", tabId: "tab_a", key: "a" });
     const events = webviews[0]!.inputEvents;
     expect(events.some((e) => e.type === "char" && e.keyCode === "a")).toBe(true);
@@ -126,16 +149,32 @@ describe("browser host executor", () => {
 
   test("wheel commands become mouseWheel input events", async () => {
     const { host, webviews } = makeHost();
-    await host.execute({ kind: "openTab", tabId: "tab_a", url: "http://fixture/" });
-    await host.execute({ kind: "wheel", tabId: "tab_a", deltaX: 0, deltaY: 240 });
+    await host.execute({
+      kind: "openTab",
+      tabId: "tab_a",
+      url: "http://fixture/",
+    });
+    await host.execute({
+      kind: "wheel",
+      tabId: "tab_a",
+      deltaX: 0,
+      deltaY: 240,
+    });
     const wheel = webviews[0]!.inputEvents.find((e) => e.type === "mouseWheel");
     expect(wheel).toMatchObject({ deltaX: 0, deltaY: 240 });
   });
 
   test("capture returns base64 png with dimensions", async () => {
     const { host } = makeHost();
-    await host.execute({ kind: "openTab", tabId: "tab_a", url: "http://fixture/" });
-    const result = (await host.execute({ kind: "capture", tabId: "tab_a" })) as { pngBase64: string };
+    await host.execute({
+      kind: "openTab",
+      tabId: "tab_a",
+      url: "http://fixture/",
+    });
+    const result = (await host.execute({
+      kind: "capture",
+      tabId: "tab_a",
+    })) as { pngBase64: string };
     const bytes = Buffer.from(result.pngBase64, "base64");
     expect(bytes[0]).toBe(0x89);
     expect(bytes.length).toBe(5);
@@ -143,7 +182,11 @@ describe("browser host executor", () => {
 
   test("webview navigation events are pushed upstream as generation signals", async () => {
     const { host, events, webviews } = makeHost();
-    await host.execute({ kind: "openTab", tabId: "tab_a", url: "http://fixture/" });
+    await host.execute({
+      kind: "openTab",
+      tabId: "tab_a",
+      url: "http://fixture/",
+    });
     webviews[0]!.fire("did-navigate", { url: "http://fixture/next" });
     const nav = events.find((e) => (e as { kind: string }).kind === "navigated") as {
       tabId: string;
@@ -155,7 +198,11 @@ describe("browser host executor", () => {
 
   test("closeTab removes the webview and later commands on it fail", async () => {
     const { host, webviews } = makeHost();
-    await host.execute({ kind: "openTab", tabId: "tab_a", url: "http://fixture/" });
+    await host.execute({
+      kind: "openTab",
+      tabId: "tab_a",
+      url: "http://fixture/",
+    });
     await host.execute({ kind: "closeTab", tabId: "tab_a" });
     expect(webviews[0]!.destroyed).toBe(true);
     await expect(host.execute({ kind: "evaluate", tabId: "tab_a", source: "1" })).rejects.toThrow();
@@ -163,8 +210,16 @@ describe("browser host executor", () => {
 
   test("closeBackend tears down every webview and pushes detach", async () => {
     const { host, events, webviews } = makeHost();
-    await host.execute({ kind: "openTab", tabId: "tab_a", url: "http://fixture/" });
-    await host.execute({ kind: "openTab", tabId: "tab_b", url: "http://fixture/2" });
+    await host.execute({
+      kind: "openTab",
+      tabId: "tab_a",
+      url: "http://fixture/",
+    });
+    await host.execute({
+      kind: "openTab",
+      tabId: "tab_b",
+      url: "http://fixture/2",
+    });
     await host.execute({ kind: "closeBackend" });
     expect(webviews.every((w) => w.destroyed)).toBe(true);
     expect(events.some((e) => (e as { kind: string }).kind === "detached")).toBe(true);
@@ -184,7 +239,12 @@ describe("console capture", () => {
     for (const handler of listeners.get("console-message") ?? []) {
       handler({ level: 2, message: "page-warns" });
     }
-    expect(events).toContainEqual({ kind: "console", tabId: "t1", level: "warning", text: "page-warns" });
+    expect(events).toContainEqual({
+      kind: "console",
+      tabId: "t1",
+      level: "warning",
+      text: "page-warns",
+    });
   });
 
   test("uncaught exceptions map to error-level pageerror events", async () => {

@@ -3,22 +3,26 @@
 import type { UsageInfo } from "@codepilot/contracts/blocks.js";
 
 export type OpenAIUsagePayload = {
-  prompt_tokens?: number;
-  completion_tokens?: number;
-  input_tokens?: number;
-  output_tokens?: number;
-  cached_tokens?: number;
-  prompt_cache_hit_tokens?: number;
-  cache_creation_input_tokens?: number;
-  cache_read_input_tokens?: number;
-  prompt_tokens_details?: {
-    cached_tokens?: number;
-    cache_write_tokens?: number;
-  };
-  input_tokens_details?: {
-    cached_tokens?: number;
-    cache_write_tokens?: number;
-  };
+  prompt_tokens?: number | undefined;
+  completion_tokens?: number | undefined;
+  input_tokens?: number | undefined;
+  output_tokens?: number | undefined;
+  cached_tokens?: number | undefined;
+  prompt_cache_hit_tokens?: number | undefined;
+  cache_creation_input_tokens?: number | undefined;
+  cache_read_input_tokens?: number | undefined;
+  prompt_tokens_details?:
+    | {
+        cached_tokens?: number | undefined;
+        cache_write_tokens?: number | undefined;
+      }
+    | undefined;
+  input_tokens_details?:
+    | {
+        cached_tokens?: number | undefined;
+        cache_write_tokens?: number | undefined;
+      }
+    | undefined;
 };
 
 /** Map provider usage → {@link UsageInfo}. OpenAI itself never reports a
@@ -32,10 +36,7 @@ export function mapOpenAIUsage(usage: OpenAIUsagePayload): UsageInfo {
   // Anthropic-gateway fields (cache_read_input_tokens) report input already
   // exclusive — subtracting would double-discount.
   const inclusiveCached =
-    usage.prompt_tokens_details?.cached_tokens ??
-    usage.input_tokens_details?.cached_tokens ??
-    usage.prompt_cache_hit_tokens ??
-    usage.cached_tokens;
+    usage.prompt_tokens_details?.cached_tokens ?? usage.input_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens ?? usage.cached_tokens;
   const anthropicCached = usage.cache_read_input_tokens;
   const cached = inclusiveCached ?? anthropicCached;
   const cachedN = typeof cached === "number" ? cached : 0;
@@ -49,10 +50,7 @@ export function mapOpenAIUsage(usage: OpenAIUsagePayload): UsageInfo {
     promptTokens: subtract ? rawInput : rawInput + cachedN + (usage.cache_creation_input_tokens ?? 0),
   };
   if (typeof cached === "number") info.cacheRead = cached;
-  const written =
-    usage.prompt_tokens_details?.cache_write_tokens ??
-    usage.input_tokens_details?.cache_write_tokens ??
-    usage.cache_creation_input_tokens;
+  const written = usage.prompt_tokens_details?.cache_write_tokens ?? usage.input_tokens_details?.cache_write_tokens ?? usage.cache_creation_input_tokens;
   if (typeof written === "number" && written > 0) info.cacheWrite = written;
   return info;
 }

@@ -22,8 +22,8 @@ import { authorizeUpgrade, rejectUpgrade } from "./wsUpgrade.js";
 // ---------------------------------------------------------------------------
 
 export interface WebSocketServerOptions extends ServerOptions {
- /** Port to listen on. 0 picks a free one (read it back from the handle). */
-  port?: number;
+  /** Port to listen on. 0 picks a free one (read it back from the handle). */
+  port?: number | undefined;
   /**
    * Unix domain socket path to listen on INSTEAD of TCP. Local-only posture:
    * filesystem permissions replace network reachability as the access-control
@@ -31,64 +31,64 @@ export interface WebSocketServerOptions extends ServerOptions {
    * the socket file is not the authorization boundary. Browsers cannot dial
    * unix sockets, so this mode is for CLI/TUI/IDE attach, not web remote.
    */
-  socketPath?: string;
- /** Interface to bind. Default `127.0.0.1` — see the security notes above. */
-  host?: string;
- /**
-  * Host to ADVERTISE in the handle's `host`/`url` when it must differ from the
-  * bind `host` (e.g. bind `0.0.0.0` for LAN but advertise `127.0.0.1` so
-  * loopback-only discovery keeps working). Defaults to `host`.
-  */
-  advertiseHost?: string;
- /**
- * Shared secret every upgrade must present, as `?token=<t>` or
- * `Authorization: Bearer <t>`. Generated randomly when omitted. Set
- * `auth: "none"` to disable the check entirely (tests / trusted networks).
- */
-  token?: string;
-  auth?: "token" | "none";
- /**
- * Extra browser origins allowed (localhost + 127.0.0.1 are always allowed).
- * `"*"` accepts any origin — that removes the only defence against a
- * malicious page, so pair it with `auth: "token"` and a guarded token.
- */
-  allowedOrigins?: string[];
- /** Ping interval in ms for dropping dead sockets. Default 30_000; 0 disables. */
-  heartbeatMs?: number;
- /**
- * Refuse connections beyond this many concurrent clients. Each client can
- * start its own agent loops, so this is a resource bound, not politeness.
- * Default 16.
- */
-  maxConnections?: number;
- /** Called whenever a client connects or disconnects (for CLI logging). */
-  onConnection?: (info: { count: number; remote?: string }) => void;
- /**
-  * Optional static asset dir for the web SPA. Served with SPA fallback
-  * (extensionless → `index.html`); traversal outside root rejected. Static
-  * GETs aren't token-gated (the token gates the WS handshake).
-  */
-  staticRoot?: string;
+  socketPath?: string | undefined;
+  /** Interface to bind. Default `127.0.0.1` — see the security notes above. */
+  host?: string | undefined;
+  /**
+   * Host to ADVERTISE in the handle's `host`/`url` when it must differ from the
+   * bind `host` (e.g. bind `0.0.0.0` for LAN but advertise `127.0.0.1` so
+   * loopback-only discovery keeps working). Defaults to `host`.
+   */
+  advertiseHost?: string | undefined;
+  /**
+   * Shared secret every upgrade must present, as `?token=<t>` or
+   * `Authorization: Bearer <t>`. Generated randomly when omitted. Set
+   * `auth: "none"` to disable the check entirely (tests / trusted networks).
+   */
+  token?: string | undefined;
+  auth?: "token" | "none" | undefined;
+  /**
+   * Extra browser origins allowed (localhost + 127.0.0.1 are always allowed).
+   * `"*"` accepts any origin — that removes the only defence against a
+   * malicious page, so pair it with `auth: "token"` and a guarded token.
+   */
+  allowedOrigins?: string[] | undefined;
+  /** Ping interval in ms for dropping dead sockets. Default 30_000; 0 disables. */
+  heartbeatMs?: number | undefined;
+  /**
+   * Refuse connections beyond this many concurrent clients. Each client can
+   * start its own agent loops, so this is a resource bound, not politeness.
+   * Default 16.
+   */
+  maxConnections?: number | undefined;
+  /** Called whenever a client connects or disconnects (for CLI logging). */
+  onConnection?: ((info: { count: number; remote?: string | undefined }) => void) | undefined;
+  /**
+   * Optional static asset dir for the web SPA. Served with SPA fallback
+   * (extensionless → `index.html`); traversal outside root rejected. Static
+   * GETs aren't token-gated (the token gates the WS handshake).
+   */
+  staticRoot?: string | undefined;
   /** Embed the browser tunnel forward proxy on this listener. The proxy shares
    * the server token as its credential — it forwards to arbitrary destinations
    * by design (that is the feature), so it only exists when the browser
    * feature is configured to share the daemon network position. */
-  browserTunnel?: boolean;
+  browserTunnel?: boolean | undefined;
 }
 
 export interface WebSocketServerHandle {
- /** The bound port (useful when `port: 0` was requested). */
+  /** The bound port (useful when `port: 0` was requested). */
   readonly port: number;
   readonly host: string;
- /** The token clients must present, or undefined when auth is disabled. */
-  readonly token?: string;
- /** `ws://host:port` plus the token query when auth is enabled. */
+  /** The token clients must present, or undefined when auth is disabled. */
+  readonly token?: string | undefined;
+  /** `ws://host:port` plus the token query when auth is enabled. */
   readonly url: string;
- /** Number of live client connections. */
+  /** Number of live client connections. */
   connectionCount(): number;
- /** Unix socket path when bound to one — absent in TCP mode. */
-  socketPath?: string;
- /** Stop listening and tear down every connection's sessions. */
+  /** Unix socket path when bound to one — absent in TCP mode. */
+  socketPath?: string | undefined;
+  /** Stop listening and tear down every connection's sessions. */
   close(): Promise<void>;
 }
 
@@ -105,16 +105,13 @@ const MAX_PAYLOAD_BYTES = 32 * 1024 * 1024;
  * is set) serves the web SPA over plain GET. What gates a connection is the
  * origin + token check in {@link checkUpgrade}.
  */
-export async function startWebSocketServer(
-  opts: WebSocketServerOptions = {},
-): Promise<WebSocketServerHandle> {
+export async function startWebSocketServer(opts: WebSocketServerOptions = {}): Promise<WebSocketServerHandle> {
   // A replaced or force-killed engine cannot run its exit hook. Stop bash
   // trees whose owner is gone before this listener accepts clients.
   await reapOrphanedBashProcesses().catch(() => {});
   const host = opts.host ?? DEFAULT_HOST;
   const authMode = opts.auth ?? "token";
-  const token =
-    authMode === "none" ? undefined : opts.token ?? randomBytes(24).toString("hex");
+  const token = authMode === "none" ? undefined : (opts.token ?? randomBytes(24).toString("hex"));
   const heartbeatMs = opts.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
   const maxConnections = opts.maxConnections ?? DEFAULT_MAX_CONNECTIONS;
 
@@ -132,18 +129,14 @@ export async function startWebSocketServer(
     },
   });
 
-  const tunnelProxy =
-    opts.browserTunnel && token ? createTunnelProxy({ token }) : undefined;
+  const tunnelProxy = opts.browserTunnel && token ? createTunnelProxy({ token }) : undefined;
 
   const http = createServer((req, res) => {
     // Absolute-URI requests are forward-proxy traffic from a tunneled browser,
     // never the daemon's own API — the proxy decides them before anything else.
     if (tunnelProxy?.handleProxyRequest(req, res)) return;
     const url = new URL(req.url ?? "/", "http://localhost");
-    if (
-      (req.method === "GET" || req.method === "HEAD") &&
-      url.pathname === "/remote/pair"
-    ) {
+    if ((req.method === "GET" || req.method === "HEAD") && url.pathname === "/remote/pair") {
       void serveRemotePair(req, res, url, () => boundPort(http));
       return;
     }
@@ -168,20 +161,29 @@ export async function startWebSocketServer(
       res.writeHead(426, { "content-type": "text/plain; charset=utf-8" });
       res.end("This endpoint requires a WebSocket upgrade (CodePilot protocol).\n");
     };
-    void gateway(req, res).then((handled) => {
-      if (!handled) fallThrough();
-    }).catch(() => {
-      if (!res.headersSent) {
-        res.writeHead(500, { "content-type": "text/plain; charset=utf-8" });
-        res.end("gateway error\n");
-      } else if (!res.writableEnded) {
-        res.end();
-      }
-    });
+    void gateway(req, res)
+      .then((handled) => {
+        if (!handled) fallThrough();
+      })
+      .catch(() => {
+        if (!res.headersSent) {
+          res.writeHead(500, { "content-type": "text/plain; charset=utf-8" });
+          res.end("gateway error\n");
+        } else if (!res.writableEnded) {
+          res.end();
+        }
+      });
   });
-  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD_BYTES });
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: MAX_PAYLOAD_BYTES,
+  });
 
-  const connections = new Set<{ socket: WebSocket; handle: ServerHandle; alive: boolean }>();
+  const connections = new Set<{
+    socket: WebSocket;
+    handle: ServerHandle;
+    alive: boolean;
+  }>();
 
   if (tunnelProxy) {
     http.on("connect", (req, socket, head) => {
@@ -196,53 +198,25 @@ export async function startWebSocketServer(
       allowedOrigins: opts.allowedOrigins,
       port,
       atCapacity: connections.size >= maxConnections,
+      requireOrigin: token === undefined,
     }).then((verdict) => {
       if (!verdict.ok) {
         rejectUpgrade(socket, verdict.status, verdict.reason);
         return;
       }
       wss.handleUpgrade(req, socket, head, (ws) => {
-        acceptConnection(ws, req, verdict.remoteGrant);
+        acceptConnection(ws, req, opts, connections, verdict.remoteGrant);
       });
     });
   });
-
-  function acceptConnection(
-    ws: WebSocket,
-    req: IncomingMessage,
-    remoteGrant?: RemoteGrant,
-  ): void {
-    const transport = new WebSocketTransport(ws);
-    const peer = new Peer({ transport, debug: false });
-    const handle = registerServer(peer, { ...opts, remoteGrant });
-    void peer.loopDone.catch(() => {});
-    const entry = { socket: ws, handle, alive: true };
-    connections.add(entry);
-    opts.onConnection?.({ count: connections.size, remote: req.socket.remoteAddress ?? undefined });
-
-    ws.on("pong", () => {
-      entry.alive = true;
-    });
-    const cleanup = (): void => {
-      if (!connections.delete(entry)) return;
- // Detach this connection's UI subscriptions. Busy sessions keep running
- // in the process-wide live registry so a refresh can resume them; idle
- // sessions are disposed inside handle.dispose → releaseSession.
-      void handle.dispose().catch(() => {});
-      void peer.close().catch(() => {});
-      opts.onConnection?.({ count: connections.size, remote: req.socket.remoteAddress ?? undefined });
-    };
-    ws.on("close", cleanup);
-    ws.on("error", cleanup);
-  }
 
   const heartbeat =
     heartbeatMs > 0
       ? setInterval(() => {
           for (const entry of connections) {
             if (!entry.alive) {
- // Missed the previous round trip: terminate (not close) so a
- // half-open socket cannot hold sessions open indefinitely.
+              // Missed the previous round trip: terminate (not close) so a
+              // half-open socket cannot hold sessions open indefinitely.
               entry.socket.terminate();
               continue;
             }
@@ -312,6 +286,43 @@ export async function startWebSocketServer(
       }
     },
   };
+}
+
+function acceptConnection(
+  ws: WebSocket,
+  req: IncomingMessage,
+  opts: WebSocketServerOptions,
+  connections: Set<{ socket: WebSocket; handle: ServerHandle; alive: boolean }>,
+  remoteGrant?: RemoteGrant,
+): void {
+  const transport = new WebSocketTransport(ws);
+  const peer = new Peer({ transport, debug: false });
+  const handle = registerServer(peer, { ...opts, remoteGrant });
+  void peer.loopDone.catch(() => {});
+  const entry = { socket: ws, handle, alive: true };
+  connections.add(entry);
+  opts.onConnection?.({
+    count: connections.size,
+    remote: req.socket.remoteAddress ?? undefined,
+  });
+
+  ws.on("pong", () => {
+    entry.alive = true;
+  });
+  const cleanup = (): void => {
+    if (!connections.delete(entry)) return;
+    // Detach this connection's UI subscriptions. Busy sessions keep running
+    // in the process-wide live registry so a refresh can resume them; idle
+    // sessions are disposed inside handle.dispose → releaseSession.
+    void handle.dispose().catch(() => {});
+    void peer.close().catch(() => {});
+    opts.onConnection?.({
+      count: connections.size,
+      remote: req.socket.remoteAddress ?? undefined,
+    });
+  };
+  ws.on("close", cleanup);
+  ws.on("error", cleanup);
 }
 
 function boundPort(server: Server): number {

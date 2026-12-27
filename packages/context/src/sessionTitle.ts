@@ -20,23 +20,23 @@ function stripTags(s: string): string {
 
 export function sanitizeTitle(raw: string): string | null {
   if (!raw) return null;
- // Small models (e.g. MiniMax) often stream chain-of-thought as
- // `<think…</think>` text_delta. That must never become the sidebar title.
+  // Small models (e.g. MiniMax) often stream chain-of-thought as
+  // `<think…</think>` text_delta. That must never become the sidebar title.
   let t = stripThinking(raw);
- // Reject before stripping: a title that is *mostly* tags/markup is model
- // noise (tool-call echo), not a real title.
+  // Reject before stripping: a title that is *mostly* tags/markup is model
+  // noise (tool-call echo), not a real title.
   if (/<\/?(?:think|thinking|redacted_reasoning)\b/i.test(t) || /^<think\b/i.test(t)) {
     return null;
   }
   t = stripTags(t);
   t = t.replace(/^["'`]+|["'`]+$/g, "").trim();
- // Strip leading numbering like "1. " or "- ".
-  t = t.replace(/^[\-\d.\)\s]+/, "");
- // Collapse whitespace.
+  // Strip leading numbering like "1. " or "- ".
+  t = t.replace(/^[-\d.)\s]+/, "");
+  // Collapse whitespace.
   t = t.replace(/\s+/g, " ").trim();
   if (!t) return null;
- // Reject leftover meta-reasoning (English or Chinese) and echoed input that
- // is really a filesystem path, not a title.
+  // Reject leftover meta-reasoning (English or Chinese) and echoed input that
+  // is really a filesystem path, not a title.
   if (
     /^(we need|let me|i need|i'?ll|i will|the user|title only|according to|here is|here'?s|sure|okay|ok\b)/i.test(t) ||
     /^(用户|我需要|我来|我们需要|我会|根据|让我|首先|好的|标题[:：])/.test(t) ||
@@ -45,13 +45,13 @@ export function sanitizeTitle(raw: string): string | null {
   ) {
     return null;
   }
- // Hard cap at 60 chars; the small model is asked for 10 but the fallback
- // may be longer. Truncate at a word boundary when possible.
+  // Hard cap at 60 chars; the small model is asked for 10 but the fallback
+  // may be longer. Truncate at a word boundary when possible.
   if (t.length > 60) {
     t = t.slice(0, 60);
     const lastSpace = t.lastIndexOf(" ");
     if (lastSpace > 30) t = t.slice(0, lastSpace);
-    t = t.trimEnd() + "…";
+    t = `${t.trimEnd()}…`;
   }
   return t;
 }
@@ -62,18 +62,16 @@ export function isWeakTitleSource(text: string): boolean {
   const t = stripTags(text).replace(/\s+/g, " ").trim();
   if (!t) return true;
   if (t.length <= 2) return true;
-  return /^(继续|續行|續|下一步|接着|接著|再来|再來|go on|continue|cont\.?|next|ok|okay|yes|y|好的?|行|嗯+|哦+|hai|please continue)[.!?。！？…]*$/i.test(
-    t,
-  );
+  return /^(继续|續行|續|下一步|接着|接著|再来|再來|go on|continue|cont\.?|next|ok|okay|yes|y|好的?|行|嗯+|哦+|hai|please continue)[.!?。！？…]*$/i.test(t);
 }
 
 export function deriveTitleFromText(text: string): string {
- // Drop tool-call markup and tags before deriving a fallback, so the
- // deterministic path can't leak `</arg_value>`-style fragments either.
+  // Drop tool-call markup and tags before deriving a fallback, so the
+  // deterministic path can't leak `</arg_value>`-style fragments either.
   const clean = stripTags(text).replace(/\s+/g, " ").trim();
   if (!clean) return "(untitled)";
   if (isWeakTitleSource(clean)) return "(untitled)";
- // Prefer the first sentence.
+  // Prefer the first sentence.
   const firstSentence = clean.split(/[.?!。？！\n]/)[0] ?? clean;
   return firstSentence.slice(0, 60);
 }
@@ -95,26 +93,19 @@ export function firstTitleWorthyUserText(events: readonly Event[]): string | und
  * rather than a natural request? Such inputs make small models echo markup
  * (e.g. `</arg_value>`), so we skip the model and use a deterministic title. */
 function looksLikeMarkupDump(text: string): boolean {
-  return (
-    /<\/?(?:function_calls|invoke|parameter|arg_value|tool_call|antml:)/i.test(text) ||
-    (text.match(/<\/?[a-z][\w-]*[^>]*>/gi)?.length ?? 0) >= 4
-  );
+  return /<\/?(?:function_calls|invoke|parameter|arg_value|tool_call|antml:)/i.test(text) || (text.match(/<\/?[a-z][\w-]*[^>]*>/gi)?.length ?? 0) >= 4;
 }
 
-export async function callTitleModel(
-  provider: ChatProvider,
-  userText: string,
-  model: string | undefined
-): Promise<string | null> {
- // For markup-heavy / pasted-dump inputs, don't risk the model echoing
- // tool-call tags — use the deterministic first-sentence title instead.
+export async function callTitleModel(provider: ChatProvider, userText: string, model: string | undefined): Promise<string | null> {
+  // For markup-heavy / pasted-dump inputs, don't risk the model echoing
+  // tool-call tags — use the deterministic first-sentence title instead.
   if (looksLikeMarkupDump(userText)) return null;
   const sys =
     `You generate a short, neutral session title (≤10 Chinese chars or ≤60 ASCII chars). ` +
     `Output ONLY the title itself — no XML or HTML tags, no quotes, no punctuation, ` +
     `no preamble, no explanation, and do not repeat or quote the user's input.`;
- // Strip any tool-call markup from the input so it can't prime the model to
- // echo tags back; cap length to keep the request cheap.
+  // Strip any tool-call markup from the input so it can't prime the model to
+  // echo tags back; cap length to keep the request cheap.
   const prompt = stripTags(userText).replace(/\s+/g, " ").trim().slice(0, 2000);
   const collected: string[] = [];
   for await (const ev of provider.stream({
@@ -133,12 +124,12 @@ export async function callTitleModel(
 
 export async function extractTitleAndMeta(
   path: string,
-  id: string
+  id: string,
 ): Promise<{
   title: string;
-  cwd?: string;
-  mode?: AgentMode;
-  model?: string;
+  cwd?: string | undefined;
+  mode?: AgentMode | undefined;
+  model?: string | undefined;
   messageCount: number;
 }> {
   try {
@@ -163,7 +154,7 @@ export async function extractTitleAndMeta(
         mode = e.mode;
       }
     }
- // Prefer sidecar title.
+    // Prefer sidecar title.
     const sidecar = await loadTitleFromDisk(id);
     if (sidecar) title = sidecar;
     else if (firstUserText) title = firstUserText.slice(0, 80);
@@ -201,19 +192,20 @@ export async function loadTitleFromDisk(id: string): Promise<string | null> {
 type TitleHost = {
   id: string;
   title: string | null;
+  setTitle(title: string): void;
 };
 
 /** Persist the session title to its sidecar so listSessions never re-parses
  * the JSONL for a label. Sidecar failure is non-fatal — the title still
  * applies in memory and the next successful write carries it. */
 export async function sessionSetTitleImpl(host: TitleHost, title: string): Promise<void> {
-     host.title = title;
+  host.setTitle(title);
   // Title is stored as a tiny sidecar so listSessions doesn't have to
   // re-parse the JSONL. Failures are non-fatal.
-     try {
-       await mkdir(dirname(titleSidecarPath(host.id)), { recursive: true });
-       await writeFile(titleSidecarPath(host.id), title, "utf-8");
-     } catch {
-  /* ignore */
-     }
+  try {
+    await mkdir(dirname(titleSidecarPath(host.id)), { recursive: true });
+    await writeFile(titleSidecarPath(host.id), title, "utf-8");
+  } catch {
+    /* ignore */
+  }
 }

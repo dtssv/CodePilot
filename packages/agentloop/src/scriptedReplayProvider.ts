@@ -3,11 +3,7 @@
 // forever — the only way out is the caller's abort signal, which is exactly
 // the cancellation path the replay exists to reproduce.
 
-import type {
-  ChatProvider,
-  StreamChatOptions,
-  StreamEvent,
-} from "@codepilot/contracts/chatProvider.js";
+import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { ReplayChunk, ReplayScript, ReplayScriptEntry } from "./replayScript.js";
 import { canonFromProviderMessages, fingerprintCanon } from "./replayFingerprint.js";
 
@@ -21,7 +17,10 @@ export class ScriptedReplayProvider implements ChatProvider {
 
   constructor(
     private readonly script: ReplayScript,
-    opts: { model?: string; verify?: "off" | "collect" | "strict" } = {},
+    opts: {
+      model?: string | undefined;
+      verify?: "off" | "collect" | "strict" | undefined;
+    } = {},
   ) {
     this.defaultModel = opts.model ?? "replay-model";
     this.smallModel = this.defaultModel;
@@ -33,7 +32,11 @@ export class ScriptedReplayProvider implements ChatProvider {
   /** Input-fingerprint mismatches observed so far, in call order. A
    * deterministic-oracle harness asserts this is empty; smoke replays may
    * ignore it. In "strict" mode the stream errors instead of collecting. */
-  readonly fingerprintMismatches: Array<{ callIndex: number; expected: string; actual: string }> = [];
+  readonly fingerprintMismatches: Array<{
+    callIndex: number;
+    expected: string;
+    actual: string;
+  }> = [];
 
   get exhausted(): boolean {
     return this.cursor >= this.script.entries.length;
@@ -70,12 +73,20 @@ export class ScriptedReplayProvider implements ChatProvider {
           };
           return;
         }
-        this.fingerprintMismatches.push({ callIndex, expected: expectedFp, actual: actualFp });
+        this.fingerprintMismatches.push({
+          callIndex,
+          expected: expectedFp,
+          actual: actualFp,
+        });
       }
     }
     const messageId = `replay_${this.cursor}`;
     if (!entry) {
-      yield { kind: "text_delta", messageId, text: "(replay script exhausted)" };
+      yield {
+        kind: "text_delta",
+        messageId,
+        text: "(replay script exhausted)",
+      };
       yield { kind: "done", finishReason: "stop" };
       return;
     }
@@ -114,7 +125,12 @@ function streamEventsFor(messageId: string, chunks: readonly ReplayChunk[]): Str
       out.push({
         kind: "tool_call",
         messageId,
-        toolCall: { type: "tool_use", id: c.id, name: c.name, input: c.input } as never,
+        toolCall: {
+          type: "tool_use",
+          id: c.id,
+          name: c.name,
+          input: c.input,
+        } as never,
       });
     }
   }

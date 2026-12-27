@@ -5,9 +5,9 @@ import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { bindScriptContent, hashCommand } from "@codepilot/hooks/hooks.js";
-import { Session } from "../src/session/session.js";
-import { sessionPath } from "../src/session/session-utils.js";
-import { projectStatePath, projectStateRoot } from "@codepilot/paths/projectState.js";
+import { Session } from "@codepilot/session/session.js";
+import { sessionPath } from "@codepilot/session/sessionUtils.js";
+import { projectStatePath, projectStateRoot } from "@codepilot/platform/projectState.js";
 import { readPersistedEvents, textTurn, ScriptedChatProvider } from "./helpers/sessionTestkit.js";
 import { writeHookScript } from "./helpers/hookScript.js";
 
@@ -29,7 +29,13 @@ describe("session hook execution audit", () => {
     const script = writeHookScript(dir, "prompt-hook.sh", "#!/bin/sh\nexit 0\n").command;
     const trustFile = projectStatePath(dir, "hook_trust.json");
     mkdirSync(dirname(trustFile), { recursive: true });
-    writeFileSync(trustFile, JSON.stringify({ approved: [hashCommand(bindScriptContent(script, dir))] }), "utf8");
+    writeFileSync(
+      trustFile,
+      JSON.stringify({
+        approved: [hashCommand(bindScriptContent(script, dir))],
+      }),
+      "utf8",
+    );
 
     session = new Session(`test_hook_exec_${randomUUID().slice(0, 8)}`, {
       cwd: dir,
@@ -42,11 +48,17 @@ describe("session hook execution audit", () => {
         autoCompact: false,
         autoMemoryEnabled: false,
         hooks: {
-          UserPromptSubmit: [{
-            matcher: "*",
-            command: script,
-            provenance: { kind: "config", layer: "repo", path: join(dir, "config.json") },
-          }],
+          UserPromptSubmit: [
+            {
+              matcher: "*",
+              command: script,
+              provenance: {
+                kind: "config",
+                layer: "repo",
+                path: join(dir, "config.json"),
+              },
+            },
+          ],
         },
       },
       model: "mock",

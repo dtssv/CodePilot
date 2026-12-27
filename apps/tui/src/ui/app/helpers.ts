@@ -1,7 +1,8 @@
-import { glyph, toolActiveVerb } from "../theme.js";
-import { wrappedHeight } from "../textWidth.js";
-import { planProgress, runningTool } from "../transcript.js";
+import { t } from "../../i18n.js";
 import type { Row, TuiState } from "../state.js";
+import { wrappedHeight } from "../textWidth.js";
+import { glyph, toolActiveVerb } from "../theme.js";
+import { planProgress, runningTool } from "../transcript.js";
 
 /** How the UI reached its engine, surfaced quietly in the welcome header. */
 export interface ConnectionInfo {
@@ -51,11 +52,7 @@ const rowHeightCache = new WeakMap<Row, Map<string, number>>();
  * `view` describes whether the row is expanded and focused: an open tool card
  * grows by its body (output preview or diff), and the collapsed header always
  * costs at least two lines so the caret has somewhere to sit. */
-export function rowHeight(
-  row: Row,
-  cols: number,
-  view?: { open?: boolean; focused?: boolean },
-): number {
+export function rowHeight(row: Row, cols: number, view?: { open?: boolean; focused?: boolean }): number {
   const cacheKey = `${cols}:${view?.open === true ? 1 : 0}:${view?.open === false ? 2 : 0}:${view?.focused ? 1 : 0}`;
   let perRow = rowHeightCache.get(row);
   if (perRow === undefined) {
@@ -69,11 +66,7 @@ export function rowHeight(
   return computed;
 }
 
-function computeRowHeight(
-  row: Row,
-  cols: number,
-  view?: { open?: boolean; focused?: boolean },
-): number {
+function computeRowHeight(row: Row, cols: number, view?: { open?: boolean; focused?: boolean }): number {
   const width = Math.max(10, cols - 6);
   const focusPad = view?.focused ? 1 : 0;
   switch (row.kind) {
@@ -90,8 +83,7 @@ function computeRowHeight(
       const nested = (row.tool.subagents?.length ?? 0) > 0;
       const body =
         view?.open && !nested
-          ? Math.min(16, (row.tool.resultText ?? "").split("\n").length) +
-            (row.tool.category === "edit" || row.tool.category === "write" ? 12 : 0)
+          ? Math.min(16, (row.tool.resultText ?? "").split("\n").length) + (row.tool.category === "edit" || row.tool.category === "write" ? 12 : 0)
           : 0;
       const head = 1 + Math.min(2, wrappedHeight(row.tool.target, width));
       return head + body + focusPad;
@@ -131,11 +123,11 @@ function turnToolCount(rows: TuiState["rows"]): number {
 export function activityLabel(state: TuiState): string {
   switch (state.status) {
     case "compacting":
-      return "Compacting context…";
+      return t("Compacting context…");
     case "waiting_permission":
-      return "Waiting for your approval…";
+      return t("Waiting for your approval…");
     case "waiting_question":
-      return "Waiting for your answer…";
+      return t("Waiting for your answer…");
   }
   const tools = turnToolCount(state.rows);
   const count = tools > 0 ? ` ${glyph.dot} ${tools} tool${tools === 1 ? "" : "s"}` : "";

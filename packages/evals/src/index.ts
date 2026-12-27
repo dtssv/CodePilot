@@ -1,41 +1,71 @@
-export { EVAL_TASKS, taskById, type EvalTask, type EvalCategory } from "./plan.js";
-export { runEvalCase, assertEvalTask, materializeFixtures, type EvalRunResult } from "./harness.js";
-export { writeEvalReport } from "./report.js";
-export { resolveRunnerTarget, DEFAULT_DOCKER_RUNNER_PLAN, type EvalRunnerTarget } from "./docker.js";
-export { createScriptedRunner, ScriptedRunner } from "./runners/scripted.js";
+export { unavailableReason } from "./availability.js";
 export {
-  SessionHostRunner,
-  createLiveSessionHostRunner,
-  usageFromEvents,
-  type LiveSessionRunnerOptions,
-} from "./runners/sessionHost.js";
-export type { HostRunner } from "./runners/types.js";
-export { estimateCostUsd, type EvalUsage, type ModelPricing } from "./types.js";
+  DEFAULT_DOCKER_RUNNER_PLAN,
+  type EvalRunnerTarget,
+  resolveRunnerTarget,
+} from "./docker.js";
 export {
-  planMatrix,
-  passAtK,
-  runMatrix,
-  summarizeMatrix,
-  formatMatrixReport,
-  writeMatrixReport,
-  cassettePathFor,
-  heuristicAblationVariants,
-  type EvalVariant,
-  type MatrixArm,
-  type MatrixRunRecord,
-  type MatrixReport,
+  type EvalRunResult,
+  materializeFixtures,
+  runEvalCase,
+} from "./harness.js";
+export {
   type CellSummary,
-  type VariantSummary,
+  cassettePathFor,
+  type EvalVariant,
+  formatMatrixReport,
+  heuristicAblationVariants,
+  type MatrixArm,
+  type MatrixReport,
+  type MatrixRunRecord,
+  passAtK,
+  perModel,
+  planMatrix,
   type RunMatrixOptions,
+  runMatrix,
+  type Spread,
+  spreadOf,
+  summarizeMatrix,
+  type VariantSummary,
+  writeMatrixReport,
 } from "./matrix.js";
 export {
-  HttpRecorder,
-  withHttpRecorder,
-  resolveRecordMode,
-  REDACTED,
+  formatOfflineReportMarkdown,
+  type OfflineEvalReport,
+  runOfflineEvaluations,
+} from "./offline/report.js";
+export {
+  EVAL_TASKS,
+  type EvalAssertions,
+  type EvalCategory,
+  type EvalTask,
+  type ReferenceStep,
+  taskById,
+} from "./plan.js";
+export {
   type Cassette,
   type CassetteInteraction,
+  HttpRecorder,
   type HttpRecorderOptions,
+  REDACTED,
   type RecordReplayMode,
   type ReplayFault,
+  resolveRecordMode,
+  withHttpRecorder,
 } from "./recorder.js";
+export { writeEvalReport } from "./report.js";
+export { createReferenceRunner } from "./runners/reference.js";
+export {
+  createLiveSessionHostRunner,
+  type LiveSessionRunnerOptions,
+  SessionHostRunner,
+  usageFromEvents,
+} from "./runners/sessionHost.js";
+export type { HostRunner } from "./runners/types.js";
+export {
+  type EvalUsage,
+  estimateCostUsd,
+  type ModelPricing,
+  promptTokensOf,
+} from "./types.js";
+export { assertEvalTask, finalAnswer } from "./verify.js";

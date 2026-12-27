@@ -33,7 +33,12 @@ function makeEngine(settings: CodepilotSettings = SETTINGS) {
     procs.push(p);
     return p;
   }) as unknown as Spawner;
-  const engine = new Engine(() => settings, () => "/work", undefined, spawner);
+  const engine = new Engine(
+    () => settings,
+    () => "/work",
+    undefined,
+    spawner,
+  );
   return { engine, procs, calls };
 }
 
@@ -54,9 +59,7 @@ describe("resolveLaunchCommand", () => {
       cmd: "codepilot",
       args: ["serve", "--daemon", "--port", "18765"],
     });
-    expect(
-      resolveLaunchCommand({ ...SETTINGS, cliPath: "/bundled/cli.cjs" }, undefined, "shared"),
-    ).toEqual({
+    expect(resolveLaunchCommand({ ...SETTINGS, cliPath: "/bundled/cli.cjs" }, undefined, "shared")).toEqual({
       cmd: "node",
       args: ["/bundled/cli.cjs", "serve", "--daemon", "--port", "18765"],
     });
@@ -107,14 +110,23 @@ describe("Engine.request (host-side RPC)", () => {
   it("resolves when a matching vsc-host response arrives", async () => {
     const { engine, procs } = makeEngine();
     engine.start();
-    const p = engine.request<{ completion: string }>("completion/inline", { prefix: "a" });
+    const p = engine.request<{ completion: string }>("completion/inline", {
+      prefix: "a",
+    });
     // Read the request the engine wrote to find the id it generated.
     const written = procs[0].stdin.read()?.toString() ?? "";
     const req = JSON.parse(written.trim()) as { id: string; method: string };
     expect(req.method).toBe("completion/inline");
     expect(req.id).toMatch(/^vsc-host-/);
     // Simulate the daemon's response on the shared line stream.
-    engine.emit("line", JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { completion: "bc" } }));
+    engine.emit(
+      "line",
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: req.id,
+        result: { completion: "bc" },
+      }),
+    );
     await expect(p).resolves.toEqual({ completion: "bc" });
   });
 
@@ -126,7 +138,10 @@ describe("Engine.request (host-side RPC)", () => {
     // A webview response (numeric id) must not resolve our host request.
     engine.emit("line", JSON.stringify({ jsonrpc: "2.0", id: 7, result: { x: 1 } }));
     let settled = false;
-    void p.then(() => (settled = true), () => (settled = true));
+    void p.then(
+      () => (settled = true),
+      () => (settled = true),
+    );
     await new Promise((r) => setImmediate(r));
     expect(settled).toBe(false);
     engine.emit("line", JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { ok: true } }));
@@ -138,7 +153,14 @@ describe("Engine.request (host-side RPC)", () => {
     engine.start();
     const p = engine.request("completion/inline", {});
     const req = JSON.parse((procs[0].stdin.read()?.toString() ?? "").trim()) as { id: string };
-    engine.emit("line", JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { message: "nope" } }));
+    engine.emit(
+      "line",
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: req.id,
+        error: { message: "nope" },
+      }),
+    );
     await expect(p).rejects.toThrow(/nope/);
   });
 
@@ -164,7 +186,10 @@ describe("tapServerLine", () => {
   it("picks out event and usage notifications only", () => {
     const events: unknown[] = [];
     const usage: unknown[] = [];
-    const h = { onEvent: (_s: string, e: unknown) => events.push(e), onUsage: (u: unknown) => usage.push(u) };
+    const h = {
+      onEvent: (_s: string, e: unknown) => events.push(e),
+      onUsage: (u: unknown) => usage.push(u),
+    };
     tapServerLine(
       JSON.stringify({
         jsonrpc: "2.0",
@@ -174,10 +199,22 @@ describe("tapServerLine", () => {
       h,
     );
     tapServerLine(
-      JSON.stringify({ jsonrpc: "2.0", method: "session/usage", params: { sessionId: "s", usage: { input: 3 } } }),
+      JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/usage",
+        params: { sessionId: "s", usage: { input: 3 } },
+      }),
       h,
     );
-    tapServerLine(JSON.stringify({ jsonrpc: "2.0", id: 4, method: "permission/request", params: {} }), h);
+    tapServerLine(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 4,
+        method: "permission/request",
+        params: {},
+      }),
+      h,
+    );
     tapServerLine(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }), h);
     tapServerLine('{"method": broken', h);
     expect(events).toEqual([{ type: "status", status: "idle" }]);

@@ -5,7 +5,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { duckDuckGoSearch } from "@codepilot/tools/web_search/providers/duckduckgo.js";
+import { duckDuckGoSearch } from "../src/web_search/providers/duckduckgo.js";
 
 const originalFetch = globalThis.fetch;
 afterEach(() => {
@@ -32,9 +32,7 @@ const BING_HIT_HTML = `<li class="b_algo"><h2><a href="https://example.com/y">Bi
 
 describe("duckDuckGoSearch fallback ladder", () => {
   it("DuckDuckGo hits return without ever touching Bing", async () => {
-    const urls = stubFetch((url) =>
-      url.includes("duckduckgo") ? { ok: true, status: 200, body: DDG_HIT_HTML } : { ok: true, status: 200, body: "" },
-    );
+    const urls = stubFetch((url) => (url.includes("duckduckgo") ? { ok: true, status: 200, body: DDG_HIT_HTML } : { ok: true, status: 200, body: "" }));
     const hits = await duckDuckGoSearch("test", 5, locale, sig);
     expect(hits.length).toBeGreaterThan(0);
     expect(urls.some((u) => u.includes("bing.com"))).toBe(false);
@@ -42,9 +40,7 @@ describe("duckDuckGoSearch fallback ladder", () => {
 
   it("unparseable DuckDuckGo falls through to Bing", async () => {
     const urls = stubFetch((url) =>
-      url.includes("bing.com")
-        ? { ok: true, status: 200, body: BING_HIT_HTML }
-        : { ok: true, status: 200, body: "<html>nothing</html>" },
+      url.includes("bing.com") ? { ok: true, status: 200, body: BING_HIT_HTML } : { ok: true, status: 200, body: "<html>nothing</html>" },
     );
     const hits = await duckDuckGoSearch("test", 5, locale, sig);
     expect(hits.length).toBeGreaterThan(0);
@@ -52,11 +48,7 @@ describe("duckDuckGoSearch fallback ladder", () => {
   });
 
   it("DuckDuckGo HTTP failure also falls through to Bing", async () => {
-    const urls = stubFetch((url) =>
-      url.includes("bing.com")
-        ? { ok: true, status: 200, body: BING_HIT_HTML }
-        : { ok: false, status: 403, body: "" },
-    );
+    const _urls = stubFetch((url) => (url.includes("bing.com") ? { ok: true, status: 200, body: BING_HIT_HTML } : { ok: false, status: 403, body: "" }));
     const hits = await duckDuckGoSearch("test", 5, locale, sig);
     expect(hits.length).toBeGreaterThan(0);
   });

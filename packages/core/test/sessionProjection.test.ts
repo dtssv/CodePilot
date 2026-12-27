@@ -6,10 +6,20 @@ import { foldSessionProjection } from "@codepilot/session-store/projection.js";
 import type { Event } from "../src/types.js";
 
 function user(id: string, text = "q"): Event {
-  return { type: "message", id, role: "user", content: [{ type: "text", text }] };
+  return {
+    type: "message",
+    id,
+    role: "user",
+    content: [{ type: "text", text }],
+  };
 }
 function assistant(id: string, text = "a"): Event {
-  return { type: "message", id, role: "assistant", content: [{ type: "text", text }] };
+  return {
+    type: "message",
+    id,
+    role: "assistant",
+    content: [{ type: "text", text }],
+  };
 }
 function statusRow(status: string, claim?: object): Event {
   return { type: "status", status, ...(claim ? { claim } : {}) } as Event;
@@ -37,7 +47,12 @@ describe("foldSessionProjection", () => {
   it("detects a stale mid-flight run (the crash signature)", () => {
     const running = foldSessionProjection([
       user("u1"),
-      statusRow("running", { executionId: "x1", turn: 1, model: "m", startedAt: 1 }),
+      statusRow("running", {
+        executionId: "x1",
+        turn: 1,
+        model: "m",
+        startedAt: 1,
+      }),
     ]);
     expect(running.run.interruptedMidFlight).toBe(true);
     expect(running.run.lastClaim?.executionId).toBe("x1");
@@ -56,34 +71,68 @@ describe("foldSessionProjection", () => {
         type: "message",
         id: "a1",
         role: "assistant",
-        content: [{ type: "tool_use", id: "tc1", name: "bash", input: { command: "ls" } }],
+        content: [
+          {
+            type: "tool_use",
+            id: "tc1",
+            name: "bash",
+            input: { command: "ls" },
+          },
+        ],
       },
-      { type: "tool_result", toolCallId: "tc1", name: "bash", content: "ok" } as Event,
-      { type: "tool_call", id: "tc2", name: "bash", input: { command: "rm x" } } as Event,
+      {
+        type: "tool_result",
+        toolCallId: "tc1",
+        name: "bash",
+        content: "ok",
+      } as Event,
+      {
+        type: "tool_call",
+        id: "tc2",
+        name: "bash",
+        input: { command: "rm x" },
+      } as Event,
     ];
     const p = foldSessionProjection(events);
     expect(p.tools.unansweredCallIds).toEqual(["tc2"]);
   });
 
   it("judges endsInError past transient tail rows", () => {
-    const events: Event[] = [
-      user("u1"),
-      { type: "error", message: "boom" } as Event,
-      statusRow("idle"),
-      { type: "usage", usage: { input: 1 } } as Event,
-    ];
+    const events: Event[] = [user("u1"), { type: "error", message: "boom" } as Event, statusRow("idle"), { type: "usage", usage: { input: 1 } } as Event];
     expect(foldSessionProjection(events).turns.endsInError).toBe(true);
 
     const clean: Event[] = [user("u1"), assistant("a1"), statusRow("idle")];
     expect(foldSessionProjection(clean).turns.endsInError).toBe(false);
+
+    const afterInject: Event[] = [
+      user("u1"),
+      { type: "error", message: "boom" } as Event,
+      {
+        type: "context_injection",
+        channel: "runtime",
+        hash: "abc",
+        text: "runtime",
+      } as Event,
+    ];
+    expect(foldSessionProjection(afterInject).turns.endsInError).toBe(true);
   });
 
   it("tracks compaction boundaries with their degradation level", () => {
     const events: Event[] = [
       user("u1"),
-      { type: "compaction", kind: "summary", summary: "s1", level: "summarize" } as unknown as Event,
+      {
+        type: "compaction",
+        kind: "summary",
+        summary: "s1",
+        level: "summarize",
+      } as unknown as Event,
       user("u2"),
-      { type: "compaction", kind: "summary", summary: "s2", level: "hard-trim" } as unknown as Event,
+      {
+        type: "compaction",
+        kind: "summary",
+        summary: "s2",
+        level: "hard-trim",
+      } as unknown as Event,
     ];
     const p = foldSessionProjection(events);
     expect(p.compaction.count).toBe(2);

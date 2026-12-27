@@ -68,10 +68,7 @@ describe("ToolScheduler", () => {
     expect(started).toEqual(["2"]);
 
     const results = await scheduler.awaitAll({
-      run: async (c) =>
-        (c.input as { __raw?: string }).__raw
-          ? { content: "MALFORMED_CALL", isError: true }
-          : { content: `late:${c.id}` },
+      run: async (c) => ((c.input as { __raw?: string }).__raw ? { content: "MALFORMED_CALL", isError: true } : { content: `late:${c.id}` }),
     });
     expect(results.map((r) => r.content)).toEqual(["MALFORMED_CALL", "ok:2"]);
   });
@@ -95,10 +92,7 @@ describe("ToolScheduler", () => {
     expect(started).toEqual([]);
 
     const results = await scheduler.awaitAll({
-      run: async (c) =>
-        (c.input as { __raw?: string }).__raw
-          ? { content: "MALFORMED_CALL", isError: true }
-          : { content: `late:${c.id}` },
+      run: async (c) => ((c.input as { __raw?: string }).__raw ? { content: "MALFORMED_CALL", isError: true } : { content: `late:${c.id}` }),
     });
     expect(results.map((r) => r.content)).toEqual(["MALFORMED_CALL", "late:2"]);
   });
@@ -260,10 +254,10 @@ describe("ToolScheduler", () => {
       run: async () => ({ content: "should-not-run" }),
     });
     scheduler.admit(tc("1", "echo", { __raw: "{" }));
-    scheduler.stubMatching(
-      (c) => !!(c.input as { __raw?: string }).__raw,
-      { content: "TRUNCATED_CALL", isError: true },
-    );
+    scheduler.stubMatching((c) => !!(c.input as { __raw?: string }).__raw, {
+      content: "TRUNCATED_CALL",
+      isError: true,
+    });
     expect(scheduler.snapshot()).toEqual([{ state: "settled", ran: false }]);
     const results = await scheduler.awaitAll();
     expect(results[0]!.content).toBe("TRUNCATED_CALL");
@@ -400,9 +394,7 @@ describe("ToolScheduler", () => {
     expect(scheduler.pending).toBe(3);
     const results = await scheduler.awaitAll();
     expect(peak).toBe(3);
-    expect(results.map((r) => r.content)).toEqual(
-      Array.from({ length: 10 }, (_, i) => `ok:${i + 1}`),
-    );
+    expect(results.map((r) => r.content)).toEqual(Array.from({ length: 10 }, (_, i) => `ok:${i + 1}`));
   });
 
   it("defaults parallel-safe concurrency cap to 10", async () => {
@@ -437,8 +429,14 @@ describe("retryGate", () => {
   it("allows transparent regeneration only while nothing has started", () => {
     const scheduler = make();
     scheduler.admit(tc("1", "bash", { __raw: "{" })); // never early-starts
-    expect(retryGate(scheduler)).toEqual({ kind: "regenerate", discardToolCallIds: ["1"] });
-    expect(retryGate(null)).toEqual({ kind: "regenerate", discardToolCallIds: [] });
+    expect(retryGate(scheduler)).toEqual({
+      kind: "regenerate",
+      discardToolCallIds: ["1"],
+    });
+    expect(retryGate(null)).toEqual({
+      kind: "regenerate",
+      discardToolCallIds: [],
+    });
   });
 
   it("seals once an exclusive call has started", async () => {
@@ -453,22 +451,25 @@ describe("retryGate", () => {
         isError: true,
         error: { code: "superseded", retryable: true, origin: "runtime" },
       },
-      run: async (c) =>
-        c.id === "1"
-          ? { content: "fail", isError: true }
-          : { content: `ok:${c.id}`, isError: false },
+      run: async (c) => (c.id === "1" ? { content: "fail", isError: true } : { content: `ok:${c.id}`, isError: false }),
     });
     scheduler.admit(tc("1", "bash"));
     scheduler.admit(tc("2", "bash"));
     await scheduler.awaitAll();
-    expect(retryGate(scheduler)).toEqual({ kind: "seal", exclusiveStarted: true });
+    expect(retryGate(scheduler)).toEqual({
+      kind: "seal",
+      exclusiveStarted: true,
+    });
     expect(scheduler.unstartedIds()).toEqual(["2"]);
   });
 
   it("seals (without the exclusive flag) when only a read-only call has started", () => {
     const scheduler = make();
     scheduler.admit(tc("1", "read_file"));
-    expect(retryGate(scheduler)).toEqual({ kind: "seal", exclusiveStarted: false });
+    expect(retryGate(scheduler)).toEqual({
+      kind: "seal",
+      exclusiveStarted: false,
+    });
   });
 });
 
@@ -476,7 +477,11 @@ describe("write-class sibling cancellation", () => {
   const cancelStub = {
     content: "WRITE_SIBLING_FAILED",
     isError: true,
-    error: { code: "superseded" as const, retryable: true, origin: "runtime" as const },
+    error: {
+      code: "superseded" as const,
+      retryable: true,
+      origin: "runtime" as const,
+    },
   };
 
   it("first exclusive failure stubs unstarted exclusives but lets reads finish", async () => {
@@ -546,8 +551,7 @@ describe("write-class sibling cancellation", () => {
     const scheduler = new ToolScheduler({
       isParallelSafe: (c) => c.name === "read_file",
       cancelPendingExclusivesOnFailure: cancelStub,
-      run: async (c) =>
-        c.name === "read_file" ? { content: "boom", isError: true } : { content: `ok:${c.id}` },
+      run: async (c) => (c.name === "read_file" ? { content: "boom", isError: true } : { content: `ok:${c.id}` }),
     });
     scheduler.admit(tc("r1", "read_file"));
     scheduler.admit(tc("w1", "bash"));
@@ -641,7 +645,10 @@ describe("cancelPendingExclusivesOnFailure", () => {
     });
     scheduler.admit(tc("1", "read_file"));
     const results = await scheduler.awaitAll();
-    expect(results[0]).toMatchObject({ content: "tool exploded", isError: true });
+    expect(results[0]).toMatchObject({
+      content: "tool exploded",
+      isError: true,
+    });
   });
 
   it("admission after discard settles as a superseded stub without running", async () => {
@@ -691,6 +698,9 @@ describe("cancelPendingExclusivesOnFailure", () => {
     const results = await scheduler.awaitAll({ shouldPause: () => true });
     expect(results[0]!.content).toBe("ok:1");
     expect(results[2]!.content).toContain("user message was injected");
-    expect(results[2]!.error).toMatchObject({ code: "superseded", origin: "user" });
+    expect(results[2]!.error).toMatchObject({
+      code: "superseded",
+      origin: "user",
+    });
   });
 });

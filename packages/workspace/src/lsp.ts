@@ -15,12 +15,12 @@ export interface LspServerConfig {
   /** Command to spawn (e.g. "typescript-language-server" or "npx"). */
   command: string;
   /** Arguments (e.g. ["--stdio"] or ["--no-install","typescript-language-server","--stdio"]). */
-  args?: string[];
+  args?: string[] | undefined;
   /** Language ids this server handles (e.g. ["typescript","javascript"]). */
   languages: string[];
   /** Server-specific `initializationOptions` passed verbatim to `initialize`
    * (e.g. `{ tsserver: { path } }` to pin a TypeScript install). */
-  initializationOptions?: Record<string, unknown>;
+  initializationOptions?: Record<string, unknown> | undefined;
 }
 
 /** Map a file path to an LSP languageId. Extend as servers are added. */
@@ -86,14 +86,18 @@ export function nativeTypeScriptServer(root: string): LspServerConfig | null {
   if (!existsSync(tsc)) return null;
   try {
     const pkg = JSON.parse(readFileSync(join(root, "node_modules", "typescript", "package.json"), "utf-8")) as {
-      version?: string;
+      version?: string | undefined;
     };
     const major = Number((pkg.version ?? "").split(".")[0]);
     if (!(major >= 7)) return null;
   } catch {
     return null;
   }
-  return { command: tsc, args: ["--lsp", "--stdio"], languages: DEFAULT_LSP_SERVERS[0]!.languages };
+  return {
+    command: tsc,
+    args: ["--lsp", "--stdio"],
+    languages: DEFAULT_LSP_SERVERS[0]!.languages,
+  };
 }
 
 interface Pending {
@@ -133,7 +137,12 @@ export function commandOnPath(command: string, env: NodeJS.ProcessEnv = process.
   return false;
 }
 
-const SEVERITY: Record<number, Diagnostic["severity"]> = { 1: "error", 2: "warning", 3: "info", 4: "hint" };
+const SEVERITY: Record<number, Diagnostic["severity"]> = {
+  1: "error",
+  2: "warning",
+  3: "info",
+  4: "hint",
+};
 
 interface LspRange {
   start: LspPosition;
@@ -143,10 +152,10 @@ interface LspRange {
 /** Convert one LSP `Diagnostic` (0-based) into the tool's 1-based shape. */
 function toDiagnostic(d: {
   range: LspRange;
-  severity?: number;
+  severity?: number | undefined;
   message: string;
-  source?: string;
-  code?: string | number | { value: string | number };
+  source?: string | undefined;
+  code?: string | number | { value: string | number } | undefined;
 }): Diagnostic {
   const code = typeof d.code === "object" && d.code !== null ? d.code.value : d.code;
   return {
@@ -163,7 +172,7 @@ function toDiagnostic(d: {
 
 interface PublishedDiagnostics {
   /** Document version the server reported, when it supports versioning. */
-  version?: number;
+  version?: number | undefined;
   /** Monotonic arrival counter, to tell "published after our sync" apart. */
   seq: number;
   items: Diagnostic[];
@@ -259,7 +268,13 @@ class LspServer {
 
   private onMessage(msg: Record<string, unknown>): void {
     if (msg.method === "textDocument/publishDiagnostics" && msg.id === undefined) {
-      const p = msg.params as { uri?: string; version?: number; diagnostics?: unknown[] } | undefined;
+      const p = msg.params as
+        | {
+            uri?: string | undefined;
+            version?: number | undefined;
+            diagnostics?: unknown[] | undefined;
+          }
+        | undefined;
       if (p?.uri && Array.isArray(p.diagnostics)) {
         const items: Diagnostic[] = [];
         for (const d of p.diagnostics) {
@@ -329,12 +344,19 @@ class LspServer {
             definition: { linkSupport: true },
             references: {},
             hover: { contentFormat: ["plaintext", "markdown"] },
-            synchronization: { didOpen: true, didChange: true, didClose: true, didSave: true },
+            synchronization: {
+              didOpen: true,
+              didChange: true,
+              didClose: true,
+              didSave: true,
+            },
             publishDiagnostics: { versionSupport: true },
             diagnostic: { dynamicRegistration: false },
           },
         },
-      })) as { capabilities?: { diagnosticProvider?: unknown } } | null;
+      })) as {
+        capabilities?: { diagnosticProvider?: unknown | undefined } | undefined;
+      } | null;
       this.pullDiagnostics = Boolean(init?.capabilities?.diagnosticProvider);
       this.notify("initialized", {});
     })();
@@ -346,10 +368,7 @@ class LspServer {
    * typescript-language-server need the document open before they answer
    * position requests; and after the agent edits the file, the server's copy
    * must be updated (`didChange`) or navigation resolves stale line/columns. */
-  private async openDoc(
-    path: string,
-    languageId: string,
-  ): Promise<{ uri: string; version: number; synced: boolean }> {
+  private async openDoc(path: string, languageId: string): Promise<{ uri: string; version: number; synced: boolean }> {
     const uri = pathToFileURL(path).toString();
     const text = await readFile(path, "utf-8").catch(() => "");
     const prev = this.openDocs.get(uri);
@@ -418,10 +437,10 @@ class LspServer {
       timer = setTimeout(() => r(null), timeoutMs);
     });
     try {
-      const res = (await Promise.race([
-        this.request("textDocument/diagnostic", { textDocument: { uri } }),
-        timeout,
-      ])) as { kind?: string; items?: unknown[] } | null;
+      const res = (await Promise.race([this.request("textDocument/diagnostic", { textDocument: { uri } }), timeout])) as {
+        kind?: string | undefined;
+        items?: unknown[] | undefined;
+      } | null;
       if (!res || res.kind !== "full" || !Array.isArray(res.items)) return null;
       const items = res.items.map((d) => toDiagnostic(d as Parameters<typeof toDiagnostic>[0]));
       this.published.set(uri, { seq: ++this.publishSeq, items });
@@ -449,23 +468,12 @@ class LspServer {
     return out;
   }
 
-  async navigate(
-    kind: "definition" | "references" | "hover",
-    path: string,
-    languageId: string,
-    pos: LspPosition,
-  ): Promise<unknown> {
+  async navigate(kind: "definition" | "references" | "hover", path: string, languageId: string, pos: LspPosition): Promise<unknown> {
     await this.ensureInitialized();
     const { uri } = await this.openDoc(path, languageId);
     const base = { textDocument: { uri }, position: pos };
-    const method =
-      kind === "definition"
-        ? "textDocument/definition"
-        : kind === "references"
-          ? "textDocument/references"
-          : "textDocument/hover";
-    const params =
-      kind === "references" ? { ...base, context: { includeDeclaration: true } } : base;
+    const method = kind === "definition" ? "textDocument/definition" : kind === "references" ? "textDocument/references" : "textDocument/hover";
+    const params = kind === "references" ? { ...base, context: { includeDeclaration: true } } : base;
     return this.request(method, params);
   }
 
@@ -473,10 +481,7 @@ class LspServer {
     if (!this.proc) return;
     try {
       // A server that never answers `shutdown` must not hang session close.
-      await Promise.race([
-        this.request("shutdown", null).catch(() => undefined),
-        new Promise((r) => setTimeout(r, 1000).unref()),
-      ]);
+      await Promise.race([this.request("shutdown", null).catch(() => undefined), new Promise((r) => setTimeout(r, 1000).unref())]);
       this.notify("exit", null);
     } catch {
       /* ignore */
@@ -503,7 +508,7 @@ export function parseLocations(result: unknown): LspLocation[] {
     const o = item as Record<string, unknown>;
     // Location { uri, range } or LocationLink { targetUri, targetRange }.
     const uri = (o.uri ?? o.targetUri) as string | undefined;
-    const range = (o.range ?? o.targetRange) as { start?: LspPosition } | undefined;
+    const range = (o.range ?? o.targetRange) as { start?: LspPosition | undefined } | undefined;
     if (!uri || !range?.start) continue;
     let p: string;
     try {
@@ -511,7 +516,11 @@ export function parseLocations(result: unknown): LspLocation[] {
     } catch {
       p = uri;
     }
-    out.push({ path: p, line: range.start.line + 1, column: range.start.character + 1 });
+    out.push({
+      path: p,
+      line: range.start.line + 1,
+      column: range.start.character + 1,
+    });
   }
   return out;
 }
@@ -561,7 +570,10 @@ export class LspManager {
   ): Promise<{ ok: true; result: unknown; languageId: string } | { ok: false; reason: string }> {
     const match = this.configFor(path, root);
     if (!match) {
-      return { ok: false, reason: `no LSP server configured for ${extname(path) || "this file type"}` };
+      return {
+        ok: false,
+        reason: `no LSP server configured for ${extname(path) || "this file type"}`,
+      };
     }
     try {
       const server = this.serverFor(match.config, root);
@@ -579,7 +591,14 @@ export class LspManager {
    */
   async diagnostics(root: string, path: string, timeoutMs: number): Promise<Diagnostic[] | null> {
     const match = this.configFor(path, root);
-    if (!match || !commandOnPath(match.config.command, { ...process.env, PATH: lspPath(root) })) return null;
+    if (
+      !match ||
+      !commandOnPath(match.config.command, {
+        ...process.env,
+        PATH: lspPath(root),
+      })
+    )
+      return null;
     try {
       return await this.serverFor(match.config, root).diagnostics(path, match.languageId, timeoutMs);
     } catch {

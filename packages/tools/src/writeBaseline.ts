@@ -12,7 +12,7 @@
  * session-level "model must have read_file'd first" rule.
  */
 
-import { readFile, stat } from "node:fs/promises";
+import { open } from "node:fs/promises";
 
 export type WriteBaseline = {
   /** Exact on-disk bytes at capture (including BOM if present). */
@@ -27,15 +27,24 @@ type BaselineCheck =
       ok: false;
       message: string;
       /** Live bytes when drift was confirmed — callers may re-observe. */
-      currentRaw?: string;
-      currentStat?: { mtimeMs: number; size: number };
+      currentRaw?: string | undefined;
+      currentStat?: { mtimeMs: number; size: number } | undefined;
     };
 
-/** Read path contents and stat together as a commit baseline. */
+async function readFd(absPath: string): Promise<{ raw: string; mtimeMs: number; size: number }> {
+  const fh = await open(absPath, "r");
+  try {
+    const st = await fh.stat();
+    const raw = await fh.readFile("utf-8");
+    return { raw, mtimeMs: st.mtimeMs, size: st.size };
+  } finally {
+    await fh.close();
+  }
+}
+
+/** Read path contents and stat together as a commit baseline on one fd. */
 export async function captureWriteBaseline(absPath: string): Promise<WriteBaseline> {
-  const raw = await readFile(absPath, "utf-8");
-  const st = await stat(absPath);
-  return { raw, mtimeMs: st.mtimeMs, size: st.size };
+  return readFd(absPath);
 }
 
 /**
@@ -44,54 +53,32 @@ export async function captureWriteBaseline(absPath: string): Promise<WriteBaseli
  * full bytes so a content-preserving touch still passes. Stat/re-read failure
  * fails closed — never write when the baseline cannot be verified.
  */
-export async function assertWriteBaseline(
-  absPath: string,
-  baseline: WriteBaseline,
-): Promise<BaselineCheck> {
-  let stNow: { mtimeMs: number; size: number };
+export async function assertWriteBaseline(absPath: string, baseline: WriteBaseline): Promise<BaselineCheck> {
+  let live: { raw: string; mtimeMs: number; size: number };
   try {
-    const st = await stat(absPath);
-    stNow = { mtimeMs: st.mtimeMs, size: st.size };
+    live = await readFd(absPath);
   } catch (err) {
     return {
       ok: false,
-      message:
-        `failed to re-stat ${absPath} before write: ${(err as Error).message}. ` +
-        `Refusing to commit (FILE_BASELINE_UNVERIFIABLE).`,
+      message: `failed to re-read ${absPath} before write: ${(err as Error).message}. Refusing to commit (FILE_BASELINE_UNVERIFIABLE).`,
     };
   }
 
-  if (
-    Math.abs(stNow.mtimeMs - baseline.mtimeMs) <= 1 &&
-    stNow.size === baseline.size
-  ) {
+  if (Math.abs(live.mtimeMs - baseline.mtimeMs) <= 1 && live.size === baseline.size) {
     return { ok: true };
   }
 
-  let currentRaw: string;
-  try {
-    currentRaw = await readFile(absPath, "utf-8");
-  } catch (err) {
-    return {
-      ok: false,
-      currentStat: stNow,
-      message:
-        `failed to re-read ${absPath} before write: ${(err as Error).message}. ` +
-        `Refusing to commit (FILE_BASELINE_UNVERIFIABLE).`,
-    };
-  }
-
-  if (currentRaw === baseline.raw) {
+  if (live.raw === baseline.raw) {
     return { ok: true };
   }
 
   return {
     ok: false,
-    currentRaw,
-    currentStat: stNow,
+    currentRaw: live.raw,
+    currentStat: { mtimeMs: live.mtimeMs, size: live.size },
     message:
       `${absPath} was modified on disk while the edit was being prepared ` +
-      `(FILE_UNEXPECTEDLY_MODIFIED; was ${baseline.size} bytes, now ${stNow.size}). ` +
+      `(FILE_UNEXPECTEDLY_MODIFIED; was ${baseline.size} bytes, now ${live.size}). ` +
       `Re-read and retry against current contents.`,
   };
 }

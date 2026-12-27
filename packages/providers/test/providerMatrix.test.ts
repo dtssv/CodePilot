@@ -9,13 +9,8 @@ import { mapOpenAIUsage } from "@codepilot/providers/openaiUsage.js";
 import { classifyFailover, shouldCascadeFailover } from "@codepilot/providers/transientError.js";
 import { FallbackProvider } from "@codepilot/providers/fallback.js";
 import { toAnthropicMessage, mergeConsecutiveRoles } from "@codepilot/providers/anthropicWire.js";
-import { buildResponsesBody } from "@codepilot/providers/openaiResponsesApi.js";
-import {
-  assertVirtualModelConfig,
-  resolveRoute,
-  resolveWireModel,
-  validateVirtualModel,
-} from "@codepilot/providers/virtualModels.js";
+import { buildResponsesBody } from "../src/openaiResponsesApi.js";
+import { assertVirtualModelConfig, resolveRoute, resolveWireModel, validateVirtualModel } from "@codepilot/providers/virtualModels.js";
 import { modelGlobMatch } from "@codepilot/providers/modelGlob.js";
 
 describe("usage/cache attribution (mapOpenAIUsage)", () => {
@@ -82,10 +77,7 @@ describe("fallback routing (classifyFailover / shouldCascadeFailover)", () => {
   });
 });
 
-function stubProvider(
-  name: string,
-  plan: Array<StreamEvent | { throwMessage: string }>,
-): ChatProvider {
+function stubProvider(name: string, plan: Array<StreamEvent | { throwMessage: string }>): ChatProvider {
   return {
     name,
     defaultModel: `${name}-default`,
@@ -172,10 +164,17 @@ describe("wire dialect (anthropic)", () => {
       content: [
         { type: "text", text: "look" },
         { type: "image", mediaType: "image/png", base64: "AAAA" } as never,
-        { type: "document", mediaType: "application/pdf", base64: "UERG", fileName: "a.pdf" } as never,
+        {
+          type: "document",
+          mediaType: "application/pdf",
+          base64: "UERG",
+          fileName: "a.pdf",
+        } as never,
       ],
     } as never;
-    const out = toAnthropicMessage(message) as { content: Array<Record<string, unknown>> };
+    const out = toAnthropicMessage(message) as {
+      content: Array<Record<string, unknown>>;
+    };
     const types = out.content.map((b) => b.type);
     expect(types).toContain("image");
     expect(types).toContain("document");
@@ -197,20 +196,7 @@ describe("wire dialect (anthropic)", () => {
 });
 
 describe("native compaction wire shape (responses dialect)", () => {
-  it("serializes context_management with the compaction threshold", () => {
-    const body = buildResponsesBody({
-      model: "gpt-5",
-      systemPrompt: "s",
-      messages: [],
-      tools: [],
-      contextManagement: { type: "compaction", compactThreshold: 123_000 },
-    } as never);
-    expect(body.context_management).toEqual([
-      { type: "compaction", compact_threshold: 123_000 },
-    ]);
-  });
-
-  it("omits context_management entirely when the session does not opt in", () => {
+  it("omits context_management on every Responses request", () => {
     const body = buildResponsesBody({
       model: "gpt-5",
       systemPrompt: "s",

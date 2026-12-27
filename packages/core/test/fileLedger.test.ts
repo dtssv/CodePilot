@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  extractFileLedger,
-  formatFileLedger,
-  mergeFileLedgers,
-} from "@codepilot/context/fileLedger.js";
+import { extractFileLedger, formatFileLedger, mergeFileLedgers } from "@codepilot/context/fileLedger.js";
 import { buildLocalHandoffSummary } from "@codepilot/context/summarize.js";
 import type { Event } from "../src/types.js";
 
@@ -31,23 +27,15 @@ describe("extractFileLedger", () => {
   });
 
   it("parses apply_patch Move/Update headers", () => {
-    const patch =
-      "*** Update File: packages/core/src/a.ts\n@@\n-x\n+y\n" +
-      "*** Move to: packages/core/src/b.ts\n";
+    const patch = "*** Update File: packages/core/src/a.ts\n@@\n-x\n+y\n" + "*** Move to: packages/core/src/b.ts\n";
     const ledger = extractFileLedger([toolCall("apply_patch", { patch })]);
-    expect(ledger.modified).toEqual([
-      "packages/core/src/a.ts",
-      "packages/core/src/b.ts",
-    ]);
+    expect(ledger.modified).toEqual(["packages/core/src/a.ts", "packages/core/src/b.ts"]);
   });
 });
 
 describe("mergeFileLedgers", () => {
   it("keeps modified across rounds and drops read-of-modified", () => {
-    const merged = mergeFileLedgers(
-      { read: ["old.ts", "shared.ts"], modified: ["m1.ts"] },
-      { read: ["shared.ts", "new.ts"], modified: ["shared.ts"] },
-    );
+    const merged = mergeFileLedgers({ read: ["old.ts", "shared.ts"], modified: ["m1.ts"] }, { read: ["shared.ts", "new.ts"], modified: ["shared.ts"] });
     expect(merged.modified).toContain("shared.ts");
     expect(merged.modified).toContain("m1.ts");
     expect(merged.read).not.toContain("shared.ts");
@@ -92,7 +80,12 @@ describe("file_ledger survives trimEventsToBudget", () => {
         role: "assistant",
         content: [
           { type: "text", text: `ans ${i}` },
-          { type: "tool_use", id: `c${i}`, name: "edit_file", input: { path: `f${i}.ts` } },
+          {
+            type: "tool_use",
+            id: `c${i}`,
+            name: "edit_file",
+            input: { path: `f${i}.ts` },
+          },
         ],
       });
       events.push({

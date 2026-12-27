@@ -1,52 +1,46 @@
-// OS-level sandboxing for tool execution. Two layers driven by one
-// SandboxConfig: process layer (bash via sandbox-exec/bwrap/WSL) and tool
-// layer (assertPathAllowed validates paths before I/O). Pure Node;
-// dependency-free; never throws from detection.
+// Widen a sandbox policy by one missing capability after a structured jail
+// denial. The denial itself is attributed from the command and the policy.
 
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { realpath } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
-import type { SandboxConfig } from "@codepilot/contracts/permissions.js";
-import { filterSpuriousWritablePaths } from "@codepilot/paths/deliveryRoots.js";
-import { projectStatePath } from "@codepilot/paths/projectState.js";
-import { detectSandboxBackend, slirp4netnsPath } from "./backend.js";
+import { dirname } from "node:path";
+import type { ResolvedSandbox, SandboxDenialKind, SandboxNetworkWidening } from "@codepilot/contracts/sandbox.js";
 import { winPathToWsl } from "./pathUtils.js";
-import { parseShell } from "./shellParse.js";
-import {
-  type DangerCheck,
-  type PathCheckResult,
-  type ResolvedSandbox,
-  SANDBOX_PROMPT_EXTRA_ROOTS_CAP,
-  type SandboxBackend,
-  type SandboxMode,
-} from "@codepilot/contracts/sandbox.js";
 
-
-/** True when command output looks like an OS-sandbox write denial (not a
- * parsed path heuristic — just errno-style messages from seatbelt/bwrap). */
-export function looksLikeSandboxWriteDenial(text: string): boolean {
-  return (
-    /Operation not permitted/i.test(text) ||
-    /Read-only file system/i.test(text) ||
-    /Permission denied/i.test(text) ||
-    /\bEPERM\b|\bEROFS\b|\bEACCES\b/.test(text)
-  );
-}
-
-/** True when command output looks like a network failure the sandbox likely
- * caused (disabled network / bwrap --unshare-net / proxy allowlist). Used to
- * nudge toward a one-command escalation. Deliberately broad. */
-export function looksLikeSandboxNetworkDenial(text: string): boolean {
-  return (
-    /\b(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ETIMEDOUT)\b/.test(text) ||
-    /Could not resolve host/i.test(text) ||
-    /Temporary failure in name resolution/i.test(text) ||
-    /Network is unreachable/i.test(text) ||
-    /Connection refused/i.test(text) ||
-    /(getaddrinfo|dns).{0,40}(failed|ENOTFOUND|EAI_AGAIN)/i.test(text) ||
-    /proxy.{0,30}(refused|denied|blocked)/i.test(text)
-  );
+/** The policy a retry would run under once the fence `kind` names is lifted,
+ * or undefined when that fence is not up: the jail did not cause the failure,
+ * so a retry would only repeat it. For `network`, `host-network` lifts proxy
+ * and network-namespace enforcement for the one retry so raw sockets / ICMP /
+ * DNS can reach the host network while filesystem fences stay up; the default
+ * `proxy-allowlist` only adds `target` to the loopback HTTP proxy allowlist. */
+export function widenSandboxForDenial(
+  policy: ResolvedSandbox,
+  kind: SandboxDenialKind,
+  target?: string,
+  opts?: { networkWidening?: SandboxNetworkWidening | undefined },
+): ResolvedSandbox | undefined {
+  if (policy.mode === "off") return undefined;
+  if (kind === "network") {
+    if (policy.networkPolicy.mode === "full") return undefined;
+    if (opts?.networkWidening === "host-network") {
+      return {
+        ...policy,
+        network: true,
+        networkPolicy: { ...policy.networkPolicy, mode: "full" },
+      };
+    }
+    if (!target) return undefined;
+    const allow = policy.networkPolicy.allow.includes(target) ? policy.networkPolicy.allow : [...policy.networkPolicy.allow, target];
+    return {
+      ...policy,
+      network: true,
+      networkPolicy: { ...policy.networkPolicy, mode: "proxy", allow },
+    };
+  }
+  if (kind === "read") return policy.strictReadModel ? { ...policy, strictReadModel: false } : undefined;
+  if (kind === "write" && target) {
+    const extra = [target, dirname(target)].filter((path) => !policy.writableRoots.includes(path));
+    return { ...policy, writableRoots: [...policy.writableRoots, ...extra] };
+  }
+  return { ...policy, mode: "off" };
 }
 
 // ---------------------------------------------------------------------------
@@ -109,9 +103,7 @@ export function windowsIsmInWslHint(command: string, output: string): string | n
   const drivesInCommand = driveTokensOf(command);
   if (drivesInCommand.length > 0 && /No such file or directory/.test(output)) {
     const commandLetters = new Set(drivesInCommand.map((t) => t[0]!.toLowerCase()));
-    const outputConfirms = (output.match(/\b[A-Za-z]:[^\s"'`|;&<>]*/g) ?? []).some((t) =>
-      commandLetters.has(t[0]!.toLowerCase()),
-    );
+    const outputConfirms = (output.match(/\b[A-Za-z]:[^\s"'`|;&<>]*/g) ?? []).some((t) => commandLetters.has(t[0]!.toLowerCase()));
     if (outputConfirms) {
       const token = drivesInCommand[0]!;
       return (

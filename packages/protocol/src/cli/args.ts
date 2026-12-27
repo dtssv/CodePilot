@@ -57,7 +57,8 @@ Usage:
   codepilot run "<task>" [--model M] [--provider P] [--cwd D]
                        [--yolo] [--permission-mode ask|auto-edit|yolo|auto|dont-ask]
                        [--output-format text|json|stream-json] [--allowed-tools a,b]
-                       [--max-turns N] [--json] [--quiet]
+                       [--max-turns N] [--json] [--quiet] [--resume ID]
+                       [--output-schema JSON|PATH]
                                          — --output-format selects machine output:
                                            json = one result object; stream-json =
                                            per-event NDJSON + closing result; text =

@@ -32,7 +32,10 @@ describe("followup queue state", () => {
 
   it("mirrors the full queue on queued/removed/updated events", () => {
     let state = makeState();
-    state = reducer(state, { type: "event", event: followupEvent("queued", [item("a", "first")]) });
+    state = reducer(state, {
+      type: "event",
+      event: followupEvent("queued", [item("a", "first")]),
+    });
     expect(state.followUps.map((i) => i.text)).toEqual(["first"]);
 
     state = reducer(state, {
@@ -42,15 +45,24 @@ describe("followup queue state", () => {
     expect(state.followUps.map((i) => i.text)).toEqual(["first", "second"]);
 
     // Removed: the event carries the post-removal list, not the removed id.
-    state = reducer(state, { type: "event", event: followupEvent("removed", [item("a", "first")]) });
+    state = reducer(state, {
+      type: "event",
+      event: followupEvent("removed", [item("a", "first")]),
+    });
     expect(state.followUps.map((i) => i.id)).toEqual(["a"]);
 
     // Updated: replacement text arrives inside the full list.
-    state = reducer(state, { type: "event", event: followupEvent("updated", [item("a", "edited")]) });
+    state = reducer(state, {
+      type: "event",
+      event: followupEvent("updated", [item("a", "edited")]),
+    });
     expect(state.followUps[0]?.text).toBe("edited");
 
     // Cleared/started drain the queue.
-    state = reducer(state, { type: "event", event: followupEvent("cleared", []) });
+    state = reducer(state, {
+      type: "event",
+      event: followupEvent("cleared", []),
+    });
     expect(state.followUps).toEqual([]);
   });
 });

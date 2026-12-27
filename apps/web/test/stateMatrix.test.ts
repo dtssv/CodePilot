@@ -31,12 +31,24 @@ describe("attachments branch matrix", () => {
 describe("notifyTurnComplete branch matrix", () => {
   it("no-ops where the Notification API is absent", () => {
     vi.stubGlobal("Notification", undefined);
-    expect(() => notifyTurnComplete({ title: "t", body: "b", startedAt: Date.now() - 60_000 })).not.toThrow();
+    expect(() =>
+      notifyTurnComplete({
+        title: "t",
+        body: "b",
+        startedAt: Date.now() - 60_000,
+      }),
+    ).not.toThrow();
   });
 
   it("no-ops unless permission is granted", () => {
     vi.stubGlobal("Notification", { permission: "denied" });
-    expect(() => notifyTurnComplete({ title: "t", body: "b", startedAt: Date.now() - 60_000 })).not.toThrow();
+    expect(() =>
+      notifyTurnComplete({
+        title: "t",
+        body: "b",
+        startedAt: Date.now() - 60_000,
+      }),
+    ).not.toThrow();
   });
 
   it("suppresses while the document is visible and focused", () => {
@@ -48,20 +60,27 @@ describe("notifyTurnComplete branch matrix", () => {
       }
     }
     vi.stubGlobal("Notification", FakeNotification);
-    vi.stubGlobal("document", { visibilityState: "visible", hasFocus: () => true });
-    notifyTurnComplete({ title: "t", body: "b", startedAt: Date.now() - 60_000 });
+    vi.stubGlobal("document", {
+      visibilityState: "visible",
+      hasFocus: () => true,
+    });
+    notifyTurnComplete({
+      title: "t",
+      body: "b",
+      startedAt: Date.now() - 60_000,
+    });
     expect(fired).toBe(0);
   });
 
   it("primeNotifications asks once on default permission and never twice", () => {
     let asked = 0;
-    class FakeNotification {
-      static permission = "default";
-      static requestPermission() {
+    const FakeNotification = {
+      permission: "default",
+      requestPermission() {
         asked += 1;
         return Promise.resolve("granted");
-      }
-    }
+      },
+    };
     vi.stubGlobal("Notification", FakeNotification);
     primeNotifications();
     primeNotifications();
@@ -70,13 +89,13 @@ describe("notifyTurnComplete branch matrix", () => {
 
   it("primeNotifications skips when permission is already decided", () => {
     let asked = 0;
-    class FakeNotification {
-      static permission = "granted";
-      static requestPermission() {
+    const FakeNotification = {
+      permission: "granted",
+      requestPermission() {
         asked += 1;
         return Promise.resolve("granted");
-      }
-    }
+      },
+    };
     vi.stubGlobal("Notification", FakeNotification);
     primeNotifications();
     expect(asked).toBe(0);
@@ -93,13 +112,21 @@ describe("notifyTurnComplete branch matrix", () => {
       }
     }
     vi.stubGlobal("Notification", FakeNotification);
-    vi.stubGlobal("document", { visibilityState: "hidden", hasFocus: () => false });
+    vi.stubGlobal("document", {
+      visibilityState: "hidden",
+      hasFocus: () => false,
+    });
     let called = 0;
     const cb = () => {
       called += 1;
     };
     vi.stubGlobal("window", { focus: () => {} });
-    notifyTurnComplete({ title: "t", body: "b", startedAt: Date.now() - 60_000, onClick: cb });
+    notifyTurnComplete({
+      title: "t",
+      body: "b",
+      startedAt: Date.now() - 60_000,
+      onClick: cb,
+    });
     const onclick = (instance as unknown as { onclick: unknown }).onclick;
     expect(typeof onclick).toBe("function");
     (onclick as () => void)();
@@ -116,7 +143,10 @@ describe("notifyTurnComplete branch matrix", () => {
       }
     }
     vi.stubGlobal("Notification", FakeNotification);
-    vi.stubGlobal("document", { visibilityState: "hidden", hasFocus: () => false });
+    vi.stubGlobal("document", {
+      visibilityState: "hidden",
+      hasFocus: () => false,
+    });
     notifyTurnComplete({ title: "t", body: "b", startedAt: undefined });
     expect(fired).toBe(1);
   });
@@ -129,7 +159,10 @@ describe("notifyTurnComplete branch matrix", () => {
       }
     }
     vi.stubGlobal("Notification", FakeNotification);
-    vi.stubGlobal("document", { visibilityState: "hidden", hasFocus: () => false });
+    vi.stubGlobal("document", {
+      visibilityState: "hidden",
+      hasFocus: () => false,
+    });
     expect(() => notifyTurnComplete({ title: "t", body: "b", startedAt: undefined })).not.toThrow();
   });
 
@@ -142,10 +175,21 @@ describe("notifyTurnComplete branch matrix", () => {
       }
     }
     vi.stubGlobal("Notification", FakeNotification);
-    vi.stubGlobal("document", { visibilityState: "hidden", hasFocus: () => false });
-    notifyTurnComplete({ title: "t", body: "b", startedAt: Date.now() - 3_000 });
+    vi.stubGlobal("document", {
+      visibilityState: "hidden",
+      hasFocus: () => false,
+    });
+    notifyTurnComplete({
+      title: "t",
+      body: "b",
+      startedAt: Date.now() - 3_000,
+    });
     expect(fired).toBe(0);
-    notifyTurnComplete({ title: "t", body: "b", startedAt: Date.now() - 60_000 });
+    notifyTurnComplete({
+      title: "t",
+      body: "b",
+      startedAt: Date.now() - 60_000,
+    });
     expect(fired).toBe(1);
   });
 });

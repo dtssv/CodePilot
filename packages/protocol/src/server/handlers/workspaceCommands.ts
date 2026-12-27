@@ -3,7 +3,17 @@
  */
 
 import { resolve } from "node:path";
-import { discoverPlugins, discoverSlashCommands, expandMcpPromptCommand, findSlashCommand, listMcpPromptSlashCommands, pluginResourcePaths, renderCommandPrompt, sharedBuiltinCommands, type SlashCommand } from "@codepilot/core";
+import {
+  discoverPlugins,
+  discoverSlashCommands,
+  expandMcpPromptCommand,
+  findSlashCommand,
+  listMcpPromptSlashCommands,
+  pluginResourcePaths,
+  renderCommandPrompt,
+  sharedBuiltinCommands,
+  type SlashCommand,
+} from "@codepilot/core";
 import { ErrorCode, RpcError } from "../../rpc.js";
 import { assertCwdInGrantScope, assertInitialized, type ServerContext } from "../context.js";
 import { type CommandInfoRpc, type CommandsExpandParams, type CommandsExpandResult, type CommandsListParams, type CommandsListResult } from "../wireTypes.js";
@@ -13,10 +23,7 @@ import { liveSessionForCwd } from "./workspaceShared.js";
  * markdown commands. Shared across every client surface — the TUI, web, and
  * IDE clients all render the same set. Client-only built-ins (exit, remote,
  * connect) are intentionally omitted (they live in the client). */
-export async function handleCommandsList(
-  ctx: ServerContext,
-  params?: CommandsListParams,
-): Promise<CommandsListResult> {
+export async function handleCommandsList(ctx: ServerContext, params?: CommandsListParams): Promise<CommandsListResult> {
   assertInitialized(ctx);
   assertCwdInGrantScope(ctx, params?.cwd);
   const cwd = params?.cwd?.trim() ? resolve(params.cwd) : resolve(ctx.defaultCwd);
@@ -43,7 +50,7 @@ export async function handleCommandsList(
     const discovered = await discoverSlashCommands(cwd, {
       reservedNames: reserved,
       extraDirs,
-      ...(session?.meta ? { trusted: session.meta.getProjectTrust().trusted } : {}),
+      ...(session?.meta ? { trusted: (await session.meta.getProjectTrust()).trusted } : {}),
     });
     for (const c of discovered.commands) {
       commands.push({
@@ -79,10 +86,7 @@ export async function handleCommandsList(
 }
 
 /** Discover markdown + MCP prompt slash commands for a cwd (shared by list/expand). */
-async function discoverAllPromptCommands(
-  ctx: ServerContext,
-  cwd: string,
-): Promise<{ commands: SlashCommand[]; warnings: string[] }> {
+async function discoverAllPromptCommands(ctx: ServerContext, cwd: string): Promise<{ commands: SlashCommand[]; warnings: string[] }> {
   const warnings: string[] = [];
   const reserved = new Set(sharedBuiltinCommands().map((c) => c.name));
   let extraDirs: string[] = [];
@@ -96,13 +100,10 @@ async function discoverAllPromptCommands(
   const discovered = await discoverSlashCommands(cwd, {
     reservedNames: reserved,
     extraDirs,
-    ...(session?.meta ? { trusted: session.meta.getProjectTrust().trusted } : {}),
+    ...(session?.meta ? { trusted: (await session.meta.getProjectTrust()).trusted } : {}),
   });
   warnings.push(...discovered.warnings);
-  const taken = new Set([
-    ...reserved,
-    ...discovered.commands.map((c) => c.name.toLowerCase()),
-  ]);
+  const taken = new Set([...reserved, ...discovered.commands.map((c) => c.name.toLowerCase())]);
   const mcpCmds = listMcpPromptSlashCommands(session?.introspection.getMcpManager?.() ?? null, {
     takenNames: taken,
     onWarn: (msg) => warnings.push(msg),
@@ -111,10 +112,7 @@ async function discoverAllPromptCommands(
 }
 
 /** Expand a prompt-kind slash command into user-turn text (markdown or MCP). */
-export async function handleCommandsExpand(
-  ctx: ServerContext,
-  params: CommandsExpandParams,
-): Promise<CommandsExpandResult> {
+export async function handleCommandsExpand(ctx: ServerContext, params: CommandsExpandParams): Promise<CommandsExpandResult> {
   assertInitialized(ctx);
   assertCwdInGrantScope(ctx, params?.cwd);
   const cwd = params?.cwd?.trim() ? resolve(params.cwd) : resolve(ctx.defaultCwd);
@@ -129,10 +127,7 @@ export async function handleCommandsExpand(
   }
   const args = (params.args ?? "").trim();
   if (cmd.argumentHint && args.length === 0) {
-    throw new RpcError(
-      ErrorCode.InvalidParams,
-      `Usage: /${cmd.name} ${cmd.argumentHint}`,
-    );
+    throw new RpcError(ErrorCode.InvalidParams, `Usage: /${cmd.name} ${cmd.argumentHint}`);
   }
   if (cmd.mcpPrompt) {
     const session = liveSessionForCwd(ctx, cwd);
@@ -141,7 +136,12 @@ export async function handleCommandsExpand(
       throw new RpcError(ErrorCode.InvalidRequest, "MCP not ready — cannot expand prompt command");
     }
     const prompt = await expandMcpPromptCommand(cmd, args, mcp);
-    return { prompt, source: "mcp", model: cmd.model, allowedTools: cmd.allowedTools };
+    return {
+      prompt,
+      source: "mcp",
+      model: cmd.model,
+      allowedTools: cmd.allowedTools,
+    };
   }
   return {
     prompt: renderCommandPrompt(cmd, args),

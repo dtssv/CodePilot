@@ -1,8 +1,8 @@
-import { describe, it, expect } from "vitest";
 import { mkdtemp } from "node:fs/promises";
-import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { HookEngine } from "@codepilot/hooks/hooks.js";
+import { describe, expect, it } from "vitest";
 
 describe("hook trust", () => {
   it("skips an unapproved command hook and says so once", async () => {
@@ -36,10 +36,7 @@ describe("hook trust", () => {
     const dir = await mkdtemp(join(tmpdir(), "hooktrust-"));
     // A URL that would obviously fail (and reveal exfiltration) if the request
     // were ever made; the trust gate must short-circuit before any network I/O.
-    const engine = new HookEngine(
-      { PreToolUse: [{ matcher: "*", http: "http://127.0.0.1:9/hook" }] },
-      dir,
-    );
+    const engine = new HookEngine({ PreToolUse: [{ matcher: "*", http: "http://127.0.0.1:9/hook" }] }, dir);
     engine.setTrustFile(join(dir, "hook_trust.json"));
     await engine.loadTrustedHashes();
     const warnings: string[] = [];
@@ -71,13 +68,49 @@ describe("hook trust", () => {
     expect(engine.isTrusted(hook as never)).toBe(true);
   });
 
-  it("never gates exempt handler types (mcp_tool/prompt/agent)", async () => {
+  it("does not trust prompt, agent or mcp handlers until they are approved", async () => {
     const dir = await mkdtemp(join(tmpdir(), "hooktrust-"));
     const engine = new HookEngine({}, dir);
     engine.setTrustFile(join(dir, "hook_trust.json"));
     await engine.loadTrustedHashes();
-    expect(engine.isTrusted({ matcher: "*", mcpTool: "srv:tool" } as never)).toBe(true);
-    expect(engine.isTrusted({ matcher: "*", prompt: "review" } as never)).toBe(true);
-    expect(engine.isTrusted({ matcher: "*", agent: "do-it" } as never)).toBe(true);
+    const hooks = [
+      { matcher: "*", mcpTool: "srv:tool" },
+      { matcher: "*", prompt: "review" },
+      { matcher: "*", agent: "do-it" },
+    ];
+    for (const hook of hooks) expect(engine.isTrusted(hook as never)).toBe(false);
+    for (const hook of hooks) await engine.approveHookEntry(hook as never);
+    for (const hook of hooks) expect(engine.isTrusted(hook as never)).toBe(true);
+  });
+
+  it("does not call prompt or agent resolvers until the hook is approved", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hooktrust-resolver-"));
+    let promptCalls = 0;
+    let agentCalls = 0;
+    const engine = new HookEngine(
+      {
+        PreToolUse: [
+          { matcher: "*", prompt: "review" },
+          { matcher: "*", agent: "do-it" },
+        ],
+      },
+      dir,
+    );
+    engine.setTrustFile(join(dir, "hook_trust.json"));
+    await engine.loadTrustedHashes();
+    engine.setResolvers({
+      prompt: async () => {
+        promptCalls += 1;
+        return JSON.stringify({ decision: "allow" });
+      },
+      agent: async () => {
+        agentCalls += 1;
+        return JSON.stringify({ decision: "allow" });
+      },
+    });
+
+    expect((await engine.runPreToolUse("bash", {})).action).toBe("block");
+    expect(promptCalls).toBe(0);
+    expect(agentCalls).toBe(0);
   });
 });

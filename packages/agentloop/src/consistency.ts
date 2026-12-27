@@ -5,7 +5,7 @@
  */
 import type { ProviderMessage, ProviderMessageContent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "@codepilot/contracts/events.js";
-import { compactTranscriptToProviderMessages } from "./agent-messages.js";
+import { compactTranscriptToProviderMessages } from "./agentMessages.js";
 import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
 
 /**
@@ -13,14 +13,13 @@ import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
  * path (for tests/CI). Env unset means "defer to config", not "disabled".
  */
 export function consistencyAssertEnabled(): boolean {
-  return process.env.CODEPILOT_ASSERT_CONSISTENCY === "1" ||
-    process.env.CODEPILOT_ASSERT_CONSISTENCY === "true";
+  return process.env.CODEPILOT_ASSERT_CONSISTENCY === "1" || process.env.CODEPILOT_ASSERT_CONSISTENCY === "true";
 }
 
 export class ConsistencyError extends Error {
   constructor(
     message: string,
-    readonly details: { expected: unknown; actual: unknown; context: string }
+    readonly details: { expected: unknown; actual: unknown; context: string },
   ) {
     super(message);
     this.name = "ConsistencyError";
@@ -32,26 +31,21 @@ export class ConsistencyError extends Error {
  * Only the recent (non-folded) messages are checked — folded results may differ.
  * @throws {ConsistencyError} on any divergence in the non-folded portion.
  */
-export function assertConsistency(
-  providerMessages: ProviderMessage[],
-  events: Event[],
-  keepRecent = 8
-): void {
- // Reconstruct the "ground truth" provider messages WITHOUT folding, then
- // compare the tail. Folding only rewrites messages older than the
- // `keepRecent` cutoff, so the last half-window must match exactly.
+export function assertConsistency(providerMessages: ProviderMessage[], events: Event[], keepRecent = 8): void {
+  // Reconstruct the "ground truth" provider messages WITHOUT folding, then
+  // compare the tail. Folding only rewrites messages older than the
+  // `keepRecent` cutoff, so the last half-window must match exactly.
   const full = compactTranscriptToProviderMessages(events, "");
   const tailGroundTruth = full.slice(-Math.max(1, Math.floor(keepRecent / 2)));
   const providerTail = providerMessages.slice(-tailGroundTruth.length);
   if (providerTail.length < tailGroundTruth.length) {
     throw new ConsistencyError(
-      `Provider message tail is shorter than expected: ` +
-        `got ${providerTail.length} messages, expected at least ${tailGroundTruth.length}`,
+      `Provider message tail is shorter than expected: got ${providerTail.length} messages, expected at least ${tailGroundTruth.length}`,
       {
         expected: tailGroundTruth.length,
         actual: providerTail.length,
         context: "tail-length",
-      }
+      },
     );
   }
   // Strict pairwise comparison walking from the newest message backwards.
@@ -60,8 +54,7 @@ export function assertConsistency(
   // stops at the first summary marker — messages newer than the boundary are
   // never legitimately rewritten and must match exactly.
   const SUMMARY_MARKER = "[Earlier conversation summary]";
-  const isSummary = (m: ProviderMessage): boolean =>
-    m.content.some((b) => b.type === "text" && b.text.startsWith(SUMMARY_MARKER));
+  const isSummary = (m: ProviderMessage): boolean => m.content.some((b) => b.type === "text" && b.text.startsWith(SUMMARY_MARKER));
   const compareCount = Math.min(providerTail.length, tailGroundTruth.length);
   for (let i = 0; i < compareCount; i++) {
     const expected = tailGroundTruth[tailGroundTruth.length - 1 - i]!;
@@ -117,7 +110,7 @@ function assertBlockEqual(actual: ProviderMessageContent, expected: ProviderMess
         context: ctx,
       });
     }
- // Input must match exactly (deep equality via JSON).
+    // Input must match exactly (deep equality via JSON).
     const aj = JSON.stringify(actual.input);
     const ej = JSON.stringify(expected.input);
     if (aj !== ej) {
@@ -177,10 +170,11 @@ export function assertNoAttemptLeak(events: Event[]): void {
     "",
   );
   if (JSON.stringify(unfiltered) !== JSON.stringify(filtered)) {
-    throw new ConsistencyError(
-      "attempt events leaked into the provider send view",
-      { expected: filtered.length, actual: unfiltered.length, context: "attempt-leak" },
-    );
+    throw new ConsistencyError("attempt events leaked into the provider send view", {
+      expected: filtered.length,
+      actual: unfiltered.length,
+      context: "attempt-leak",
+    });
   }
 }
 
@@ -198,10 +192,11 @@ export function assertNoForgedUserMessages(events: Event[]): void {
       .map((b) => (b as { text: string }).text)
       .join("\n");
     if (text.includes("<runtime_context>")) {
-      throw new ConsistencyError(
-        "engine notice persisted as a user message",
-        { expected: "transient runtime_context", actual: text.slice(0, 200), context: "forged-user" },
-      );
+      throw new ConsistencyError("engine notice persisted as a user message", {
+        expected: "transient runtime_context",
+        actual: text.slice(0, 200),
+        context: "forged-user",
+      });
     }
   }
 }
@@ -227,10 +222,12 @@ export async function runConsistencyGate(args: {
   try {
     assertConsistency(args.view, args.events, 8);
   } catch (err) {
-    await args.emitAux(withRecoveryHint({
-      type: "error",
-      message: `consistency check: provider messages diverge from the event log — ${(err as Error).message}`,
-      recoverable: true,
-    }));
+    await args.emitAux(
+      withRecoveryHint({
+        type: "error",
+        message: `consistency check: provider messages diverge from the event log — ${(err as Error).message}`,
+        recoverable: true,
+      }),
+    );
   }
 }

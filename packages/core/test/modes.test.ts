@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import {
-  filterToolsByMode,
-  filterToolsByModeFromRegistry,
-  filterToolNames,
-  filterToolsByModel,
-} from "@codepilot/toolkernel/modes.js";
+import { filterToolsByMode, filterToolsByModeFromRegistry, filterToolNames, filterToolsByModel } from "@codepilot/kernel/modes.js";
 import {
   ToolRegistry,
   bashTool,
@@ -35,49 +30,21 @@ import {
   taskTool,
   codeModeTool,
   harnessBridgeTool,
-} from "../src/tools/index.js";
+} from "@codepilot/session/tools/index.js";
 import type { AgentMode } from "../src/types.js";
-import type { ToolDef } from "@codepilot/toolkernel/types.js";
+import type { ToolDef } from "@codepilot/kernel/types.js";
 
 describe("filterToolsByMode", () => {
   it("agent mode returns every tool unchanged (in order)", () => {
-    const tools = [
-      readFileTool,
-      bashTool,
-      writeFileTool,
-      planTool,
-      memoryWriteTool,
-      taskTool,
-    ];
+    const tools = [readFileTool, bashTool, writeFileTool, planTool, memoryWriteTool, taskTool];
     const out = filterToolsByMode(tools, "agent");
-    expect(out.map((t) => t.name)).toEqual([
-      "read_file",
-      "bash",
-      "write_file",
-      "plan",
-      "memory_write",
-      "task",
-    ]);
+    expect(out.map((t) => t.name)).toEqual(["read_file", "bash", "write_file", "plan", "memory_write", "task"]);
   });
 
   it("chat mode keeps only the read-only baseline", () => {
-    const tools = [
-      readFileTool,
-      bashTool,
-      writeFileTool,
-      editFileTool,
-      globTool,
-      grepTool,
-      lsTool,
-      planTool,
-      memoryWriteTool,
-      readArtifactTool,
-      taskTool,
-    ];
+    const tools = [readFileTool, bashTool, writeFileTool, editFileTool, globTool, grepTool, lsTool, planTool, memoryWriteTool, readArtifactTool, taskTool];
     const names = filterToolNames(tools, "chat").sort();
-    expect(names).toEqual(
-      ["glob", "grep", "ls", "read_artifact", "read_file"].sort()
-    );
+    expect(names).toEqual(["glob", "grep", "ls", "read_artifact", "read_file"].sort());
   });
 
   it("chat mode never includes bash/write_file/edit_file/task/plan/memory_write", () => {
@@ -94,40 +61,16 @@ describe("filterToolsByMode", () => {
 
   it("goal is agent-only (lean chat/plan tool tables)", () => {
     const tools = [readFileTool, goalTool];
-    expect(filterToolNames(tools, "agent")).toEqual(
-      expect.arrayContaining(["goal", "read_file"]),
-    );
+    expect(filterToolNames(tools, "agent")).toEqual(expect.arrayContaining(["goal", "read_file"]));
     for (const mode of ["chat", "plan"] as const) {
       expect(filterToolNames(tools, mode)).not.toContain("goal");
     }
   });
 
   it("plan mode keeps read-only + plan + memory_write", () => {
-    const tools = [
-      readFileTool,
-      bashTool,
-      writeFileTool,
-      editFileTool,
-      globTool,
-      grepTool,
-      lsTool,
-      planTool,
-      memoryWriteTool,
-      readArtifactTool,
-      taskTool,
-    ];
+    const tools = [readFileTool, bashTool, writeFileTool, editFileTool, globTool, grepTool, lsTool, planTool, memoryWriteTool, readArtifactTool, taskTool];
     const names = filterToolNames(tools, "plan").sort();
-    expect(names).toEqual(
-      [
-        "glob",
-        "grep",
-        "ls",
-        "memory_write",
-        "plan",
-        "read_artifact",
-        "read_file",
-      ].sort()
-    );
+    expect(names).toEqual(["glob", "grep", "ls", "memory_write", "plan", "read_artifact", "read_file"].sort());
   });
 
   it("plan mode forbids bash/write_file/edit_file/task", () => {
@@ -161,10 +104,10 @@ describe("filterToolsByMode", () => {
         return { content: "ok" };
       },
     };
- // Chat: keep read-tier MCP, drop network-tier MCP.
+    // Chat: keep read-tier MCP, drop network-tier MCP.
     const chat = filterToolsByMode([mcpRead, mcpNet], "chat").map((t) => t.name);
     expect(chat).toEqual(["mcp__docs__search"]);
- // Agent: keep everything.
+    // Agent: keep everything.
     const agent = filterToolsByMode([mcpRead, mcpNet], "agent").map((t) => t.name);
     expect(agent).toEqual(["mcp__docs__search", "mcp__x__post"]);
   });
@@ -256,12 +199,7 @@ describe("mode gating is consistent with each built-in's permission tier", () =>
     //   - memory_write: writes memory files — a side effect chat policy forbids.
     //   - task: spawn / control sub-agents (ALWAYS_DENIED).
     //   - goal: goal-loop tool kept agent-only.
-    const CHAT_DENIED_READ = new Set([
-      "plan",
-      "memory_write",
-      "task",
-      "goal",
-    ]);
+    const CHAT_DENIED_READ = new Set(["plan", "memory_write", "task", "goal"]);
     const chat = new Set(filterToolNames(builtins, "chat"));
     for (const t of builtins) {
       if (t.permission !== "read") continue;
@@ -269,10 +207,7 @@ describe("mode gating is consistent with each built-in's permission tier", () =>
         expect(chat.has(t.name), `${t.name} should be chat-denied`).toBe(false);
         continue;
       }
-      expect(
-        chat.has(t.name),
-        `read-tier ${t.name} should be available in chat mode`,
-      ).toBe(true);
+      expect(chat.has(t.name), `read-tier ${t.name} should be available in chat mode`).toBe(true);
     }
   });
 });
@@ -284,15 +219,8 @@ describe("filterToolsByModeFromRegistry", () => {
     r.register(bashTool);
     r.register(planTool);
     expect(filterToolNames(r.all(), "chat").sort()).toEqual(["read_file"]);
-    expect(filterToolNames(r.all(), "plan").sort()).toEqual([
-      "plan",
-      "read_file",
-    ]);
-    expect(filterToolNames(r.all(), "agent").sort()).toEqual([
-      "bash",
-      "plan",
-      "read_file",
-    ]);
+    expect(filterToolNames(r.all(), "plan").sort()).toEqual(["plan", "read_file"]);
+    expect(filterToolNames(r.all(), "agent").sort()).toEqual(["bash", "plan", "read_file"]);
   });
 
   it("convenience helper agrees with the raw function", () => {
@@ -300,21 +228,15 @@ describe("filterToolsByModeFromRegistry", () => {
     r.register(readFileTool);
     r.register(writeFileTool);
     r.register(memoryWriteTool);
-    expect(filterToolsByModeFromRegistry(r, "plan").map((t) => t.name)).toEqual(
-      filterToolsByMode(r.all(), "plan").map((t) => t.name)
-    );
+    expect(filterToolsByModeFromRegistry(r, "plan").map((t) => t.name)).toEqual(filterToolsByMode(r.all(), "plan").map((t) => t.name));
   });
 });
 describe("filterToolsByModel", () => {
   const tools = [readFileTool, bashTool, writeFileTool, applyPatchTool, codeModeTool];
 
   it("returns every tool unchanged when there are no rules", () => {
-    expect(filterToolsByModel(tools, "glm-5.2", undefined).map((t) => t.name)).toEqual(
-      tools.map((t) => t.name),
-    );
-    expect(filterToolsByModel(tools, "glm-5.2", []).map((t) => t.name)).toEqual(
-      tools.map((t) => t.name),
-    );
+    expect(filterToolsByModel(tools, "glm-5.2", undefined).map((t) => t.name)).toEqual(tools.map((t) => t.name));
+    expect(filterToolsByModel(tools, "glm-5.2", []).map((t) => t.name)).toEqual(tools.map((t) => t.name));
   });
 
   it("drops the configured tools for a model whose id matches a rule glob", () => {
@@ -333,9 +255,7 @@ describe("filterToolsByModel", () => {
   it("matches a bare-name glob against a provider-prefixed id", () => {
     // `glm*` should match `jdcloud/glm-5.2` without the user spelling the prefix.
     const rules = [{ models: ["glm*"], drop: ["code_mode"] }];
-    expect(filterToolsByModel(tools, "jdcloud/glm-5.2", rules).map((t) => t.name)).not.toContain(
-      "code_mode",
-    );
+    expect(filterToolsByModel(tools, "jdcloud/glm-5.2", rules).map((t) => t.name)).not.toContain("code_mode");
   });
 
   it("leaves a non-matching model's full set intact", () => {

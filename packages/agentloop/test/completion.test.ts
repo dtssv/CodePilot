@@ -24,19 +24,31 @@ describe("decideCompletionModel", () => {
   });
 
   it("honors an explicit completion model override, even if it equals main", () => {
-    const d = decideCompletionModel({ mainModel: "big", smallModel: "big", completionModel: "big" });
+    const d = decideCompletionModel({
+      mainModel: "big",
+      smallModel: "big",
+      completionModel: "big",
+    });
     expect(d).toEqual({ run: true, model: "big" });
   });
 
   it("override wins over a distinct small model", () => {
-    const d = decideCompletionModel({ mainModel: "big", smallModel: "small", completionModel: "coder" });
+    const d = decideCompletionModel({
+      mainModel: "big",
+      smallModel: "small",
+      completionModel: "coder",
+    });
     expect(d).toEqual({ run: true, model: "coder" });
   });
 });
 
 describe("buildCompletionPrompt", () => {
   it("frames prefix/suffix with cursor markers and the file basename", () => {
-    const p = buildCompletionPrompt({ prefix: "const a = ", suffix: ";\n", path: "src/foo/bar.ts" });
+    const p = buildCompletionPrompt({
+      prefix: "const a = ",
+      suffix: ";\n",
+      path: "src/foo/bar.ts",
+    });
     expect(p).toContain("File: bar.ts");
     expect(p).toContain("<|before|>const a = <|cursor|>;\n<|after|>");
   });

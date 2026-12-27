@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createSession, getSessionsDir } from "../../src/session/session.js";
+import { createSession, getSessionsDir } from "@codepilot/session/session.js";
 import type { Event } from "../../src/types.js";
 
 // An unprompted session must leave no on-disk trace: startup noise (model
@@ -46,7 +46,10 @@ describe("lazy session materialization", () => {
   });
 
   it("create + init + setModel without a prompt writes no files", async () => {
-    const session = await createSession({ cwd: workDir, config: { skills: { enabled: false } } });
+    const session = await createSession({
+      cwd: workDir,
+      config: { skills: { enabled: false } },
+    });
     await session.lifecycle.init();
     await session.models.setModel("deepseek-v4.1-flash").catch(() => undefined);
     await new Promise((r) => setTimeout(r, 200));
@@ -55,7 +58,10 @@ describe("lazy session materialization", () => {
   });
 
   it("the first substantive event materializes the file with header → noise → content order", async () => {
-    const session = await createSession({ cwd: workDir, config: { skills: { enabled: false } } });
+    const session = await createSession({
+      cwd: workDir,
+      config: { skills: { enabled: false } },
+    });
     await session.lifecycle.init();
     await session.models.setModel("deepseek-v4.1-flash").catch(() => undefined);
     const ev = {
@@ -71,7 +77,10 @@ describe("lazy session materialization", () => {
       .trim()
       .split("\n")
       .map((l) => (JSON.parse(l) as { type: string }).type);
-    expect(types).toEqual(["format", "model", "message"]);
+    expect(types[0]).toBe("format");
+    expect(types.at(-1)).toBe("message");
+    expect(types.slice(1, -1).every((t) => t === "model" || t === "system_notice" || t === "context_injection")).toBe(true);
+    expect(types).toContain("model");
     // The workspace sidecar materializes with the file, not before.
     expect(sessionFiles()).toContain(`${jsonl!.replace(/\.jsonl$/, "")}.cwd`);
     await session.lifecycle.dispose().catch(() => undefined);

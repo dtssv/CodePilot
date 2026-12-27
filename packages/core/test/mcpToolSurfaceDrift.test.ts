@@ -6,24 +6,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { McpToolDescriptor } from "@codepilot/mcp/mcp-types.js";
-import {
-  diffToolSurface,
-  formatToolDriftNotice,
-  mcpToolFingerprint,
-} from "@codepilot/mcp/mcpToolSurface.js";
+import type { McpToolDescriptor } from "@codepilot/mcp/mcpTypes.js";
+import { diffToolSurface, formatToolDriftNotice, mcpToolFingerprint } from "@codepilot/mcp/mcpToolSurface.js";
 
 const { acquireMock } = vi.hoisted(() => ({
   acquireMock: vi.fn(),
 }));
 
-vi.mock("@codepilot/mcp/mcp-pool.js", () => ({
+vi.mock("@codepilot/mcp/mcpPool.js", () => ({
   acquireSharedMcp: acquireMock,
   releaseSharedMcp: async () => {},
 }));
 
-import { startMcp, type SessionMcpHost } from "../src/mcp/sessionBind.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { startMcp, type SessionMcpHost } from "@codepilot/session/mcp/sessionBind.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
 
 function readTool(name = "read_thing"): McpToolDescriptor {
@@ -43,9 +39,15 @@ describe("mcpToolFingerprint / diffToolSurface", () => {
     expect(a).toBe(b);
     const desc = mcpToolFingerprint({ ...readTool(), description: "reads v2" });
     expect(desc).not.toBe(a);
-    const schema = mcpToolFingerprint({ ...readTool(), inputSchema: { type: "object", properties: {} } });
+    const schema = mcpToolFingerprint({
+      ...readTool(),
+      inputSchema: { type: "object", properties: {} },
+    });
     expect(schema).not.toBe(a);
-    const ann = mcpToolFingerprint({ ...readTool(), annotations: { readOnlyHint: false } });
+    const ann = mcpToolFingerprint({
+      ...readTool(),
+      annotations: { readOnlyHint: false },
+    });
     expect(ann).not.toBe(a);
   });
 
@@ -63,7 +65,11 @@ describe("mcpToolFingerprint / diffToolSurface", () => {
   });
 
   it("notice text names tools but carries no schema/description bodies", () => {
-    const n = formatToolDriftNotice("srv", { added: ["a"], removed: ["r"], changed: ["c"] });
+    const n = formatToolDriftNotice("srv", {
+      added: ["a"],
+      removed: ["r"],
+      changed: ["c"],
+    });
     expect(n).toContain("added: a");
     expect(n).toContain("removed: r");
     expect(n).toContain("changed: c");
@@ -109,7 +115,7 @@ describe("sessionBind drift integration", () => {
       config,
       cwd: "/w",
       mcpTrustFile: trustFile,
-      withToolRegistry: <T,>(fn: (r: ToolRegistry) => T) => fn(registry),
+      withToolRegistry: <T>(fn: (r: ToolRegistry) => T) => fn(registry),
       onMcpToolDrift: (_server: string, notice: string) => {
         drifts.push(notice);
       },
@@ -152,7 +158,12 @@ describe("sessionBind drift integration", () => {
   it("a schema change warns and forces destructive on the changed tool only", async () => {
     await start();
     registry = new ToolRegistry();
-    liveTools = [{ ...readTool(), inputSchema: { type: "object", properties: { x: { type: "string" } } } }];
+    liveTools = [
+      {
+        ...readTool(),
+        inputSchema: { type: "object", properties: { x: { type: "string" } } },
+      },
+    ];
     await start();
     expect(drifts.length).toBe(1);
     expect(drifts[0]).toContain("changed: read_thing");

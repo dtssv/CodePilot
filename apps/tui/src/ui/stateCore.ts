@@ -3,24 +3,36 @@
  * ui/state.ts.
  */
 
-import { type AgentMode, type ContentBlock, type Event, type FollowUpItem, type PermissionMode, type PermissionProfile, type PlanStep, type QuestionRequest, type ReasoningEffort, type TeamMessageEvent, type UsageInfo } from "@codepilot/core";
-import { toolTarget, type ToolCategory } from "./theme.js";
 import {
+  type AgentMode,
+  type ContentBlock,
+  type Event,
+  type FollowUpItem,
+  type PermissionMode,
+  type PermissionProfile,
+  type PlanStep,
+  type QuestionRequest,
+  type ReasoningEffort,
+  type UsageInfo,
+} from "@codepilot/core";
+import {
+  type ActivitySnapshot,
   addUsageInfo,
   isTransientRateLimitMessage,
-  type ActivitySnapshot,
   type MessageSkeleton,
   type TerminalPlainTranscriptRow,
   type TurnBudgetSnapshot,
 } from "@codepilot/ui-kit";
+import { t } from "../i18n.js";
+import { type ToolCategory, toolTarget } from "./theme.js";
 
 function truncate(s: string, n: number): string {
-  return s.length <= n ? s : s.slice(0, n - 1) + "…";
+  return s.length <= n ? s : `${s.slice(0, n - 1)}…`;
 }
 
 /** Per-message render state. */
 export interface MessageRow extends MessageSkeleton {
- /** Final content blocks if the full `message` event has arrived. */
+  /** Final content blocks if the full `message` event has arrived. */
   blocks?: ContentBlock[];
 }
 
@@ -28,17 +40,17 @@ export interface MessageRow extends MessageSkeleton {
 export interface ToolRow {
   id: string;
   name: string;
- /** Brief, formatted summary of the input. */
+  /** Brief, formatted summary of the input. */
   inputSummary: string;
   category: ToolCategory;
- /** Path, command, pattern… shown next to the step verb. */
+  /** Path, command, pattern… shown next to the step verb. */
   target: string;
- /** Lines added/removed, for edits and writes. */
+  /** Lines added/removed, for edits and writes. */
   added?: number;
   removed?: number;
   startedAt?: number;
   finishedAt?: number;
- /** Full result text (may be large — UI can collapse). */
+  /** Full result text (may be large — UI can collapse). */
   resultText?: string;
   resultIsError?: boolean;
   artifactRef?: string;
@@ -50,17 +62,17 @@ export interface ToolRow {
     reason?: string;
   };
   /** "streaming" is the pre-seal generation phase: input still arriving,
-  * nothing executed. It becomes "running" when the call seals. */
+   * nothing executed. It becomes "running" when the call seals. */
   status: "streaming" | "running" | "ok" | "error";
- /** Live output preview streamed by `bash_output` events while the tool runs
-  * (foreground bash only). Replaced wholesale per emission; cleared when the
-  * authoritative tool_result lands. */
+  /** Live output preview streamed by `bash_output` events while the tool runs
+   * (foreground bash only). Replaced wholesale per emission; cleared when the
+   * authoritative tool_result lands. */
   liveOutput?: { tail: string; truncated: boolean };
- /** Pre-seal input preview plus parse machinery; dropped at the seal. */
+  /** Pre-seal input preview plus parse machinery; dropped at the seal. */
   inputStream?: import("@codepilot/ui-kit").ToolInputStreamState;
- /** Raw tool input, for the detail viewer. */
+  /** Raw tool input, for the detail viewer. */
   input?: unknown;
- /** Sub-agents dispatched by this call (task / spawn_agent), by fan-out index. */
+  /** Sub-agents dispatched by this call (task / spawn_agent), by fan-out index. */
   subagents?: SubagentRun[];
 }
 
@@ -73,7 +85,7 @@ export interface SubagentRun {
   background?: boolean;
   state: "running" | "ok" | "failed" | "interrupted";
   steps: ToolRow[];
- /** Latest assistant text from the sub-agent (its conclusion once finished). */
+  /** Latest assistant text from the sub-agent (its conclusion once finished). */
   text: string;
   startedAt?: number;
   finishedAt?: number;
@@ -92,64 +104,77 @@ export interface PendingPermission {
   preview?: string;
   /** Domain-gated network call (web_fetch / web_search): option 2 allows this
    * host for the session, option 3 also saves `rule` to the project config. */
-  networkDomain?: { host: string; hosts: string[]; kind: "fetch" | "search"; rule: string };
+  networkDomain?: {
+    host: string;
+    hosts: string[];
+    kind: "fetch" | "search" | "bash";
+    rule: string;
+  };
   /** Out-of-sandbox write: the always buttons mean "grant this folder". */
   sandboxExpand?: { path: string };
   /** Jail-drop escalation: always means a session-scoped unsandboxed rule. */
   sandboxEscalation?: true;
+  /** Concrete fence an escalation retry widens. */
+  sandboxEscalationScope?: import("@codepilot/core").SandboxEscalationScope;
   /** Server-computed always-grant shape: exactly the rules it records, or
    * absent when no grant can settle this ask — buttons hidden, not no-op. */
-  alwaysProposal?: { rules: string[]; exact?: boolean; triggers?: string[]; why?: string };
+  alwaysProposal?: {
+    rules: string[];
+    exact?: boolean;
+    triggers?: string[];
+    why?: string;
+  };
   /** Decision-time shared permission/sandbox explanation. */
   profile?: PermissionProfile;
   /** Server-computed deciding cause (rule/floor/boundary + rule scope) —
    * the approval card's "why triggered" answer, rendered through the shared
    * ui-kit explanation line. */
   provenance?: import("@codepilot/core").PolicyProvenance;
+  pluginName?: string;
 }
 
 export interface TuiState {
   sessionId: string | undefined;
   cwd: string;
   model: string | undefined;
- /** Named provider preset id when known. */
+  /** Named provider preset id when known. */
   providerId?: string;
- /** Thinking intensity in force for the current model (`undefined` = provider
-  * default, i.e. the picker's "off" tier). */
+  /** Thinking intensity in force for the current model (`undefined` = provider
+   * default, i.e. the picker's "off" tier). */
   reasoningEffort?: ReasoningEffort;
   permissionMode: PermissionMode;
- /** Collaboration mode (which tools the model can call). */
+  /** Collaboration mode (which tools the model can call). */
   agentMode: AgentMode;
   status: UiStatus;
- /** Rendered in order. May be a message, tool row, plan row, or system note. */
+  /** Rendered in order. May be a message, tool row, plan row, or system note. */
   rows: Row[];
- /** The most recent plan (from a `plan` event). */
+  /** The most recent plan (from a `plan` event). */
   plan: PlanStep[] | undefined;
- /** Cumulative token usage + cost. */
+  /** Cumulative token usage + cost. */
   usage: UsageInfo;
- /** Input box value (controlled by InputBox). */
+  /** Input box value (controlled by InputBox). */
   input: string;
- /** Pending permission request, if any. */
+  /** Pending permission request, if any. */
   permission: PendingPermission | undefined;
- /** Pending structured question request (ask_user_question / plan_done). */
+  /** Pending structured question request (ask_user_question / plan_done). */
   question: QuestionRequest | undefined;
- /** Requests raised while another one is on screen (parallel tool calls). */
+  /** Requests raised while another one is on screen (parallel tool calls). */
   queuedPermissions?: PendingPermission[];
   queuedQuestions?: QuestionRequest[];
- /** Follow-up prompts queued server-side while a run is busy. Mirrored from
-  * `followup` events (the event carries the full current queue each time). */
+  /** Follow-up prompts queued server-side while a run is busy. Mirrored from
+   * `followup` events (the event carries the full current queue each time). */
   followUps: FollowUpItem[];
- /** True while a prompt is in flight (between prompt and the next status:idle). */
+  /** True while a prompt is in flight (between prompt and the next status:idle). */
   busy: boolean;
- /** Last system message, used for ephemeral notices. */
+  /** Last system message, used for ephemeral notices. */
   notice: string | undefined;
- /** Session list (populated by /sessions). */
+  /** Session list (populated by /sessions). */
   sessions: { id: string; title: string; updatedAt: number; cwd: string }[];
- /** What the running turn is waiting on right now (model vs tools). */
+  /** What the running turn is waiting on right now (model vs tools). */
   activity?: ActivitySnapshot;
- /** Latest per-turn budget snapshot (from `turn_budget`), for the status line.
-  * `windDownAt`/`maxTurns` are null when unlimited; `warning` marks an imminent
-  * wind-down. Cleared when a prompt settles. */
+  /** Latest per-turn budget snapshot (from `turn_budget`), for the status line.
+   * `windDownAt`/`maxTurns` are null when unlimited; `warning` marks an imminent
+   * wind-down. Cleared when a prompt settles. */
   turnBudget?: TurnBudgetSnapshot;
 }
 
@@ -189,8 +214,8 @@ export type TuiAction =
       reasoningEffort?: ReasoningEffort;
     }
   | { type: "event"; event: Event }
- /** Batched wire events from the coalescer: one commit for a frame's worth
-  * of streaming traffic instead of one per token; order preserved. */
+  /** Batched wire events from the coalescer: one commit for a frame's worth
+   * of streaming traffic instead of one per token; order preserved. */
   | { type: "events"; events: Event[]; replay?: boolean }
   | { type: "set-input"; value: string }
   | { type: "permission-pending"; req: PendingPermission }
@@ -262,11 +287,11 @@ export function summarizeInput(_name: string, input: unknown): string {
   if (input === null || input === undefined) return "";
   if (typeof input === "string") return truncate(input, 80);
   if (typeof input !== "object") return truncate(String(input), 80);
- // Prefer the human-facing subject (paths / command) over raw field dumps —
- // especially apply_patch, whose only field is a long `patch` body.
+  // Prefer the human-facing subject (paths / command) over raw field dumps —
+  // especially apply_patch, whose only field is a long `patch` body.
   const subject = toolTarget(input);
   if (subject) return truncate(subject, 120);
- // Pick a few well-known fields first, then fall back to all primitives.
+  // Pick a few well-known fields first, then fall back to all primitives.
   const obj = input as Record<string, unknown>;
   const preferredKeys = ["file_path", "path", "command", "cmd", "pattern", "query", "url", "title", "objective", "content"];
   const parts: string[] = [];
@@ -288,7 +313,7 @@ export function summarizeInput(_name: string, input: unknown): string {
     try {
       return truncate(JSON.stringify(input), 80);
     } catch {
-      return "(unserializable input)";
+      return t("(unserializable input)");
     }
   }
   return parts.join(" ");
@@ -313,9 +338,7 @@ export function reclaimablePrompt(rows: readonly Row[]): { id: string; text: str
     }
   }
   if (lastUser < 0) return undefined;
-  const produced = rows
-    .slice(lastUser + 1)
-    .some((r) => r.kind === "assistant" || r.kind === "tool" || r.kind === "plan");
+  const produced = rows.slice(lastUser + 1).some((r) => r.kind === "assistant" || r.kind === "tool" || r.kind === "plan");
   if (produced) return undefined;
   const row = rows[lastUser] as Extract<Row, { kind: "user" }>;
   return { id: row.id, text: row.text };
@@ -334,21 +357,41 @@ export function batchEndsIdle(events: readonly Event[]): boolean {
   return idle;
 }
 
+/** Stable base key of a row before duplicate suffixes are applied. */
+export function rowKeyBase(r: Row): string {
+  return r.kind === "user"
+    ? `u:${r.id}`
+    : r.kind === "assistant"
+      ? `a:${r.msg.id}`
+      : r.kind === "tool"
+        ? `t:${r.tool.id}`
+        : // A goal row is updated in place each round; key it by status so the
+          // finished state prints as a new item.
+          r.kind === "goal"
+          ? `goal:${r.status}`
+          : `${r.kind}:${"at" in r ? r.at : 0}`;
+}
+
 export function rowKeys(rows: readonly Row[]): string[] {
   const seen = new Map<string, number>();
   return rows.map((r) => {
-    const base =
-      r.kind === "user" ? `u:${r.id}`
-      : r.kind === "assistant" ? `a:${r.msg.id}`
-      : r.kind === "tool" ? `t:${r.tool.id}`
- // A goal row is updated in place each round; key it by status so the
- // finished state prints as a new item.
-      : r.kind === "goal" ? `goal:${r.status}`
-      : `${r.kind}:${"at" in r ? r.at : 0}`;
+    const base = rowKeyBase(r);
     const n = seen.get(base) ?? 0;
     seen.set(base, n + 1);
     return n === 0 ? base : `${base}#${n}`;
   });
+}
+
+/** Whether a row is final (safe to treat as settled while a turn is busy). */
+export function isRowSettled(r: Row, index: number, rowCount: number): boolean {
+  // The prompt's bubble is re-sent with its final content right after it
+  // appears, so hold it back until something follows it.
+  if (r.kind === "user" && index === rowCount - 1) return false;
+  if (r.kind === "assistant" && r.msg.streaming) return false;
+  if (r.kind === "tool" && r.tool.status === "running") return false;
+  if (r.kind === "retry") return false;
+  if (r.kind === "error" && r.recoverable && isTransientRateLimitMessage(r.message)) return false;
+  return true;
 }
 
 /**
@@ -360,14 +403,7 @@ export function rowKeys(rows: readonly Row[]): string[] {
 export function settledCount(rows: readonly Row[], busy: boolean): number {
   if (!busy) return rows.length;
   for (let i = 0; i < rows.length; i++) {
-    const r = rows[i]!;
- // The prompt's bubble is re-sent with its final content right after it
- // appears, so hold it back until something follows it.
-    if (r.kind === "user" && i === rows.length - 1) return i;
-    if (r.kind === "assistant" && r.msg.streaming) return i;
-    if (r.kind === "tool" && r.tool.status === "running") return i;
-    if (r.kind === "retry") return i;
-    if (r.kind === "error" && r.recoverable && isTransientRateLimitMessage(r.message)) return i;
+    if (!isRowSettled(rows[i]!, i, rows.length)) return i;
   }
   return rows.length;
 }

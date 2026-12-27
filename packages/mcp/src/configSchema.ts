@@ -3,7 +3,7 @@
 import { z } from "zod";
 
 export const McpServerConfigSchema = z.union([
- // stdio transport (default; `type` may be omitted for back-compat)
+  // stdio transport (default; `type` may be omitted for back-compat)
   z
     .object({
       type: z.enum(["stdio", ""]).optional(),
@@ -21,7 +21,7 @@ export const McpServerConfigSchema = z.union([
       protocol: z.literal("2026-07-28").optional(),
     })
     .strict(),
- // Streamable HTTP (2025-03-26) and SSE transports
+  // Streamable HTTP (2025-03-26) and SSE transports
   z
     .object({
       type: z.enum(["http", "sse"]),
@@ -32,6 +32,7 @@ export const McpServerConfigSchema = z.union([
       oauthClientId: z.string().min(1).optional(),
       oauthClientSecret: z.string().min(1).optional(),
       oauthScopes: z.array(z.string().min(1)).optional(),
+      oauthClientMetadataUrl: z.string().min(1).optional(),
       disabled: z.boolean().optional(),
       timeoutMs: z.number().int().min(1_000).max(3_600_000).optional(),
       protocol: z.literal("2026-07-28").optional(),

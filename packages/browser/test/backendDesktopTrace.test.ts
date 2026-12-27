@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { createDesktopBackend, type DesktopBackendChannel, type DesktopHostEvent } from "../src/backend-desktop.js";
+import { createDesktopBackend, type DesktopBackendChannel, type DesktopHostEvent } from "../src/backendDesktop.js";
 import { parseZip } from "./zipTestUtil.js";
 
 const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
@@ -17,7 +17,11 @@ class FakeChannel implements DesktopBackendChannel {
     if (kind === "openTab") return { url: command.url ?? "about:blank", title: "" };
     if (kind === "capture") {
       if (this.captureFails) return null;
-      return { pngBase64: Buffer.from(PNG_BYTES).toString("base64"), width: 4, height: 4 };
+      return {
+        pngBase64: Buffer.from(PNG_BYTES).toString("base64"),
+        width: 4,
+        height: 4,
+      };
     }
     if (kind === "evaluate") {
       const source = String(command.source ?? "");
@@ -86,7 +90,9 @@ describe("desktop backend trace capture", () => {
     expect(kinds[0]).toBe("state");
     expect((timeline[0] as { trigger: string }).trigger).toBe("start");
     expect(kinds).toContain("action");
-    const actions = timeline.filter((e) => e.type === "action") as Array<{ action: string }>;
+    const actions = timeline.filter((e) => e.type === "action") as Array<{
+      action: string;
+    }>;
     expect(actions.map((a) => a.action)).toEqual(["openTab", "click"]);
     // Every action is followed by a state capture on the same tab.
     for (let i = 0; i < timeline.length; i++) {
@@ -101,7 +107,10 @@ describe("desktop backend trace capture", () => {
     expect(new Set(seqs).size).toBe(seqs.length);
 
     // State captures reference real snapshot + screenshot payloads.
-    const states = timeline.filter((e) => e.type === "state") as Array<{ snapshotFile: string; screenshotFile: string }>;
+    const states = timeline.filter((e) => e.type === "state") as Array<{
+      snapshotFile: string;
+      screenshotFile: string;
+    }>;
     expect(states.length).toBeGreaterThanOrEqual(3);
     for (const s of states) {
       expect(byName.has(s.snapshotFile)).toBe(true);
@@ -118,7 +127,11 @@ describe("desktop backend trace capture", () => {
     const backend = createDesktopBackend({ channel });
     await backend.traceStart();
     const tab = await backend.openTab({ url: "http://fixture/" });
-    channel.emit({ kind: "navigated", tabId: tab.tabId, url: "http://fixture/away" });
+    channel.emit({
+      kind: "navigated",
+      tabId: tab.tabId,
+      url: "http://fixture/away",
+    });
     const zip = await backend.traceStop();
     const timeline = timelineOf(zip);
     const nav = timeline.find((e) => e.type === "navigated") as { url: string } | undefined;
@@ -133,9 +146,20 @@ describe("desktop backend trace capture", () => {
     channel.emit({
       kind: "network",
       tabId: tab.tabId,
-      entry: { method: "GET", url: "http://fixture/x", resourceType: "document", status: 200, ts: 1 },
+      entry: {
+        method: "GET",
+        url: "http://fixture/x",
+        resourceType: "document",
+        status: 200,
+        ts: 1,
+      },
     });
-    channel.emit({ kind: "console", tabId: tab.tabId, level: "warn", text: "fixture-warn" });
+    channel.emit({
+      kind: "console",
+      tabId: tab.tabId,
+      level: "warn",
+      text: "fixture-warn",
+    });
     const zip = await backend.traceStop();
     const { byName, textOf } = zipEntries(zip);
     expect(byName.has("network.jsonl")).toBe(true);

@@ -10,7 +10,6 @@
  */
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,18 +17,9 @@ import { verifyCatalogBytes, verifyManifest } from "./catalogSign.js";
 import { setModelReasoningCatalog } from "./modelReasoning.js";
 import { setModelCostCatalog } from "./modelCosts.js";
 
-const DEFAULT_BASE =
-  "https://raw.githubusercontent.com/dtssv/CodePilot/main/catalog";
+const DEFAULT_BASE = "https://raw.githubusercontent.com/dtssv/CodePilot/main/catalog";
 
-type CatalogName =
-  | "connectors"
-  | "provider-templates"
-  | "search-engines"
-  | "mcp-markets"
-  | "plugins"
-  | "model-reasoning"
-  | "model-costs"
-  | "manifest";
+type CatalogName = "connectors" | "provider-templates" | "search-engines" | "mcp-markets" | "plugins" | "model-reasoning" | "model-costs" | "manifest";
 
 interface CacheFile<T> {
   /** Last time content was successfully replaced. */
@@ -40,11 +30,12 @@ interface CacheFile<T> {
   /** The signed manifest's updatedAt this content was verified against.
    * Missing on envelopes written before catalog signing existed — treated
    * as epoch, so the first signed update always clears freshness. */
-  manifestUpdatedAt?: string;
+  manifestUpdatedAt?: string | undefined;
   data: T;
 }
 
 const memory = new Map<string, CacheFile<unknown>>();
+const inflightRefresh = new Map<string, Promise<unknown>>();
 
 function catalogBaseUrl(): string {
   const env = process.env.CODEPILOT_CATALOG_BASE_URL?.trim();
@@ -67,10 +58,7 @@ function bundledCandidates(name: CatalogName): string[] {
   // candidate covers any future package-bundled copy. In a compiled binary no
   // backing file exists and every read fails — callers fall back to inlined
   // seed literals instead.
-  return [
-    join(here, "..", "catalog", `${name}.json`),
-    join(here, "..", "..", "core", "catalog", `${name}.json`),
-  ];
+  return [join(here, "..", "catalog", `${name}.json`), join(here, "..", "..", "core", "catalog", `${name}.json`)];
 }
 
 function fileName(name: CatalogName): string {
@@ -80,15 +68,11 @@ function fileName(name: CatalogName): string {
 function sameLocalDay(a: number, b = Date.now()): boolean {
   const da = new Date(a);
   const db = new Date(b);
-  return (
-    da.getFullYear() === db.getFullYear() &&
-    da.getMonth() === db.getMonth() &&
-    da.getDate() === db.getDate()
-  );
+  return da.getFullYear() === db.getFullYear() && da.getMonth() === db.getMonth() && da.getDate() === db.getDate();
 }
 
 /** True when we should hit the network (no cache, or last attempt not today). */
-export function shouldAttemptDailyUpdate(cache: { lastAttemptAt?: number; fetchedAt: number } | null): boolean {
+export function shouldAttemptDailyUpdate(cache: { lastAttemptAt?: number | undefined; fetchedAt: number } | null): boolean {
   if (!cache) return true;
   const anchor = cache.lastAttemptAt ?? cache.fetchedAt;
   return !sameLocalDay(anchor);
@@ -105,15 +89,10 @@ async function readJsonFile<T>(path: string): Promise<T | null> {
 async function writeCacheEnvelope<T>(name: CatalogName, envelope: CacheFile<T>): Promise<void> {
   memory.set(name, envelope as CacheFile<unknown>);
   await mkdir(cacheDir(), { recursive: true });
-  await writeFile(cachePath(name), JSON.stringify(envelope, null, 2) + "\n", "utf-8");
+  await writeFile(cachePath(name), `${JSON.stringify(envelope, null, 2)}\n`, "utf-8");
 }
 
-async function writeCache<T>(
-  name: CatalogName,
-  source: string,
-  data: T,
-  times: { fetchedAt: number; lastAttemptAt: number },
-): Promise<CacheFile<T>> {
+async function writeCache<T>(name: CatalogName, source: string, data: T, times: { fetchedAt: number; lastAttemptAt: number }): Promise<CacheFile<T>> {
   const envelope: CacheFile<T> = {
     fetchedAt: times.fetchedAt,
     lastAttemptAt: times.lastAttemptAt,
@@ -126,8 +105,8 @@ async function writeCache<T>(
 
 async function markAttemptOnly<T>(name: CatalogName, existing: CacheFile<T>): Promise<void> {
   const now = Date.now();
-  await writeCache(name, existing.source, existing.data, {
-    fetchedAt: existing.fetchedAt,
+  await writeCacheEnvelope(name, {
+    ...existing,
     lastAttemptAt: now,
   });
 }
@@ -136,7 +115,10 @@ async function fetchRemoteText(name: string): Promise<string | null> {
   const url = `${catalogBaseUrl()}/${fileName(name as CatalogName)}`;
   try {
     const res = await fetch(url, {
-      headers: { Accept: "application/json", "User-Agent": "CodePilot-catalog/1" },
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "CodePilot-catalog/1",
+      },
       signal: AbortSignal.timeout(12_000),
     });
     if (!res.ok) return null;
@@ -221,7 +203,7 @@ async function seedFromBundled<T>(name: CatalogName): Promise<CacheFile<T> | nul
  */
 export async function loadCatalogDocument<T>(
   name: CatalogName,
-  opts?: { force?: boolean },
+  opts?: { force?: boolean | undefined },
 ): Promise<{ data: T; source: "memory" | "cache" | "remote" | "bundled" }> {
   const force = opts?.force === true;
   let local = await readLocalCache<T>(name);
@@ -231,32 +213,48 @@ export async function loadCatalogDocument<T>(
 
   const attempt = force || shouldAttemptDailyUpdate(local);
   if (attempt) {
-    const remote = await fetchVerifiedCatalog(name, local?.manifestUpdatedAt);
-    if (remote != null) {
-      const now = Date.now();
-      await writeCacheEnvelope(name, {
-        fetchedAt: now,
-        lastAttemptAt: now,
-        source: `${catalogBaseUrl()}/${fileName(name)}`,
-        manifestUpdatedAt: remote.manifestUpdatedAt,
-        data: remote.data as T,
+    const refresh = async (): Promise<T | undefined> => {
+      const remote = await fetchVerifiedCatalog(name, local?.manifestUpdatedAt);
+      if (remote != null) {
+        const now = Date.now();
+        await writeCacheEnvelope(name, {
+          fetchedAt: now,
+          lastAttemptAt: now,
+          source: `${catalogBaseUrl()}/${fileName(name)}`,
+          manifestUpdatedAt: remote.manifestUpdatedAt,
+          data: remote.data as T,
+        });
+        return remote.data as T;
+      }
+      if (local) await markAttemptOnly(name, local);
+      return undefined;
+    };
+    // A caller that already has bundled or cached data should not wait on
+    // the daily GitHub round-trip. Forced reloads still wait.
+    if (!force && local?.data != null) {
+      const pending = refresh().catch(() => undefined);
+      inflightRefresh.set(name, pending);
+      void pending.finally(() => {
+        if (inflightRefresh.get(name) === pending) inflightRefresh.delete(name);
       });
-      return { data: remote.data as T, source: "remote" };
-    }
-    if (local) {
-      await markAttemptOnly(name, local);
+    } else {
+      const remote = await refresh();
+      if (remote != null) return { data: remote, source: "remote" };
     }
   }
 
   if (local?.data != null) {
     const src = local.source.startsWith("bundled:") ? "bundled" : "cache";
-    return { data: local.data, source: memory.has(name) && src === "cache" ? "memory" : src };
+    return {
+      data: local.data,
+      source: memory.has(name) && src === "cache" ? "memory" : src,
+    };
   }
 
   throw new Error(`Catalog unavailable: ${name}`);
 }
 
-export async function syncModelCostCatalog(opts?: { force?: boolean }): Promise<{
+export async function syncModelCostCatalog(opts?: { force?: boolean | undefined }): Promise<{
   source: "memory" | "cache" | "remote" | "bundled" | "unavailable";
   applied: boolean;
 }> {
@@ -268,40 +266,14 @@ export async function syncModelCostCatalog(opts?: { force?: boolean }): Promise<
   }
 }
 
-/** Force a network refresh today (still keeps old data if fetch fails). */
-async function refreshAllCatalogs(): Promise<{
-  connectors: string;
-  providers: string;
-  searchEngines: string;
-  markets: string;
-  plugins: string;
-  modelReasoning: string;
-  modelCosts: string;
-}> {
-  const c = await loadCatalogDocument("connectors", { force: true });
-  const p = await loadCatalogDocument("provider-templates", { force: true });
-  const s = await loadCatalogDocument("search-engines", { force: true });
-  const m = await loadCatalogDocument("mcp-markets", { force: true });
-  const pl = await loadCatalogDocument("plugins", { force: true });
-  const mr = await loadCatalogDocument("model-reasoning", { force: true });
-  const mc = await loadCatalogDocument("model-costs", { force: true });
-  return {
-    connectors: c.source,
-    providers: p.source,
-    searchEngines: s.source,
-    markets: m.source,
-    plugins: pl.source,
-    modelReasoning: mr.source,
-    modelCosts: mc.source,
-  };
-}
+/** Force a network refresh today (keeps cached data if fetch fails). */
 
 /**
  * Apply the GitHub `model-reasoning` catalog to the in-memory tier resolver.
  * Once-per-calendar-day policy; a malformed or unreachable document keeps the
  * current (or bundled) tiers. Never throws — callers may fire-and-forget.
  */
-export async function syncModelReasoningCatalog(opts?: { force?: boolean }): Promise<{
+export async function syncModelReasoningCatalog(opts?: { force?: boolean | undefined }): Promise<{
   source: "memory" | "cache" | "remote" | "bundled" | "unavailable";
   applied: boolean;
 }> {
@@ -317,6 +289,7 @@ export function resetCatalogMemoryForTests(): void {
   memory.clear();
 }
 
-function catalogCacheExists(name: CatalogName): boolean {
-  return existsSync(cachePath(name));
+/** Wait for daily catalog refreshes started by a non-forced load. */
+export async function waitForCatalogUpdatesForTests(): Promise<void> {
+  await Promise.all([...inflightRefresh.values()]);
 }

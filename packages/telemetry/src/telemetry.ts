@@ -12,13 +12,13 @@ import { createHash, randomBytes } from "node:crypto";
 // ---------------------------------------------------------------------------
 
 export interface TelemetryConfig {
- /** OTLP collector endpoint (e.g. http://localhost:4318). When unset, telemetry is disabled. */
-  endpoint?: string;
- /** Service name (default "codepilot"). */
-  serviceName?: string;
- /** Resource attributes parsed from OTEL_RESOURCE_ATTRIBUTES. */
+  /** OTLP collector endpoint (e.g. http://localhost:4318). When unset, telemetry is disabled. */
+  endpoint?: string | undefined;
+  /** Service name (default "codepilot"). */
+  serviceName?: string | undefined;
+  /** Resource attributes parsed from OTEL_RESOURCE_ATTRIBUTES. */
   resourceAttributes: Record<string, string>;
- /** Whether traces are enabled. */
+  /** Whether traces are enabled. */
   enabled: boolean;
 }
 
@@ -26,15 +26,14 @@ export interface TelemetryConfig {
  * only when the env sets no endpoint. */
 export function loadTelemetryConfig(
   env: NodeJS.ProcessEnv = process.env,
-  fileConfig?: { enabled?: boolean; endpoint?: string },
+  fileConfig?: { enabled?: boolean | undefined; endpoint?: string | undefined },
 ): TelemetryConfig {
   const envEndpoint = env.OTEL_EXPORTER_OTLP_ENDPOINT || env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT;
   const exporter = env.OTEL_TRACES_EXPORTER ?? "otlp";
   // An env-set endpoint is an explicit opt-in the config file cannot veto
   // (OTEL_TRACES_EXPORTER=none remains the off-switch). The config file only
   // supplies an endpoint when the env has none; `enabled: false` gates it.
-  const endpoint =
-    envEndpoint ?? (fileConfig?.enabled === false ? undefined : fileConfig?.endpoint);
+  const endpoint = envEndpoint ?? (fileConfig?.enabled === false ? undefined : fileConfig?.endpoint);
   const enabled = Boolean(endpoint) && exporter !== "none";
   const resourceAttributes = parseResourceAttributes(env.OTEL_RESOURCE_ATTRIBUTES);
   return {
@@ -67,7 +66,6 @@ export type { Span } from "@codepilot/contracts/telemetry.js";
 import type { Span } from "@codepilot/contracts/telemetry.js";
 type SpanAttributeValue = string | number | boolean | string[] | number[] | boolean[];
 
-
 // ---------------------------------------------------------------------------
 // Tracer
 // ---------------------------------------------------------------------------
@@ -94,21 +92,19 @@ export class Tracer {
     return this.config.enabled;
   }
 
- /** Start a new span. Returns the span; call `end(span)` when done. */
+  /** Start a new span. Returns the span; call `end(span)` when done. */
   startSpan(
     name: string,
     opts: {
-      parentSpanId?: string;
-      attributes?: Record<string, SpanAttributeValue>;
-      kind?: number;
+      parentSpanId?: string | undefined;
+      attributes?: Record<string, SpanAttributeValue> | undefined;
+      kind?: number | undefined;
       /** Explicit OTLP-valid trace id. Child spans inherit through parentSpanId. */
-      traceId?: string;
-    } = {}
+      traceId?: string | undefined;
+    } = {},
   ): Span {
     const explicitTraceId = opts.traceId && isValidTraceId(opts.traceId) ? opts.traceId : undefined;
-    const traceId = explicitTraceId ?? (opts.parentSpanId
-      ? this.byId.get(opts.parentSpanId)?.traceId ?? randomTraceId()
-      : randomTraceId());
+    const traceId = explicitTraceId ?? (opts.parentSpanId ? (this.byId.get(opts.parentSpanId)?.traceId ?? randomTraceId()) : randomTraceId());
     const resourceAttrs: Record<string, string> = {
       "service.name": this.config.serviceName ?? "codepilot",
       "host.name": hostname(),
@@ -153,7 +149,7 @@ export class Tracer {
     return anchor;
   }
 
- /** End a span and queue it for export. */
+  /** End a span and queue it for export. */
   end(span: Span): void {
     if (!this.config.enabled) return;
     span.endTimeUnixNano = nowNano();
@@ -179,7 +175,7 @@ export class Tracer {
     }
   }
 
- /** Record an error on a span (sets status to error + adds an exception event). */
+  /** Record an error on a span (sets status to error + adds an exception event). */
   recordError(span: Span, err: Error): void {
     span.status = { code: 2, message: err.message };
     span.events.push({
@@ -193,25 +189,28 @@ export class Tracer {
     });
   }
 
- /** Add a structured event to a span. */
+  /** Add a structured event to a span. */
   addEvent(span: Span, name: string, attributes?: Record<string, unknown>): void {
     span.events.push({ name, timeUnixNano: nowNano(), attributes });
   }
 
- /** Flush all buffered spans to the OTLP endpoint. */
+  /** Flush all buffered spans to the OTLP endpoint. */
   async flush(): Promise<void> {
     if (!this.config.enabled || !this.config.endpoint || this.pending.length === 0) return;
-    if (this.flushTimer) { clearTimeout(this.flushTimer); this.flushTimer = null; }
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
     const batch = this.pending.splice(0, this.pending.length);
     const payload = buildOtlpRequest(batch);
     try {
       await postOtlpJson(this.config.endpoint, "/v1/traces", payload, "OTLP export");
     } catch {
- // Silently drop on export failure — telemetry must never break the session.
+      // Silently drop on export failure — telemetry must never break the session.
     }
   }
 
- /** For testing: get the count of buffered (unflushed) spans. */
+  /** For testing: get the count of buffered (unflushed) spans. */
   bufferedCount(): number {
     return this.pending.length;
   }
@@ -230,7 +229,9 @@ function buildOtlpRequest(spans: Span[]): unknown {
   return {
     resourceSpans: [
       {
-        resource: { attributes: otlpAttributes(spans[0]?.resource.attributes ?? {}) },
+        resource: {
+          attributes: otlpAttributes(spans[0]?.resource.attributes ?? {}),
+        },
         scopeSpans: [
           {
             scope: { name: "codepilot" },
@@ -340,7 +341,7 @@ export function setTracer(t: Tracer | null): void {
 
 /** Activate the global tracer from the merged env + config-file telemetry
  * settings. Called once session config is known; a no-op when disabled. */
-export function initTelemetry(fileConfig?: { enabled?: boolean; endpoint?: string }): void {
+export function initTelemetry(fileConfig?: { enabled?: boolean | undefined; endpoint?: string | undefined }): void {
   const tracer = new Tracer(loadTelemetryConfig(process.env, fileConfig));
   if (tracer.enabled) {
     setTracer(tracer);

@@ -7,14 +7,7 @@
 // decompress it. A session is EITHER live OR cold, never both.
 
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  mkdirSync,
-  rmSync,
-  writeFileSync,
-  existsSync,
-  utimesSync,
-  readFileSync,
-} from "node:fs";
+import { mkdirSync, rmSync, writeFileSync, existsSync, utimesSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -27,18 +20,10 @@ import {
   exportSession,
   setSessionPinned,
   stateSidecarPath,
-} from "../src/session/session-utils.js";
-import {
-  freezeSession,
-  thawSession,
-  isSessionCold,
-  readColdSessionText,
-} from "@codepilot/session-store/compression.js";
-import {
-  sweepSessionRetention,
-  compressColdSessions,
-} from "@codepilot/session-store/sessionHousekeeping.js";
-import { Session } from "../src/session/session.js";
+} from "@codepilot/session/sessionUtils.js";
+import { freezeSession, thawSession, isSessionCold, readColdSessionText } from "@codepilot/session-store/compression.js";
+import { sweepSessionRetention, compressColdSessions } from "@codepilot/session-store/sessionHousekeeping.js";
+import { Session } from "@codepilot/session/session.js";
 import { acquireSessionLock } from "@codepilot/session-store/sessionLock.js";
 import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { CodepilotConfig, Event } from "../src/types.js";
@@ -62,7 +47,7 @@ function uid(tag: string): string {
 
 function seed(id: string, events: Event[]): void {
   mkdirSync(SESSIONS_DIR, { recursive: true });
-  writeFileSync(sessionPath(id), events.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf-8");
+  writeFileSync(sessionPath(id), `${events.map((e) => JSON.stringify(e)).join("\n")}\n`, "utf-8");
 }
 
 function backdate(path: string, daysAgo: number): void {
@@ -71,19 +56,26 @@ function backdate(path: string, daysAgo: number): void {
 }
 
 const sampleEvents: Event[] = [
-  { type: "message", role: "user", id: "msg_1", content: [{ type: "text", text: "hello retention" }], ts: 1 } as Event,
-  { type: "message", role: "assistant", id: "msg_2", model: "m", content: [{ type: "text", text: "hi back" }], ts: 2 } as Event,
+  {
+    type: "message",
+    role: "user",
+    id: "msg_1",
+    content: [{ type: "text", text: "hello retention" }],
+    ts: 1,
+  } as Event,
+  {
+    type: "message",
+    role: "assistant",
+    id: "msg_2",
+    model: "m",
+    content: [{ type: "text", text: "hi back" }],
+    ts: 2,
+  } as Event,
 ];
 
 afterEach(() => {
   for (const id of ids.splice(0)) {
-    for (const p of [
-      sessionPath(id),
-      compressedSessionPath(id),
-      stateSidecarPath(id),
-      `${id}.title`,
-      `${id}.cwd`,
-    ]) {
+    for (const p of [sessionPath(id), compressedSessionPath(id), stateSidecarPath(id), `${id}.title`, `${id}.cwd`]) {
       try {
         rmSync(p.includes("/") ? p : join(SESSIONS_DIR, p), { force: true });
       } catch {
@@ -95,7 +87,7 @@ afterEach(() => {
 
 describe("brotli session codec", () => {
   it("round-trips JSONL text", () => {
-    const text = sampleEvents.map((e) => JSON.stringify(e)).join("\n") + "\n";
+    const text = `${sampleEvents.map((e) => JSON.stringify(e)).join("\n")}\n`;
     const back = decompressSessionBuffer(compressSessionText(text));
     expect(back).toBe(text);
   });
@@ -156,10 +148,7 @@ describe("read paths are cold-transparent", () => {
 describe("write-open session thaws a cold transcript", () => {
   it("resumes a frozen session: replays history and removes the cold file", async () => {
     const id = uid("resume");
-    seed(id, [
-      { type: "status", status: "idle", ts: 1 } as Event,
-      ...sampleEvents,
-    ]);
+    seed(id, [{ type: "status", status: "idle", ts: 1 } as Event, ...sampleEvents]);
     await freezeSession(id);
     expect(await isSessionCold(id)).toBe(true);
 
@@ -224,11 +213,7 @@ describe("retention sweep", () => {
     const parent = uid("forkparent");
     const child = uid("forkchild");
     seed(parent, sampleEvents);
-    writeFileSync(
-      sessionPath(child),
-      JSON.stringify({ type: "format", version: 1, forkedFrom: { sessionId: parent } }) + "\n",
-      "utf-8",
-    );
+    writeFileSync(sessionPath(child), `${JSON.stringify({ type: "format", version: 1, forkedFrom: { sessionId: parent } })}\n`, "utf-8");
     backdate(sessionPath(parent), 10);
     const r = await sweepSessionRetention({ config: cfg(1) });
     expect(r.deleted).not.toContain(parent);
@@ -278,7 +263,9 @@ describe("retention sweep", () => {
 
 describe("cold-compress sweep", () => {
   function cfg(coldCompress: boolean, afterDays = 30): CodepilotConfig {
-    return { sessions: { coldCompress, coldCompressAfterDays: afterDays } } as unknown as CodepilotConfig;
+    return {
+      sessions: { coldCompress, coldCompressAfterDays: afterDays },
+    } as unknown as CodepilotConfig;
   }
 
   it("is a no-op when coldCompress is off", async () => {

@@ -1,22 +1,12 @@
 // Transcript reducer: events in, rows out.
 
-
 import type { Event } from "@codepilot/core";
 import { describe, expect, it } from "vitest";
-import {
-  type Action,
-  type AppState,
-  addUsage,
-  initialState,
-  reducer,
-} from "../src/state/reducer.js";
+import { type Action, type AppState, addUsage, initialState, reducer } from "../src/state/reducer.js";
 import type { Row } from "../src/state/rows.js";
 
 function drive(events: Event[], from = initialState("/repo")): AppState {
-  return events.reduce(
-    (acc, event) => reducer(acc, { type: "event", event }),
-    from,
-  );
+  return events.reduce((acc, event) => reducer(acc, { type: "event", event }), from);
 }
 
 function apply(state: AppState, ...actions: Action[]): AppState {
@@ -25,17 +15,27 @@ function apply(state: AppState, ...actions: Action[]): AppState {
 
 const messages = (state: AppState): Extract<Row, { kind: "message" }>[] =>
   state.rows.filter((r): r is Extract<Row, { kind: "message" }> => r.kind === "message");
-const tools = (state: AppState): Extract<Row, { kind: "tool" }>[] =>
-  state.rows.filter((r): r is Extract<Row, { kind: "tool" }> => r.kind === "tool");
+const tools = (state: AppState): Extract<Row, { kind: "tool" }>[] => state.rows.filter((r): r is Extract<Row, { kind: "tool" }> => r.kind === "tool");
 
 describe("streaming messages", () => {
   it("accumulates deltas into one row and finalises on the message event", () => {
     let state = drive([
-      { type: "message_delta", messageId: "m1", delta: { type: "text", text: "Hel" } },
-      { type: "message_delta", messageId: "m1", delta: { type: "text", text: "lo" } },
+      {
+        type: "message_delta",
+        messageId: "m1",
+        delta: { type: "text", text: "Hel" },
+      },
+      {
+        type: "message_delta",
+        messageId: "m1",
+        delta: { type: "text", text: "lo" },
+      },
     ]);
     expect(messages(state)).toHaveLength(1);
-    expect(messages(state)[0]?.msg).toMatchObject({ text: "Hello", streaming: true });
+    expect(messages(state)[0]?.msg).toMatchObject({
+      text: "Hello",
+      streaming: true,
+    });
     expect(state.status).toBe("thinking");
 
     state = reducer(state, {
@@ -67,7 +67,11 @@ describe("streaming messages", () => {
           {
             toolCallId: "outer",
             name: "code_mode",
-            error: { code: "outcome_unknown", retryable: false, origin: "runtime" },
+            error: {
+              code: "outcome_unknown",
+              retryable: false,
+              origin: "runtime",
+            },
           },
         ],
         sealedNestedInvocations: [
@@ -75,7 +79,11 @@ describe("streaming messages", () => {
             invocationId: "nested_1",
             parentToolCallId: "outer",
             name: "write_file",
-            error: { code: "outcome_unknown", retryable: false, origin: "runtime" },
+            error: {
+              code: "outcome_unknown",
+              retryable: false,
+              origin: "runtime",
+            },
           },
         ],
       },
@@ -84,9 +92,7 @@ describe("streaming messages", () => {
   });
 
   it("applies model switch events with providerId without a toast", () => {
-    const state = drive([
-      { type: "model", model: "qwen-plus", providerId: "tongyi" },
-    ]);
+    const state = drive([{ type: "model", model: "qwen-plus", providerId: "tongyi" }]);
     expect(state.model).toBe("qwen-plus");
     expect(state.providerId).toBe("tongyi");
     expect(state.notice).toBeUndefined();
@@ -119,9 +125,19 @@ describe("streaming messages", () => {
       {
         type: "message_delta",
         messageId: "m1",
-        delta: { type: "tool_input_json", toolCallId: "t1", partialJson: '{"path":"f', toolName: "write_file" },
+        delta: {
+          type: "tool_input_json",
+          toolCallId: "t1",
+          partialJson: '{"path":"f',
+          toolName: "write_file",
+        },
       },
-      { type: "tool_call", id: "t1", name: "write_file", input: { path: "f.ts" } } as Event,
+      {
+        type: "tool_call",
+        id: "t1",
+        name: "write_file",
+        input: { path: "f.ts" },
+      } as Event,
     ]);
     const tool = tools(state)[0]!.tool;
     expect(tool.status).toBe("running");
@@ -131,9 +147,21 @@ describe("streaming messages", () => {
 
   it("accumulates reasoning deltas into the message row and keeps text separate", () => {
     let state = drive([
-      { type: "message_delta", messageId: "m1", delta: { type: "reasoning", text: "Let me " } },
-      { type: "message_delta", messageId: "m1", delta: { type: "reasoning", text: "think." } },
-      { type: "message_delta", messageId: "m1", delta: { type: "text", text: "Answer" } },
+      {
+        type: "message_delta",
+        messageId: "m1",
+        delta: { type: "reasoning", text: "Let me " },
+      },
+      {
+        type: "message_delta",
+        messageId: "m1",
+        delta: { type: "reasoning", text: "think." },
+      },
+      {
+        type: "message_delta",
+        messageId: "m1",
+        delta: { type: "text", text: "Answer" },
+      },
     ]);
     expect(messages(state)).toHaveLength(1);
     expect(messages(state)[0]?.msg).toMatchObject({
@@ -145,7 +173,12 @@ describe("streaming messages", () => {
     // Reasoning survives the terminal message event (which only carries the answer).
     state = reducer(state, {
       type: "event",
-      event: { type: "message", id: "m1", role: "assistant", content: [{ type: "text", text: "Answer" }] },
+      event: {
+        type: "message",
+        id: "m1",
+        role: "assistant",
+        content: [{ type: "text", text: "Answer" }],
+      },
     });
     expect(messages(state)[0]?.msg).toMatchObject({
       reasoning: "Let me think.",
@@ -156,18 +189,30 @@ describe("streaming messages", () => {
 
   it("starts a message row from a reasoning delta when thinking precedes any text", () => {
     const state = drive([
-      { type: "message_delta", messageId: "m1", delta: { type: "reasoning", text: "Hmm" } },
+      {
+        type: "message_delta",
+        messageId: "m1",
+        delta: { type: "reasoning", text: "Hmm" },
+      },
     ]);
     expect(messages(state)).toHaveLength(1);
-    expect(messages(state)[0]?.msg).toMatchObject({ reasoning: "Hmm", text: "", streaming: true });
+    expect(messages(state)[0]?.msg).toMatchObject({
+      reasoning: "Hmm",
+      text: "",
+      streaming: true,
+    });
     expect(state.status).toBe("thinking");
   });
 
   it("keeps accumulated text when the final message carries none", () => {
- // A tool-only assistant turn has no text blocks; replacing with "" would
- // erase what the user already read.
+    // A tool-only assistant turn has no text blocks; replacing with "" would
+    // erase what the user already read.
     let state = drive([
-      { type: "message_delta", messageId: "m1", delta: { type: "text", text: "partial" } },
+      {
+        type: "message_delta",
+        messageId: "m1",
+        delta: { type: "text", text: "partial" },
+      },
     ]);
     state = reducer(state, {
       type: "event",
@@ -177,8 +222,8 @@ describe("streaming messages", () => {
   });
 
   it("shows the user's prompt once, from the server's echo", () => {
- // `agent.ts` appends the user message to the transcript, so the UI must
- // not also add its own optimistic copy.
+    // `agent.ts` appends the user message to the transcript, so the UI must
+    // not also add its own optimistic copy.
     const state = apply(
       initialState("/repo"),
       { type: "sending" },
@@ -229,7 +274,12 @@ describe("tool calls", () => {
 
   it("marks an errored result and keeps the artifact ref", () => {
     const state = drive([
-      { type: "tool_call", id: "t1", name: "bash", input: { command: "false" } },
+      {
+        type: "tool_call",
+        id: "t1",
+        name: "bash",
+        input: { command: "false" },
+      },
       {
         type: "tool_result",
         toolCallId: "t1",
@@ -243,14 +293,19 @@ describe("tool calls", () => {
       status: "error",
       artifactRef: "artifact://1",
     });
- // Non-mutating tools get no diff view.
+    // Non-mutating tools get no diff view.
     expect(tools(state)[0]?.tool.change).toBeNull();
   });
 
   it("shows an orphan result rather than dropping it", () => {
- // Resuming mid-turn can deliver a result whose call is not in view.
+    // Resuming mid-turn can deliver a result whose call is not in view.
     const state = drive([
-      { type: "tool_result", toolCallId: "gone", name: "grep", content: "3 matches" },
+      {
+        type: "tool_result",
+        toolCallId: "gone",
+        name: "grep",
+        content: "3 matches",
+      },
     ]);
     expect(tools(state)[0]?.tool).toMatchObject({
       id: "gone",
@@ -263,14 +318,34 @@ describe("tool calls", () => {
 
 describe("side channels", () => {
   it("records request timing without a row and keeps the reducer total", () => {
-  // Regression: a `request` event must record timing and leave rows
-  // untouched, so a following event still applies.
+    // Regression: a `request` event must record timing and leave rows
+    // untouched, so a following event still applies.
     const state = drive([
-      { type: "request", startedAt: 1000, finishedAt: 4000, durationMs: 3000, ttftMs: 800, model: "m", inputTokens: 1200, outputTokens: 40, ok: true },
-      { type: "message", id: "a1", role: "assistant", content: [{ type: "text", text: "done" }] },
+      {
+        type: "request",
+        startedAt: 1000,
+        finishedAt: 4000,
+        durationMs: 3000,
+        ttftMs: 800,
+        model: "m",
+        inputTokens: 1200,
+        outputTokens: 40,
+        ok: true,
+      },
+      {
+        type: "message",
+        id: "a1",
+        role: "assistant",
+        content: [{ type: "text", text: "done" }],
+      },
     ]);
-    expect(state.lastRequest).toMatchObject({ durationMs: 3000, ttftMs: 800, inputTokens: 1200, outputTokens: 40 });
- // The request event added no row; only the message did.
+    expect(state.lastRequest).toMatchObject({
+      durationMs: 3000,
+      ttftMs: 800,
+      inputTokens: 1200,
+      outputTokens: 40,
+    });
+    // The request event added no row; only the message did.
     expect(state.rows.map((r) => r.kind)).toEqual(["message"]);
     expect(messages(state)[0]?.msg.text).toBe("done");
   });
@@ -298,7 +373,10 @@ describe("side channels", () => {
 
   it("tracks plan, usage, compaction and mode rows", () => {
     const state = drive([
-      { type: "plan", steps: [{ id: "s1", title: "do it", status: "in_progress" }] },
+      {
+        type: "plan",
+        steps: [{ id: "s1", title: "do it", status: "in_progress" }],
+      },
       { type: "usage", usage: { input: 10, output: 5, costUSD: 0.01 } },
       { type: "usage", usage: { input: 2, output: 1, costUSD: 0.002 } },
       { type: "compaction", summary: "folded 30 events" },
@@ -309,19 +387,21 @@ describe("side channels", () => {
     expect(state.usage.costUSD).toBeCloseTo(0.012);
     expect(state.agentMode).toBe("plan");
     expect(state.notice).toBe("mode → plan");
-    expect(state.rows.map((r) => r.kind)).toEqual([
-      "plan",
-      "usage",
-      "usage",
-      "compaction",
-      "mode",
-    ]);
+    expect(state.rows.map((r) => r.kind)).toEqual(["plan", "usage", "usage", "compaction", "mode"]);
   });
 
   it("keeps one compaction row when the same summary is delivered twice", () => {
     const state = drive([
-      { type: "compaction", summary: "folded the earlier turns", level: "summarize" },
-      { type: "compaction", summary: "folded the earlier turns", level: "summarize" },
+      {
+        type: "compaction",
+        summary: "folded the earlier turns",
+        level: "summarize",
+      },
+      {
+        type: "compaction",
+        summary: "folded the earlier turns",
+        level: "summarize",
+      },
     ]);
     expect(state.rows.filter((r) => r.kind === "compaction")).toHaveLength(1);
   });
@@ -339,19 +419,33 @@ describe("side channels", () => {
     ]);
     const row = state.rows[0] as Extract<Row, { kind: "team" }>;
     expect(row.at).toBe(1700);
-    expect(row.team).toMatchObject({ from: "lead", to: "worker-1", kind: "assignment" });
+    expect(row.team).toMatchObject({
+      from: "lead",
+      to: "worker-1",
+      kind: "assignment",
+    });
   });
 
   it("defaults a team message with no kind", () => {
     const state = drive([
-      { type: "team_message", from: "team", to: "all", content: "hi", timestamp: 1 },
+      {
+        type: "team_message",
+        from: "team",
+        to: "all",
+        content: "hi",
+        timestamp: 1,
+      },
     ]);
     expect((state.rows[0] as Extract<Row, { kind: "team" }>).team.kind).toBe("msg");
   });
 
   it("ignores mode_request for UI (mode event carries the toast)", () => {
     const state = drive([
-      { type: "mode_request", mode: "agent", reason: "plan approved via plan tool" },
+      {
+        type: "mode_request",
+        mode: "agent",
+        reason: "plan approved via plan tool",
+      },
     ]);
     expect(state.rows).toHaveLength(0);
     expect(state.notice).toBeUndefined();
@@ -377,13 +471,22 @@ describe("side channels", () => {
       warning: true,
     });
     // Settling the prompt clears the snapshot.
-    state = reducer(state, { type: "event", event: { type: "status", status: "idle" } });
+    state = reducer(state, {
+      type: "event",
+      event: { type: "status", status: "idle" },
+    });
     expect(state.turnBudget).toBeUndefined();
   });
 
   it("surfaces a provider_failover as a transient notice without a row", () => {
     const state = drive([
-      { type: "provider_failover", from: "openai", to: "anthropic", reason: "429", failureKind: "rate_limit" },
+      {
+        type: "provider_failover",
+        from: "openai",
+        to: "anthropic",
+        reason: "429",
+        failureKind: "rate_limit",
+      },
     ]);
     expect(state.rows).toHaveLength(0);
     expect(state.notice).toMatch(/openai → anthropic/);
@@ -398,7 +501,11 @@ describe("status transitions", () => {
     // Recoverable rate-limit noise is toast-only (no sticky error row).
     state = reducer(state, {
       type: "event",
-      event: { type: "error", message: "rate limited, retrying", recoverable: true },
+      event: {
+        type: "error",
+        message: "rate limited, retrying",
+        recoverable: true,
+      },
     });
     expect(state.status).toBe("thinking");
     expect(state.rows.some((r) => r.kind === "error")).toBe(false);
@@ -416,8 +523,8 @@ describe("status transitions", () => {
   });
 
   it("does not let a running status close an open dialog", () => {
- // The permission dialog must survive the status events that keep arriving
- // while the agent waits for the answer.
+    // The permission dialog must survive the status events that keep arriving
+    // while the agent waits for the answer.
     let state = apply(initialState(), {
       type: "session-opened",
       sessionId: "s1",
@@ -434,7 +541,10 @@ describe("status transitions", () => {
       },
     });
     expect(state.status).toBe("waiting_permission");
-    state = reducer(state, { type: "event", event: { type: "status", status: "running" } });
+    state = reducer(state, {
+      type: "event",
+      event: { type: "status", status: "running" },
+    });
     expect(state.status).toBe("waiting_permission");
     state = apply(state, { type: "permission-resolved" });
     expect(state.permission).toBeUndefined();
@@ -449,8 +559,8 @@ describe("status transitions", () => {
 
 describe("connection and sessions", () => {
   it("keeps the transcript when the socket drops", () => {
- // A dropped connection is recoverable; erasing what the user was reading
- // would be worse than showing a stale transcript.
+    // A dropped connection is recoverable; erasing what the user was reading
+    // would be worse than showing a stale transcript.
     let state = drive([
       {
         type: "message",
@@ -468,9 +578,24 @@ describe("connection and sessions", () => {
 
   it("replays a resumed session's history through the same code path", () => {
     const history: Event[] = [
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "hi" }] },
-      { type: "tool_call", id: "t1", name: "read_file", input: { path: "a.ts" } },
-      { type: "tool_result", toolCallId: "t1", name: "read_file", content: "contents" },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "hi" }],
+      },
+      {
+        type: "tool_call",
+        id: "t1",
+        name: "read_file",
+        input: { path: "a.ts" },
+      },
+      {
+        type: "tool_result",
+        toolCallId: "t1",
+        name: "read_file",
+        content: "contents",
+      },
       { type: "usage", usage: { input: 5, output: 2 } },
     ];
     const state = apply(initialState("/repo"), {
@@ -487,7 +612,12 @@ describe("connection and sessions", () => {
 
   it("does not toast historical system notices when replaying a resumed session", () => {
     const history: Event[] = [
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "hi" }] },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "hi" }],
+      },
       {
         type: "system_notice",
         id: "n1",
@@ -515,20 +645,63 @@ describe("connection and sessions", () => {
     // timestamps from it rather than Date.now().
     const ts = 1_700_000_000_000;
     const history: Event[] = [
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "do it" }], ts },
-      { type: "message_delta", messageId: "a1", delta: { type: "text", text: "wor" }, ts },
-      { type: "message_delta", messageId: "a1", delta: { type: "text", text: "king" }, ts },
-      { type: "tool_call", id: "t1", name: "read_file", input: { path: "a.ts" }, ts },
-      { type: "tool_result", toolCallId: "t1", name: "read_file", content: "contents", ts },
-      { type: "message", id: "a1", role: "assistant", content: [{ type: "text", text: "working" }], ts },
-      { type: "plan", steps: [{ id: "s1", title: "step", status: "completed" }], ts },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "do it" }],
+        ts,
+      },
+      {
+        type: "message_delta",
+        messageId: "a1",
+        delta: { type: "text", text: "wor" },
+        ts,
+      },
+      {
+        type: "message_delta",
+        messageId: "a1",
+        delta: { type: "text", text: "king" },
+        ts,
+      },
+      {
+        type: "tool_call",
+        id: "t1",
+        name: "read_file",
+        input: { path: "a.ts" },
+        ts,
+      },
+      {
+        type: "tool_result",
+        toolCallId: "t1",
+        name: "read_file",
+        content: "contents",
+        ts,
+      },
+      {
+        type: "message",
+        id: "a1",
+        role: "assistant",
+        content: [{ type: "text", text: "working" }],
+        ts,
+      },
+      {
+        type: "plan",
+        steps: [{ id: "s1", title: "step", status: "completed" }],
+        ts,
+      },
       { type: "usage", usage: { input: 10, output: 4 }, ts },
     ];
 
     // Live path: each event through the reducer onto a fresh session.
     const live = history.reduce(
       (acc, event) => reducer(acc, { type: "event", event }),
-      apply(initialState("/repo"), { type: "session-opened", sessionId: "s1", agentMode: "agent", history: [] }),
+      apply(initialState("/repo"), {
+        type: "session-opened",
+        sessionId: "s1",
+        agentMode: "agent",
+        history: [],
+      }),
     );
 
     // Replay path: all history folded in one session-opened.
@@ -546,12 +719,26 @@ describe("connection and sessions", () => {
 
   it("replay strips transient retry/429 banners once at the end of the fold", () => {
     const history: Event[] = [
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "go" }] },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "go" }],
+      },
       // A recoverable rate-limit error mid-turn (transient banner)…
       { type: "error", message: "HTTP 429 rate limit", recoverable: true },
       // …then the turn resumes and completes.
-      { type: "message_delta", messageId: "a1", delta: { type: "text", text: "done" } },
-      { type: "message", id: "a1", role: "assistant", content: [{ type: "text", text: "done" }] },
+      {
+        type: "message_delta",
+        messageId: "a1",
+        delta: { type: "text", text: "done" },
+      },
+      {
+        type: "message",
+        id: "a1",
+        role: "assistant",
+        content: [{ type: "text", text: "done" }],
+      },
     ];
     const state = apply(initialState("/repo"), {
       type: "session-opened",
@@ -587,9 +774,7 @@ describe("addUsage", () => {
       cacheWrite: undefined,
       costUSD: undefined,
     });
-    expect(
-      addUsage({ input: 0, output: 0, cacheRead: 5 }, { input: 0, output: 0 }).cacheRead,
-    ).toBe(5);
+    expect(addUsage({ input: 0, output: 0, cacheRead: 5 }, { input: 0, output: 0 }).cacheRead).toBe(5);
   });
 });
 
@@ -602,7 +787,12 @@ describe("prompts are scoped to their session", () => {
     reason: "",
   });
   const open = (s: ReturnType<typeof initialState>, sessionId: string) =>
-    reducer(s, { type: "session-opened", sessionId, agentMode: "agent", history: [] } as never);
+    reducer(s, {
+      type: "session-opened",
+      sessionId,
+      agentMode: "agent",
+      history: [],
+    } as never);
 
   it("parks another session's prompt and restores it on switch back", () => {
     let s = open(initialState("/w"), "s2");
@@ -671,21 +861,44 @@ describe("prompts are scoped to their session", () => {
 describe("sub-agent progress", () => {
   it("reduces each sub-agent's events into its own view", () => {
     const sub = (index: number, extra: Record<string, unknown>) =>
-      ({ type: "subagent", parentToolCallId: "call_1", index, objective: `job ${index}`, ...extra }) as Event;
+      ({
+        type: "subagent",
+        parentToolCallId: "call_1",
+        index,
+        objective: `job ${index}`,
+        ...extra,
+      }) as Event;
     let s = initialState("/w");
     for (const e of [
       sub(0, { state: "running" }),
       sub(1, { state: "running" }),
-      sub(0, { event: { type: "tool_call", id: "a", name: "read_file", input: { path: "x.ts" } } }),
-      sub(0, { event: { type: "tool_result", toolCallId: "a", name: "read_file", content: "ok" } }),
+      sub(0, {
+        event: {
+          type: "tool_call",
+          id: "a",
+          name: "read_file",
+          input: { path: "x.ts" },
+        },
+      }),
+      sub(0, {
+        event: {
+          type: "tool_result",
+          toolCallId: "a",
+          name: "read_file",
+          content: "ok",
+        },
+      }),
       sub(0, { state: "ok" }),
     ]) {
       s = reducer(s, { type: "event", event: e });
     }
     const runs = s.subagents?.call_1 ?? [];
-    expect(runs.map((r) => [r.index, r.state])).toEqual([[0, "ok"], [1, "running"]]);
+    expect(runs.map((r) => [r.index, r.state])).toEqual([
+      [0, "ok"],
+      [1, "running"],
+    ]);
     expect(runs[0]!.view.rows.filter((r) => r.kind === "tool")).toHaveLength(1);
- // The parent transcript is untouched.
+    // The parent transcript is untouched.
     expect(s.rows).toHaveLength(0);
   });
 });
@@ -707,7 +920,16 @@ describe("follow-up queue events", () => {
       s,
     );
     expect(s.followUps?.map((f) => f.text)).toEqual(["next", "after"]);
-    s = drive([{ type: "followup", action: "removed", items: [{ id: "fu_2", text: "after", queuedAt: 2 }] }], s);
+    s = drive(
+      [
+        {
+          type: "followup",
+          action: "removed",
+          items: [{ id: "fu_2", text: "after", queuedAt: 2 }],
+        },
+      ],
+      s,
+    );
     expect(s.followUps?.map((f) => f.id)).toEqual(["fu_2"]);
     s = drive(
       [
@@ -725,7 +947,11 @@ describe("follow-up queue events", () => {
   it("clears queued follow-ups when switching into another session (no cross-session leak)", () => {
     // Session A queues a follow-up.
     let s = initialState("/repo");
-    s = reducer(s, { type: "session-opened", sessionId: "A", agentMode: "agent" });
+    s = reducer(s, {
+      type: "session-opened",
+      sessionId: "A",
+      agentMode: "agent",
+    });
     s = drive(
       [
         {
@@ -739,7 +965,11 @@ describe("follow-up queue events", () => {
     expect(s.followUps?.map((f) => f.text)).toEqual(["A's queued message"]);
 
     // Switch to session B: A's queued follow-up must NOT survive into B.
-    s = reducer(s, { type: "session-opened", sessionId: "B", agentMode: "agent" });
+    s = reducer(s, {
+      type: "session-opened",
+      sessionId: "B",
+      agentMode: "agent",
+    });
     expect(s.sessionId).toBe("B");
     expect(s.followUps).toBeUndefined();
     expect(s.lastRequest).toBeUndefined();
@@ -823,7 +1053,10 @@ describe("follow-up queue events", () => {
     });
     const rows = tools(s);
     expect(rows).toHaveLength(1);
-    expect(rows[0]!.tool.input).toEqual({ path: "/repo/a.ts", content: "hi\n" });
+    expect(rows[0]!.tool.input).toEqual({
+      path: "/repo/a.ts",
+      content: "hi\n",
+    });
     expect(rows[0]!.tool.status).toBe("ok");
     expect(rows[0]!.tool.result).toContain("wrote /repo/a.ts");
     expect(rows[0]!.tool.change?.path).toBe("/repo/a.ts");
@@ -835,7 +1068,12 @@ describe("follow-up queue events", () => {
       sessionId: "s1",
       agentMode: "agent",
       history: [
-        { type: "message", id: "u2", role: "user", content: [{ type: "text", text: "later" }] },
+        {
+          type: "message",
+          id: "u2",
+          role: "user",
+          content: [{ type: "text", text: "later" }],
+        },
         {
           type: "message",
           id: "a2",
@@ -853,7 +1091,12 @@ describe("follow-up queue events", () => {
     s = reducer(s, {
       type: "history-prepend",
       events: [
-        { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "earlier" }] },
+        {
+          type: "message",
+          id: "u1",
+          role: "user",
+          content: [{ type: "text", text: "earlier" }],
+        },
         {
           type: "message",
           id: "a1",
@@ -865,12 +1108,7 @@ describe("follow-up queue events", () => {
       historyTruncated: false,
     });
     expect(s.historyBefore).toBeUndefined();
-    expect(messages(s).map((m) => m.msg.text)).toEqual([
-      "earlier",
-      "reply earlier",
-      "later",
-      "reply later",
-    ]);
+    expect(messages(s).map((m) => m.msg.text)).toEqual(["earlier", "reply earlier", "later", "reply later"]);
     // Prefix usage must merge into the resume-tail totals (not stay on the tail alone).
     expect(s.usage).toEqual({ input: 300, output: 30, cacheRead: 130 });
   });
@@ -881,7 +1119,12 @@ describe("follow-up queue events", () => {
       sessionId: "s1",
       agentMode: "agent",
       history: [
-        { type: "message", id: "u2", role: "user", content: [{ type: "text", text: "later" }] },
+        {
+          type: "message",
+          id: "u2",
+          role: "user",
+          content: [{ type: "text", text: "later" }],
+        },
       ],
       historyBefore: 1,
     });
@@ -894,7 +1137,12 @@ describe("follow-up queue events", () => {
           type: "plan",
           steps: [{ id: "s1", title: "do it", status: "in_progress" }],
         },
-        { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "earlier" }] },
+        {
+          type: "message",
+          id: "u1",
+          role: "user",
+          content: [{ type: "text", text: "earlier" }],
+        },
       ],
       historyTruncated: false,
     });
@@ -908,7 +1156,12 @@ describe("follow-up queue events", () => {
       sessionId: "s1",
       agentMode: "agent",
       history: [
-        { type: "message", id: "u2", role: "user", content: [{ type: "text", text: "later" }] },
+        {
+          type: "message",
+          id: "u2",
+          role: "user",
+          content: [{ type: "text", text: "later" }],
+        },
         { type: "usage", usage: { input: 100, output: 10, cacheRead: 50 } },
       ],
       historyBefore: 2,
@@ -924,14 +1177,22 @@ describe("follow-up queue events", () => {
     s = reducer(s, {
       type: "history-prepend",
       events: [
-        { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "earlier" }] },
+        {
+          type: "message",
+          id: "u1",
+          role: "user",
+          content: [{ type: "text", text: "earlier" }],
+        },
         { type: "usage", usage: { input: 900, output: 30, cacheRead: 450 } },
       ],
       historyTruncated: false,
     });
     expect(s.usage).toEqual({ input: 1000, output: 40, cacheRead: 500 });
     // Live post-open usage still accumulates on top of the total.
-    s = reducer(s, { type: "event", event: { type: "usage", usage: { input: 7, output: 3 } } as never });
+    s = reducer(s, {
+      type: "event",
+      event: { type: "usage", usage: { input: 7, output: 3 } } as never,
+    });
     expect(s.usage.input).toBe(1007);
     expect(s.usage.output).toBe(43);
   });
@@ -948,7 +1209,14 @@ describe("follow-up queue events", () => {
       type: "event",
       event: {
         type: "workspace_files",
-        files: [{ path: "notes/from-script.md", status: "added", added: 3, removed: 0 }],
+        files: [
+          {
+            path: "notes/from-script.md",
+            status: "added",
+            added: 3,
+            removed: 0,
+          },
+        ],
       },
     });
     expect(s.touchedFiles?.map((f) => f.path)).toEqual(["notes/from-script.md"]);
@@ -960,7 +1228,12 @@ describe("follow-up queue events", () => {
       sessionId: "s1",
       agentMode: "agent",
       history: [
-        { type: "message", id: "u2", role: "user", content: [{ type: "text", text: "later" }] },
+        {
+          type: "message",
+          id: "u2",
+          role: "user",
+          content: [{ type: "text", text: "later" }],
+        },
       ],
       historyBefore: 4,
       filesTouched: [
@@ -1006,24 +1279,28 @@ describe("follow-up queue events", () => {
 });
 
 describe("permission_decision annotation", () => {
-  const permEvent = (
-    over: Record<string, unknown> = {},
-  ): Extract<Event, { type: "permission_decision" }> => ({
-    type: "permission_decision",
-    invocationId: "inv1",
-    toolCallId: "t1",
-    tool: "bash",
-    decision: "allow",
-    source: "rule",
-    scope: "session",
-    reason: "user always (session) grant",
-    policyVersion: 3,
-    ...over,
-  }) as Extract<Event, { type: "permission_decision" }>;
+  const permEvent = (over: Record<string, unknown> = {}): Extract<Event, { type: "permission_decision" }> =>
+    ({
+      type: "permission_decision",
+      invocationId: "inv1",
+      toolCallId: "t1",
+      tool: "bash",
+      decision: "allow",
+      source: "rule",
+      scope: "session",
+      reason: "user always (session) grant",
+      policyVersion: 3,
+      ...over,
+    }) as Extract<Event, { type: "permission_decision" }>;
 
   it("attaches the adjudication to the matching tool row", () => {
     const state = drive([
-      { type: "tool_call", id: "t1", name: "bash", input: { command: "git fetch" } },
+      {
+        type: "tool_call",
+        id: "t1",
+        name: "bash",
+        input: { command: "git fetch" },
+      },
       permEvent(),
       { type: "tool_result", toolCallId: "t1", name: "bash", content: "ok" },
     ]);
@@ -1047,7 +1324,12 @@ describe("permission_decision annotation", () => {
 
   it("survives replay ordering (decision before result)", () => {
     const events = [
-      { type: "tool_call", id: "t1", name: "bash", input: { command: "git fetch" } },
+      {
+        type: "tool_call",
+        id: "t1",
+        name: "bash",
+        input: { command: "git fetch" },
+      },
       permEvent({ source: "classifier", scope: "auto" }),
       { type: "tool_result", toolCallId: "t1", name: "bash", content: "ok" },
     ] as Event[];
@@ -1073,7 +1355,10 @@ describe("permission_decision annotation", () => {
       },
     });
     expect(state.permissions).toHaveLength(1);
-    state = reducer(state, { type: "event", event: permEvent({ requestId: "perm-auto-unlocked" }) });
+    state = reducer(state, {
+      type: "event",
+      event: permEvent({ requestId: "perm-auto-unlocked" }),
+    });
     expect(state.permissions ?? []).toHaveLength(0);
     expect(state.permission).toBeUndefined();
   });

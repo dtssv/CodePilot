@@ -9,10 +9,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { buildSystemPrompt as buildSystemPromptReal } from "@codepilot/system-prompt/index.js";
-import { createSubagentRunner, SUBAGENT_PLAN_ROLE_BLOCK } from "../src/subagent/subagent.js";
+import { buildSystemPrompt as buildSystemPromptReal } from "@codepilot/system-prompt";
+import { createSubagentRunner, SUBAGENT_PLAN_ROLE_BLOCK } from "@codepilot/session/subagent/subagent.js";
 import { buildSubagentToolRegistry } from "@codepilot/subagent/subagentTools.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
 import { z } from "zod";
 
@@ -34,7 +34,7 @@ function fakeModel(reply: string): Promise<{ server: Server; url: string; bodies
       res.writeHead(200, { "Content-Type": "text/event-stream" });
       const chunk = (delta: object, finish: string | null): string =>
         `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
-      res.end(chunk({ role: "assistant", content: reply }, null) + chunk({}, "stop") + "data: [DONE]\n\n");
+      res.end(`${chunk({ role: "assistant", content: reply }, null) + chunk({}, "stop")}data: [DONE]\n\n`);
     });
   });
   return new Promise((done) =>
@@ -56,7 +56,11 @@ describe("plan sub-agent type — role block", () => {
 
 describe("plan sub-agent type — tool surface", () => {
   it("has no write/bash/task_board tools (same as explore)", () => {
-    const names = new Set(buildSubagentToolRegistry("plan").all().map((t) => t.name));
+    const names = new Set(
+      buildSubagentToolRegistry("plan")
+        .all()
+        .map((t) => t.name),
+    );
     for (const n of ["write_file", "edit_file", "apply_patch", "bash", "task_board"]) {
       expect(names.has(n)).toBe(false);
     }
@@ -93,7 +97,6 @@ describe("plan sub-agent type — runner integration", () => {
       smallModel: "fake-small",
     } as unknown as CodepilotConfig;
     return createSubagentRunner({
-
       buildSystemPrompt: (req) => buildSystemPromptReal(req),
       cwd: dir,
       config,
@@ -104,7 +107,13 @@ describe("plan sub-agent type — runner integration", () => {
       resolveCustomAgent: opts?.resolvePlanAsCustom
         ? async (name) =>
             name === "plan"
-              ? ({ name: "plan", description: "", body: "CUSTOM_PLAN_BODY", path: "", source: "project" } as never)
+              ? ({
+                  name: "plan",
+                  description: "",
+                  body: "CUSTOM_PLAN_BODY",
+                  path: "",
+                  source: "project",
+                } as never)
               : undefined
         : undefined,
     });
@@ -112,7 +121,12 @@ describe("plan sub-agent type — runner integration", () => {
 
   it("prompt carries the plan footer + role block and defaults to the small model", async () => {
     const before = bodies.length;
-    await makeRunner().run({ objective: "design the feature", cwd: dir, agentType: "plan", ownerId: "sub_plan_1" });
+    await makeRunner().run({
+      objective: "design the feature",
+      cwd: dir,
+      agentType: "plan",
+      ownerId: "sub_plan_1",
+    });
     const body = bodies[before]!;
     const messages = body.messages as Array<{ role: string; content: unknown }>;
     const system = (body.system as string) ?? JSON.stringify(messages.find((m) => m.role === "system")?.content ?? "");
@@ -130,7 +144,12 @@ describe("plan sub-agent type — runner integration", () => {
 
   it("omits the project memory index from the plan prompt", async () => {
     const before = bodies.length;
-    await makeRunner().run({ objective: "x", cwd: dir, agentType: "plan", ownerId: "sub_plan_2" });
+    await makeRunner().run({
+      objective: "x",
+      cwd: dir,
+      agentType: "plan",
+      ownerId: "sub_plan_2",
+    });
     const body = bodies[before]!;
     const all = JSON.stringify(body);
     expect(all).not.toContain("PLAN_TEST_MEMORY_MARKER");
@@ -175,7 +194,7 @@ describe("subagent depth propagation and cost estimation", () => {
         const chunk = (payload: object): string => `data: ${JSON.stringify(payload)}\n\n`;
         if (call === 1) {
           res.end(
-            chunk({
+            `${chunk({
               id: "x1",
               object: "chat.completion.chunk",
               choices: [
@@ -195,16 +214,22 @@ describe("subagent depth propagation and cost estimation", () => {
                   finish_reason: "tool_calls",
                 },
               ],
-            }) + "data: [DONE]\n\n",
+            })}data: [DONE]\n\n`,
           );
         } else {
           res.end(
-            chunk({
+            `${chunk({
               id: "x2",
               object: "chat.completion.chunk",
-              choices: [{ index: 0, delta: { role: "assistant", content: "### Findings\n- ok" }, finish_reason: "stop" }],
+              choices: [
+                {
+                  index: 0,
+                  delta: { role: "assistant", content: "### Findings\n- ok" },
+                  finish_reason: "stop",
+                },
+              ],
               usage: { prompt_tokens: 1_000, completion_tokens: 500 },
-            }) + "data: [DONE]\n\n",
+            })}data: [DONE]\n\n`,
           );
         }
       });
@@ -224,8 +249,7 @@ describe("subagent depth propagation and cost estimation", () => {
         smallModel: "gpt-4o",
       } as unknown as CodepilotConfig;
       const runner = createSubagentRunner({
-
-      buildSystemPrompt: (req) => buildSystemPromptReal(req),
+        buildSystemPrompt: (req) => buildSystemPromptReal(req),
         cwd: dir,
         config,
         model: "gpt-4o",

@@ -4,22 +4,22 @@
  * Not declared `: SessionPublic` (too many private members); cli.tsx casts at the seam.
  */
 import { randomUUID } from "node:crypto";
+import { t } from "../i18n.js";
 import { unsupported } from "../sessionFaceDegrade.js";
 
-const unsupportedFace = (face: string, method: string): ((...args: never[]) => never) =>
-  unsupported(face, method, "the mock session");
+const unsupportedFace = (face: string, method: string): ((...args: never[]) => never) => unsupported(face, method, "the mock session");
 
 import type {
   AgentMode,
   Event,
   PermissionDecision,
-  PermissionResolution,
   PermissionProfile,
-  SessionPublic,
+  PermissionResolution,
   SessionCompactionDomain,
   SessionContextReport,
   SessionModelDomain,
   SessionModesDomain,
+  SessionPublic,
   SessionSummary,
 } from "@codepilot/core";
 import type { PermissionBridge, QuestionBridge } from "../ui/controller.js";
@@ -28,9 +28,9 @@ export interface MockSessionOptions {
   cwd: string;
   yolo: boolean;
   bridge: PermissionBridge;
- /** Optional question bridge; enables the "ask" demo path. */
+  /** Optional question bridge; enables the "ask" demo path. */
   questionBridge?: QuestionBridge;
- /** Optional initial Collaboration mode (default "agent"). */
+  /** Optional initial Collaboration mode (default "agent"). */
   initialAgentMode?: AgentMode;
 }
 
@@ -50,7 +50,10 @@ interface SessionShape {
   cancel(): void;
   subscribe(listener: (e: Event) => void): () => void;
   getEvents(): Event[];
-  readonly modes: { setAgentMode(mode: AgentMode): Promise<void>; getAgentMode(): AgentMode };
+  readonly modes: {
+    setAgentMode(mode: AgentMode): Promise<void>;
+    getAgentMode(): AgentMode;
+  };
   fork(atEventIndex?: number): Promise<SessionShape>;
   dispose(): Promise<void>;
 }
@@ -106,7 +109,11 @@ class MockSessionImpl implements SessionPublic {
     getTurnOverrides: () => ({ model: null, allowedTools: null }),
     getTitle: () => null as string | null,
     setTitle: async () => {},
-    getProjectTrust: () => ({ trusted: true, undecided: false, resourcesPresent: false }),
+    getProjectTrust: () => ({
+      trusted: true,
+      undecided: false,
+      resourcesPresent: false,
+    }),
     setProjectTrust: async () => {},
     setLabel: async () => {},
   };
@@ -125,7 +132,13 @@ class MockSessionImpl implements SessionPublic {
     rewind: unsupportedFace("history", "rewind"),
     rewindConversation: unsupportedFace("history", "rewindConversation"),
     rewindTargets: async () => [] as { messageId: string; text: string; ts?: number }[],
-    listSnapshots: async () => [] as { id: string; label: string; createdAt: string; fileCount: number }[],
+    listSnapshots: async () =>
+      [] as {
+        id: string;
+        label: string;
+        createdAt: string;
+        fileCount: number;
+      }[],
     snapshot: unsupportedFace("history", "snapshot"),
     editContext: unsupportedFace("history", "editContext"),
     getSummary: unsupportedFace("history", "getSummary"),
@@ -159,7 +172,12 @@ class MockSessionImpl implements SessionPublic {
         enforcement: "unavailable" as const,
         missing: [],
         network: { mode: "full" as const, allowCount: 0 },
-        filesystem: { strictReadModel: false, writableRootCount: 0, readableRootCount: 0, protectedSubpathCount: 0 },
+        filesystem: {
+          strictReadModel: false,
+          writableRootCount: 0,
+          readableRootCount: 0,
+          protectedSubpathCount: 0,
+        },
         classifierActive: false,
         ignoringPersistedAllows: false,
         summary: [],
@@ -194,13 +212,15 @@ class MockSessionImpl implements SessionPublic {
       enforcement: "unavailable",
       missing: [],
       network: { mode: "full", allowCount: 0 },
-      filesystem: { strictReadModel: false, writableRootCount: mode === "off" ? 0 : 1, readableRootCount: 0, protectedSubpathCount: 0 },
+      filesystem: {
+        strictReadModel: false,
+        writableRootCount: mode === "off" ? 0 : 1,
+        readableRootCount: 0,
+        protectedSubpathCount: 0,
+      },
       classifierActive: false,
       ignoringPersistedAllows: false,
-      summary: [
-        `Permission mode: ${this.permissionModeValue}.`,
-        mode === "off" ? "OS sandbox is off." : `Sandbox mode: ${mode}.`,
-      ],
+      summary: [`Permission mode: ${this.permissionModeValue}.`, mode === "off" ? t("OS sandbox is off.") : `Sandbox mode: ${mode}.`],
       warnings: [],
     };
   }
@@ -227,27 +247,34 @@ class MockSessionImpl implements SessionPublic {
   private sandboxModeValue: "off" | "workspace-write" | "read-only" = "workspace-write";
 
   readonly sandbox: import("@codepilot/core").SessionSandboxDomain = {
-    getSandbox: () => ({
-      mode: this.sandboxModeValue,
-      network: true,
-      networkPolicy: { mode: "full", allow: [], allowPorts: [], denyLog: false },
-      writablePaths: [this.cwd],
-      tmpWrite: "private",
-      privateTmpDir: "/tmp/mock",
-      scratchDir: "/tmp/mock-scratch",
-      fallback: "allow-unsandboxed",
-    }) as never,
+    getSandbox: () =>
+      ({
+        mode: this.sandboxModeValue,
+        network: true,
+        networkPolicy: {
+          mode: "full",
+          allow: [],
+          allowPorts: [],
+          denyLog: false,
+        },
+        writablePaths: [this.cwd],
+        tmpWrite: "private",
+        privateTmpDir: "/tmp/mock",
+        scratchDir: "/tmp/mock-scratch",
+        fallback: "allow-unsandboxed",
+      }) as never,
     setSandboxMode: (mode) => {
       this.sandboxModeValue = mode;
       return this.sandbox.getSandboxStatus();
     },
-    getSandboxStatus: () => ({
-      mode: this.sandboxModeValue,
-      unavailable: false,
-      backend: "none",
-      enforcement: "unavailable",
-      missing: [],
-    }) as never,
+    getSandboxStatus: () =>
+      ({
+        mode: this.sandboxModeValue,
+        unavailable: false,
+        backend: "none",
+        enforcement: "unavailable",
+        missing: [],
+      }) as never,
     addDeliveryRoot: () => {},
     getDeliveryRoots: () => [],
     expandWritablePath: async (dir) => dir,
@@ -256,7 +283,9 @@ class MockSessionImpl implements SessionPublic {
   readonly lifecycle = {
     init: async () => {},
     dispose: async () => {},
-    cancel: () => { this.busy = false; },
+    cancel: () => {
+      this.busy = false;
+    },
     isCancelling: () => false,
     waitUntilIdle: async () => {},
     resumeInterrupted: async () => "noop" as const,
@@ -264,28 +293,44 @@ class MockSessionImpl implements SessionPublic {
     getInterruptedRecovery: () => undefined,
     resumeLastTurn: async () => "noop" as const,
     canResumeLastTurn: () => false,
-    reload: async () => ({ skills: 0, agents: 0, mcpStarted: [] as string[], mcpStopped: [] as string[], mcpRestarted: [] as string[] }) as never,
+    reload: async () =>
+      ({
+        skills: 0,
+        agents: 0,
+        mcpStarted: [] as string[],
+        mcpStopped: [] as string[],
+        mcpRestarted: [] as string[],
+      }) as never,
     reloadFromDisk: async () => {},
   };
 
   readonly turns = {
-    prompt: () => { throw new Error("use promptMock in the mock session"); },
+    prompt: () => {
+      throw new Error("use promptMock in the mock session");
+    },
     steer: () => "rejected" as const,
     isBusy: () => this.busy,
+    lastStopReason: () => undefined,
     runUserBash: unsupportedFace("session", "runUserBash"),
     runBrowserDirect: unsupportedFace("session", "runBrowserDirect"),
     queueSystemCompletionWake: () => {},
   };
 
-  constructor(cwd: string, private readonly yolo: boolean, private readonly bridge: PermissionBridge, initialAgentMode: AgentMode = "agent", private readonly questionBridge?: QuestionBridge) {
+  constructor(
+    cwd: string,
+    private readonly yolo: boolean,
+    private readonly bridge: PermissionBridge,
+    initialAgentMode: AgentMode = "agent",
+    private readonly questionBridge?: QuestionBridge,
+  ) {
     this.permissionModeValue = yolo ? "yolo" : "ask";
     this.cwd = cwd;
     this.mode = initialAgentMode;
- // Seed with an initial status:idle so the UI knows we're alive.
+    // Seed with an initial status:idle so the UI knows we're alive.
     this.emit({ type: "status", status: "idle" });
   }
 
- /** Append an event to the log and fan out to subscribers. */
+  /** Append an event to the log and fan out to subscribers. */
   private emit(ev: Event): void {
     this.events.push(ev);
     for (const l of this.listeners) l(ev);
@@ -313,11 +358,16 @@ class MockSessionImpl implements SessionPublic {
     const assistantId = randomUUID();
     const toolCallId = randomUUID();
 
- // 1. Echo user message.
-    this.emit({ type: "message", id: userId, role: "user", content: [{ type: "text", text }] });
+    // 1. Echo user message.
+    this.emit({
+      type: "message",
+      id: userId,
+      role: "user",
+      content: [{ type: "text", text }],
+    });
     this.emit({ type: "status", status: "running" });
 
- // 2. Simulate streaming text deltas.
+    // 2. Simulate streaming text deltas.
     const reply = this.cannedReply(text);
     let acc = "";
     for (const piece of reply) {
@@ -331,7 +381,7 @@ class MockSessionImpl implements SessionPublic {
       });
     }
 
- // 3. Emit the final assistant message.
+    // 3. Emit the final assistant message.
     if (!this.cancelled) {
       this.emit({
         type: "message",
@@ -342,7 +392,7 @@ class MockSessionImpl implements SessionPublic {
       });
     }
 
- // 4. Optionally demonstrate a permission-gated tool call (skip in yolo).
+    // 4. Optionally demonstrate a permission-gated tool call (skip in yolo).
     if (!this.cancelled && text.toLowerCase().includes("run")) {
       const req = {
         requestId: randomUUID(),
@@ -350,20 +400,17 @@ class MockSessionImpl implements SessionPublic {
         input: { command: "ls -la" },
         reason: "Execute shell command",
       };
-      this.emit({ type: "tool_call", id: toolCallId, name: "bash", input: req.input });
+      this.emit({
+        type: "tool_call",
+        id: toolCallId,
+        name: "bash",
+        input: req.input,
+      });
       this.emit({ type: "status", status: "waiting_permission" });
       const resolution = this.yolo ? "allow" : await this.bridge.waitDecision(req);
       // Normalize a decline-with-feedback / abort object to its decision + message.
-      const decision: PermissionDecision =
-        typeof resolution === "string"
-          ? resolution
-          : resolution.decision === "abort"
-            ? "deny"
-            : resolution.decision;
-      const feedback =
-        typeof resolution === "string" || resolution.decision === "abort"
-          ? undefined
-          : resolution.feedback;
+      const decision: PermissionDecision = typeof resolution === "string" ? resolution : resolution.decision === "abort" ? "deny" : resolution.decision;
+      const feedback = typeof resolution === "string" || resolution.decision === "abort" ? undefined : resolution.feedback;
       this.emit({ type: "status", status: "running" });
       if (decision === "deny") {
         this.emit({
@@ -374,7 +421,7 @@ class MockSessionImpl implements SessionPublic {
           isError: true,
         });
       } else {
- // Pretend the tool ran successfully.
+        // Pretend the tool ran successfully.
         await sleep(50);
         this.emit({
           type: "tool_result",
@@ -385,8 +432,8 @@ class MockSessionImpl implements SessionPublic {
       }
     }
 
- // 4a. Optionally demonstrate a sub-agent fan-out when the prompt mentions
- // "agent": exercises the nested-run rows and the drill-down view in --mock.
+    // 4a. Optionally demonstrate a sub-agent fan-out when the prompt mentions
+    // "agent": exercises the nested-run rows and the drill-down view in --mock.
     if (!this.cancelled && /agent|子\s*agent/i.test(text)) {
       const taskId = randomUUID();
       this.emit({
@@ -394,7 +441,7 @@ class MockSessionImpl implements SessionPublic {
         id: taskId,
         name: "task",
         input: {
-          objective: "Ping baidu.com 100 times and report the summary lines.",
+          objective: t("Ping baidu.com 100 times and report the summary lines."),
           agent_type: "worker",
         },
       });
@@ -406,10 +453,7 @@ class MockSessionImpl implements SessionPublic {
           parentToolCallId: taskId,
           index: i,
           runSeq: i + 1,
-          objective:
-            i === 0
-              ? "Ping baidu.com 100 times and report the summary lines."
-              : "Cross-check the ping output against the host's DNS settings.",
+          objective: i === 0 ? t("Ping baidu.com 100 times and report the summary lines.") : t("Cross-check the ping output against the host's DNS settings."),
           state: "running",
           ts: Date.now(),
         });
@@ -419,14 +463,16 @@ class MockSessionImpl implements SessionPublic {
         type: "subagent",
         parentToolCallId: taskId,
         index: 0,
-        objective: "Ping baidu.com 100 times and report the summary lines.",
+        objective: t("Ping baidu.com 100 times and report the summary lines."),
         state: "running",
         ts: Date.now(),
         event: {
           type: "tool_call",
           id: randomUUID(),
           name: "bash",
-          input: { command: "ping -c 100 baidu.com 2>&1; echo \"EXIT_STATUS=$?\"" },
+          input: {
+            command: 'ping -c 100 baidu.com 2>&1; echo "EXIT_STATUS=$?"',
+          },
         },
       });
       await sleep(60);
@@ -436,9 +482,7 @@ class MockSessionImpl implements SessionPublic {
           parentToolCallId: taskId,
           index,
           objective:
-            index === 0
-              ? "Ping baidu.com 100 times and report the summary lines."
-              : "Cross-check the ping output against the host's DNS settings.",
+            index === 0 ? t("Ping baidu.com 100 times and report the summary lines.") : t("Cross-check the ping output against the host's DNS settings."),
           state: "ok",
           ts: Date.now(),
           event: {
@@ -457,8 +501,8 @@ class MockSessionImpl implements SessionPublic {
       });
     }
 
- // 4b. Optionally demonstrate a structured question round-trip when the
- // prompt mentions "ask" and a question bridge is available.
+    // 4b. Optionally demonstrate a structured question round-trip when the
+    // prompt mentions "ask" and a question bridge is available.
     if (!this.cancelled && this.questionBridge !== undefined && text.toLowerCase().includes("ask")) {
       const answers = await this.questionBridge.waitAnswers({
         requestId: randomUUID(),
@@ -493,13 +537,13 @@ class MockSessionImpl implements SessionPublic {
       });
     }
 
- // 5. Usage event.
+    // 5. Usage event.
     this.emit({
       type: "usage",
       usage: { input: text.length, output: acc.length, costUSD: 0.0001 },
     });
 
- // 6. Settle.
+    // 6. Settle.
     this.emit({ type: "status", status: "idle" });
     this.busy = false;
   }
@@ -523,16 +567,16 @@ class MockSessionImpl implements SessionPublic {
     this.listeners.clear();
   }
 
- // ---- surface used by the App's introspection commands --------------------
- // These exist on the real SessionPublic; mock them minimally so /model, /mcp,
- // /context etc. don't crash in --mock mode.
+  // ---- surface used by the App's introspection commands --------------------
+  // These exist on the real SessionPublic; mock them minimally so /model, /mcp,
+  // /context etc. don't crash in --mock mode.
 
   getConfig(): import("@codepilot/core").CodepilotConfig {
     return { model: "mock-model" };
   }
 
   setTurnOverrides(_o: { model?: string; allowedTools?: string[] }): void {
- /* no-op */
+    /* no-op */
   }
 
   getCwd(): string {
@@ -552,7 +596,10 @@ class MockSessionImpl implements SessionPublic {
   }
 
   private async compactMock(_focus?: string): Promise<void> {
-    this.emit({ type: "compaction", summary: "mock compaction boundary" } as Event);
+    this.emit({
+      type: "compaction",
+      summary: "mock compaction boundary",
+    } as Event);
   }
 
   private async clearWorkingContextMock(_reason?: string): Promise<boolean> {
@@ -564,9 +611,7 @@ class MockSessionImpl implements SessionPublic {
   private async pinMessageMock(messageId: string, pinned = true): Promise<boolean> {
     const exists = this.events.some((event) => (event as { id?: string }).id === messageId);
     if (!exists) return false;
-    this.pinnedMessages = pinned
-      ? [...new Set([...this.pinnedMessages, messageId])]
-      : this.pinnedMessages.filter((id) => id !== messageId);
+    this.pinnedMessages = pinned ? [...new Set([...this.pinnedMessages, messageId])] : this.pinnedMessages.filter((id) => id !== messageId);
     return true;
   }
 
@@ -587,18 +632,20 @@ class MockSessionImpl implements SessionPublic {
     };
   }
 
-  private async preciseContextCountMock(): Promise<{ inputTokens: number } | null> {
+  private async preciseContextCountMock(): Promise<{
+    inputTokens: number;
+  } | null> {
     return null;
   }
 
   private cannedReply(prompt: string): string[] {
     const base =
-      `Hi! I'm the **mock** CodePilot session — the real core isn't wired in yet.\n\n` +
+      `${t("Hi! I'm the **mock** CodePilot session — the real core isn't wired in yet.")}\n\n` +
       `You said: \`${prompt.replace(/`/g, "\\`").slice(0, 200)}\`\n\n` +
-      `Try things like /help, /model, /mode yolo, /plan, or type "run ls" to see the permission prompt.\n\n` +
- // Long filler so scroll-viewport behaviour is exercisable in --mock.
+      `${t('Try things like /help, /model, /mode yolo, /plan, or type "run ls" to see the permission prompt.')}\n\n` +
+      // Long filler so scroll-viewport behaviour is exercisable in --mock.
       Array.from({ length: 20 }, (_, i) => `Mock filler line ${i + 1} — scroll me with PgUp/PgDn.`).join("\n");
- // Split into small chunks for streaming feel.
+    // Split into small chunks for streaming feel.
     return base.match(/.{1,12}/gs) ?? [base];
   }
 }
@@ -608,8 +655,8 @@ function sleep(ms: number): Promise<void> {
 }
 
 export function createMockSession(opts: MockSessionOptions): MockSessionHandle {
- // The mock conforms structurally to SessionShape; cast at the boundary so
- // the TUI can pass it as a Session to the rest of the UI.
+  // The mock conforms structurally to SessionShape; cast at the boundary so
+  // the TUI can pass it as a Session to the rest of the UI.
   const mock = new MockSessionImpl(opts.cwd, opts.yolo, opts.bridge, opts.initialAgentMode, opts.questionBridge);
   return {
     session: mock,

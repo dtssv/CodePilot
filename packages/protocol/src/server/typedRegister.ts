@@ -11,11 +11,7 @@ import type { METHOD_PARAM_SCHEMAS } from "./wireSchemas.js";
  * keyed on this type make a drifted method name a compile error. */
 type MethodName = keyof typeof METHOD_PARAM_SCHEMAS;
 
-export function registerMethod<P, R>(
-  peer: Peer,
-  method: MethodName,
-  handler: (params: P) => R | Promise<R>,
-): void {
+export function registerMethod<P, R>(peer: Peer, method: MethodName, handler: (params: P) => R | Promise<R>): void {
   peer.onRequest(method, handler);
   for (const legacy of legacyNamesFor(method)) {
     peer.onRequest(legacy, handler);

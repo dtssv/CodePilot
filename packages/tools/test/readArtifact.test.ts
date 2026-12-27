@@ -5,9 +5,9 @@
 // no continuation path: the rest of the line was unreachable forever.
 
 import { describe, expect, it } from "vitest";
-import type { ToolContext } from "@codepilot/toolkernel/types.js";
-import { chunkVisualLines, countVisualLines, ARTIFACT_LINE_WRAP_CHARS } from "@codepilot/toolkernel/spill.js";
-import { readArtifactTool } from "../src/read_artifact.js";
+import type { ToolContext } from "@codepilot/kernel/types.js";
+import { chunkVisualLines, countVisualLines, ARTIFACT_LINE_WRAP_CHARS } from "@codepilot/kernel/spill.js";
+import { readArtifactTool } from "../src/readArtifact.js";
 
 function ctxWith(text: string): ToolContext {
   return {
@@ -73,7 +73,7 @@ describe("read_artifact visual-line paging", () => {
     // 40 visual lines of 1900 ASCII chars each: the 50KiB byte budget cuts
     // the window mid-way, and the continuation must resume at exactly the
     // first un-emitted line.
-    const lines = Array.from({ length: 40 }, (_, i) => `${String(i).padStart(4, "0")}-` + "z".repeat(1900));
+    const lines = Array.from({ length: 40 }, (_, i) => `${String(i).padStart(4, "0")}-${"z".repeat(1900)}`);
     const text = lines.join("\n");
     const page0 = await read(text, { startLine: 0, maxLines: 5000 });
     const m = page0.match(/next startLine=(\d+)/);

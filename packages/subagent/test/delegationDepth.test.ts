@@ -3,7 +3,7 @@
 // shape so no path can silently sidestep the fork-bomb brake.
 
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SUBAGENT_MAX_DEPTH, delegationDepthRefusal } from "@codepilot/subagent/subagentPrimitives.js";
+import { DEFAULT_SUBAGENT_MAX_DEPTH, delegationDepthRefusal } from "../src/subagentPrimitives.js";
 
 describe("delegationDepthRefusal", () => {
   it("permits delegation below the limit", () => {

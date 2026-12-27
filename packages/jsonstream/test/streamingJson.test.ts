@@ -107,7 +107,9 @@ describe("StreamingJsonParser snapshots", () => {
     feedAll(parser, '{"__proto__":{"x":1}}');
     const snap = parser.snapshot() as Record<string, unknown>;
     expect(Object.hasOwn(snap, "__proto__")).toBe(true);
-    expect((snap as { __proto__: { x: number } }).__proto__).toEqual({ x: 1 });
+    expect(Object.getOwnPropertyDescriptor(snap, "__proto__")?.value).toEqual({
+      x: 1,
+    });
   });
 
   it("snapshots never change once returned", () => {
@@ -177,14 +179,12 @@ describe("StreamingJsonParser change sets", () => {
   it("reports a too-deep container as one whole-value set when it closes", () => {
     let depth = "";
     for (let i = 0; i < 40; i++) depth += '{"x":';
-    const doc = depth + "1" + "}".repeat(40);
+    const doc = `${depth}1${"}".repeat(40)}`;
     const parser = new StreamingJsonParser();
     const changes = feedAll(parser, doc, 7);
     // Nothing at depth 33+ inside; some whole-value set must appear at the
     // depth-32 boundary when it closes.
-    const deepSets = changes.filter(
-      (c) => c.kind === "set" && c.path.length === 32,
-    );
+    const deepSets = changes.filter((c) => c.kind === "set" && c.path.length === 32);
     expect(deepSets.length).toBeGreaterThan(0);
     expect(parser.snapshot()).toEqual(JSON.parse(doc));
   });
@@ -239,18 +239,7 @@ describe("StreamingJsonParser fuzz tolerance", () => {
   });
 
   it("never throws on malformed noise", () => {
-    const noise = [
-      "}}}}",
-      '{"a":',
-      '"unterminated',
-      '{"\\u00',
-      "[1,2,,3]",
-      '{"a"::1}',
-      "\\uZZZZ",
-      '{"x":"\\',
-      "nullnull",
-      "{[}]}",
-    ];
+    const noise = ["}}}}", '{"a":', '"unterminated', '{"\\u00', "[1,2,,3]", '{"a"::1}', "\\uZZZZ", '{"x":"\\', "nullnull", "{[}]}"];
     for (const text of noise) {
       const parser = new StreamingJsonParser();
       expect(() => feedAll(parser, text)).not.toThrow();
@@ -274,7 +263,10 @@ describe("RootStringTracker", () => {
     const tracker = new RootStringTracker();
     tracker.apply(parser.append('{"path":"a/b.ts","content":"line1\\nli'));
     expect(tracker.get("path")).toEqual({ text: "a/b.ts", closed: true });
-    expect(tracker.get("content")).toEqual({ text: "line1\nli", closed: false });
+    expect(tracker.get("content")).toEqual({
+      text: "line1\nli",
+      closed: false,
+    });
   });
 
   it("ignores non-string and deep members", () => {

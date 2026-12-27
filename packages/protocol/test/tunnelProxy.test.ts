@@ -112,9 +112,7 @@ describe("tunnel proxy CONNECT tunneling", () => {
     const { port } = await startProxyServer();
     const target = await startTargetServer();
     const socket = rawSocket(port);
-    socket.write(
-      `CONNECT 127.0.0.1:${target.port} HTTP/1.1\r\nHost: 127.0.0.1:${target.port}\r\nProxy-Authorization: ${AUTH}\r\n\r\n`,
-    );
+    socket.write(`CONNECT 127.0.0.1:${target.port} HTTP/1.1\r\nHost: 127.0.0.1:${target.port}\r\nProxy-Authorization: ${AUTH}\r\n\r\n`);
     // Once the tunnel is established the bytes flow raw in both directions —
     // this is how HTTPS traffic crosses the proxy without terminating TLS.
     let established = "";

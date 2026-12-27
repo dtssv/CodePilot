@@ -16,7 +16,11 @@ function ctxFor() {
 function update(steps: Array<{ title: string; status: string }>, explanation?: string) {
   return planTool.execute.call(
     planTool,
-    { action: "update", steps, ...(explanation ? { explanation } : {}) } as never,
+    {
+      action: "update",
+      steps,
+      ...(explanation ? { explanation } : {}),
+    } as never,
     ctxFor(),
   );
 }

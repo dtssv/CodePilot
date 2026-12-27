@@ -12,11 +12,11 @@ import { execFileSync } from "node:child_process";
  * already exited. */
 export function terminateTree(pid: number, signal: NodeJS.Signals): void {
   if (process.platform === "win32") {
- // taskkill /T walks the tree — a direct-pid kill would orphan grandchildren.
- // Windows has no signal lattice: /F is the only enforced semantic, and the
- // SIGTERM/SIGKILL escalation the caller performs collapses onto it. Job
- // Object termination (helper-spawned trees die with their launcher) covers
- // the sandboxed path; this route serves everything spawned outside it.
+    // taskkill /T walks the tree — a direct-pid kill would orphan grandchildren.
+    // Windows has no signal lattice: /F is the only enforced semantic, and the
+    // SIGTERM/SIGKILL escalation the caller performs collapses onto it. Job
+    // Object termination (helper-spawned trees die with their launcher) covers
+    // the sandboxed path; this route serves everything spawned outside it.
     void signal;
     execFileSync("taskkill", ["/pid", String(pid), "/T", "/F"], {
       stdio: ["ignore", "ignore", "ignore"],

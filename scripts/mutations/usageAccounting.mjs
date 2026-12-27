@@ -38,7 +38,7 @@ export default [
     file: "packages/agentloop/src/agent-run/cacheWarmController.ts",
     find: "config: { ...deps.config, maxTokens: 1 },",
     replace: "config: { ...deps.config },",
-    test: "packages/core/test/cacheWarmOffer.test.ts",
+    test: "packages/agentloop/test/cacheWarmOffer.test.ts",
     expectFail: "to be 1",
   },
   {
@@ -62,7 +62,7 @@ export default [
     file: "packages/subagent/src/detachedAdopt.ts",
     find: "if (!usage || (usage.input <= 0 && usage.output <= 0)) return;",
     replace: "return;",
-    test: "packages/core/test/detachedAdopt.test.ts",
+    test: "packages/subagent/test/detachedAdoptMachinery.test.ts",
     expectFail: "to have a length of 1",
   },
 ];

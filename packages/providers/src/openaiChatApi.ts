@@ -2,26 +2,25 @@
 // message and request-body translation, including tool definitions and
 // reasoning-effort wiring.
 
+import type { ProviderMessage, ProviderMessageContent, ProviderToolDef, StreamChatOptions } from "@codepilot/contracts/chatProvider.js";
+import { mergeAdjacentRoles } from "@codepilot/contracts/chatProvider.js";
 import { clampExplicitMaxTokensToHardCap } from "./outputBudget.js";
 import { applyEffortWire, applyToggleWire } from "./reasoningWire.js";
-import type {
-  ProviderMessage,
-  ProviderMessageContent,
-  ProviderToolDef,
-  StreamChatOptions,
-} from "@codepilot/contracts/chatProvider.js";
-import { mergeAdjacentRoles } from "@codepilot/contracts/chatProvider.js";
 import { contentHasRuntimeContext } from "./runtimeContext.js";
 
-export function buildOpenAIMessages(
-  systemPrompt: string | undefined,
-  messages: ProviderMessage[]
-): unknown[] {
+function chatAudioFormat(mediaType: string): "wav" | "mp3" | undefined {
+  const normalized = mediaType.toLowerCase();
+  if (normalized === "audio/wav" || normalized === "audio/x-wav") return "wav";
+  if (normalized === "audio/mpeg" || normalized === "audio/mp3") return "mp3";
+  return undefined;
+}
+
+export function buildOpenAIMessages(systemPrompt: string | undefined, messages: ProviderMessage[]): unknown[] {
   const out: unknown[] = [];
   if (systemPrompt) out.push({ role: "system", content: systemPrompt });
-    // Once the conversation has started, a later `system` message is demoted to
-    // `user` (some backends like GLM-5.2 reject a non-leading system). A leading
-    // system is unaffected.
+  // Once the conversation has started, a later `system` message is demoted to
+  // `user` (some backends like GLM-5.2 reject a non-leading system). A leading
+  // system is unaffected.
   let conversationStarted = false;
   for (const m of messages) {
     if (m.role === "system") {
@@ -29,14 +28,18 @@ export function buildOpenAIMessages(
         .filter((c): c is { type: "text"; text: string } => c.type === "text")
         .map((c) => c.text)
         .join("\n");
-      if (text) out.push({ role: conversationStarted ? "user" : "system", content: text });
+      if (text)
+        out.push({
+          role: conversationStarted ? "user" : "system",
+          content: text,
+        });
       continue;
     }
     conversationStarted = true;
     if (m.role === "user") {
       const parts: unknown[] = [];
- // Tool results travel as `tool` messages, which must directly follow
- // the assistant turn that issued the calls — so they go out first.
+      // Tool results travel as `tool` messages, which must directly follow
+      // the assistant turn that issued the calls — so they go out first.
       for (const c of m.content as ProviderMessageContent[]) {
         if (c.type === "tool_result") {
           out.push({
@@ -57,12 +60,36 @@ export function buildOpenAIMessages(
         } else if (c.type === "document") {
           // Chat-completions file input: models without document support reject
           // loudly here rather than silently missing content.
-          parts.push({ type: "file", file: { filename: c.fileName ?? "document.pdf", file_data: `data:${c.mediaType};base64,${c.base64}` } });
+          parts.push({
+            type: "file",
+            file: {
+              filename: c.fileName ?? "document.pdf",
+              file_data: `data:${c.mediaType};base64,${c.base64}`,
+            },
+          });
+        } else if (c.type === "audio") {
+          // Chat Completions input_audio supports wav and mp3 only. Other
+          // formats keep an explicit omission note instead of being dropped.
+          const format = chatAudioFormat(c.mediaType);
+          if (format) {
+            parts.push({
+              type: "input_audio",
+              input_audio: { data: c.base64, format },
+            });
+          } else {
+            parts.push({
+              type: "text",
+              text: `[audio attachment omitted: Chat Completions input_audio accepts wav or mp3, got ${c.mediaType}]`,
+            });
+          }
         }
       }
       if (parts.length === 0) continue;
       if (parts.length === 1 && (parts[0] as { type: string }).type === "text") {
-        out.push({ role: "user", content: (parts[0] as { text: string }).text });
+        out.push({
+          role: "user",
+          content: (parts[0] as { text: string }).text,
+        });
       } else {
         out.push({ role: "user", content: parts });
       }
@@ -70,10 +97,17 @@ export function buildOpenAIMessages(
     }
     if (m.role === "assistant") {
       const contentParts: string[] = [];
+      const reasoningParts: string[] = [];
       const toolCalls: unknown[] = [];
-      const toolResults: { id: string; content: string; isError?: boolean }[] = [];
+      const toolResults: {
+        id: string;
+        content: string;
+        isError?: boolean | undefined;
+      }[] = [];
       for (const c of m.content as ProviderMessageContent[]) {
-        if (c.type === "text") {
+        if (c.type === "reasoning") {
+          if (c.text.length > 0) reasoningParts.push(c.text);
+        } else if (c.type === "text") {
           if (c.text.length > 0) contentParts.push(c.text);
         } else if (c.type === "tool_use") {
           toolCalls.push({
@@ -81,10 +115,7 @@ export function buildOpenAIMessages(
             type: "function",
             function: {
               name: c.name,
-              arguments:
-                typeof c.input === "string"
-                  ? c.input
-                  : JSON.stringify(c.input ?? {}),
+              arguments: typeof c.input === "string" ? c.input : JSON.stringify(c.input ?? {}),
             },
           });
         } else if (c.type === "tool_result") {
@@ -97,9 +128,10 @@ export function buildOpenAIMessages(
       }
       const msg: Record<string, unknown> = { role: "assistant" };
       msg.content = contentParts.length > 0 ? contentParts.join("") : null;
+      if (reasoningParts.length > 0) msg.reasoning_content = reasoningParts.join("");
       if (toolCalls.length > 0) msg.tool_calls = toolCalls;
       out.push(msg);
- // Tool results become their own `tool` messages after the assistant turn.
+      // Tool results become their own `tool` messages after the assistant turn.
       for (const r of toolResults) {
         out.push({
           role: "tool",
@@ -134,14 +166,17 @@ function toParts(content: unknown): unknown[] {
  */
 function mergeConsecutiveRoles(messages: unknown[]): unknown[] {
   return mergeAdjacentRoles(messages, (prevRaw, curRaw) => {
-    const prev = prevRaw as { role?: string; content?: unknown };
-    const cur = curRaw as { role?: string; content?: unknown };
+    const prev = prevRaw as {
+      role?: string | undefined;
+      content?: unknown | undefined;
+    };
+    const cur = curRaw as {
+      role?: string | undefined;
+      content?: unknown | undefined;
+    };
     if (prev.role !== cur.role || (cur.role !== "system" && cur.role !== "user")) return false;
     // Keep volatile runtime as a separate trailing message for prefix cache.
-    if (
-      cur.role === "user" &&
-      (contentHasRuntimeContext(cur.content) || contentHasRuntimeContext(prev.content))
-    ) {
+    if (cur.role === "user" && (contentHasRuntimeContext(cur.content) || contentHasRuntimeContext(prev.content))) {
       return false;
     }
     if (cur.role === "system" && typeof prev.content === "string" && typeof cur.content === "string") {

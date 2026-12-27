@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { askUserQuestionTool } from "@codepilot/tools/ask_user.js";
+import { askUserQuestionTool } from "@codepilot/tools/askUser.js";
 
 function host(answers: Record<string, unknown> = {}) {
   return {
@@ -26,20 +26,14 @@ describe("askUserQuestionTool rendering", () => {
   });
 
   it("restates each question next to its answer", async () => {
-    const out = await askUserQuestionTool.execute(
-      { questions: questions(2) } as never,
-      host({ q1: "yes", q2: "no" }),
-    );
+    const out = await askUserQuestionTool.execute({ questions: questions(2) } as never, host({ q1: "yes", q2: "no" }));
     expect(out.content).toContain("Q (q1): Question 1?\nA: yes");
     expect(out.content).toContain("Q (q2): Question 2?\nA: no");
     expect(out.content).toContain("User answers:");
   });
 
   it("multi-select arrays join into a comma list", async () => {
-    const out = await askUserQuestionTool.execute(
-      { questions: questions() } as never,
-      host({ q1: ["a", "b", "c"] }),
-    );
+    const out = await askUserQuestionTool.execute({ questions: questions() } as never, host({ q1: ["a", "b", "c"] }));
     expect(out.content).toContain("A: a, b, c");
   });
 
@@ -49,27 +43,18 @@ describe("askUserQuestionTool rendering", () => {
   });
 
   it("all-declined answers produce the did-not-pick shape", async () => {
-    const out = await askUserQuestionTool.execute(
-      { questions: questions(2) } as never,
-      host({ q1: "", q2: undefined }),
-    );
+    const out = await askUserQuestionTool.execute({ questions: questions(2) } as never, host({ q1: "", q2: undefined }));
     expect(out.content).toContain("The user did not pick an answer:");
     expect(out.content).not.toContain("User answers:");
   });
 
   it("stop-phrased answers count as declined", async () => {
-    const out = await askUserQuestionTool.execute(
-      { questions: questions() } as never,
-      host({ q1: "停止提问" }),
-    );
+    const out = await askUserQuestionTool.execute({ questions: questions() } as never, host({ q1: "停止提问" }));
     expect(out.content).toContain("The user did not pick an answer:");
   });
 
   it("one real answer among declines flips to the answers shape", async () => {
-    const out = await askUserQuestionTool.execute(
-      { questions: questions(2) } as never,
-      host({ q1: "", q2: "real choice" }),
-    );
+    const out = await askUserQuestionTool.execute({ questions: questions(2) } as never, host({ q1: "", q2: "real choice" }));
     expect(out.content).toContain("User answers:");
     expect(out.content).not.toContain("did not pick");
   });

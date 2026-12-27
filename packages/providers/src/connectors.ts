@@ -17,9 +17,9 @@ type ConnectorKind = "tool" | "tool+skill" | "skill";
 interface ConnectorCredentialField {
   key: string;
   label: string;
-  secret?: boolean;
-  placeholder?: string;
-  required?: boolean;
+  secret?: boolean | undefined;
+  placeholder?: string | undefined;
+  required?: boolean | undefined;
 }
 
 export interface ConnectorRecipe {
@@ -28,27 +28,31 @@ export interface ConnectorRecipe {
   description: string;
   category: "im" | "docs" | "dev" | "design" | "mail" | "calendar" | "custom";
   kind: ConnectorKind;
-  docsUrl?: string;
-  authUrl?: string;
+  docsUrl?: string | undefined;
+  authUrl?: string | undefined;
   credentials: ConnectorCredentialField[];
-  mcp?: {
-    name: string;
-    command: string;
-    args?: string[];
-    envFromCredentials?: string[];
-  };
-  skill?: {
-    name: string;
-    description: string;
-    body: string;
-  };
+  mcp?:
+    | {
+        name: string;
+        command: string;
+        args?: string[] | undefined;
+        envFromCredentials?: string[] | undefined;
+      }
+    | undefined;
+  skill?:
+    | {
+        name: string;
+        description: string;
+        body: string;
+      }
+    | undefined;
   securityNotice: string;
 }
 
 interface ConnectorsDoc {
-  version?: number;
-  updatedAt?: string;
-  connectors?: ConnectorRecipe[];
+  version?: number | undefined;
+  updatedAt?: string | undefined;
+  connectors?: ConnectorRecipe[] | undefined;
 }
 
 function bundledConnectors(): ConnectorRecipe[] {
@@ -65,12 +69,11 @@ function bundledConnectors(): ConnectorRecipe[] {
   return INLINE_CONNECTOR_SEED;
 }
 
-
 /** Offline / boot fallback (bundled JSON). Prefer {@link listConnectors}. */
 export const CONNECTOR_CATALOG: ConnectorRecipe[] = bundledConnectors();
 
 /** Resolved connector list (local forever; daily remote refresh when possible). */
-export async function listConnectors(opts?: { force?: boolean }): Promise<ConnectorRecipe[]> {
+export async function listConnectors(opts?: { force?: boolean | undefined }): Promise<ConnectorRecipe[]> {
   try {
     const { data } = await loadCatalogDocument<ConnectorsDoc>("connectors", opts);
     const remote = Array.isArray(data.connectors) ? data.connectors : [];
@@ -87,13 +90,13 @@ async function getConnector(id: string): Promise<ConnectorRecipe | undefined> {
 interface InstallConnectorInput {
   connectorId: string;
   values: Record<string, string>;
-  skillsDir?: string;
-  mcpConfigPath?: string;
+  skillsDir?: string | undefined;
+  mcpConfigPath?: string | undefined;
 }
 
 interface InstallConnectorResult {
-  mcpName?: string;
-  skillPath?: string;
+  mcpName?: string | undefined;
+  skillPath?: string | undefined;
   mcpConfigPath: string;
   message: string;
 }
@@ -115,7 +118,9 @@ async function readJson(path: string): Promise<Record<string, unknown>> {
 }
 
 export async function installConnector(
-  input: InstallConnectorInput & { /** When true, blank credential fields keep existing env. */ patch?: boolean },
+  input: InstallConnectorInput & {
+    /** When true, blank credential fields keep existing env. */ patch?: boolean | undefined;
+  },
 ): Promise<InstallConnectorResult> {
   const recipe = await getConnector(input.connectorId);
   if (!recipe) throw new Error(`未知连接器：${input.connectorId}`);
@@ -123,14 +128,9 @@ export async function installConnector(
   const mcpPath = input.mcpConfigPath ?? defaultMcpConfigPath();
   await mkdir(join(mcpPath, ".."), { recursive: true });
   const cfg = await readJson(mcpPath);
-  const servers =
-    (cfg.mcpServers as Record<string, unknown> | undefined) ??
-    (cfg.servers as Record<string, unknown> | undefined) ??
-    {};
+  const servers = (cfg.mcpServers as Record<string, unknown> | undefined) ?? (cfg.servers as Record<string, unknown> | undefined) ?? {};
 
-  const prevEntry = recipe.mcp
-    ? (servers[recipe.mcp.name] as Record<string, unknown> | undefined)
-    : undefined;
+  const prevEntry = recipe.mcp ? (servers[recipe.mcp.name] as Record<string, unknown> | undefined) : undefined;
   const prevEnv = (prevEntry?.env as Record<string, string> | undefined) ?? {};
 
   for (const f of recipe.credentials) {
@@ -158,7 +158,7 @@ export async function installConnector(
     };
   }
 
-  await writeFile(mcpPath, JSON.stringify({ ...cfg, mcpServers: servers }, null, 2) + "\n", "utf-8");
+  await writeFile(mcpPath, `${JSON.stringify({ ...cfg, mcpServers: servers }, null, 2)}\n`, "utf-8");
 
   let skillPath: string | undefined;
   if (recipe.skill) {
@@ -174,57 +174,35 @@ export async function installConnector(
     mcpName,
     skillPath,
     mcpConfigPath: mcpPath,
-    message: `已安装连接器「${recipe.name}」。${
-      skillPath ? "配套技能已写入 ~/.codepilot/skills/。" : ""
-    }重新加载后可用。`,
+    message: `已安装连接器「${recipe.name}」。${skillPath ? "配套技能已写入 ~/.codepilot/skills/。" : ""}重新加载后可用。`,
   };
 }
-
-async function connectorInstalled(id: string, mcpConfigPath?: string): Promise<boolean> {
-  const status = await getConnectorStatus(id, { mcpConfigPath });
-  return status.installed;
-}
-
-type ConnectorInstallState = "installed" | "available";
 
 export interface ConnectorStatus {
   id: string;
   installed: boolean;
   /** False when installed but marked `disabled` in mcp.json (or companion skill disabled). */
   enabled: boolean;
-  mcpName?: string;
-  skillName?: string;
-  skillInstalled?: boolean;
+  mcpName?: string | undefined;
+  skillName?: string | undefined;
+  skillInstalled?: boolean | undefined;
 }
 
 interface ConnectorWithStatus extends ConnectorRecipe {
   status: ConnectorStatus;
 }
 
-async function readMcpServers(
-  mcpConfigPath?: string,
-): Promise<{ path: string; servers: Record<string, Record<string, unknown>> }> {
+async function readMcpServers(mcpConfigPath?: string): Promise<{ path: string; servers: Record<string, Record<string, unknown>> }> {
   const path = mcpConfigPath ?? defaultMcpConfigPath();
   const cfg = await readJson(path);
-  const servers = ((cfg.mcpServers ?? cfg.servers ?? {}) as Record<
-    string,
-    Record<string, unknown>
-  >) ?? {};
+  const servers = ((cfg.mcpServers ?? cfg.servers ?? {}) as Record<string, Record<string, unknown>>) ?? {};
   return { path, servers };
 }
 
-async function writeMcpServers(
-  path: string,
-  servers: Record<string, Record<string, unknown>>,
-  previous?: Record<string, unknown>,
-): Promise<void> {
+async function writeMcpServers(path: string, servers: Record<string, Record<string, unknown>>, previous?: Record<string, unknown>): Promise<void> {
   const cfg = previous ?? (await readJson(path));
   await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(
-    path,
-    JSON.stringify({ ...cfg, mcpServers: servers }, null, 2) + "\n",
-    "utf-8",
-  );
+  await writeFile(path, `${JSON.stringify({ ...cfg, mcpServers: servers }, null, 2)}\n`, "utf-8");
 }
 
 async function skillDirExists(skillName: string, skillsDir?: string): Promise<boolean> {
@@ -237,10 +215,7 @@ async function skillDirExists(skillName: string, skillsDir?: string): Promise<bo
   }
 }
 
-async function getConnectorStatus(
-  id: string,
-  opts?: { mcpConfigPath?: string; skillsDir?: string },
-): Promise<ConnectorStatus> {
+async function getConnectorStatus(id: string, opts?: { mcpConfigPath?: string | undefined; skillsDir?: string | undefined }): Promise<ConnectorStatus> {
   const recipe = await getConnector(id);
   if (!recipe) {
     return { id, installed: false, enabled: false };
@@ -255,9 +230,7 @@ async function getConnectorStatus(
     mcpInstalled = !!entry;
     mcpEnabled = !entry?.disabled;
   }
-  const skillInstalled = skillName
-    ? await skillDirExists(skillName, opts?.skillsDir)
-    : false;
+  const skillInstalled = skillName ? await skillDirExists(skillName, opts?.skillsDir) : false;
 
   // Installed if MCP entry exists, or skill-only connector has its skill on disk.
   const installed = mcpName ? mcpInstalled : skillInstalled;
@@ -276,15 +249,15 @@ async function getConnectorStatus(
 export type CatalogListTab = "all" | "installed" | "available";
 
 interface ConnectorListQuery {
-  force?: boolean;
-  mcpConfigPath?: string;
-  skillsDir?: string;
+  force?: boolean | undefined;
+  mcpConfigPath?: string | undefined;
+  skillsDir?: string | undefined;
   /** Case-insensitive match on id / name / description. */
-  q?: string;
-  tab?: CatalogListTab;
-  offset?: number;
+  q?: string | undefined;
+  tab?: CatalogListTab | undefined;
+  offset?: number | undefined;
   /** When omitted (or ≤0), return the full filtered set. */
-  limit?: number;
+  limit?: number | undefined;
 }
 
 export interface ConnectorListPage {
@@ -295,10 +268,7 @@ export interface ConnectorListPage {
 }
 
 /** Build install indexes once (avoids per-row disk I/O on large catalogs). */
-async function connectorInstallIndex(opts?: {
-  mcpConfigPath?: string;
-  skillsDir?: string;
-}): Promise<{
+async function connectorInstallIndex(opts?: { mcpConfigPath?: string | undefined; skillsDir?: string | undefined }): Promise<{
   servers: Record<string, Record<string, unknown>>;
   skillNames: Set<string>;
 }> {
@@ -318,7 +288,10 @@ async function connectorInstallIndex(opts?: {
 
 function statusFromIndex(
   recipe: ConnectorRecipe,
-  index: { servers: Record<string, Record<string, unknown>>; skillNames: Set<string> },
+  index: {
+    servers: Record<string, Record<string, unknown>>;
+    skillNames: Set<string>;
+  },
 ): ConnectorStatus {
   const mcpName = recipe.mcp?.name;
   const skillName = recipe.skill?.name;
@@ -352,9 +325,7 @@ function connectorMatchesQuery(c: ConnectorRecipe, q: string): boolean {
  * Filtered + paginated catalog with install status. Prefer this for Settings
  * when the catalog may grow large; omit `limit` to get the full filtered set.
  */
-export async function queryConnectorsWithStatus(
-  opts?: ConnectorListQuery,
-): Promise<ConnectorListPage> {
+export async function queryConnectorsWithStatus(opts?: ConnectorListQuery): Promise<ConnectorListPage> {
   const catalog = await listConnectors({ force: opts?.force });
   const index = await connectorInstallIndex({
     mcpConfigPath: opts?.mcpConfigPath,
@@ -379,26 +350,23 @@ export async function queryConnectorsWithStatus(
   });
   const total = filtered.length;
   const offset = Math.max(0, opts?.offset ?? 0);
-  const limit =
-    typeof opts?.limit === "number" && opts.limit > 0 ? opts.limit : total;
+  const limit = typeof opts?.limit === "number" && opts.limit > 0 ? opts.limit : total;
   const connectors = filtered.slice(offset, offset + limit);
   return { connectors, total, offset, limit };
 }
 
 /** Catalog plus per-connector install/enabled state (full list). */
 export async function listConnectorsWithStatus(opts?: {
-  force?: boolean;
-  mcpConfigPath?: string;
-  skillsDir?: string;
+  force?: boolean | undefined;
+  mcpConfigPath?: string | undefined;
+  skillsDir?: string | undefined;
 }): Promise<ConnectorWithStatus[]> {
   const page = await queryConnectorsWithStatus(opts);
   return page.connectors;
 }
 
 /** Update credentials / env for an already-installed connector (same as reinstall). */
-export async function updateConnector(
-  input: InstallConnectorInput,
-): Promise<InstallConnectorResult> {
+export async function updateConnector(input: InstallConnectorInput): Promise<InstallConnectorResult> {
   const status = await getConnectorStatus(input.connectorId, {
     mcpConfigPath: input.mcpConfigPath,
     skillsDir: input.skillsDir,
@@ -417,7 +385,7 @@ export async function updateConnector(
 export async function setConnectorEnabled(
   connectorId: string,
   enabled: boolean,
-  opts?: { mcpConfigPath?: string },
+  opts?: { mcpConfigPath?: string | undefined },
 ): Promise<{ connectorId: string; enabled: boolean; message: string }> {
   const recipe = await getConnector(connectorId);
   if (!recipe) throw new Error(`未知连接器：${connectorId}`);
@@ -439,8 +407,6 @@ export async function setConnectorEnabled(
   return {
     connectorId,
     enabled,
-    message: enabled
-      ? `已启用「${recipe.name}」。重新加载会话后生效。`
-      : `已停用「${recipe.name}」。配置仍保留，可随时启用。`,
+    message: enabled ? `已启用「${recipe.name}」。重新加载会话后生效。` : `已停用「${recipe.name}」。配置仍保留，可随时启用。`,
   };
 }

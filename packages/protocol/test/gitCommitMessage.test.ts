@@ -17,18 +17,30 @@ vi.mock("../src/server/loadConfigSafe.js", () => ({
 }));
 
 function sse(payloads: unknown[]): Response {
-  const body = payloads.map((payload) => `data: ${JSON.stringify(payload)}\n\n`).join("") + "data: [DONE]\n\n";
-  return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+  const body = `${payloads.map((payload) => `data: ${JSON.stringify(payload)}\n\n`).join("")}data: [DONE]\n\n`;
+  return new Response(body, {
+    status: 200,
+    headers: { "content-type": "text/event-stream" },
+  });
 }
 
 function ctxFor(cwd: string): ServerContext {
-  return { initialized: true, defaultCwd: cwd, sessions: new Map() } as unknown as ServerContext;
+  return {
+    initialized: true,
+    defaultCwd: cwd,
+    sessions: new Map(),
+  } as unknown as ServerContext;
 }
 
 /** Node's recursive rm can EPERM on Windows git dirs that `rmdir` still removes. */
 function removeTree(path: string): void {
   try {
-    rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 40 });
+    rmSync(path, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 40,
+    });
   } catch (err) {
     if (process.platform !== "win32") throw err;
     execFileSync("cmd", ["/c", "rmdir", "/s", "/q", path]);
@@ -47,7 +59,9 @@ describe("git/commit-message", () => {
   function repoWithChange(): string {
     root = mkdtempSync(join(tmpdir(), "cp-commit-msg-"));
     execFileSync("git", ["init", "-q"], { cwd: root });
-    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: root });
+    execFileSync("git", ["config", "user.email", "test@example.com"], {
+      cwd: root,
+    });
     execFileSync("git", ["config", "user.name", "Test"], { cwd: root });
     writeFileSync(join(root, "a.txt"), "before\n", "utf8");
     execFileSync("git", ["add", "a.txt"], { cwd: root });
@@ -63,8 +77,17 @@ describe("git/commit-message", () => {
       if (!String(url).includes("/chat/completions")) return new Response("unused", { status: 500 });
       bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
       return sse([
-        { choices: [{ delta: { reasoning_content: "The diff changes a.txt." }, finish_reason: null }] },
-        { choices: [{ delta: { content: "fix: update a.txt" }, finish_reason: "stop" }] },
+        {
+          choices: [
+            {
+              delta: { reasoning_content: "The diff changes a.txt." },
+              finish_reason: null,
+            },
+          ],
+        },
+        {
+          choices: [{ delta: { content: "fix: update a.txt" }, finish_reason: "stop" }],
+        },
       ]);
     });
 
@@ -82,10 +105,28 @@ describe("git/commit-message", () => {
       bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
       if (bodies.length === 1) {
         return sse([
-          { choices: [{ delta: { reasoning_content: "Still planning the subject line." }, finish_reason: "length" }] },
+          {
+            choices: [
+              {
+                delta: {
+                  reasoning_content: "Still planning the subject line.",
+                },
+                finish_reason: "length",
+              },
+            ],
+          },
         ]);
       }
-      return sse([{ choices: [{ delta: { content: "chore: refresh a.txt" }, finish_reason: "stop" }] }]);
+      return sse([
+        {
+          choices: [
+            {
+              delta: { content: "chore: refresh a.txt" },
+              finish_reason: "stop",
+            },
+          ],
+        },
+      ]);
     });
 
     const result = await handleGitCommitMessage(ctxFor(cwd), { cwd });

@@ -11,18 +11,25 @@ import type { Event } from "../src/types.js";
 function bigTranscript(turns: number): Event[] {
   const out: Event[] = [];
   for (let i = 0; i < turns; i++) {
-    out.push({ type: "message", id: `u${i}`, role: "user", content: [{ type: "text", text: "x".repeat(400) }] });
-    out.push({ type: "message", id: `a${i}`, role: "assistant", content: [{ type: "text", text: "y".repeat(400) }] });
+    out.push({
+      type: "message",
+      id: `u${i}`,
+      role: "user",
+      content: [{ type: "text", text: "x".repeat(400) }],
+    });
+    out.push({
+      type: "message",
+      id: `a${i}`,
+      role: "assistant",
+      content: [{ type: "text", text: "y".repeat(400) }],
+    });
   }
   return out;
 }
 
 /** A provider that records the signal it was given and emits one valid
  * structured summary, or hangs/throws per test configuration. */
-function stubProvider(behavior: {
-  onStream?: (opts: StreamChatOptions) => void;
-  aborts?: boolean;
-}): { provider: ChatProvider; seen: StreamChatOptions[] } {
+function stubProvider(behavior: { onStream?: (opts: StreamChatOptions) => void; aborts?: boolean }): { provider: ChatProvider; seen: StreamChatOptions[] } {
   const seen: StreamChatOptions[] = [];
   const provider = {
     name: "stub",

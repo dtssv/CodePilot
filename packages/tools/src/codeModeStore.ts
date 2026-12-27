@@ -8,7 +8,7 @@
 
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { projectStatePath } from "@codepilot/paths/projectState.js";
+import { projectStatePath } from "@codepilot/platform/projectState.js";
 
 function sanitizeSessionId(id: string): string {
   return id.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 120) || "session";
@@ -16,10 +16,7 @@ function sanitizeSessionId(id: string): string {
 
 /** Absolute path of the store file for one session. */
 export function codeModeStorePath(cwd: string, sessionId: string): string {
-  return join(
-    projectStatePath(cwd, "codemode-store"),
-    `${sanitizeSessionId(sessionId)}.json`,
-  );
+  return join(projectStatePath(cwd, "codemode-store"), `${sanitizeSessionId(sessionId)}.json`);
 }
 
 /** Causal envelope: `seq` counts every successful execution in the session
@@ -33,11 +30,11 @@ export function codeModeStorePath(cwd: string, sessionId: string): string {
 interface CausalEntry {
   v: unknown;
   w: number;
-  del?: boolean;
- /** Older states of this key, newest first, bounded — point-forks reach back
-  * a handful of executions in practice; a fork deeper than the chain degrades
-  * toward pre-causal semantics rather than resurrecting false state. */
-  prev?: Array<{ v: unknown; w: number; del?: boolean }>;
+  del?: boolean | undefined;
+  /** Older states of this key, newest first, bounded — point-forks reach back
+   * a handful of executions in practice; a fork deeper than the chain degrades
+   * toward pre-causal semantics rather than resurrecting false state. */
+  prev?: Array<{ v: unknown; w: number; del?: boolean | undefined }> | undefined;
 }
 
 interface CausalStore {
@@ -72,10 +69,7 @@ export async function readCausalStore(cwd: string, sessionId: string): Promise<C
 }
 
 /** Read the full store snapshot (live keys only — tombstones hidden). */
-export async function readCodeModeStore(
-  cwd: string,
-  sessionId: string,
-): Promise<Record<string, unknown>> {
+export async function readCodeModeStore(cwd: string, sessionId: string): Promise<Record<string, unknown>> {
   const causal = await readCausalStore(cwd, sessionId);
   const out: Record<string, unknown> = {};
   for (const [k, e] of Object.entries(causal.entries)) {
@@ -93,25 +87,33 @@ const chains = new Map<string, Promise<void>>();
  * removed. On success the writes become visible to later executions; a failed
  * script never reaches here, so writes are transactional per execution.
  */
-export async function applyCodeModeStoreWrites(
-  cwd: string,
-  sessionId: string,
-  set: Record<string, unknown>,
-  del: string[],
-): Promise<void> {
+export async function applyCodeModeStoreWrites(cwd: string, sessionId: string, set: Record<string, unknown>, del: string[]): Promise<void> {
   const path = codeModeStorePath(cwd, sessionId);
   const run = (chains.get(path) ?? Promise.resolve()).then(async () => {
     const causal = await readCausalStore(cwd, sessionId);
     causal.seq += 1;
     for (const key of del) {
       const prior = causal.entries[key];
-      const chain: Array<{ v: unknown; w: number; del?: boolean }> = prior ? [{ v: prior.v, w: prior.w, del: prior.del }, ...(prior.prev ?? [])] : [];
-      causal.entries[key] = { v: undefined, w: causal.seq, del: true, prev: chain.slice(0, CHAIN_DEPTH) };
+      const chain: Array<{ v: unknown; w: number; del?: boolean | undefined }> = prior
+        ? [{ v: prior.v, w: prior.w, del: prior.del }, ...(prior.prev ?? [])]
+        : [];
+      causal.entries[key] = {
+        v: undefined,
+        w: causal.seq,
+        del: true,
+        prev: chain.slice(0, CHAIN_DEPTH),
+      };
     }
     for (const [key, v] of Object.entries(set)) {
       const prior = causal.entries[key];
-      const chain: Array<{ v: unknown; w: number; del?: boolean }> = prior ? [{ v: prior.v, w: prior.w, del: prior.del }, ...(prior.prev ?? [])] : [];
-      causal.entries[key] = { v, w: causal.seq, prev: chain.slice(0, CHAIN_DEPTH) };
+      const chain: Array<{ v: unknown; w: number; del?: boolean | undefined }> = prior
+        ? [{ v: prior.v, w: prior.w, del: prior.del }, ...(prior.prev ?? [])]
+        : [];
+      causal.entries[key] = {
+        v,
+        w: causal.seq,
+        prev: chain.slice(0, CHAIN_DEPTH),
+      };
     }
     await mkdir(dirname(path), { recursive: true });
     const tmp = `${path}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
@@ -120,7 +122,13 @@ export async function applyCodeModeStoreWrites(
   });
   // The chain continues even when one write fails — a disk error must not
   // wedge every later execution in this session.
-  chains.set(path, run.then(() => undefined, () => undefined));
+  chains.set(
+    path,
+    run.then(
+      () => undefined,
+      () => undefined,
+    ),
+  );
   await run;
 }
 

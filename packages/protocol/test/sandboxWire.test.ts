@@ -6,7 +6,10 @@ describe("probeSandboxStatusWire", () => {
   it("carries the prospective network enforcement and missing capabilities", () => {
     const status = probeSandboxStatusWire("workspace-write", { network: "proxy" }, "/tmp");
     const expected = proxyNetworkEnforcement(status.backend as SandboxBackend);
-    expect(status.network).toMatchObject({ mode: "proxy", enforcement: expected });
+    expect(status.network).toMatchObject({
+      mode: "proxy",
+      enforcement: expected,
+    });
     if (expected === "enforced") {
       expect(status.missing).not.toContain("network-proxy-os-enforcement");
     } else {

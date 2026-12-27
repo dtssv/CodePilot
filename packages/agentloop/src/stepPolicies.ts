@@ -1,22 +1,23 @@
 // Default convergence/stall policies. Ordering is semantic for afterStep:
 // reworded-spin classification must land before the progress ladders consume it.
 
-import { PLAN_STALL_NOTICE } from "./agent-convergence.js";
-import { questionSimilarity, QUESTION_SIMILARITY_THRESHOLD } from "@codepilot/agentkernel/doomLoop.js";
+import { questionSimilarity, QUESTION_SIMILARITY_THRESHOLD } from "@codepilot/kernel/doomLoop.js";
 import type { StepPolicy } from "./stepPolicy.js";
 import { decideWindDown } from "./agent-run/windDown.js";
 
+function planIsStalled(ctx: {
+  progress: {
+    planProgressSig: string;
+    planStalled: boolean;
+    turnsSincePlanProgress: number;
+  };
+  config: { planStallTurns: number };
+}): boolean {
+  return ctx.progress.planProgressSig !== "" && (ctx.progress.planStalled || ctx.progress.turnsSincePlanProgress >= ctx.config.planStallTurns);
+}
+
 export const planStallPolicy: StepPolicy = {
   name: "planStall",
-  beforeSend(ctx) {
-    if (
-      ctx.progress.planProgressSig !== "" &&
-      (ctx.progress.planStalled || ctx.progress.turnsSincePlanProgress >= ctx.config.planStallTurns)
-    ) {
-      return [{ kind: "notice", text: PLAN_STALL_NOTICE }];
-    }
-    return [];
-  },
   afterStep(ctx, outcome) {
     // A plan advance clears both the streak and any active stall notice; a
     // tool turn that leaves the signature unchanged extends the streak.
@@ -26,15 +27,10 @@ export const planStallPolicy: StepPolicy = {
       progress.turnsSincePlanProgress = 0;
       progress.planStalled = false;
     }
-    if (
-      outcome.dispatched &&
-      outcome.toolCallCount > 0 &&
-      outcome.planProgressSig === outcome.planSigBefore &&
-      outcome.planProgressSig !== ""
-    ) {
+    if (outcome.dispatched && outcome.toolCallCount > 0 && outcome.planProgressSig === outcome.planSigBefore && outcome.planProgressSig !== "") {
       progress.turnsSincePlanProgress++;
     }
-    if (!outcome.planChanged && outcome.verdicts.some((v) => v.policy === "planStall" && v.verdict.kind === "notice")) {
+    if (!outcome.planChanged && progress.turnsSincePlanProgress >= ctx.config.planStallTurns && progress.planProgressSig !== "") {
       progress.planStalled = true;
     }
   },
@@ -55,16 +51,31 @@ export const windDownPolicy: StepPolicy = {
       consecutiveFailureTurns: ctx.progress.consecutiveFailureTurns,
       noProgress: ctx.config.noProgress,
       noExploration: ctx.config.noExploration,
+      doomLoopNotice: ctx.progress.doomLoopNotice,
+      planStalled: planIsStalled(ctx),
     });
+    if (ctx.progress.doomLoopNotice) ctx.progress.doomLoopNotice = undefined;
     const verdicts = [];
     if (decision.lockToolsThisTurn) {
-      verdicts.push({ kind: "lockTools", scope: "turn", budgetWarning: decision.budgetWarning } as const);
+      verdicts.push({
+        kind: "lockTools",
+        scope: "turn",
+        budgetWarning: decision.budgetWarning,
+      } as const);
     }
     if (decision.wrapUpTrailingUser !== undefined) {
-      verdicts.push({ kind: "wrapUp", text: decision.wrapUpTrailingUser, budgetWarning: decision.budgetWarning } as const);
+      verdicts.push({
+        kind: "wrapUp",
+        text: decision.wrapUpTrailingUser,
+        budgetWarning: decision.budgetWarning,
+      } as const);
     }
     for (const text of decision.notices) {
-      verdicts.push({ kind: "notice", text, budgetWarning: decision.budgetWarning } as const);
+      verdicts.push({
+        kind: "notice",
+        text,
+        budgetWarning: decision.budgetWarning,
+      } as const);
     }
     return verdicts;
   },
@@ -87,9 +98,7 @@ export const rewordedSpinPolicy: StepPolicy = {
     if (!outcome.dispatched) return;
     const turnIntent = outcome.assistantText.trim();
     ctx.progress.rewordedSpin =
-      turnIntent !== "" &&
-      ctx.progress.priorIntentText !== "" &&
-      questionSimilarity(turnIntent, ctx.progress.priorIntentText) >= QUESTION_SIMILARITY_THRESHOLD;
+      turnIntent !== "" && ctx.progress.priorIntentText !== "" && questionSimilarity(turnIntent, ctx.progress.priorIntentText) >= QUESTION_SIMILARITY_THRESHOLD;
     if (turnIntent !== "") ctx.progress.priorIntentText = turnIntent;
   },
 };
@@ -125,10 +134,4 @@ export const noExplorationPolicy: StepPolicy = {
   },
 };
 
-export const defaultStepPolicies: readonly StepPolicy[] = [
-  planStallPolicy,
-  windDownPolicy,
-  rewordedSpinPolicy,
-  noProgressPolicy,
-  noExplorationPolicy,
-];
+export const defaultStepPolicies: readonly StepPolicy[] = [planStallPolicy, windDownPolicy, rewordedSpinPolicy, noProgressPolicy, noExplorationPolicy];

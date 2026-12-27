@@ -23,9 +23,7 @@ export interface RegistrationHandle {
 
 /** Create a handle enforcing the at-most-once/shared-in-flight contract
  * around one teardown callback. */
-export function createRegistrationHandle(
-  teardown: () => void | Promise<void>,
-): RegistrationHandle {
+export function createRegistrationHandle(teardown: () => void | Promise<void>): RegistrationHandle {
   let state: "active" | "disposed" = "active";
   let inFlight: Promise<void> | undefined;
   return {

@@ -5,18 +5,11 @@
 // per-file codec and freeze/thaw primitives stay in the store.
 
 import { stat, unlink } from "node:fs/promises";
-import { join } from "node:path";
 import { createLogger } from "@codepilot/telemetry/logger.js";
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
 import { referencedSessionIdsSync } from "./forkChain.js";
-import { freezeSession, isSessionCold } from "./compression.js";
-import {
-  compressedSessionPath,
-  getSessionsDir,
-  resolveSessionDir,
-  scanSessionsDir,
-  sessionPath,
-} from "./paths.js";
+import { freezeSession } from "./compression.js";
+import { compressedSessionPath, getSessionsDir, scanSessionsDir } from "./paths.js";
 import { deleteSession, loadSessionState } from "./sessionIo.js";
 import { liveSessionLockOwner } from "./sessionLock.js";
 
@@ -26,9 +19,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** The session ids with a JSONL (live or cold) on disk, and the mtime of that
  * file. Pure enumeration; does not read contents. */
-async function enumerateSessionFiles(
-  dir: string,
-): Promise<Array<{ id: string; mtimeMs: number; cold: boolean }>> {
+async function enumerateSessionFiles(dir: string): Promise<Array<{ id: string; mtimeMs: number; cold: boolean }>> {
   const out: Array<{ id: string; mtimeMs: number; cold: boolean }> = [];
   for (const entry of await scanSessionsDir(dir)) {
     try {
@@ -52,9 +43,9 @@ interface RetentionSweepResult {
  * Operates on both live and cold sessions.
  */
 export async function sweepSessionRetention(opts: {
-  config?: CodepilotConfig;
-  now?: number;
-  dir?: string;
+  config?: CodepilotConfig | undefined;
+  now?: number | undefined;
+  dir?: string | undefined;
 }): Promise<RetentionSweepResult> {
   const days = opts.config?.sessions?.retentionDays ?? 0;
   const result: RetentionSweepResult = { deleted: [], kept: 0 };
@@ -116,16 +107,16 @@ interface ColdCompressResult {
 
 /**
  * Compress live sessions idle for `coldCompressAfterDays` into `.jsonl.br`.
- * Gated on `sessions.coldCompress === true`. Pinned sessions and sessions
+ * On by default; `sessions.coldCompress === false` disables it. Pinned sessions and sessions
  * with a live-writer lock are skipped (freezing a file being appended corrupts it).
  */
 export async function compressColdSessions(opts: {
-  config?: CodepilotConfig;
-  now?: number;
-  dir?: string;
+  config?: CodepilotConfig | undefined;
+  now?: number | undefined;
+  dir?: string | undefined;
 }): Promise<ColdCompressResult> {
   const result: ColdCompressResult = { compressed: [], skipped: 0 };
-  if (opts.config?.sessions?.coldCompress !== true) return result;
+  if (opts.config?.sessions?.coldCompress === false) return result;
   const afterDays = opts.config?.sessions?.coldCompressAfterDays ?? 30;
   const dir = opts.dir ?? getSessionsDir();
   const now = opts.now ?? Date.now();
@@ -140,13 +131,12 @@ export async function compressColdSessions(opts: {
       result.skipped++;
       continue; // still warm
     }
-    // Skip a session with a live writer lock (it may be appending).
-    try {
-      await stat(join(resolveSessionDir(f.id, dir), `${f.id}.lock`));
+    // Skip a session with a live writer lock (it may be appending). A stale
+    // lock file is not a holder: apply the same kernel-lock/owner liveness
+    // rules the retention sweep and acquire path use.
+    if (liveSessionLockOwner(f.id)) {
       result.skipped++;
       continue;
-    } catch {
-      /* no lock → safe to freeze */
     }
     // Keep pinned sessions live for quick reopen.
     try {

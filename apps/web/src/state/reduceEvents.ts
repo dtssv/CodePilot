@@ -5,12 +5,7 @@
  */
 
 import type { Event, FollowUpItem } from "@codepilot/core";
-import {
-  clearTransientProjectionRows,
-  type ProjectionNoticeCopy,
-  projectTranscriptIntoState,
-  upsertSubagentRun,
-} from "@codepilot/ui-kit";
+import { clearTransientProjectionRows, type ProjectionNoticeCopy, projectTranscriptIntoState, upsertSubagentRun } from "@codepilot/ui-kit";
 import { t } from "../i18n.js";
 import type { PendingPermission, PendingQuestion } from "../protocol/client.js";
 import type { AppState, SubagentRun } from "./reduceCore.js";
@@ -34,19 +29,12 @@ export function pendingOf(state: AppState): PendingPrompts {
  * mid-run must not pop the previous session's approval dialog). */
 export function showPrompts(state: AppState, pending: PendingPrompts | undefined, live = true): AppState {
   const q = pending ?? { permissions: [], questions: [] };
-  const mine = (sessionId: string): boolean =>
-    Boolean(state.sessionId) && sessionId === state.sessionId;
+  const mine = (sessionId: string): boolean => Boolean(state.sessionId) && sessionId === state.sessionId;
   const permissions = q.permissions.filter((p) => mine(p.sessionId));
   const permission = permissions[0];
   const question = q.questions.find((x) => mine(x.sessionId));
   const waiting = state.status === "waiting_permission" || state.status === "waiting_question";
-  const status = permission
-    ? "waiting_permission"
-    : question
-      ? "waiting_question"
-      : live && waiting
-        ? "thinking"
-        : state.status;
+  const status = permission ? "waiting_permission" : question ? "waiting_question" : live && waiting ? "thinking" : state.status;
   return { ...state, pending: q, permission, permissions, question, status };
 }
 
@@ -58,9 +46,15 @@ function applySubagent(state: AppState, e: Extract<Event, { type: "subagent" }>)
       state: "running",
       view: initialState(state.cwd),
     }),
-    projectInnerEvent: (run, inner) => ({ ...run, view: applyEvent(run.view, inner) }),
+    projectInnerEvent: (run, inner) => ({
+      ...run,
+      view: applyEvent(run.view, inner),
+    }),
   });
-  return { ...state, subagents: { ...state.subagents, [e.parentToolCallId]: runs } };
+  return {
+    ...state,
+    subagents: { ...state.subagents, [e.parentToolCallId]: runs },
+  };
 }
 
 const webNoticeCopy: ProjectionNoticeCopy = {
@@ -80,25 +74,17 @@ const webNoticeCopy: ProjectionNoticeCopy = {
   stopReasonMax: 160,
 };
 
-function closeSubagentsForToolResult(
-  state: AppState,
-  e: Extract<Event, { type: "tool_result" }>,
-): AppState["subagents"] {
+function closeSubagentsForToolResult(state: AppState, e: Extract<Event, { type: "tool_result" }>): AppState["subagents"] {
   const runsForCall = state.subagents?.[e.toolCallId];
   if (!runsForCall?.some((r) => r.state === "running")) return state.subagents;
   return {
     ...state.subagents,
-    [e.toolCallId]: runsForCall.map((r) =>
-      r.state === "running" ? { ...r, state: (e.isError ? "failed" : "ok") as SubagentRun["state"] } : r,
-    ),
+    [e.toolCallId]: runsForCall.map((r) => (r.state === "running" ? { ...r, state: (e.isError ? "failed" : "ok") as SubagentRun["state"] } : r)),
   };
 }
 
 /** Keep inbox ids whose user message has already been applied. */
-export function mergeConsumedFollowUpIds(
-  current: readonly string[] | undefined,
-  incoming: readonly string[] | undefined,
-): string[] | undefined {
+export function mergeConsumedFollowUpIds(current: readonly string[] | undefined, incoming: readonly string[] | undefined): string[] | undefined {
   if (!incoming || incoming.length === 0) return current ? [...current] : undefined;
   if (!current || current.length === 0) return [...incoming];
   const seen = new Set(current);
@@ -111,10 +97,7 @@ export function mergeConsumedFollowUpIds(
   return next;
 }
 
-function withoutConsumedFollowUps(
-  items: FollowUpItem[] | undefined,
-  consumed: readonly string[] | undefined,
-): FollowUpItem[] | undefined {
+function withoutConsumedFollowUps(items: FollowUpItem[] | undefined, consumed: readonly string[] | undefined): FollowUpItem[] | undefined {
   if (!items || !consumed || consumed.length === 0) return items;
   const drop = new Set(consumed);
   return items.filter((item) => !drop.has(item.id));
@@ -133,14 +116,21 @@ export function applyEvent(state: AppState, e: Event, replay = false): AppState 
       if (!state.pluginUi?.[key]) return state;
       const next = { ...state.pluginUi };
       delete next[key];
-      return { ...state, pluginUi: Object.keys(next).length > 0 ? next : undefined };
+      return {
+        ...state,
+        pluginUi: Object.keys(next).length > 0 ? next : undefined,
+      };
     }
     if (!e.frame) return state;
     return {
       ...state,
       pluginUi: {
         ...state.pluginUi,
-        [key]: { plugin: e.plugin, panelId: e.panelId, frame: e.frame as never },
+        [key]: {
+          plugin: e.plugin,
+          panelId: e.panelId,
+          frame: e.frame as never,
+        },
       },
     };
   }
@@ -183,7 +173,7 @@ export function applyEvent(state: AppState, e: Event, replay = false): AppState 
       }
       if (e.role === "user" && e.steer) {
         if (pendingSteers && pendingSteers.length > 0) {
-          const idx = pendingSteers.findIndex((item) => item === text);
+          const idx = pendingSteers.indexOf(text);
           if (idx >= 0) {
             pendingSteers = [...pendingSteers.slice(0, idx), ...pendingSteers.slice(idx + 1)];
             if (pendingSteers.length === 0) pendingSteers = undefined;
@@ -210,10 +200,7 @@ export function applyEvent(state: AppState, e: Event, replay = false): AppState 
 
     case "status":
       if (e.status === "running") {
-        next.status =
-          state.status === "waiting_permission" || state.status === "waiting_question"
-            ? state.status
-            : "thinking";
+        next.status = state.status === "waiting_permission" || state.status === "waiting_question" ? state.status : "thinking";
       }
       break;
   }

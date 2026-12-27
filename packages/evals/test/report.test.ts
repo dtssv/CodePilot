@@ -35,14 +35,19 @@ function tmpRoot(): string {
 describe("writeEvalReport", () => {
   it("persist:false skips all writes and returns null", async () => {
     const root = tmpRoot();
-    const out = await writeEvalReport(fixture(), { rootDir: root, persist: false });
+    const out = await writeEvalReport(fixture(), {
+      rootDir: root,
+      persist: false,
+    });
     expect(out).toBeNull();
     expect(existsSync(join(root, "task-1"))).toBe(false);
   });
 
   it("writes transcript/usage/meta below a slugified task directory", async () => {
     const root = tmpRoot();
-    const out = await writeEvalReport(fixture({ taskId: "task 1/ weird" }), { rootDir: root });
+    const out = await writeEvalReport(fixture({ taskId: "task 1/ weird" }), {
+      rootDir: root,
+    });
     expect(out).toBe(join(root, "task-1-weird"));
     expect(existsSync(join(out!, "transcript.json"))).toBe(true);
     const meta = JSON.parse(readFileSync(join(out!, "meta.json"), "utf8"));
@@ -52,7 +57,9 @@ describe("writeEvalReport", () => {
 
   it("missing usage falls back to zero-token counters", async () => {
     const root = tmpRoot();
-    const out = await writeEvalReport(fixture({ usage: undefined }), { rootDir: root });
+    const out = await writeEvalReport(fixture({ usage: undefined }), {
+      rootDir: root,
+    });
     const usage = JSON.parse(readFileSync(join(out!, "usage.json"), "utf8"));
     expect(usage).toEqual({ inputTokens: 0, outputTokens: 0 });
   });

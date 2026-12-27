@@ -11,7 +11,7 @@ export function compileJsonSchema(schema: Record<string, unknown>): import("zod"
   if (Array.isArray(schema.enum)) {
     const values = schema.enum;
     if (values.length === 0) return z.any();
- // Cast through unknown so TS doesn't reject the heterogeneous literal array.
+    // Cast through unknown so TS doesn't reject the heterogeneous literal array.
     const literals = values.map((v) => z.literal(v as never));
     return z.union(literals as unknown as [import("zod").ZodTypeAny, import("zod").ZodTypeAny, ...import("zod").ZodTypeAny[]]);
   }

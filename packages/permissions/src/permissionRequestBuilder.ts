@@ -1,33 +1,18 @@
 // Permission-request construction: the approval-card payload assembly for a
 // flagged tool call, independent of evaluation state.
 
-import {
-  checkDangerousCommand,
-  checkNetworkUpload,
-  gitMetadataWriteHit,
-  sensitivePathHit,
-} from "@codepilot/sandbox/sandbox.js";
+import type { PermissionRequest, PolicyProvenance, SandboxEscalationScope } from "@codepilot/contracts/permissions.js";
 import type { ToolPermissionDescriptor } from "@codepilot/contracts/toolDescriptor.js";
-import type { PermissionRequest } from "@codepilot/contracts/permissions.js";
-import {
-  describeReason,
-  extractPrimaryArg,
-  extractWritePaths,
-  firstMatch,
-  firstSegmentMatch,
-  isSandboxEscalation,
-} from "./bashRules.js";
-import {
-  extractBashWriteTargets,
-  gitConfigMutationHit,
-  parseCommand,
-} from "./commandSafety.js";
+import type { ResolvedSandbox } from "@codepilot/sandbox/sandbox.js";
+import { checkDangerousCommand, checkNetworkUpload, gitMetadataWriteHit, sensitivePathHit } from "@codepilot/sandbox/sandbox.js";
+import { describeReason, extractPrimaryArg, extractWritePaths, firstMatch, firstSegmentMatch, isSandboxEscalation, literalRule } from "./bashRules.js";
+import { bashGrantText, bashViewOf, possibleBashWrites } from "./bashView.js";
+import { gitConfigMutationHit } from "./commandSafety.js";
+import { deriveBashAlwaysRules } from "./deriveAlways.js";
+import { describeSandboxEscalationScope, escalationScopeFromInput } from "./escalationScope.js";
+import type { NetworkTarget } from "./networkDomains.js";
 import { domainRuleFor } from "./networkDomains.js";
 import type { RuleBuckets } from "./permissionEngine.js";
-import type { NetworkTarget } from "./networkDomains.js";
-import type { ResolvedSandbox } from "@codepilot/sandbox/sandbox.js";
-import type { PolicyProvenance } from "@codepilot/contracts/permissions.js";
-import { deriveBashAlwaysRules } from "./deriveAlways.js";
 import { suggestPermissionRule } from "./suggestRule.js";
 
 /** Everything request construction needs from the live engine — evaluation
@@ -36,7 +21,7 @@ interface PermissionRequestDeps {
   rules(): RuleBuckets;
   networkTargetFor(tool: ToolPermissionDescriptor, input: unknown): NetworkTarget | undefined;
   sandboxExpandFor(tool: ToolPermissionDescriptor, primary: string | undefined): { path: string } | undefined;
-  sandbox?: { policy: ResolvedSandbox; cwd: string; osEnforced: boolean };
+  sandbox?: { policy: ResolvedSandbox; cwd: string; osEnforced: boolean } | undefined;
   /** Config + session allow rules already in force — segments they cover do
    * not need a fresh grant, so the proposal names only what forced the ask. */
   coverageAllowRules?(): string[];
@@ -55,15 +40,26 @@ export function alwaysSettleable(p: PolicyProvenance): boolean {
   // working directory — the card promises future edits re-approve, so a
   // blanket `schedule` grant must never be offered.
   if (p.kind === "tool-policy" && p.detail === "scheduled-shell-command") return false;
-  if (
-    p.kind === "tool-policy" ||
-    p.kind === "network" ||
-    p.kind === "default" ||
-    p.kind === "read-before-write"
-  ) {
+  if (p.kind === "tool-policy" || p.kind === "network" || p.kind === "default" || p.kind === "read-before-write") {
     return true;
   }
   return p.kind === "sensitive-floor" && p.detail === "dangerous-command";
+}
+
+/** Build the synthetic bash input an escalation approval prompt carries, with
+ * the concrete widening scope attached so the card renders the actual fence
+ * instead of full host access. Exported for the escalation prompt wiring. */
+export function sandboxEscalationPermissionInput(
+  command: string,
+  justification: string,
+  scope?: SandboxEscalationScope,
+): { command: string; escalate_sandbox: true; justification: string; escalation_scope?: SandboxEscalationScope } {
+  return {
+    command,
+    escalate_sandbox: true,
+    justification,
+    ...(scope ? { escalation_scope: scope } : {}),
+  };
 }
 
 export function buildPermissionRequest(
@@ -71,7 +67,7 @@ export function buildPermissionRequest(
   requestId: string,
   tool: ToolPermissionDescriptor,
   input: unknown,
-  details?: { provenance: PolicyProvenance; reason?: string },
+  details?: { provenance: PolicyProvenance; reason?: string | undefined },
 ): PermissionRequest {
   const primary = extractPrimaryArg(tool.name, input);
   const writePaths = extractWritePaths(tool.name, input);
@@ -82,27 +78,23 @@ export function buildPermissionRequest(
     reason = `[plugin "${tool.pluginMeta.pluginName}"] ${reason}`;
   }
   if (tool.name === "suggest_mode") {
-    const mode = (input as { mode?: unknown } | null)?.mode;
-    const why = (input as { reason?: unknown } | null)?.reason;
+    const mode = (input as { mode?: unknown | undefined } | null)?.mode;
+    const why = (input as { reason?: unknown | undefined } | null)?.reason;
     const target = typeof mode === "string" ? mode : "?";
     const detail = typeof why === "string" && why.trim() ? why.trim() : "";
     reason =
       `Switch collaboration mode to ${target}. ` +
       `Allow once = this switch; Always allow = auto-accept future mode suggestions.` +
       (detail ? ` ${detail}` : "");
-  } else if (tool.name === "plan" && (input as { action?: unknown } | null)?.action === "done") {
-    const summary = (input as { summary?: unknown } | null)?.summary;
-    reason =
-      `Approve plan and switch to agent mode` +
-      (typeof summary === "string" && summary.trim()
-        ? `:\n${summary.trim()}`
-        : ".");
-  } else if (tool.name === "schedule" && (input as { shell_command?: unknown } | null)?.shell_command) {
+  } else if (tool.name === "plan" && (input as { action?: unknown | undefined } | null)?.action === "done") {
+    const summary = (input as { summary?: unknown | undefined } | null)?.summary;
+    reason = `Approve plan and switch to agent mode${typeof summary === "string" && summary.trim() ? `:\n${summary.trim()}` : "."}`;
+  } else if (tool.name === "schedule" && (input as { shell_command?: unknown | undefined } | null)?.shell_command) {
     reason =
       "Create a scheduled shell automation. The exact command and working directory are approval-bound; " +
       "future edits must be approved again, and execution runs sandboxed without secret environment variables.";
   } else if (tool.name === "memory_write") {
-    const scope = (input as { scope?: unknown } | null)?.scope === "user" ? "user" : "project";
+    const scope = (input as { scope?: unknown | undefined } | null)?.scope === "user" ? "user" : "project";
     reason =
       scope === "user"
         ? "memory_write (scope=user, cross-repo): durable note will apply in other projects too."
@@ -112,10 +104,11 @@ export function buildPermissionRequest(
     reason = details.reason;
   }
   let sandboxEscalation: true | undefined;
-  const bash = tool.name === "bash" && primary !== undefined ? parseCommand(primary) : undefined;
-  const matchedAsk = bash
-    ? firstSegmentMatch(deps.rules().ask, primary!, bash)
-    : firstMatch(deps.rules().ask, tool.name, primary, input);
+  let sandboxEscalationScope: SandboxEscalationScope | undefined;
+  const cwd = deps.sandbox?.cwd ?? process.cwd();
+  const view = bashViewOf(tool.name, input, cwd);
+  const bash = view?.parsed;
+  const matchedAsk = bash ? firstSegmentMatch(deps.rules().ask, primary!, bash) : firstMatch(deps.rules().ask, tool.name, primary, input);
   if (matchedAsk) {
     reason += ` Matched ask rule "${matchedAsk}".`;
   }
@@ -128,11 +121,11 @@ export function buildPermissionRequest(
     }
     if (isSandboxEscalation(input)) {
       sandboxEscalation = true;
+      sandboxEscalationScope = escalationScopeFromInput(input);
       const why = (input as Record<string, unknown>).justification;
-      reason +=
-        ` SANDBOX ESCALATION: this command will run WITHOUT the OS sandbox` +
-        ` (full host access for this one command).` +
-        (typeof why === "string" && why.trim() ? ` Reason: ${why.trim()}` : "");
+      const scopeText = describeSandboxEscalationScope(sandboxEscalationScope);
+      const whyText = typeof why === "string" && why.trim() ? ` Reason: ${why.trim()}` : "";
+      reason += ` ${scopeText}${whyText}`;
     }
   }
   // Network-tier call gated by domain: name the host(s) and carry the
@@ -164,26 +157,18 @@ export function buildPermissionRequest(
   // Flag a sensitive system/credential target so the approval card states the
   // stakes — this is the ask forced by the sensitive-path floor in preflight.
   {
-    const cwd = deps.sandbox?.cwd ?? process.cwd();
-    const candidates =
-      bash && primary
-        ? extractBashWriteTargets(primary, bash)
-        : writePaths.length > 0
-          ? writePaths
-          : primary
-            ? [primary]
-            : [];
-    for (const p of candidates) {
-      const hit = sensitivePathHit(p, "write", cwd);
+    const candidates = view
+      ? possibleBashWrites(view)
+      : (writePaths.length > 0 ? writePaths : primary ? [primary] : []).map((target) => ({ target, dir: cwd }));
+    for (const { target, dir } of candidates) {
+      const hit = sensitivePathHit(target, "write", dir);
       if (hit) {
         reason += ` SENSITIVE PATH: writing under ${hit} (system/credential location).`;
         break;
       }
-      const gitHit = gitMetadataWriteHit(p, cwd);
+      const gitHit = gitMetadataWriteHit(target, dir);
       if (gitHit) {
-        reason +=
-          ` GIT METADATA: writing under ${gitHit} can corrupt history or plant a hook; ` +
-          `use \`git\` subcommands instead.`;
+        reason += ` GIT METADATA: writing under ${gitHit} can corrupt history or plant a hook; use \`git\` subcommands instead.`;
         break;
       }
     }
@@ -215,28 +200,29 @@ export function buildPermissionRequest(
   // will record, and its absence means no grant can work (hard floor,
   // invisible payload, user-authored ask rule).
   let alwaysProposal: PermissionRequest["alwaysProposal"];
-  const modeSwitch =
-    tool.name === "suggest_mode" ||
-    (tool.name === "plan" && (input as { action?: unknown } | null)?.action === "done");
+  const modeSwitch = tool.name === "suggest_mode" || (tool.name === "plan" && (input as { action?: unknown | undefined } | null)?.action === "done");
   const specialFlow = Boolean(sandboxExpand) || sandboxEscalation === true || Boolean(networkDomain) || modeSwitch;
   if (networkDomain) {
     const rules = [...new Set(networkDomain.hosts.map((host) => domainRuleFor(tool.name, host)))];
     alwaysProposal = {
       rules,
       ...(rules.length > 1
-        ? { why: "covers every listed host; a future unlisted fallback host still asks" }
+        ? {
+            why: "covers every listed host; a future unlisted fallback host still asks",
+          }
         : {}),
     };
   } else if (!specialFlow && details && alwaysSettleable(details.provenance)) {
     if (tool.name === "bash" && primary) {
       const coverage = deps.coverageAllowRules?.() ?? [];
-      const d = deriveBashAlwaysRules(primary, coverage);
+      const grant = bashGrantText(primary);
+      const d = deriveBashAlwaysRules(grant, coverage);
       // Always allow records this command line for the session. Prefix
       // widening is not part of the grant; a later different line asks again.
       // Derivation still decides when no text rule can vouch for the payload.
       if (d.kind !== "none") {
         alwaysProposal = {
-          rules: [`bash(${primary})`],
+          rules: [literalRule("bash", grant)],
           exact: true,
           ...(d.triggers.length > 0 ? { triggers: d.triggers } : {}),
           ...(d.reason ? { why: d.reason } : {}),
@@ -253,6 +239,7 @@ export function buildPermissionRequest(
     reason,
     ...(sandboxExpand ? { sandboxExpand } : {}),
     ...(sandboxEscalation ? { sandboxEscalation } : {}),
+    ...(sandboxEscalationScope ? { sandboxEscalationScope } : {}),
     ...(networkDomain ? { networkDomain } : {}),
     ...(tool.pluginMeta?.pluginName ? { pluginName: tool.pluginMeta.pluginName } : {}),
     ...(alwaysProposal ? { alwaysProposal } : {}),
@@ -262,5 +249,4 @@ export function buildPermissionRequest(
     // engines always pass it).
     ...(details?.provenance ? { provenance: details.provenance } : {}),
   };
-
 }

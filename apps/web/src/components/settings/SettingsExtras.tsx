@@ -21,6 +21,79 @@ import type { SettingsExtraSection } from "./types.js";
 
 export type { SettingsExtraSection } from "./types.js";
 
+function ConnectorsPane({ extras }: { extras: ReturnType<typeof useSettingsExtras> }): React.ReactElement {
+  return (
+    <ConnectorsSection
+      connectors={extras.connectors}
+      connectorsTotal={extras.connectorsTotal}
+      connectorTab={extras.connectorTab}
+      connectorQueryDraft={extras.connectorQueryDraft}
+      setConnectorQueryDraft={extras.setConnectorQueryDraft}
+      setConnectorQuery={extras.setConnectorQuery}
+      setConnectorTab={extras.setConnectorTab}
+      setSelected={extras.setSelected}
+      setValues={extras.setValues}
+      setEditCredentials={extras.setEditCredentials}
+      setError={extras.setError}
+      selected={extras.selected}
+      values={extras.values}
+      editCredentials={extras.editCredentials}
+      busy={extras.busy}
+      loadConnectors={extras.loadConnectors}
+      saveConnector={extras.saveConnector}
+      toggleConnector={extras.toggleConnector}
+    />
+  );
+}
+
+function SkillsPane({
+  extras,
+  onComposePrompt,
+}: {
+  extras: ReturnType<typeof useSettingsExtras>;
+  onComposePrompt?: (text: string) => void;
+}): React.ReactElement {
+  return (
+    <SkillsSection
+      onComposePrompt={onComposePrompt}
+      busy={extras.busy}
+      startCreateViaSkillCreator={extras.startCreateViaSkillCreator}
+      skillFileRef={extras.skillFileRef}
+      uploadSkillArchive={extras.uploadSkillArchive}
+      skillSourceDraft={extras.skillSourceDraft}
+      setSkillSourceDraft={extras.setSkillSourceDraft}
+      installSkillFromSource={extras.installSkillFromSource}
+      skillQueryDraft={extras.skillQueryDraft}
+      setSkillQueryDraft={extras.setSkillQueryDraft}
+      setSkillQuery={extras.setSkillQuery}
+      skillTab={extras.skillTab}
+      setSkillTab={extras.setSkillTab}
+      editingSkill={extras.editingSkill}
+      skillActiveFile={extras.skillActiveFile}
+      skillEditHint={extras.skillEditHint}
+      skillFiles={extras.skillFiles}
+      skillMarkdown={extras.skillMarkdown}
+      setSkillMarkdown={extras.setSkillMarkdown}
+      addingSkillFile={extras.addingSkillFile}
+      setAddingSkillFile={extras.setAddingSkillFile}
+      newSkillFilePath={extras.newSkillFilePath}
+      setNewSkillFilePath={extras.setNewSkillFilePath}
+      switchSkillFile={extras.switchSkillFile}
+      addSkillFile={extras.addSkillFile}
+      setEditingSkill={extras.setEditingSkill}
+      setSkillFiles={extras.setSkillFiles}
+      setSkillActiveFile={extras.setSkillActiveFile}
+      saveEditSkill={extras.saveEditSkill}
+      skills={extras.skills}
+      installSkill={extras.installSkill}
+      openEditSkill={extras.openEditSkill}
+      toggleSkill={extras.toggleSkill}
+      skillsTotal={extras.skillsTotal}
+      loadSkills={extras.loadSkills}
+    />
+  );
+}
+
 export function SettingsExtras({
   cp,
   section,
@@ -78,68 +151,9 @@ export function SettingsExtras({
 
       {section === "subagents" && <SubagentsSection cp={cp} />}
 
-      {section === "connectors" && (
-        <ConnectorsSection
-          connectors={extras.connectors}
-          connectorsTotal={extras.connectorsTotal}
-          connectorTab={extras.connectorTab}
-          connectorQueryDraft={extras.connectorQueryDraft}
-          setConnectorQueryDraft={extras.setConnectorQueryDraft}
-          setConnectorQuery={extras.setConnectorQuery}
-          setConnectorTab={extras.setConnectorTab}
-          setSelected={extras.setSelected}
-          setValues={extras.setValues}
-          setEditCredentials={extras.setEditCredentials}
-          setError={extras.setError}
-          selected={extras.selected}
-          values={extras.values}
-          editCredentials={extras.editCredentials}
-          busy={extras.busy}
-          loadConnectors={extras.loadConnectors}
-          saveConnector={extras.saveConnector}
-          toggleConnector={extras.toggleConnector}
-        />
-      )}
+      {section === "connectors" && <ConnectorsPane extras={extras} />}
 
-      {section === "skills" && (
-        <SkillsSection
-          onComposePrompt={onComposePrompt}
-          busy={extras.busy}
-          startCreateViaSkillCreator={extras.startCreateViaSkillCreator}
-          skillFileRef={extras.skillFileRef}
-          uploadSkillArchive={extras.uploadSkillArchive}
-          skillSourceDraft={extras.skillSourceDraft}
-          setSkillSourceDraft={extras.setSkillSourceDraft}
-          installSkillFromSource={extras.installSkillFromSource}
-          skillQueryDraft={extras.skillQueryDraft}
-          setSkillQueryDraft={extras.setSkillQueryDraft}
-          setSkillQuery={extras.setSkillQuery}
-          skillTab={extras.skillTab}
-          setSkillTab={extras.setSkillTab}
-          editingSkill={extras.editingSkill}
-          skillActiveFile={extras.skillActiveFile}
-          skillEditHint={extras.skillEditHint}
-          skillFiles={extras.skillFiles}
-          skillMarkdown={extras.skillMarkdown}
-          setSkillMarkdown={extras.setSkillMarkdown}
-          addingSkillFile={extras.addingSkillFile}
-          setAddingSkillFile={extras.setAddingSkillFile}
-          newSkillFilePath={extras.newSkillFilePath}
-          setNewSkillFilePath={extras.setNewSkillFilePath}
-          switchSkillFile={extras.switchSkillFile}
-          addSkillFile={extras.addSkillFile}
-          setEditingSkill={extras.setEditingSkill}
-          setSkillFiles={extras.setSkillFiles}
-          setSkillActiveFile={extras.setSkillActiveFile}
-          saveEditSkill={extras.saveEditSkill}
-          skills={extras.skills}
-          installSkill={extras.installSkill}
-          openEditSkill={extras.openEditSkill}
-          toggleSkill={extras.toggleSkill}
-          skillsTotal={extras.skillsTotal}
-          loadSkills={extras.loadSkills}
-        />
-      )}
+      {section === "skills" && <SkillsPane extras={extras} onComposePrompt={onComposePrompt} />}
 
       {(section === "general" || section === "appearance" || section === "conversation" || section === "search") && (
         <GeneralSection

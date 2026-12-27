@@ -1,6 +1,6 @@
-// The wire validator's event tag set mirrors core's Event union by hand —
-// this test makes the mirror self-healing: any core-side union drift fails
-// here instead of silently re-widening the wire boundary.
+// The wire event schema tag set mirrors core's Event union — this test makes
+// the mirror self-healing: any core-side union drift fails here instead of
+// silently re-widening the wire boundary.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

@@ -16,18 +16,11 @@ import type { Event } from "@codepilot/contracts/events.js";
  * its result lands, so those derive from the result event's filesWritten
  * manifest instead — the same `{tool, input}` shape either way.
  */
-function changeForTool(
-  tool: ToolSkeleton,
-  event: Event,
-): ReturnType<typeof fileChangeFromToolCall> {
+function changeForTool(tool: ToolSkeleton, event: Event): ReturnType<typeof fileChangeFromToolCall> {
   if (isFileMutation(tool.name)) {
     return fileChangeFromToolCall(tool.name, tool.input);
   }
-  if (
-    tool.name === "code_mode" &&
-    event.type === "tool_result" &&
-    event.toolCallId === tool.id
-  ) {
+  if (tool.name === "code_mode" && event.type === "tool_result" && event.toolCallId === tool.id) {
     return fileChangeFromManifest(readFilesWrittenManifest(event.structuredContent));
   }
   return null;
@@ -50,15 +43,9 @@ export const webTranscriptProjection = createTranscriptProjectionAdapter<Row, We
       ...skeleton.message,
       images: skeleton.message.images ?? prev?.images,
       files: skeleton.message.files ?? prev?.files,
-      firstTokenAt:
-        prev?.firstTokenAt ?? (streamingDelta && skeleton.message.streaming ? context.at : undefined),
-      requestStartedAt:
-        prev?.requestStartedAt ??
-        (streamingDelta && skeleton.message.streaming ? context.platform?.requestStartedAt : undefined),
-      requestTiming:
-        terminalMessage && skeleton.message.role === "assistant"
-          ? context.platform?.pendingRequest ?? prev?.requestTiming
-          : prev?.requestTiming,
+      firstTokenAt: prev?.firstTokenAt ?? (streamingDelta && skeleton.message.streaming ? context.at : undefined),
+      requestStartedAt: prev?.requestStartedAt ?? (streamingDelta && skeleton.message.streaming ? context.platform?.requestStartedAt : undefined),
+      requestTiming: terminalMessage && skeleton.message.role === "assistant" ? (context.platform?.pendingRequest ?? prev?.requestTiming) : prev?.requestTiming,
     };
     return { kind: "message", at: context.at, msg };
   },

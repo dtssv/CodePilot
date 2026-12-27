@@ -58,23 +58,71 @@ export function extractRedirectWriteTargets(command: string): string[] {
  * arguments can make it write, execute or change system state belongs in
  * {@link ARG_CHECKED_PROGRAMS} instead. */
 const READ_ONLY_PROGRAMS = new Set([
-  "cat", "head", "tail", "less", "wc", "nl", "ls", "pwd", "cd", "echo", "printf",
-  "grep", "egrep", "fgrep", "ag", "which", "type", "whoami", "id",
-  "file", "stat", "du", "df", "cut", "tr", "column", "comm", "diff", "cmp",
-  "basename", "dirname", "realpath", "readlink", "uname", "uptime",
-  "true", "false", "test", "[", "[[", "jq", "md5", "md5sum", "shasum", "sha1sum", "sha256sum",
-  "ps", "lsof",
+  "cat",
+  "head",
+  "tail",
+  "wc",
+  "nl",
+  "ls",
+  "pwd",
+  "cd",
+  "echo",
+  "grep",
+  "egrep",
+  "fgrep",
+  "which",
+  "type",
+  "whoami",
+  "id",
+  "stat",
+  "du",
+  "df",
+  "cut",
+  "tr",
+  "column",
+  "comm",
+  "diff",
+  "cmp",
+  "basename",
+  "dirname",
+  "realpath",
+  "readlink",
+  "uname",
+  "uptime",
+  "true",
+  "false",
+  "test",
+  "[",
+  "[[",
+  "jq",
+  "md5",
+  "md5sum",
+  "shasum",
+  "sha1sum",
+  "sha256sum",
+  "ps",
 ]);
 
 /** Programs that are read-only only for the argument shapes accepted by
  * {@link isArgCheckedReadOnly}; any other shape is not read-only (ask). */
-const ARG_CHECKED_PROGRAMS = new Set([
-  "find", "fd", "sort", "tree", "sed", "rg", "date", "hostname", "uniq",
-]);
+const ARG_CHECKED_PROGRAMS = new Set(["find", "fd", "sort", "tree", "sed", "rg", "date", "hostname", "uniq", "less", "file", "ag", "lsof", "printf"]);
 
 const GIT_READ_ONLY = new Set([
-  "status", "diff", "log", "show", "blame", "rev-parse", "ls-files", "ls-tree", "describe",
-  "shortlog", "cat-file", "grep", "reflog", "merge-base", "rev-list", "name-rev",
+  "status",
+  "diff",
+  "log",
+  "show",
+  "blame",
+  "rev-parse",
+  "ls-files",
+  "ls-tree",
+  "describe",
+  "shortlog",
+  "cat-file",
+  "grep",
+  "merge-base",
+  "rev-list",
+  "name-rev",
 ]);
 
 function words(segment: string): string[] {
@@ -133,6 +181,8 @@ function isArgCheckedReadOnly(prog: string, args: string[]): boolean {
       return !args.some(
         (a) =>
           shortClusterHas(a, "o") ||
+          // `tree -R` writes an index file into each directory it re-runs in.
+          (prog === "tree" && shortClusterHas(a, "R")) ||
           isLongOptionPrefix(a, "--output", 3) ||
           isLongOptionPrefix(a, "--compress-program", 4),
       );
@@ -140,13 +190,21 @@ function isArgCheckedReadOnly(prog: string, args: string[]): boolean {
       // Only the `sed -n '<range>p' [file…]` read idiom: exactly those two
       // leading arguments and no further option (sed scripts can write with `w`
       // or execute with `e`, `-e`/`-f` add scripts, -i edits in place).
-      return (
-        args[0] === "-n" &&
-        /^[\d,$]+p$/.test(args[1] ?? "") &&
-        args.slice(2).every((a) => !a.startsWith("-"))
-      );
+      return args[0] === "-n" && /^[\d,$]+p$/.test(args[1] ?? "") && args.slice(2).every((a) => !a.startsWith("-"));
     case "rg":
-      return !args.some((a) => a === "--pre" || a.startsWith("--pre="));
+      return !args.some((a) => /^--(?:pre|hostname-bin)(?:=|$)/.test(a));
+    case "ag":
+      return !args.some((a) => isLongOptionPrefix(a, "--pager", 4));
+    case "less":
+      // Display toggles only: other options log to a file or run commands.
+      return args.every((a) => !/^[-+]/.test(a) || /^-(?:[NSRFXEin]+|\d+)$/.test(a));
+    case "file":
+      return !args.some((a) => shortClusterHas(a, "C") || isLongOptionPrefix(a, "--compile", 4));
+    case "lsof":
+      // `-D` builds or deletes the device cache file.
+      return !args.some((a) => shortClusterHas(a, "D"));
+    case "printf":
+      return !args[0]?.startsWith("-v");
     case "date":
     case "hostname":
       // With arguments these can set the clock / hostname.
@@ -167,18 +225,34 @@ function isArgCheckedReadOnly(prog: string, args: string[]): boolean {
   }
 }
 
-/** `git <sub> …` read-only check. */
-function isReadOnlyGit(args: string[]): boolean {
+/** Global git options that neither run a program nor redirect configuration.
+ * `-c`, `--git-dir`, `--exec-path` and the rest can do either. */
+const GIT_INERT_GLOBAL_FLAGS = new Set(["--no-pager", "-P", "--no-optional-locks", "--literal-pathspecs"]);
+
+function afterInertGitGlobals(argv: string[]): string[] {
+  let i = 0;
+  while (i < argv.length) {
+    if (argv[i] === "-C") i += 2;
+    else if (GIT_INERT_GLOBAL_FLAGS.has(argv[i]!)) i++;
+    else break;
+  }
+  return argv.slice(i);
+}
+
+/** `git [global…] <sub> …` read-only check. */
+function isReadOnlyGit(argv: string[]): boolean {
+  const args = afterInertGitGlobals(argv);
   const sub = args[0];
   if (!sub) return false;
   const rest = args.slice(1);
+  const writesOrExecs = (a: string) => a.startsWith("--output") || isLongOptionPrefix(a, "--output", 4) || isLongOptionPrefix(a, "--ext-diff", 5);
+  if (rest.some(writesOrExecs)) return false;
+  if (sub === "reflog") {
+    return rest[0] === undefined || rest[0].startsWith("-") || /^(?:show|list|exists)$/.test(rest[0]);
+  }
   if (GIT_READ_ONLY.has(sub)) {
-    if (args.some((a) => a.startsWith("--output") || a === "--ext-diff")) return false;
     // `git grep -O<cmd>` / `--open-files-in-pager=<cmd>` runs <cmd> on the matches.
-    if (
-      sub === "grep" &&
-      rest.some((a) => shortClusterHas(a, "O") || isLongOptionPrefix(a, "--open-files-in-pager", 4))
-    ) {
+    if (sub === "grep" && rest.some((a) => shortClusterHas(a, "O") || isLongOptionPrefix(a, "--open-files-in-pager", 4))) {
       return false;
     }
     return true;
@@ -225,17 +299,41 @@ export function isReadOnlySegment(segment: string, extraPrograms?: ReadonlySet<s
   // `FOO=bar cmd` can change what `cmd` does (PATH, LD_PRELOAD, …).
   if (!prog || /^[A-Za-z_][A-Za-z0-9_]*=/.test(prog)) return false;
   const args = argv.slice(1);
+  // Arithmetic operands are evaluated again, running substitutions that
+  // quoting kept inert on the command line.
+  if (/^(?:test|\[\[?|printf)$/.test(prog) && LITERAL_SUBSTITUTION.test(segment)) return false;
+  // An argument supplied by a variable may turn out to be any option.
+  if ((prog === "git" || ARG_CHECKED_PROGRAMS.has(prog)) && words(segment).some(isExpansionWord)) return false;
   if (prog === "git") return isReadOnlyGit(args);
   if (READ_ONLY_PROGRAMS.has(prog) || extraPrograms?.has(prog) === true) return true;
   if (ARG_CHECKED_PROGRAMS.has(prog)) return isArgCheckedReadOnly(prog, args);
   return false;
 }
 
+const LITERAL_SUBSTITUTION = /\$\(|`/;
+
+function isExpansionWord(word: string): boolean {
+  return /^"?\$/.test(word) && !/^"?\$(?:HOME\b|\{HOME\}|')/.test(word);
+}
+
+/** Variables zsh ties to a search path or evaluates as a hook. */
+const ZSH_SPECIAL_VARS = new Set(["path", "fpath", "cdpath", "manpath", "module_path", "mailpath", "psvar", "watch", "fignore", "prompt"]);
+
+/** Assignments that can change what later commands do. Lower-case names are
+ * script locals by convention; anything else may be read by a program. */
+export function assignsUnsafeVariable(parsed: ParsedCommand): boolean {
+  return parsed.assigned.some((name) => !/^[a-z_][a-z0-9_]*$/.test(name) || ZSH_SPECIAL_VARS.has(name) || name.endsWith("_proxy"));
+}
+
 /** Every simple command in `command` only reads, and nothing is hidden in a
  * substitution or written through a redirection. */
 export function isReadOnlyCommand(command: string, extraPrograms?: ReadonlySet<string>): boolean {
-  const { segments, opaque } = parseCommand(command);
-  return !opaque && segments.length > 0 && segments.every((seg) => isReadOnlySegment(seg, extraPrograms));
+  const parsed = parseCommand(command);
+  const { segments, opaque, assigned } = parsed;
+  if (opaque || assignsUnsafeVariable(parsed)) return false;
+  // Arithmetic, including an array subscript, runs substitution text it reads.
+  if ((assigned.length > 0 || /\$\{\w+\[/.test(command)) && LITERAL_SUBSTITUTION.test(command)) return false;
+  return segments.length > 0 && segments.every((seg) => isReadOnlySegment(seg, extraPrograms));
 }
 
 /** How a file-copying/-linking program names the files it writes. */
@@ -248,18 +346,33 @@ interface WriteTargetSpec {
   targetShort: string;
   targetLong: string[];
   /** Short/long flags that make every operand a destination (`install -d`). */
-  allOperandsShort?: string;
-  allOperandsLong?: string[];
+  allOperandsShort?: string | undefined;
+  allOperandsLong?: string[] | undefined;
   /** Every operand is written (`tee`), rather than the last of two or more. */
-  allOperands?: boolean;
+  allOperands?: boolean | undefined;
   /** `host:path` / `rsync://` operands are remote, not local writes. */
-  remoteOperands?: boolean;
+  remoteOperands?: boolean | undefined;
 }
 
 const WRITE_TARGET_PROGRAMS: Record<string, WriteTargetSpec> = {
-  cp: { shortValue: "St", longValue: ["--suffix", "--target-directory"], targetShort: "t", targetLong: ["--target-directory"] },
-  mv: { shortValue: "St", longValue: ["--suffix", "--target-directory"], targetShort: "t", targetLong: ["--target-directory"] },
-  ln: { shortValue: "St", longValue: ["--suffix", "--target-directory"], targetShort: "t", targetLong: ["--target-directory"] },
+  cp: {
+    shortValue: "St",
+    longValue: ["--suffix", "--target-directory"],
+    targetShort: "t",
+    targetLong: ["--target-directory"],
+  },
+  mv: {
+    shortValue: "St",
+    longValue: ["--suffix", "--target-directory"],
+    targetShort: "t",
+    targetLong: ["--target-directory"],
+  },
+  ln: {
+    shortValue: "St",
+    longValue: ["--suffix", "--target-directory"],
+    targetShort: "t",
+    targetLong: ["--target-directory"],
+  },
   install: {
     shortValue: "gmoSt",
     longValue: ["--group", "--mode", "--owner", "--suffix", "--target-directory", "--strip-program"],
@@ -268,14 +381,42 @@ const WRITE_TARGET_PROGRAMS: Record<string, WriteTargetSpec> = {
     allOperandsShort: "d",
     allOperandsLong: ["--directory"],
   },
-  tee: { shortValue: "", longValue: [], targetShort: "", targetLong: [], allOperands: true },
+  tee: {
+    shortValue: "",
+    longValue: [],
+    targetShort: "",
+    targetLong: [],
+    allOperands: true,
+  },
   rsync: {
     shortValue: "efBTM",
     longValue: [
-      "--rsh", "--rsync-path", "--filter", "--exclude", "--include", "--exclude-from", "--include-from",
-      "--files-from", "--temp-dir", "--backup-dir", "--partial-dir", "--log-file", "--write-batch",
-      "--only-write-batch", "--read-batch", "--compare-dest", "--copy-dest", "--link-dest", "--suffix",
-      "--chmod", "--chown", "--block-size", "--timeout", "--port", "--password-file", "--out-format",
+      "--rsh",
+      "--rsync-path",
+      "--filter",
+      "--exclude",
+      "--include",
+      "--exclude-from",
+      "--include-from",
+      "--files-from",
+      "--temp-dir",
+      "--backup-dir",
+      "--partial-dir",
+      "--log-file",
+      "--write-batch",
+      "--only-write-batch",
+      "--read-batch",
+      "--compare-dest",
+      "--copy-dest",
+      "--link-dest",
+      "--suffix",
+      "--chmod",
+      "--chown",
+      "--block-size",
+      "--timeout",
+      "--port",
+      "--password-file",
+      "--out-format",
     ],
     targetShort: "T",
     targetLong: ["--temp-dir", "--backup-dir", "--partial-dir", "--log-file", "--write-batch", "--only-write-batch"],
@@ -455,19 +596,24 @@ function tarWriteTargets(argv: string[]): string[] {
 function interpreterWriteTargets(argv: string[]): string[] {
   const prog = argv[0]!.slice(argv[0]!.lastIndexOf("/") + 1);
   const inline =
-    (prog === "python" || prog === "python3" || prog === "python2") ? argv.includes("-c") :
-    (prog === "node" || prog === "deno" || prog === "bun") ? argv.some((a) => a === "-e" || a === "--eval" || a.startsWith("--eval=")) :
-    false;
+    prog === "python" || prog === "python3" || prog === "python2"
+      ? argv.includes("-c")
+      : prog === "node" || prog === "deno" || prog === "bun"
+        ? argv.some((a) => a === "-e" || a === "--eval" || a.startsWith("--eval="))
+        : false;
   if (!inline) return [];
-  return argv.slice(1).some((a) => /\.git(?:[\/\"'`;)\s]|$)/.test(a)) ? [".git"] : [];
+  return argv.slice(1).some((a) => /\.git(?:[/"'`;)\s]|$)/.test(a)) ? [".git"] : [];
 }
 
 /** Destinations one argv (program first) writes, per {@link WRITE_TARGET_PROGRAMS}
  * (plus `dd of=`). Best-effort; unknown options are treated as flags. */
-function programWriteTargets(argv: string[]): string[] {
+export function programWriteTargets(argv: string[]): string[] {
   const prog = argv[0]!.slice(argv[0]!.lastIndexOf("/") + 1);
   if (prog === "dd") {
-    return argv.slice(1).filter((a) => a.startsWith("of=")).map((a) => a.slice(3));
+    return argv
+      .slice(1)
+      .filter((a) => a.startsWith("of="))
+      .map((a) => a.slice(3));
   }
   if (prog === "curl") return curlWriteTargets(argv);
   if (prog === "wget") return wgetWriteTargets(argv);
@@ -523,7 +669,7 @@ function programWriteTargets(argv: string[]): string[] {
 }
 
 /** Shell home expansion of a literal write target (`~/x`, `$HOME/x`). */
-function expandHome(p: string): string {
+export function expandHome(p: string): string {
   if (p === "~" || p.startsWith("~/")) return homedir() + p.slice(1);
   const m = /^(?:\$HOME|\$\{HOME\})(?=\/|$)/.exec(p);
   return m ? homedir() + p.slice(m[0].length) : p;
@@ -623,7 +769,7 @@ export function gitConfigMutationHit(parsed: ParsedCommand): boolean {
  * skipped (best-effort — they cannot be resolved from the text).
  */
 export function extractBashWriteTargets(command: string, parsed: ParsedCommand = parseCommand(command)): string[] {
-  const out = new Set(extractRedirectWriteTargets(command));
+  const out = new Set([...extractRedirectWriteTargets(command), ...parsed.writes.map((w) => w.target)].filter((t) => !/[$`]/.test(expandHome(t))));
   for (const cmd of parsed.commands) {
     // `commands` holds both raw text (redirections included, quotes kept) and
     // normalised argv (quotes removed, so a bare `<` may be a literal operand):

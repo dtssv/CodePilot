@@ -6,12 +6,7 @@ import { parseBingHtml, parseDuckDuckGoHtml } from "../html.js";
  * Keyless search: try DuckDuckGo HTML first; on network/parse failure fall
  * back to Bing HTML (DDG is frequently unreachable from some regions/ISPs).
  */
-export async function duckDuckGoSearch(
-  query: string,
-  max: number,
-  locale: SearchLocale,
-  signal: AbortSignal,
-): Promise<SearchHit[]> {
+export async function duckDuckGoSearch(query: string, max: number, locale: SearchLocale, signal: AbortSignal): Promise<SearchHit[]> {
   const errors: string[] = [];
   const df = htmlDf(locale.freshness);
   try {

@@ -62,14 +62,21 @@ export class BrowserSessionManager {
   async openTab(input: { url?: string; active?: boolean }): Promise<BrowserTabState> {
     const backend = await this.acquireBackend();
     const state = await backend.openTab(input);
-    this.tabs.set(state.tabId, { generation: state.generation, url: state.url, refs: new RefTable() });
+    this.tabs.set(state.tabId, {
+      generation: state.generation,
+      url: state.url,
+      refs: new RefTable(),
+    });
     return state;
   }
 
   /** Enumerate live tabs — the direct-control surface lists what the user
    * can switch to; the model flow tracks ids itself and never needs this. */
   listTabs(): Array<{ tabId: string; url: string }> {
-    return [...this.tabs.entries()].map(([tabId, entry]) => ({ tabId, url: entry.url }));
+    return [...this.tabs.entries()].map(([tabId, entry]) => ({
+      tabId,
+      url: entry.url,
+    }));
   }
 
   async closeTab(tabId: string): Promise<void> {
@@ -108,7 +115,13 @@ export class BrowserSessionManager {
    * playwright and desktop uniformly. */
   async waitFor(
     tabId: string,
-    condition: { selector?: string; text?: string; urlContains?: string; timeoutMs?: number; intervalMs?: number },
+    condition: {
+      selector?: string | undefined;
+      text?: string | undefined;
+      urlContains?: string | undefined;
+      timeoutMs?: number | undefined;
+      intervalMs?: number | undefined;
+    },
   ): Promise<{ met: boolean }> {
     this.tab(tabId);
     const backend = await this.acquireBackend();
@@ -118,7 +131,9 @@ export class BrowserSessionManager {
       condition.selector ? `(!!document.querySelector(${JSON.stringify(condition.selector)}))` : null,
       condition.text ? `(document.body && document.body.innerText.includes(${JSON.stringify(condition.text)}))` : null,
       condition.urlContains ? `location.href.includes(${JSON.stringify(condition.urlContains)})` : null,
-    ].filter(Boolean).join(" && ");
+    ]
+      .filter(Boolean)
+      .join(" && ");
     const deadline = Date.now() + timeout;
     for (;;) {
       let met = false;
@@ -234,14 +249,26 @@ export class BrowserSessionManager {
   async snapshotTab(
     tabId: string,
     opts: { maxNodes: number; maxChars: number },
-  ): Promise<{ text: string; fullText: string; truncated: boolean; generation: number; url: string }> {
+  ): Promise<{
+    text: string;
+    fullText: string;
+    truncated: boolean;
+    generation: number;
+    url: string;
+  }> {
     const entry = this.tab(tabId);
     const backend = await this.acquireBackend();
     const raw = await backend.snapshot(tabId, { maxNodes: opts.maxNodes });
     entry.generation = raw.generation;
     const records = entry.refs.assign(raw.generation, raw.nodes);
     const { text, fullText, truncated } = renderSnapshotText(raw.nodes, records, opts.maxChars);
-    return { text, fullText, truncated, generation: raw.generation, url: entry.url };
+    return {
+      text,
+      fullText,
+      truncated,
+      generation: raw.generation,
+      url: entry.url,
+    };
   }
 
   async screenshot(tabId: string): Promise<BrowserImage> {

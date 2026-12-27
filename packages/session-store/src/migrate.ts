@@ -14,9 +14,7 @@ export class UnsupportedSessionVersionError extends Error {
   readonly supportedVersion: number;
 
   constructor(fileVersion: number, supportedVersion: number = SESSION_FORMAT_VERSION) {
-    super(
-      `Unsupported session format version ${fileVersion} (max supported: ${supportedVersion})`,
-    );
+    super(`Unsupported session format version ${fileVersion} (max supported: ${supportedVersion})`);
     this.name = "UnsupportedSessionVersionError";
     this.fileVersion = fileVersion;
     this.supportedVersion = supportedVersion;
@@ -27,18 +25,13 @@ export function migrateV0ToV1(events: Event[]): Event[] {
   return events.map((e) => {
     let next: Event = e;
     if (next.type === "plan" && Array.isArray(next.steps)) {
-      const hasLegacyStatus = next.steps.some(
-        (s) => s.status !== "pending" && s.status !== "in_progress" && s.status !== "completed",
-      );
+      const hasLegacyStatus = next.steps.some((s) => s.status !== "pending" && s.status !== "in_progress" && s.status !== "completed");
       if (hasLegacyStatus) {
         next = {
           ...next,
           steps: next.steps.map((s) => ({
             ...s,
-            status:
-              s.status === "pending" || s.status === "in_progress" || s.status === "completed"
-                ? s.status
-                : "pending",
+            status: s.status === "pending" || s.status === "in_progress" || s.status === "completed" ? s.status : "pending",
           })),
         };
       }
@@ -50,9 +43,7 @@ export function migrateV0ToV1(events: Event[]): Event[] {
   });
 }
 
-const SESSION_MIGRATIONS: readonly SessionMigrationStep[] = [
-  { from: 0, to: 1, migrate: migrateV0ToV1 },
-];
+const SESSION_MIGRATIONS: readonly SessionMigrationStep[] = [{ from: 0, to: 1, migrate: migrateV0ToV1 }];
 
 interface SessionMigrationResult {
   events: Event[];
@@ -94,10 +85,7 @@ export function migrateSessionEvents(
  * upward chain covering every version from 0 to `targetVersion`. A gap or a
  * fork means some on-disk file can never migrate — that must fail at boot /
  * test time, not when a user's session restore hits the missing link. */
-export function validateMigrationChain(
-  steps: readonly SessionMigrationStep[] = SESSION_MIGRATIONS,
-  targetVersion: number = SESSION_FORMAT_VERSION,
-): string[] {
+export function validateMigrationChain(steps: readonly SessionMigrationStep[] = SESSION_MIGRATIONS, targetVersion: number = SESSION_FORMAT_VERSION): string[] {
   const problems: string[] = [];
   const seen = new Map<number, number>();
   for (const step of steps) {

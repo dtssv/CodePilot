@@ -10,10 +10,7 @@
 /** Modes accepted by {@link detectOutputIssue}. */
 type DegenerationMode = "unit" | "phrase" | "pseudo_tool";
 
-type DegenerationHit =
-  | { mode: "unit"; unit: string; ratio: number }
-  | { mode: "phrase"; unit: string; repeats: number }
-  | { mode: "pseudo_tool" };
+type DegenerationHit = { mode: "unit"; unit: string; ratio: number } | { mode: "phrase"; unit: string; repeats: number } | { mode: "pseudo_tool" };
 
 /**
  * Detect a collapsed output made of one short repeating unit (1–4 chars),
@@ -58,7 +55,12 @@ export function detectDegenerateText(text: string): { unit: string; ratio: numbe
  */
 export function detectRunawayRepetition(
   text: string,
-  opts: { windowChars?: number; maxPeriod?: number; minRepeats?: number; threshold?: number } = {},
+  opts: {
+    windowChars?: number | undefined;
+    maxPeriod?: number | undefined;
+    minRepeats?: number | undefined;
+    threshold?: number | undefined;
+  } = {},
 ): { unit: string; repeats: number } | null {
   const windowChars = opts.windowChars ?? 2000;
   const maxPeriod = opts.maxPeriod ?? 120;
@@ -105,11 +107,7 @@ export function looksLikePseudoToolCall(text: string): boolean {
 }
 
 /** Unified facade over the three degeneration modes. */
-export function detectOutputIssue(
-  text: string,
-  mode: DegenerationMode,
-  opts?: Parameters<typeof detectRunawayRepetition>[1],
-): DegenerationHit | null {
+export function detectOutputIssue(text: string, mode: DegenerationMode, opts?: Parameters<typeof detectRunawayRepetition>[1]): DegenerationHit | null {
   switch (mode) {
     case "unit": {
       const hit = detectDegenerateText(text);

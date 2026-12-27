@@ -3,10 +3,7 @@
 // heuristic by default, or `gpt-tokenizer` (o200k_base) if installed.
 
 import { resolveConfiguredModelCapabilities } from "@codepilot/providers/activeProvider.js";
-import {
-  DEFAULT_MODEL_CONTEXT_WINDOW,
-  DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
-} from "@codepilot/contracts/modelCapabilities.js";
+import { DEFAULT_MODEL_CONTEXT_WINDOW, DEFAULT_MODEL_MAX_OUTPUT_TOKENS } from "@codepilot/contracts/modelCapabilities.js";
 import { lookupModelCost } from "@codepilot/providers/modelCosts.js";
 
 /** A single estimator. Pure, total, no allocation beyond locals. */
@@ -90,15 +87,15 @@ export function heuristicTokens(text: string): number {
   let word = 0;
   let code = 0;
   let inWord = false;
- // A whitespace-only string contributes 0 tokens, carved out inline: a char
- // in the trim whitespace class never sets `nonWhitespace`, so the scan
- // returns 0 for it without the separate trim() pass (which would copy the
- // string) and without the `Math.max(1, ...)` floor applying.
+  // A whitespace-only string contributes 0 tokens, carved out inline: a char
+  // in the trim whitespace class never sets `nonWhitespace`, so the scan
+  // returns 0 for it without the separate trim() pass (which would copy the
+  // string) and without the `Math.max(1, ...)` floor applying.
   let nonWhitespace = false;
   for (let i = 0; i < text.length; i++) {
     const bits = CHAR_CLASS[text.charCodeAt(i)]!;
     if (!nonWhitespace && (bits & WS_BIT) === 0) nonWhitespace = true;
- // CJK Unified Ideographs, Hiragana, Katakana, Hangul, fullwidth, etc.
+    // CJK Unified Ideographs, Hiragana, Katakana, Hangul, fullwidth, etc.
     if (bits & CJK_BIT) {
       if (inWord) {
         word += 1;
@@ -107,8 +104,8 @@ export function heuristicTokens(text: string): number {
       cjk += 1;
       continue;
     }
- // Letters / digits / underscore that form "words" (identifiers, English,
- // Greek / Cyrillic / Latin extended).
+    // Letters / digits / underscore that form "words" (identifiers, English,
+    // Greek / Cyrillic / Latin extended).
     if (bits & WORD_BIT) {
       if (!inWord) {
         word += 1;
@@ -116,19 +113,19 @@ export function heuristicTokens(text: string): number {
       }
       continue;
     }
- // End a word if we just hit a non-word.
+    // End a word if we just hit a non-word.
     if (inWord) inWord = false;
- // Code punctuation: count every 3rd char as one token. Cheaper than
- // counting every brace and is close enough for the budget decisions
- // compaction makes.
+    // Code punctuation: count every 3rd char as one token. Cheaper than
+    // counting every brace and is close enough for the budget decisions
+    // compaction makes.
     if (bits & CODE_BIT) {
       code += 1;
     }
   }
   if (!nonWhitespace) return 0;
- // cjk: 1 token per character. words: 0.75 tokens per word. code punctuation
- // is 1 token per 3 characters. round up so a one-character string still
- // claims at least 1 token.
+  // cjk: 1 token per character. words: 0.75 tokens per word. code punctuation
+  // is 1 token per 3 characters. round up so a one-character string still
+  // claims at least 1 token.
   const est = cjk + word * 0.75 + code / 3;
   return Math.max(1, Math.ceil(est));
 }
@@ -148,7 +145,7 @@ function buildCharClassTable(): Uint8Array {
   const mark = (lo: number, hi: number, bit: number) => {
     for (let c = lo; c <= hi; c++) table[c]! |= bit;
   };
- // CJK Unified, Ext A, Hiragana, Katakana, Hangul syllables, fullwidth, CJK symbols.
+  // CJK Unified, Ext A, Hiragana, Katakana, Hangul syllables, fullwidth, CJK symbols.
   mark(0x4e00, 0x9fff, CJK_BIT);
   mark(0x3400, 0x4dbf, CJK_BIT);
   mark(0x3040, 0x309f, CJK_BIT);
@@ -156,7 +153,7 @@ function buildCharClassTable(): Uint8Array {
   mark(0xac00, 0xd7af, CJK_BIT);
   mark(0xff00, 0xffef, CJK_BIT);
   mark(0x3000, 0x303f, CJK_BIT);
- // a-z A-Z 0-9 _ plus Greek / Cyrillic / Latin extended.
+  // a-z A-Z 0-9 _ plus Greek / Cyrillic / Latin extended.
   mark(0x30, 0x39, WORD_BIT);
   mark(0x41, 0x5a, WORD_BIT);
   mark(0x61, 0x7a, WORD_BIT);
@@ -164,12 +161,12 @@ function buildCharClassTable(): Uint8Array {
   mark(0x0370, 0x03ff, WORD_BIT);
   mark(0x0400, 0x04ff, WORD_BIT);
   mark(0xc0, 0x024f, WORD_BIT);
- // {}[]()<>:=;,.+-/*&|^!~?`'"@#$\
+  // {}[]()<>:=;,.+-/*&|^!~?`'"@#$\
   for (const ch of "{}[]()<>:=;,.+-/*&|^!~?`'\"@#$\\") {
     table[ch.charCodeAt(0)]! |= CODE_BIT;
   }
- // The trim() whitespace set: the scan's whitespace-only carve-out must agree
- // with the class trim() would strip.
+  // The trim() whitespace set: the scan's whitespace-only carve-out must agree
+  // with the class trim() would strip.
   mark(0x09, 0x0d, WS_BIT);
   table[0x20]! |= WS_BIT;
   table[0xa0]! |= WS_BIT;
@@ -234,7 +231,10 @@ export function mediaTokenEstimate(mediaType: string | undefined, base64: string
 
 /** Estimate tokens for an array of provider-shaped messages. */
 export function estimateMessagesTokens(
-  messages: ReadonlyArray<{ role: string; content: string | ReadonlyArray<Record<string, unknown>> }>
+  messages: ReadonlyArray<{
+    role: string;
+    content: string | ReadonlyArray<Record<string, unknown>>;
+  }>,
 ): number {
   let total = 0;
   for (const m of messages) {
@@ -269,11 +269,11 @@ export function estimateObjectTokens(value: unknown): number {
 // ---------------------------------------------------------------------------
 
 interface ModelContextWindow {
- /** Total context window in tokens (input + output). */
+  /** Total context window in tokens (input + output). */
   contextWindow: number;
- /** Soft cap for "should I plan to compact?" — defaults to 80% of context. */
+  /** Soft cap for "should I plan to compact?" — defaults to 80% of context. */
   compactionThreshold: number;
- /** Maximum output tokens the model can produce per turn (best-effort). */
+  /** Maximum output tokens the model can produce per turn (best-effort). */
   maxOutputTokens: number;
 }
 
@@ -281,11 +281,11 @@ interface ModelContextWindow {
  * (`providers[id].modelCapabilities[model]`) — the fields the context-window
  * fallback cares about. */
 interface ModelWindowCapabilities {
-  contextWindow?: number;
-  maxOutputTokens?: number;
-  truncationPolicy?: import("@codepilot/contracts/modelCapabilities.js").ModelTruncationPolicy;
-  autoCompactScope?: import("@codepilot/contracts/modelCapabilities.js").ModelAutoCompactScope;
-  instructionsRef?: string;
+  contextWindow?: number | undefined;
+  maxOutputTokens?: number | undefined;
+  truncationPolicy?: import("@codepilot/contracts/modelCapabilities.js").ModelTruncationPolicy | undefined;
+  autoCompactScope?: import("@codepilot/contracts/modelCapabilities.js").ModelAutoCompactScope | undefined;
+  instructionsRef?: string | undefined;
 }
 
 /** Resolve the configured capabilities for a model against the config's
@@ -293,10 +293,12 @@ interface ModelWindowCapabilities {
  * per-model entry. */
 export function capabilitiesForModel(
   config: {
-    provider?: string;
+    provider?: string | undefined;
     providers?: Record<
       string,
-      { modelCapabilities?: Record<string, ModelWindowCapabilities | undefined> }
+      {
+        modelCapabilities?: Record<string, ModelWindowCapabilities | undefined>;
+      }
     >;
   },
   model: string | undefined,
@@ -309,7 +311,7 @@ export function capabilitiesForModel(
  * per-model capabilities (configured on the preset); the generic default is
  * only a last resort — new models do not need an entry here. */
 export function lookupContextWindow(
-  model?: string | undefined,
+  _model?: string | undefined,
   fallback = DEFAULT_MODEL_CONTEXT_WINDOW,
   capabilities?: ModelWindowCapabilities,
 ): ModelContextWindow {
@@ -323,10 +325,7 @@ export function lookupContextWindow(
 }
 
 /** @deprecated Use `compactionGeometry` / `resolveCompactionPolicy` instead. */
-export function resolveCompactionThreshold(
-  model: string | undefined,
-  configWindow: number | undefined
-): number {
+export function resolveCompactionThreshold(model: string | undefined, configWindow: number | undefined): number {
   if (typeof configWindow === "number" && configWindow > 0) {
     return Math.floor(configWindow * 0.8);
   }
@@ -337,13 +336,6 @@ export function resolveCompactionThreshold(
 // Cost estimation (USD per 1M tokens, public list prices as of 2025)
 // ---------------------------------------------------------------------------
 
-interface ModelCost {
-  input: number;
-  output: number;
- /** Cache-read price when the provider reports it (Anthropic); defaults to input * 0.1. */
-  cacheRead?: number;
-}
-
 /**
  * Estimate USD cost of one usage record; undefined when the model is unknown.
  * Prices come from `config/modelCosts.ts` (bundled seed + GitHub catalog).
@@ -351,7 +343,12 @@ interface ModelCost {
  */
 export function estimateCostUSD(
   model: string | undefined,
-  usage: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number }
+  usage: {
+    input?: number | undefined;
+    output?: number | undefined;
+    cacheRead?: number | undefined;
+    cacheWrite?: number | undefined;
+  },
 ): number | undefined {
   const id = (model ?? "").toLowerCase().trim();
   const entry = lookupModelCost(id);
@@ -360,8 +357,7 @@ export function estimateCostUSD(
   // with a long-context band price the whole request at the higher tier.
   const promptTokens = (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
   const threshold = entry.longContextThreshold ?? 200_000;
-  const tier =
-    entry.longContext && promptTokens > threshold ? entry.longContext : entry;
+  const tier = entry.longContext && promptTokens > threshold ? entry.longContext : entry;
   const { input, output, cacheRead } = tier;
   const cacheWrite = tier.cacheWrite ?? input * 1.25;
   const m = 1_000_000;
@@ -374,10 +370,7 @@ export function estimateCostUSD(
 }
 
 /** Sum of events' token estimates, using the segmented estimator by default. */
-export function estimateEventsTokens<T>(
-  events: ReadonlyArray<T>,
-  serialize: (e: T) => string | number
-): number {
+export function estimateEventsTokens<T>(events: ReadonlyArray<T>, serialize: (e: T) => string | number): number {
   let total = 0;
   for (const e of events) {
     const s = serialize(e);

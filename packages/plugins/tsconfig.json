@@ -3,9 +3,40 @@
   "compilerOptions": {
     "outDir": "dist",
     "rootDir": "src",
-    "rewriteRelativeImportExtensions": true
+    "rewriteRelativeImportExtensions": true,
+    "composite": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
   },
-  "include": [
-    "src/**/*"
+  "include": ["src/**/*"],
+  "references": [
+    {
+      "path": "../contracts"
+    },
+    {
+      "path": "../hooks"
+    },
+    {
+      "path": "../kernel"
+    },
+    {
+      "path": "../mcp"
+    },
+    {
+      "path": "../platform"
+    },
+    {
+      "path": "../sandbox"
+    },
+    {
+      "path": "../session-store"
+    },
+    {
+      "path": "../trust"
+    }
   ]
 }

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { createSession } from "../src/session/session.js";
+import { createSession } from "@codepilot/session/session.js";
 import type { Event } from "../src/types.js";
 
 const tempHome = process.env.HOME ?? tmpdir();
@@ -53,7 +53,7 @@ describe("Session — AgentMode (collaboration modes)", () => {
 
     const seen: Event[] = [];
     const unsub = s.subscribe((e) => {
- // Skip the replay — only care about events emitted after subscribe.
+      // Skip the replay — only care about events emitted after subscribe.
       if (!seen.some((x) => x === e)) seen.push(e);
     });
 
@@ -66,10 +66,11 @@ describe("Session — AgentMode (collaboration modes)", () => {
     expect(modeEvents.length).toBe(1);
     expect(modeEvents[0]!.mode).toBe("chat");
 
- // The persisted event log also contains the mode event.
-    const allModeEvents = s.history
-      .getEvents()
-      .filter((e) => e.type === "mode") as Array<{ type: "mode"; mode: string }>;
+    // The persisted event log also contains the mode event.
+    const allModeEvents = s.history.getEvents().filter((e) => e.type === "mode") as Array<{
+      type: "mode";
+      mode: string;
+    }>;
     expect(allModeEvents.some((e) => e.mode === "chat")).toBe(true);
 
     unsub();
@@ -97,12 +98,7 @@ describe("Session — AgentMode (collaboration modes)", () => {
     await s.modes.setAgentMode("plan");
     await s.modes.setAgentMode("agent");
     await s.modes.setAgentMode("chat");
-    expect(events.map((e) => (e as { mode: string }).mode)).toEqual([
-      "chat",
-      "plan",
-      "agent",
-      "chat",
-    ]);
+    expect(events.map((e) => (e as { mode: string }).mode)).toEqual(["chat", "plan", "agent", "chat"]);
     await s.lifecycle.dispose();
   });
 

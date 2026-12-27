@@ -5,7 +5,12 @@ describe("detectTrigger @file path browse", () => {
   it("keeps atKind=file when the query is a path prefix", () => {
     const text = "@file:pkg/";
     const t = detectTrigger(text, text.length);
-    expect(t).toMatchObject({ kind: "at", atKind: "file", query: "pkg/", start: 0 });
+    expect(t).toMatchObject({
+      kind: "at",
+      atKind: "file",
+      query: "pkg/",
+      start: 0,
+    });
   });
 
   it("applyPick for a dir drill-in replaces the whole trigger", () => {

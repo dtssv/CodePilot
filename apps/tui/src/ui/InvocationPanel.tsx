@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noArrayIndexKey: positional rendered rows have no stable id; index preserves display order
 /**
  * Full-screen canonical invocation timeline. Input-free lifecycle metadata
  * only; `/` edits the same query syntax accepted by `/invocations`.
@@ -5,9 +6,6 @@
  * Keyboard: ↑↓ j k select, PgUp PgDn jump, g/G first/last, / edit filter,
  * r refresh, Esc/q close.
  */
-import React from "react";
-import { Box, useInput } from "ink";
-import { Text } from "./safeText.js";
 
 import type { ToolInvocationLedgerEntry, ToolInvocationOutcome } from "@codepilot/core";
 import {
@@ -15,16 +13,19 @@ import {
   collapseToolInvocationCausalRows,
   parseToolInvocationLedgerQuery,
   selectToolInvocationCausalRows,
+  type ToolInvocationCausalDisplayRow,
+  type ToolInvocationCausalRow,
   toolInvocationLedgerEntryKey,
   toolInvocationTimelineSegment,
-  type ToolInvocationCausalRow,
-  type ToolInvocationCausalDisplayRow,
-} from "@codepilot/core/invocation-ledger";
-
+} from "@codepilot/session/invocationLedger.js";
+import { Box, useInput } from "ink";
+import React from "react";
+import { t } from "../i18n.js";
 import { isEscape } from "./keys.js";
 import { onTermMouse } from "./mouse.js";
-import { color, glyph } from "./theme.js";
+import { Text } from "./safeText.js";
 import { truncateToWidth } from "./textWidth.js";
+import { color, glyph } from "./theme.js";
 
 const PAD = 2;
 const DETAIL_LINES = 9;
@@ -60,9 +61,7 @@ function rowLine(causal: ToolInvocationCausalDisplayRow): string {
     ...(causal.collapsed ? [`+${causal.hiddenDescendants} hidden`] : []),
     ...(causal.matched ? [] : ["context"]),
   ];
-  const branch = causal.depth === 0
-    ? causal.relation === "orphan" ? "! " : ""
-    : causal.relation === "subagent" ? "→ " : "↳ ";
+  const branch = causal.depth === 0 ? (causal.relation === "orphan" ? "! " : "") : causal.relation === "subagent" ? "→ " : "↳ ";
   return `${"  ".repeat(causal.depth)}${branch}${parts.join(" · ")}`;
 }
 
@@ -79,11 +78,7 @@ function causality(causal: ToolInvocationCausalRow): string {
   return "root";
 }
 
-function timelineBar(
-  row: ToolInvocationLedgerEntry,
-  scale: ReturnType<typeof buildToolInvocationTimelineScale>,
-  width: number,
-): string {
+function timelineBar(row: ToolInvocationLedgerEntry, scale: ReturnType<typeof buildToolInvocationTimelineScale>, width: number): string {
   if (!scale) return " ".repeat(width);
   const segment = toolInvocationTimelineSegment(row, scale);
   if (!segment) return " ".repeat(width);
@@ -100,8 +95,47 @@ function DetailLine({ label, value, width }: { label: string; value: string; wid
       <Box width={13} flexShrink={0}>
         <Text color={color.info}>{label}</Text>
       </Box>
-      <Text color={color.faint} wrap="truncate-end">{truncateToWidth(value, Math.max(4, width - 13))}</Text>
+      <Text color={color.faint} wrap="truncate-end">
+        {truncateToWidth(value, Math.max(4, width - 13))}
+      </Text>
     </Box>
+  );
+}
+
+function InvocationDetail({
+  selectedCausal,
+  selectedRow,
+  inner,
+}: {
+  selectedCausal: ToolInvocationCausalDisplayRow | undefined;
+  selectedRow: ToolInvocationLedgerEntry | undefined;
+  inner: number;
+}): React.ReactElement {
+  if (!selectedRow || !selectedCausal) {
+    return <Text color={color.faint}>{t("No invocation selected.")}</Text>;
+  }
+  return (
+    <>
+      <DetailLine label="name" value={`${selectedRow.name} · ${selectedRow.outcome}`} width={inner} />
+      <DetailLine label="invocation" value={selectedRow.invocationId} width={inner} />
+      <DetailLine label="causality" value={causality(selectedCausal)} width={inner} />
+      <DetailLine label="children" value={String(selectedCausal.childCount)} width={inner} />
+      <DetailLine label="provenance" value={provenance(selectedRow)} width={inner} />
+      <DetailLine label="subagent" value={selectedRow.subagentSessionId ?? "—"} width={inner} />
+      <DetailLine
+        label="timing"
+        value={`started ${time(selectedRow.startedAt)} · finished ${time(selectedRow.finishedAt)}${selectedRow.durationMs !== undefined ? ` · ${selectedRow.durationMs}ms` : ""}`}
+        width={inner}
+      />
+      <DetailLine
+        label="error"
+        value={
+          selectedRow.error ? `${selectedRow.error.code} · ${selectedRow.error.retryable ? "retryable" : "not retryable"} · ${selectedRow.error.origin}` : "—"
+        }
+        width={inner}
+      />
+      <DetailLine label="record" value={`${selectedRow.recordKind}${selectedCausal.matched ? "" : " · context"}`} width={inner} />
+    </>
   );
 }
 
@@ -151,7 +185,7 @@ export function InvocationPanel({
   React.useEffect(() => {
     setSelected(0);
     setOffset(0);
-  }, [queryText]);
+  }, []);
 
   const move = (delta: number): void => {
     if (rows.length === 0) return;
@@ -216,11 +250,16 @@ export function InvocationPanel({
     } else if (ch === "r" && onRefresh) void onRefresh();
   });
 
-  React.useEffect(() => onTermMouse((e) => {
-    if (e.action === "release" || editingFilter) return;
-    if (e.button === "wheelUp") move(-3);
-    else if (e.button === "wheelDown") move(3);
-  }), [selected, rows.length, listHeight, editingFilter]);
+  React.useEffect(
+    () =>
+      onTermMouse((e) => {
+        if (e.action === "release" || editingFilter) return;
+        if (e.button === "wheelUp") move(-3);
+        else if (e.button === "wheelDown") move(3);
+      }),
+    // biome-ignore lint/correctness/useExhaustiveDependencies: trigger-only dependency re-runs the callback intentionally
+    [editingFilter, move],
+  );
 
   const counts = new Map<ToolInvocationOutcome, number>();
   for (const causal of rows) {
@@ -231,9 +270,10 @@ export function InvocationPanel({
     .join(" · ");
   const top = Math.min(offset, Math.max(0, rows.length - listHeight));
   const view = rows.slice(top, top + listHeight);
-  const hint = rows.length === 0
-    ? `${glyph.dot} esc close`
-    : ` ${rows.length === 0 ? 0 : selected + 1}/${rows.length} ${glyph.dot} esc close ${glyph.dot} ↑↓/jk select ${glyph.dot} enter fold ${glyph.dot} / filter ${glyph.dot} r refresh`;
+  const hint =
+    rows.length === 0
+      ? `${glyph.dot} esc close`
+      : ` ${rows.length === 0 ? 0 : selected + 1}/${rows.length} ${glyph.dot} esc close ${glyph.dot} ↑↓/jk select ${glyph.dot} enter fold ${glyph.dot} / filter ${glyph.dot} r refresh`;
 
   return (
     <Box flexDirection="column" height={height} width="100%" overflow="hidden">
@@ -273,7 +313,7 @@ export function InvocationPanel({
             </Box>
           );
         })}
-        {rows.length === 0 && <Text color={color.faint}>No matching invocations.</Text>}
+        {rows.length === 0 && <Text color={color.faint}>{t("No matching invocations.")}</Text>}
         {Array.from({ length: Math.max(0, listHeight - Math.max(1, view.length)) }, (_, i) => (
           <Text key={`pad-${i}`}> </Text>
         ))}
@@ -283,21 +323,7 @@ export function InvocationPanel({
         <Text color={color.edge}>{"─".repeat(inner)}</Text>
       </Box>
       <Box flexDirection="column" height={DETAIL_LINES} paddingX={PAD} flexShrink={0}>
-        {selectedRow && selectedCausal ? (
-          <>
-            <DetailLine label="name" value={`${selectedRow.name} · ${selectedRow.outcome}`} width={inner} />
-            <DetailLine label="invocation" value={selectedRow.invocationId} width={inner} />
-            <DetailLine label="causality" value={causality(selectedCausal)} width={inner} />
-            <DetailLine label="children" value={String(selectedCausal.childCount)} width={inner} />
-            <DetailLine label="provenance" value={provenance(selectedRow)} width={inner} />
-            <DetailLine label="subagent" value={selectedRow.subagentSessionId ?? "—"} width={inner} />
-            <DetailLine label="timing" value={`started ${time(selectedRow.startedAt)} · finished ${time(selectedRow.finishedAt)}${selectedRow.durationMs !== undefined ? ` · ${selectedRow.durationMs}ms` : ""}`} width={inner} />
-            <DetailLine label="error" value={selectedRow.error ? `${selectedRow.error.code} · ${selectedRow.error.retryable ? "retryable" : "not retryable"} · ${selectedRow.error.origin}` : "—"} width={inner} />
-            <DetailLine label="record" value={`${selectedRow.recordKind}${selectedCausal.matched ? "" : " · context"}`} width={inner} />
-          </>
-        ) : (
-          <Text color={color.faint}>No invocation selected.</Text>
-        )}
+        <InvocationDetail selectedCausal={selectedCausal} selectedRow={selectedRow} inner={inner} />
       </Box>
       <Box paddingX={PAD}>
         <Text color={editingFilter ? color.accent : color.faint} wrap="truncate-end">

@@ -8,14 +8,15 @@
 // nothing passed in is mutated. The pending provider-only resume nudge is
 // consumed at most once (reported, not cleared here).
 
-import type { ProviderMessage } from "@codepilot/contracts/chatProvider.js";
-import type { Event } from "@codepilot/contracts/events.js";
-import type { AgentDeps, AgentRunInput } from "@codepilot/agentkernel/types.js";
-import { buildProviderMessages } from "../agent-messages.js";
 import { estimateEventTokens } from "@codepilot/context/compaction.js";
 import { estimateTokens } from "@codepilot/context/tokens.js";
-import { runMidTurnCompaction, computeSendBudgets } from "./compactionGate.js";
-import type { SealLadder } from "./sealLadder.js";
+import type { ProviderMessage } from "@codepilot/contracts/chatProvider.js";
+import type { Event } from "@codepilot/contracts/events.js";
+import type { AgentDeps, AgentRunInput } from "@codepilot/kernel/agentTypes.js";
+import { buildProviderMessages } from "../agentMessages.js";
+import { boundProviderProvenance } from "../providerCall.js";
+import { computeSendBudgets, runMidTurnCompaction } from "./compactionGate.js";
+import type { SealState } from "./stepDecision.js";
 
 interface PrepareSendViewInput {
   deps: AgentDeps;
@@ -30,11 +31,12 @@ interface PrepareSendViewInput {
   autoTrigger: number;
   contextWindow: number;
   hardBudget: number;
-  policy: { calibrationRatio: number; hardTrimRatio: number; providerInputRatio: number };
-  contextBudget: number | undefined;
-  maxUnfoldedToolResults: number | undefined;
-  foldStubMemo?: AgentDeps["foldedToolResultStubs"];
-  sealLadder: SealLadder;
+  policy: {
+    calibrationRatio: number;
+    hardTrimRatio: number;
+    providerInputRatio: number;
+  };
+  sealLadder: SealState;
 }
 
 interface SendViewPreparation {
@@ -50,7 +52,7 @@ interface SendViewPreparation {
    * near-window): the compacted transcript replaces the history prefix and
    * the produced increment folds into the eviction record. Absent when no
    * compaction fired this step. */
-  compactedHistory?: Event[];
+  compactedHistory?: Event[] | undefined;
 }
 
 export async function prepareSendView(args: PrepareSendViewInput): Promise<SendViewPreparation> {
@@ -61,10 +63,8 @@ export async function prepareSendView(args: PrepareSendViewInput): Promise<SendV
   let produced: readonly Event[] = args.produced;
   let compactedHistory: Event[] | undefined;
 
-  // Mid-run: prune old tool bodies first (cheap when under trigger), then
-  // summary-compact if the live transcript still presses the window.
+  // Mid-run: summary-compact if the live transcript still presses the window.
   const midTurn = await runMidTurnCompaction({
-    ...(deps.pruneNow ? { pruneNow: deps.pruneNow } : {}),
     ...(deps.compactNow ? { compactNow: deps.compactNow } : {}),
     autoCompactEnabled: deps.config.autoCompact !== false,
     history,
@@ -80,10 +80,10 @@ export async function prepareSendView(args: PrepareSendViewInput): Promise<SendV
     lastInputTokens = 0;
   }
 
-  // Soft-fold + hard-trim for the provider prompt. Fold is silent (no UI
-  // notice); hard trim must account for estimator lag vs gateway tokenizers.
-  // Re-estimate AFTER any compaction above so the trim calibration reflects the
-  // (possibly compacted) history, not the pre-compaction size.
+  // Hard-trim for the provider prompt. Hard trim must account for estimator
+  // lag vs gateway tokenizers. Re-estimate AFTER any compaction above so the
+  // trim calibration reflects the (possibly compacted) history, not the
+  // pre-compaction size.
   const estLive = estimateEventTokens([...history, ...produced], estimateTokens);
   const budgets = computeSendBudgets({
     estLive,
@@ -99,20 +99,14 @@ export async function prepareSendView(args: PrepareSendViewInput): Promise<SendV
   const nearWindow = budgets.nearWindow;
   // Prefer summary compaction over silent mid-history hard-trim when the
   // send view would otherwise rewrite already-cached tool_result bodies.
-  let foldAttemptedCompact = false;
+  let attemptedCompact = false;
+  const provenance = boundProviderProvenance(deps, deps.provider);
   const buildSendView = (budget: number) =>
     buildProviderMessages(history, produced, userText, userImages, {
-      contextBudget: args.contextBudget,
       hardBudget: budget,
-      maxUnfoldedToolResults: args.maxUnfoldedToolResults,
-      ...(args.foldStubMemo ? { stubMemo: args.foldStubMemo } : {}),
-      onFolded: (foldedCount) => {
-        if (foldedCount <= 0) return;
-        // Observability only — mid-history fold busts the prompt-cache prefix.
-        process.stderr.write(
-          `[agent] folded ${foldedCount} tool_result(s) for send budget\n`,
-        );
-      },
+      model: provenance.model,
+      ...(provenance.provider ? { provider: provenance.provider } : {}),
+      ...(provenance.endpoint ? { endpoint: provenance.endpoint } : {}),
     });
   let providerMessages = buildSendView(trimBudget);
   // Spend a shrink owed by a sealed size rejection: the follow-up request
@@ -121,34 +115,19 @@ export async function prepareSendView(args: PrepareSendViewInput): Promise<SendV
   if (sealShrinkStep) {
     const { kind, step } = sealShrinkStep;
     const hardBudgetStep = Math.max(3_000, Math.floor(sendHardBudget * step));
-    providerMessages =
-      kind === "payload"
-        ? buildProviderMessages(history, produced, userText, userImages, {
-            contextBudget: args.contextBudget,
-            hardBudget: hardBudgetStep,
-            // Same body-shrink shape as the payload ladder: fold every tool
-            // result and drop inline images from the send view.
-            maxUnfoldedToolResults: 0,
-            dropImages: true,
-            ...(args.foldStubMemo ? { stubMemo: args.foldStubMemo } : {}),
-          })
-        : buildProviderMessages(history, produced, userText, userImages, {
-            contextBudget: args.contextBudget,
-            hardBudget: hardBudgetStep,
-            maxUnfoldedToolResults: args.maxUnfoldedToolResults,
-            ...(args.foldStubMemo ? { stubMemo: args.foldStubMemo } : {}),
-          });
+    providerMessages = buildProviderMessages(history, produced, userText, userImages, {
+      hardBudget: hardBudgetStep,
+      model: provenance.model,
+      ...(provenance.provider ? { provider: provenance.provider } : {}),
+      ...(provenance.endpoint ? { endpoint: provenance.endpoint } : {}),
+      ...(kind === "payload" ? { dropImages: true } : {}),
+    });
   }
-  if (
-    nearWindow &&
-    !foldAttemptedCompact &&
-    deps.compactNow &&
-    deps.config.autoCompact !== false
-  ) {
+  if (nearWindow && !attemptedCompact && deps.compactNow && deps.config.autoCompact !== false) {
     // Re-estimate: if hard-trim would fire, compact first then rebuild.
     const estAfter = estimateEventTokens([...history, ...produced], estimateTokens);
     if (estAfter > trimBudget) {
-      foldAttemptedCompact = true;
+      attemptedCompact = true;
       try {
         const next = await deps.compactNow({ trigger: "usage-pressure" });
         if (next) {
@@ -156,9 +135,7 @@ export async function prepareSendView(args: PrepareSendViewInput): Promise<SendV
           produced = [];
           compactedHistory = next;
           lastInputTokens = 0;
-          providerMessages = buildSendView(
-            Math.max(sendHardBudget, estimateEventTokens([...history, ...produced], estimateTokens) + 1_024),
-          );
+          providerMessages = buildSendView(Math.max(sendHardBudget, estimateEventTokens([...history, ...produced], estimateTokens) + 1_024));
         }
       } catch {
         /* hard-trim path below still applies */
@@ -176,7 +153,10 @@ export async function prepareSendView(args: PrepareSendViewInput): Promise<SendV
   if (args.pendingProviderResume) {
     // Provider-only: transcript keeps the real assistant text; this nudge
     // is not a user message and must not look like one on replay.
-    providerMessages.push({ role: "user", content: [{ type: "text", text: args.pendingProviderResume }] });
+    providerMessages.push({
+      role: "user",
+      content: [{ type: "text", text: args.pendingProviderResume }],
+    });
     providerOnlyTrailing++;
     consumedPendingResume = true;
   }

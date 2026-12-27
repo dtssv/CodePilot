@@ -52,23 +52,10 @@ export function TranscriptItem({
     case "user":
       return <UserItem text={row.text} steer={row.steer} />;
     case "assistant":
-      return (
-        <AssistantItem
-          msg={row.msg}
-          maxLines={live ? maxLines : undefined}
-          open={view?.open}
-          focused={view?.focused}
-        />
-      );
+      return <AssistantItem msg={row.msg} maxLines={live ? maxLines : undefined} open={view?.open} focused={view?.focused} />;
     case "tool":
       return row.tool.category === "plan" ? null : (
-        <ToolItem
-          tool={row.tool}
-          live={live}
-          open={view?.open}
-          focused={view?.focused}
-          runsNested={view?.runsNested}
-        />
+        <ToolItem tool={row.tool} live={live} open={view?.open} focused={view?.focused} runsNested={view?.runsNested} />
       );
     case "plan":
       return <PlanItem steps={row.plan} open={view?.open} focused={view?.focused} />;
@@ -119,15 +106,27 @@ export function WelcomeBanner({
           <Text color={brand[0]}>Code</Text>
           <Text color={brand[2]}>Pilot</Text>
         </Text>
-        <Text color={color.faint}>  v{version}</Text>
+        <Text color={color.faint}> v{version}</Text>
         <Box flexGrow={1} />
         <Text color={color.accent}>{mode}</Text>
-        <Text color={color.faint}> {glyph.dot} {permissionMode}</Text>
-        {connection ? <Text color={color.faint}> {glyph.dot} {connection}</Text> : null}
+        <Text color={color.faint}>
+          {" "}
+          {glyph.dot} {permissionMode}
+        </Text>
+        {connection ? (
+          <Text color={color.faint}>
+            {" "}
+            {glyph.dot} {connection}
+          </Text>
+        ) : null}
       </Box>
       <Text>
         {label("model")}
-        {providerId ? <Text color={color.faint}>{providerId} {glyph.dot} </Text> : null}
+        {providerId ? (
+          <Text color={color.faint}>
+            {providerId} {glyph.dot}{" "}
+          </Text>
+        ) : null}
         <Text>{model ?? "not configured — run /connect"}</Text>
       </Text>
       <Text>
@@ -160,7 +159,10 @@ export function tailMarkdown(text: string, n: number): { text: string; hidden: n
   const head = lines.slice(0, cut);
   const fences = head.filter((l) => /^\s*(```|~~~)/.test(l)).length;
   const tail = lines.slice(cut);
-  return { text: (fences % 2 === 1 ? "```\n" : "") + tail.join("\n"), hidden: cut };
+  return {
+    text: (fences % 2 === 1 ? "```\n" : "") + tail.join("\n"),
+    hidden: cut,
+  };
 }
 
 /** Whether a row has anything to fold away. */

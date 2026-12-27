@@ -14,13 +14,13 @@
 
 export interface EnvironmentHeaderInput {
   model: string;
-  providerId?: string;
-  provider?: string;
+  providerId?: string | undefined;
+  provider?: string | undefined;
   search: {
     backend: string;
     mode: "auto" | "explicit";
     keyed: boolean;
-    engineId?: string;
+    engineId?: string | undefined;
   };
   profile: {
     sandboxMode: string;

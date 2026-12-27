@@ -8,3 +8,13 @@ isolateTestHome("codepilot-home-");
 process.env.ANTHROPIC_API_KEY = "";
 process.env.OPENAI_API_KEY = "";
 process.env.GITHUB_TOKEN = "";
+
+const { afterEach } = await import("vitest");
+afterEach(async () => {
+  try {
+    const { releaseControlPlaceholders } = await import("@codepilot/sandbox/wrap.js");
+    releaseControlPlaceholders();
+  } catch {
+    /* sdk resolves sandbox through core; skip cleanup if the leaf is absent */
+  }
+});

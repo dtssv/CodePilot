@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noControlCharactersInRegex: matching ANSI/control bytes is intentional
 import { EventEmitter } from "node:events";
 import { render } from "ink";
 import React from "react";
@@ -15,9 +16,12 @@ function renderText(el: React.ReactElement): string {
       return true;
     },
   });
-  const app = render(el, { stdout: out as never, debug: true, patchConsole: false });
+  const app = render(el, {
+    stdout: out as never,
+    debug: true,
+    patchConsole: false,
+  });
   app.unmount();
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping ANSI SGR from frames is the purpose
   return (out.frames.at(-1) ?? "").replace(/\u001b\[[0-9;]*m/g, "");
 }
 
@@ -27,12 +31,14 @@ describe("QuestionPrompt risk emphasis", () => {
       React.createElement(QuestionPrompt, {
         request: {
           requestId: "r",
-          questions: [{
-            id: "trust",
-            question: "Trust this project?",
-            warning: "Project slash commands pre-approve tools:\n  /deploy: bash",
-            options: [{ label: "Trust" }, { label: "Do not trust" }],
-          }],
+          questions: [
+            {
+              id: "trust",
+              question: "Trust this project?",
+              warning: "Project slash commands pre-approve tools:\n  /deploy: bash",
+              options: [{ label: "Trust" }, { label: "Do not trust" }],
+            },
+          ],
         },
         onDone: () => {},
       }),

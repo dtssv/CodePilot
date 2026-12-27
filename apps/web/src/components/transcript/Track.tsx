@@ -20,12 +20,8 @@ function TrackMark({ glyph }: { glyph: TrackGlyph }): React.ReactElement {
   return (
     <svg className="cp-track-mark" viewBox="0 0 12 12" aria-hidden="true">
       {glyph === "◆" ? <path d="M6 0.2 11.8 6 6 11.8 0.2 6Z" fill="currentColor" /> : null}
-      {glyph === "◇" ? (
-        <path d="M6 1.55 10.45 6 6 10.45 1.55 6Z" fill="none" stroke="currentColor" strokeWidth="1.2" />
-      ) : null}
-      {glyph === "├" ? (
-        <path d="M6 6h4.8" {...stroke} strokeLinecap="butt" />
-      ) : null}
+      {glyph === "◇" ? <path d="M6 1.55 10.45 6 6 10.45 1.55 6Z" fill="none" stroke="currentColor" strokeWidth="1.2" /> : null}
+      {glyph === "├" ? <path d="M6 6h4.8" {...stroke} strokeLinecap="butt" /> : null}
       {glyph === "╰" ? <path d="M6 0.8v4.1c0 1.25.95 2.2 2.2 2.2H11" {...stroke} /> : null}
       {glyph === "▸" ? <path d="M4.1 2.3 9.3 6 4.1 9.7Z" fill="currentColor" /> : null}
     </svg>

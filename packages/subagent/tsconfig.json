@@ -2,9 +2,64 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "outDir": "dist",
-    "rootDir": "src"
+    "rootDir": "src",
+    "composite": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
   },
-  "include": [
-    "src/**/*"
+  "include": ["src/**/*"],
+  "references": [
+    {
+      "path": "../agentloop"
+    },
+    {
+      "path": "../context"
+    },
+    {
+      "path": "../contracts"
+    },
+    {
+      "path": "../hooks"
+    },
+    {
+      "path": "../kernel"
+    },
+    {
+      "path": "../memory"
+    },
+    {
+      "path": "../permissions"
+    },
+    {
+      "path": "../platform"
+    },
+    {
+      "path": "../providers"
+    },
+    {
+      "path": "../sandbox"
+    },
+    {
+      "path": "../session-store"
+    },
+    {
+      "path": "../skills"
+    },
+    {
+      "path": "../telemetry"
+    },
+    {
+      "path": "../tools"
+    },
+    {
+      "path": "../trust"
+    },
+    {
+      "path": "../workspace"
+    }
   ]
 }

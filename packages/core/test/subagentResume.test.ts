@@ -9,11 +9,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { buildSystemPrompt as buildSystemPromptReal } from "@codepilot/system-prompt/index.js";
-import { createSubagentRunner } from "../src/subagent/subagent.js";
-import { openTrustStore } from "@codepilot/trust/projectTrust.js";
+import { buildSystemPrompt as buildSystemPromptReal } from "@codepilot/system-prompt";
+import { createSubagentRunner } from "@codepilot/session/subagent/subagent.js";
+import { setProjectTrust } from "@codepilot/trust/projectTrust.js";
 import { SubagentStore } from "@codepilot/subagent/subagentStore.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
 
 const tempHome = process.env.HOME ?? tmpdir();
@@ -34,7 +34,7 @@ function fakeModel(reply: string): Promise<{ server: Server; url: string; bodies
       res.writeHead(200, { "Content-Type": "text/event-stream" });
       const chunk = (delta: object, finish: string | null): string =>
         `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
-      res.end(chunk({ role: "assistant", content: reply }, null) + chunk({}, "stop") + "data: [DONE]\n\n");
+      res.end(`${chunk({ role: "assistant", content: reply }, null) + chunk({}, "stop")}data: [DONE]\n\n`);
     });
   });
   return new Promise((done) =>
@@ -60,8 +60,10 @@ describe("sub-agent continuation (resume)", () => {
     // Revoke the trust decision written by the AGENTS.md injection test — the
     // store is the real one under HOME and must not accumulate temp entries.
     try {
-      openTrustStore().set(dir, null);
-    } catch { /* best-effort cleanup */ }
+      setProjectTrust(dir, false);
+    } catch {
+      /* best-effort cleanup */
+    }
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -75,7 +77,6 @@ describe("sub-agent continuation (resume)", () => {
       smallModel: "fake",
     } as unknown as CodepilotConfig;
     return createSubagentRunner({
-
       buildSystemPrompt: (req) => buildSystemPromptReal(req),
       cwd: dir,
       config,
@@ -92,7 +93,11 @@ describe("sub-agent continuation (resume)", () => {
     // Fresh run: the first request must carry the task + conclusion footer.
     // (ok is irrelevant here — the fake model takes no tool steps, which the
     // outcome assessor flags as a soft failure; we only care about resume.)
-    const r1 = await runner.run({ objective: "analyze module X", cwd: dir, ownerId: id });
+    const r1 = await runner.run({
+      objective: "analyze module X",
+      cwd: dir,
+      ownerId: id,
+    });
     expect(r1.sessionId).toBe(id);
 
     const firstBody = bodies[0] as {
@@ -160,17 +165,15 @@ describe("sub-agent continuation (resume)", () => {
       onLiveEvent: (e) => live.push(e),
     });
     // Provider request still carries the full footer for the model.
-    const req = bodies[before] as { messages: Array<{ role: string; content: unknown }> };
+    const req = bodies[before] as {
+      messages: Array<{ role: string; content: unknown }>;
+    };
     expect(JSON.stringify(req.messages)).toMatch(/ping baidu\.com/);
     expect(JSON.stringify(req.messages)).toMatch(/This is your only task/);
     expect(JSON.stringify(req.messages)).not.toMatch(/OBJECTIVE:/);
     // Nested UI stream: first live message is bare task only (no Findings footer).
     const firstUser = live.find(
-      (e) =>
-        typeof e === "object" &&
-        e !== null &&
-        (e as { type?: string; role?: string }).type === "message" &&
-        (e as { role?: string }).role === "user",
+      (e) => typeof e === "object" && e !== null && (e as { type?: string; role?: string }).type === "message" && (e as { role?: string }).role === "user",
     ) as { content?: Array<{ text?: string }> } | undefined;
     const uiText = firstUser?.content?.map((b) => b.text ?? "").join("") ?? "";
     expect(uiText).toBe("ping baidu.com");
@@ -183,8 +186,8 @@ describe("sub-agent continuation (resume)", () => {
     // AGENTS.md is a trust-requiring resource: project instructions are
     // system-prompt-level injection and load only for trusted projects. Grant
     // the temp dir trust the way a user would, then verify injection — the
-    // untrusted negative path is covered by folderTrust tests.
-    openTrustStore().set(dir, true);
+    // untrusted negative path is covered by the project trust tests.
+    setProjectTrust(dir, true);
     const { buildSubagentToolRegistry } = await import("@codepilot/subagent/subagentTools.js");
     const config = {
       sandbox: { mode: "off" },
@@ -195,7 +198,6 @@ describe("sub-agent continuation (resume)", () => {
       smallModel: "fake",
     } as unknown as CodepilotConfig;
     const runner = createSubagentRunner({
-
       buildSystemPrompt: (req) => buildSystemPromptReal(req),
       cwd: dir,
       config,

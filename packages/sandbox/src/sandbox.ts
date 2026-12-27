@@ -1,6 +1,22 @@
 // Re-export barrel — keep `from "./sandbox/sandbox.js"` stable.
 
-export type { LandlockLauncherCapabilityReport, WslEnvironmentProbe } from "./backend.js";
+export type {
+  DangerCheck,
+  PathCheckResult,
+  ResolvedSandbox,
+  SandboxBackend,
+  SandboxEnforcement,
+  SandboxMode,
+  SandboxNetworkWidening,
+  SandboxUnavailable,
+  ShellEnvOptions,
+  WrappedCommand,
+} from "@codepilot/contracts/sandbox.js";
+export { SANDBOX_PROMPT_EXTRA_ROOTS_CAP } from "@codepilot/contracts/sandbox.js";
+export type {
+  LandlockLauncherCapabilityReport,
+  WslEnvironmentProbe,
+} from "./backend.js";
 export {
   buildSandboxUnavailable,
   detectSandboxBackend,
@@ -12,9 +28,9 @@ export {
   proxyNetworkEnforcement,
   resetSandboxBackendCache,
   resetWinAclNetProvisionedCache,
-  setWinAclNetProvisionedForTests,
   sandboxProxyPortRange,
   sandboxUnavailableHint,
+  setWinAclNetProvisionedForTests,
   slirp4netnsPath,
   winAclNetProvisioned,
   wslEnvironmentProbe,
@@ -28,6 +44,7 @@ export {
   checkNetworkUpload,
   cloneSandbox,
   codepilotControlPaths,
+  controlPathHit,
   defaultNetworkMode,
   formatSandboxPromptNote,
   gitMetadataWriteHit,
@@ -35,8 +52,6 @@ export {
   isDotenvSecretFile,
   isInsideWorkingSet,
   isWriteOutsideSandbox,
-  looksLikeSandboxNetworkDenial,
-  looksLikeSandboxWriteDenial,
   networkDenied,
   refreshGitProtectedSubpaths,
   resolveSandbox,
@@ -45,22 +60,15 @@ export {
   SENSITIVE_WRITE_PATHS,
   sensitivePathHit,
   sensitiveReadPathsForJail,
+  widenSandboxForDenial,
   windowsIsmInWslHint,
   writableRootForTarget,
 } from "./policy.js";
-export type {
-  DangerCheck,
-  PathCheckResult,
-  ResolvedSandbox,
-  SandboxBackend,
-  SandboxEnforcement,
-  SandboxMode,
-  SandboxUnavailable,
-  ShellEnvOptions,
-  WrappedCommand,
-} from "@codepilot/contracts/sandbox.js";
-export { SANDBOX_PROMPT_EXTRA_ROOTS_CAP } from "@codepilot/contracts/sandbox.js";
-
+export {
+  formatSandboxOffNote,
+  formatShellEnvironment,
+  shellEnvironmentNote,
+} from "./shellEnvironment.js";
 export {
   buildSeatbeltProfile,
   bwrapSensitiveMasks,
@@ -70,4 +78,3 @@ export {
   winPathToWsl,
   wrapCommand,
 } from "./wrap.js";
-export { formatSandboxOffNote, formatShellEnvironment, shellEnvironmentNote } from "./shellEnvironment.js";

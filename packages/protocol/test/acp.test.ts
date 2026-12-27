@@ -68,7 +68,12 @@ class FakeSession {
         return;
       }
       if (this.script === "tool" || this.script === "permission") {
-        this.emit({ type: "tool_call", id: "tc1", name: "read_file", input: { path: "x" } });
+        this.emit({
+          type: "tool_call",
+          id: "tc1",
+          name: "read_file",
+          input: { path: "x" },
+        });
         if (this.script === "permission" && this.permissionHandler) {
           await this.permissionHandler({
             requestId: "p1",
@@ -77,9 +82,18 @@ class FakeSession {
             reason: "write outside",
           });
         }
-        this.emit({ type: "tool_result", toolCallId: "tc1", name: "read_file", content: "file body" });
+        this.emit({
+          type: "tool_result",
+          toolCallId: "tc1",
+          name: "read_file",
+          content: "file body",
+        });
       }
-      this.emit({ type: "message_delta", messageId: "m1", delta: { type: "text", text: `echo: ${text}` } });
+      this.emit({
+        type: "message_delta",
+        messageId: "m1",
+        delta: { type: "text", text: `echo: ${text}` },
+      });
       this.emit({ type: "status", status: "idle" });
     });
     return "started";
@@ -107,15 +121,24 @@ function transportPair() {
   let aWaiter: ((line: string | null) => void) | null = null;
   let bWaiter: ((line: string | null) => void) | null = null;
   const wakeA = (line: string | null) => {
-    if (aWaiter) { const w = aWaiter; aWaiter = null; w(line); }
-    else if (line !== null) aBuf.push(line);
+    if (aWaiter) {
+      const w = aWaiter;
+      aWaiter = null;
+      w(line);
+    } else if (line !== null) aBuf.push(line);
   };
   const wakeB = (line: string | null) => {
-    if (bWaiter) { const w = bWaiter; bWaiter = null; w(line); }
-    else if (line !== null) bBuf.push(line);
+    if (bWaiter) {
+      const w = bWaiter;
+      bWaiter = null;
+      w(line);
+    } else if (line !== null) bBuf.push(line);
   };
   const aTransport: RpcTransport = {
-    write: (line) => { if (!open) throw new Error("a closed"); wakeB(line.replace(/\n$/, "")); },
+    write: (line) => {
+      if (!open) throw new Error("a closed");
+      wakeB(line.replace(/\n$/, ""));
+    },
     readLine: () => {
       if (aBuf.length > 0) return Promise.resolve(aBuf.shift()!);
       if (!open) return Promise.resolve(null);
@@ -124,7 +147,10 @@ function transportPair() {
     close: () => wakeA(null),
   };
   const bTransport: RpcTransport = {
-    write: (line) => { if (!open) throw new Error("b closed"); wakeA(line.replace(/\n$/, "")); },
+    write: (line) => {
+      if (!open) throw new Error("b closed");
+      wakeA(line.replace(/\n$/, ""));
+    },
     readLine: () => {
       if (bBuf.length > 0) return Promise.resolve(bBuf.shift()!);
       if (!open) return Promise.resolve(null);
@@ -135,7 +161,11 @@ function transportPair() {
   return {
     aTransport,
     bTransport,
-    closeAll: () => { open = false; wakeA(null); wakeB(null); },
+    closeAll: () => {
+      open = false;
+      wakeA(null);
+      wakeB(null);
+    },
   };
 }
 
@@ -174,10 +204,10 @@ describe("ACP stdio adapter", () => {
 
   it("initialize returns the protocol version and agent capabilities", async () => {
     setup();
-    const res = await client.request<unknown, { protocolVersion: number; agentCapabilities: { loadSession: boolean } }>(
-      "initialize",
-      { protocolVersion: ACP_PROTOCOL_VERSION, clientInfo: { name: "t", version: "0" } },
-    );
+    const res = await client.request<unknown, { protocolVersion: number; agentCapabilities: { loadSession: boolean } }>("initialize", {
+      protocolVersion: ACP_PROTOCOL_VERSION,
+      clientInfo: { name: "t", version: "0" },
+    });
     expect(res.protocolVersion).toBe(ACP_PROTOCOL_VERSION);
     expect(res.agentCapabilities.loadSession).toBe(true);
   });
@@ -192,7 +222,9 @@ describe("ACP stdio adapter", () => {
 
   it("session/prompt streams updates and resolves with a stop reason at idle", async () => {
     setup("tool");
-    const updates: Array<{ update: { sessionUpdate: string; [k: string]: unknown } }> = [];
+    const updates: Array<{
+      update: { sessionUpdate: string; [k: string]: unknown };
+    }> = [];
     client.onNotification("session/update", (p) => updates.push(p as never));
     const { sessionId } = await client.request<unknown, { sessionId: string }>("session/new", {});
     const res = await client.request<unknown, { stopReason: string }>("session/prompt", {
@@ -228,7 +260,10 @@ describe("ACP stdio adapter", () => {
   it("session/prompt on an unknown session id errors", async () => {
     setup();
     await expect(
-      client.request("session/prompt", { sessionId: "nope", prompt: [{ type: "text", text: "x" }] }),
+      client.request("session/prompt", {
+        sessionId: "nope",
+        prompt: [{ type: "text", text: "x" }],
+      }),
     ).rejects.toThrow();
   });
 
@@ -262,8 +297,16 @@ describe("ACP stdio adapter", () => {
           cwd: o.cwd,
           id: o.sessionId,
           history: [
-            { type: "message", role: "assistant", id: "m1", content: [{ type: "text", text: "prior answer" }] },
-            { type: "plan", steps: [{ id: "s1", title: "step one", status: "completed" }] },
+            {
+              type: "message",
+              role: "assistant",
+              id: "m1",
+              content: [{ type: "text", text: "prior answer" }],
+            },
+            {
+              type: "plan",
+              steps: [{ id: "s1", title: "step one", status: "completed" }],
+            },
           ],
         });
         created.push(s);
@@ -272,7 +315,10 @@ describe("ACP stdio adapter", () => {
     });
     const updates: Array<{ update: { sessionUpdate: string } }> = [];
     client.onNotification("session/update", (p) => updates.push(p as never));
-    await client.request("session/load", { sessionId: "acp_existing", cwd: "/proj" });
+    await client.request("session/load", {
+      sessionId: "acp_existing",
+      cwd: "/proj",
+    });
     await new Promise((r) => setImmediate(r));
     const kinds = updates.map((u) => u.update.sessionUpdate);
     expect(kinds).toContain("agent_message_chunk");

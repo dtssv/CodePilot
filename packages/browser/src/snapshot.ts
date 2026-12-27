@@ -5,11 +5,7 @@ import type { SnapshotNode } from "./types.js";
  * model-facing refs (`e<number>`), never backend keys — the backend locator
  * vocabulary must not leak into model context, because the model should only
  * ever act through generation-validated refs. */
-export function renderSnapshotText(
-  nodes: SnapshotNode[],
-  refs: RefRecord[],
-  maxChars: number,
-): { text: string; fullText: string; truncated: boolean } {
+export function renderSnapshotText(nodes: SnapshotNode[], refs: RefRecord[], maxChars: number): { text: string; fullText: string; truncated: boolean } {
   const lines: string[] = [];
   for (let i = 0; i < nodes.length; i++) {
     const node = nodes[i]!;

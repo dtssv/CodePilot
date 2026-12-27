@@ -7,9 +7,9 @@ export default [
   {
     name: "seal-path-check-disabled",
     file: "packages/agentloop/src/agent-run/executeTurnTools.ts",
-    find: "if (precheck && precheck.path === sealedPathOf(effectiveInput)) {",
+    find: "if (precheck && precheck.target === sealedPermissionPrecheckTarget(tool, effectiveInput)) {",
     replace: "if (precheck) {",
-    test: "packages/core/test/inputPrepermission.test.ts",
+    test: "packages/subagent/test/inputPrepermission.test.ts",
     expectFail: "duplicate-key path mismatch discards the precheck",
   },
 ];

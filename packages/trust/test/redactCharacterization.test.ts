@@ -1,7 +1,7 @@
 // Leaf-ownership characterization for secret redaction — the security-critical
 // invariant: credentials in tool results must never reach session JSONL,
 // artifacts, or the model echo. False positives are acceptable by design;
-// false negatives are incidents — so the positive lane matters most.
+// false negatives are failures — so the positive lane matters most.
 import { describe, expect, test } from "vitest";
 import { redactSecrets, containsSecretShape } from "../src/redact.js";
 
@@ -57,7 +57,13 @@ describe("redactSecrets — negative lane and invariants", () => {
   });
 
   test("caller-supplied extra patterns apply after builtins", () => {
-    const extra = [{ name: "custom", re: /MYSECRET\d+/g, replace: "[REDACTED:custom]" } as const];
+    const extra = [
+      {
+        name: "custom",
+        re: /MYSECRET\d+/g,
+        replace: "[REDACTED:custom]",
+      } as const,
+    ];
     expect(redactSecrets("value MYSECRET123 end", extra)).toContain("[REDACTED:custom]");
     expect(redactSecrets("value MYSECRET123 end")).toContain("MYSECRET123");
   });

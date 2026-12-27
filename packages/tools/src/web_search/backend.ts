@@ -2,10 +2,7 @@ import type { CustomSearchTemplate, WebSearchConfig, WebSearchProvider } from "@
 import type { SearchLocale } from "./types.js";
 
 /** Conventional env var holding each backend's API key. */
-const ENV_KEY: Record<
-  "exa" | "tavily" | "parallel" | "firecrawl" | "brave" | "serper" | "google",
-  string
-> = {
+const ENV_KEY: Record<"exa" | "tavily" | "parallel" | "firecrawl" | "brave" | "serper" | "google", string> = {
   exa: "EXA_API_KEY",
   tavily: "TAVILY_API_KEY",
   parallel: "PARALLEL_API_KEY",
@@ -21,12 +18,12 @@ export function resolveSearchBackend(
   env: NodeJS.ProcessEnv = process.env,
 ): {
   provider: WebSearchProvider;
-  apiKey?: string;
-  cx?: string;
-  endpoint?: string;
-  engineId?: string;
-  env?: Record<string, string>;
-  custom?: CustomSearchTemplate;
+  apiKey?: string | undefined;
+  cx?: string | undefined;
+  endpoint?: string | undefined;
+  engineId?: string | undefined;
+  env?: Record<string, string> | undefined;
+  custom?: CustomSearchTemplate | undefined;
 } {
   // Explicit provider wins; its key comes from config or the conventional env.
   if (cfg?.provider) {
@@ -40,9 +37,13 @@ export function resolveSearchBackend(
         custom: cfg.custom,
       };
     }
-    const apiKey =
-      cfg.apiKey ?? (cfg.provider === "duckduckgo" ? undefined : env[ENV_KEY[cfg.provider]]);
-    return { provider: cfg.provider, apiKey, cx: cfg.cx ?? env.GOOGLE_CSE_ID, endpoint: cfg.endpoint };
+    const apiKey = cfg.apiKey ?? (cfg.provider === "duckduckgo" ? undefined : env[ENV_KEY[cfg.provider]]);
+    return {
+      provider: cfg.provider,
+      apiKey,
+      cx: cfg.cx ?? env.GOOGLE_CSE_ID,
+      endpoint: cfg.endpoint,
+    };
   }
   // Auto: report the first provider in the configured deterministic chain.
   return listAutoSearchBackends(cfg, env)[0] ?? { provider: "duckduckgo" };
@@ -76,14 +77,14 @@ export function describeSearchBackend(
   backend: WebSearchProvider;
   mode: "auto" | "explicit";
   keyed: boolean;
-  engineId?: string;
+  engineId?: string | undefined;
 } {
   const resolved = resolveSearchBackend(cfg, env);
   const out: {
     backend: WebSearchProvider;
     mode: "auto" | "explicit";
     keyed: boolean;
-    engineId?: string;
+    engineId?: string | undefined;
   } = {
     backend: resolved.provider,
     mode: cfg?.provider ? "explicit" : "auto",
@@ -93,10 +94,7 @@ export function describeSearchBackend(
   return out;
 }
 
-function keyedSearchBackends(
-  cfg: WebSearchConfig | undefined,
-  env: NodeJS.ProcessEnv,
-): ResolvedSearchBackend[] {
+function keyedSearchBackends(cfg: WebSearchConfig | undefined, env: NodeJS.ProcessEnv): ResolvedSearchBackend[] {
   const out: ResolvedSearchBackend[] = [];
   // A bare config key is legacy shorthand for Brave only when no custom
   // template owns it. When `custom` is present the same field fills `${ENV}`
@@ -112,7 +110,11 @@ function keyedSearchBackends(
   }
   if (env.SERPER_API_KEY) out.push({ provider: "serper", apiKey: env.SERPER_API_KEY });
   if (env.GOOGLE_API_KEY && env.GOOGLE_CSE_ID) {
-    out.push({ provider: "google", apiKey: env.GOOGLE_API_KEY, cx: env.GOOGLE_CSE_ID });
+    out.push({
+      provider: "google",
+      apiKey: env.GOOGLE_API_KEY,
+      cx: env.GOOGLE_CSE_ID,
+    });
   }
   // These providers are useful without credentials too, so keyed entries are
   // deduplicated against the keyless pool below. Keeping them in the keyed
@@ -152,19 +154,15 @@ function keylessApiSearchBackends(env: NodeJS.ProcessEnv): ResolvedSearchBackend
  * machine-readable evidence, so both strategies keep it strictly last: every
  * structured lane is preferred, and scraping only runs when nothing else can.
  */
-export function listAutoSearchBackends(
-  cfg: WebSearchConfig | undefined,
-  env: NodeJS.ProcessEnv = process.env,
-): ResolvedSearchBackend[] {
+export function listAutoSearchBackends(cfg: WebSearchConfig | undefined, env: NodeJS.ProcessEnv = process.env): ResolvedSearchBackend[] {
   if (cfg?.provider) return [resolveSearchBackend(cfg, env)];
   const keyed = keyedSearchBackends(cfg, env);
   const keylessApis = keylessApiSearchBackends(env);
   const htmlFallback: ResolvedSearchBackend = { provider: "duckduckgo" };
   const custom = configuredCustomSearchBackend(cfg);
   const customLayer = custom ? [custom] : [];
-  const ordered = cfg?.strategy === "keyed-first"
-    ? [...keyed, ...customLayer, ...keylessApis, htmlFallback]
-    : [...keylessApis, ...customLayer, ...keyed, htmlFallback];
+  const ordered =
+    cfg?.strategy === "keyed-first" ? [...keyed, ...customLayer, ...keylessApis, htmlFallback] : [...keylessApis, ...customLayer, ...keyed, htmlFallback];
   const out: ResolvedSearchBackend[] = [];
   const seen = new Set<string>();
   for (const backend of ordered) {
@@ -196,9 +194,7 @@ const PROVIDER_HOSTS: Record<Exclude<WebSearchProvider, "custom">, readonly stri
 };
 
 /** The closed inventory of built-in provider endpoint hosts, flattened. */
-const BUILTIN_SEARCH_HOSTS: ReadonlySet<string> = new Set(
-  Object.values(PROVIDER_HOSTS).flat(),
-);
+const BUILTIN_SEARCH_HOSTS: ReadonlySet<string> = new Set(Object.values(PROVIDER_HOSTS).flat());
 
 /** True when `host` is a built-in provider endpoint shipped with the binary —
  * never a custom template or endpoint override (those resolve to their own
@@ -222,10 +218,7 @@ function httpHost(url: string | undefined): string | undefined {
  * custom template only the URL authority matters: `${ENV}` there is filled
  * from env / `webSearch.env`; an unresolved or still-templated authority
  * yields [] (→ ask without a domain grant). */
-export function searchBackendHosts(
-  backend: ResolvedSearchBackend,
-  env: NodeJS.ProcessEnv = process.env,
-): string[] {
+export function searchBackendHosts(backend: ResolvedSearchBackend, env: NodeJS.ProcessEnv = process.env): string[] {
   if (backend.provider === "custom") {
     const tpl = backend.custom?.url ?? backend.endpoint ?? "";
     const m = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)/i.exec(tpl);
@@ -247,10 +240,7 @@ export function searchBackendHosts(
 
 /** Every host a `web_search` call may send the query to: the primary
  * provider first, then the auto-mode fallbacks, deduplicated. */
-export function webSearchHosts(
-  cfg: WebSearchConfig | undefined,
-  env: NodeJS.ProcessEnv = process.env,
-): string[] {
+export function webSearchHosts(cfg: WebSearchConfig | undefined, env: NodeJS.ProcessEnv = process.env): string[] {
   const out: string[] = [];
   for (const b of listAutoSearchBackends(cfg, env)) {
     for (const h of searchBackendHosts(b, env)) if (!out.includes(h)) out.push(h);
@@ -262,17 +252,14 @@ export interface SearchProviderMetadata {
   costModel: "keyless" | "free-tier" | "byo-key" | "paid" | "custom" | "unknown";
   privacyHosts: string[];
   needsKey: boolean;
-  signupUrl?: string;
-  dataRetentionNote?: string;
+  signupUrl?: string | undefined;
+  dataRetentionNote?: string | undefined;
 }
 
 /** Static, conservative cost/privacy metadata. Unknowns stay unknown rather
  * than inventing provider terms; endpoint overrides inherit the selected
  * provider implementation but expose the override host as the privacy host. */
-export function searchProviderMetadata(
-  backend: ResolvedSearchBackend,
-  env: NodeJS.ProcessEnv = process.env,
-): SearchProviderMetadata {
+export function searchProviderMetadata(backend: ResolvedSearchBackend, env: NodeJS.ProcessEnv = process.env): SearchProviderMetadata {
   const privacyHosts = searchBackendHosts(backend, env);
   switch (backend.provider) {
     case "duckduckgo":
@@ -306,7 +293,12 @@ export function searchProviderMetadata(
         signupUrl: "https://brave.com/search/api",
       };
     case "serper":
-      return { costModel: "free-tier", privacyHosts, needsKey: true, signupUrl: "https://serper.dev" };
+      return {
+        costModel: "free-tier",
+        privacyHosts,
+        needsKey: true,
+        signupUrl: "https://serper.dev",
+      };
     case "google":
       return {
         costModel: "free-tier",
@@ -315,7 +307,11 @@ export function searchProviderMetadata(
         signupUrl: "https://programmablesearchengine.google.com/",
       };
     case "custom":
-      return { costModel: "custom", privacyHosts, needsKey: Boolean(backend.apiKey) };
+      return {
+        costModel: "custom",
+        privacyHosts,
+        needsKey: Boolean(backend.apiKey),
+      };
     default:
       return { costModel: "unknown", privacyHosts, needsKey: false };
   }
@@ -328,7 +324,11 @@ export function searchProviderMetadata(
 export function resolveSearchLocale(
   query: string,
   cfg: WebSearchConfig | undefined,
-  overrides?: { language?: string; region?: string; freshness?: SearchLocale["freshness"] },
+  overrides?: {
+    language?: string | undefined;
+    region?: string | undefined;
+    freshness?: SearchLocale["freshness"] | undefined;
+  },
 ): SearchLocale {
   const freshness = overrides?.freshness ?? cfg?.freshness;
   const explicitLang = overrides?.language ?? cfg?.language;
@@ -337,8 +337,7 @@ export function resolveSearchLocale(
     return { language: explicitLang, region: explicitRegion, freshness };
   }
   // Kana/Hangul before Han: Japanese/Korean often mix kanji.
-  if (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(query))
-    return { language: "ja", region: "jp", freshness };
+  if (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(query)) return { language: "ja", region: "jp", freshness };
   if (/\p{Script=Hangul}/u.test(query)) return { language: "ko", region: "kr", freshness };
   if (/\p{Script=Han}/u.test(query)) return { language: "zh", region: "cn", freshness };
   return { freshness };

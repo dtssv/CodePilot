@@ -4,5 +4,5 @@
 export interface PluginTrustGate {
   isTrusted(name: string, currentHash: string): boolean;
   /** The recorded hash, or null when never approved. */
-  recorded?(name: string): string | null;
+  recorded?(name: string): string | null | undefined;
 }

@@ -7,7 +7,11 @@ import { rowsFromLocalTree, rowsFromRpcPayload, resolveBranchRows } from "../src
 import type { Event } from "@codepilot/core";
 
 function msg(role: string, text: string): Event {
-  return { type: "message", role, content: [{ type: "text", text }] } as unknown as Event;
+  return {
+    type: "message",
+    role,
+    content: [{ type: "text", text }],
+  } as unknown as Event;
 }
 
 describe("rowsFromLocalTree", () => {
@@ -17,7 +21,11 @@ describe("rowsFromLocalTree", () => {
     for (let i = 1; i <= 35; i++) {
       const id = `n${i}`;
       order.push(id);
-      nodes.set(id, { id, event: msg("user", `text ${i}`), ...(i === 34 ? { label: "marked" } : {}) });
+      nodes.set(id, {
+        id,
+        event: msg("user", `text ${i}`),
+        ...(i === 34 ? { label: "marked" } : {}),
+      });
     }
     const rows = rowsFromLocalTree({ order, nodes });
     expect(rows).toHaveLength(30);
@@ -32,7 +40,13 @@ describe("rowsFromRpcPayload", () => {
     const rows = rowsFromRpcPayload({
       nodes: [
         { id: "b", index: 2, category: "user", text: "second" },
-        { id: "a", index: 1, category: "user", text: "first", userLabel: "start" },
+        {
+          id: "a",
+          index: 1,
+          category: "user",
+          text: "first",
+          userLabel: "start",
+        },
       ],
     });
     expect(rows.map((r) => r.id)).toEqual(["a", "b"]);
@@ -49,7 +63,9 @@ describe("resolveBranchRows", () => {
     const session = faceify({
       getBranchTree: () => local,
       getLeafNodeId: () => "x",
-      branchNodes: async () => ({ nodes: [{ id: "r", index: 1, category: "user", text: "remote" }] }),
+      branchNodes: async () => ({
+        nodes: [{ id: "r", index: 1, category: "user", text: "remote" }],
+      }),
     });
     const listing = await resolveBranchRows(session);
     expect(listing!.rows[0]!.text).toContain("local");
@@ -58,7 +74,10 @@ describe("resolveBranchRows", () => {
 
   it("falls back to RPC carrying its leafId", async () => {
     const session = {
-      branchNodes: async () => ({ nodes: [{ id: "r", index: 1, category: "user", text: "remote" }], leafId: "r" }),
+      branchNodes: async () => ({
+        nodes: [{ id: "r", index: 1, category: "user", text: "remote" }],
+        leafId: "r",
+      }),
     };
     const listing = await resolveBranchRows(session);
     expect(listing!.rows[0]!.text).toBe("remote");

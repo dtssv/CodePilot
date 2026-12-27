@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noArrayIndexKey: positional rendered rows have no stable id; index preserves display order
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { errorRecoveryCopy, compactionAnnotation, compactionTitle, noticeKindLabel, formatCopy, attemptRowCopy, retryRowCopy } from "@codepilot/ui-kit";
 
@@ -60,11 +61,7 @@ export function FileStrip({ files }: { files: SavedUpload[] }): React.ReactEleme
   return (
     <div className="flex max-w-[88%] flex-wrap justify-end gap-2">
       {files.map((f) => (
-        <div
-          key={f.path}
-          title={f.path}
-          className="flex max-w-[14rem] items-center gap-1.5 rounded-[10px] bg-[var(--color-surface-sunken)] px-2.5 py-1.5"
-        >
+        <div key={f.path} title={f.path} className="flex max-w-[14rem] items-center gap-1.5 rounded-[10px] bg-[var(--color-surface-sunken)] px-2.5 py-1.5">
           <FileIcon className="h-3.5 w-3.5 shrink-0 text-[var(--color-ink-dim)]" />
           <span className="truncate text-[12px] text-[var(--color-ink)]">{f.name}</span>
         </div>
@@ -76,9 +73,7 @@ export function FileStrip({ files }: { files: SavedUpload[] }): React.ReactEleme
 /** Drop the machine-facing upload note from older sessions that baked it into
  * the user message text. New sessions keep the note out of the event. */
 function scrubUploadNote(text: string): string {
-  return text
-    .replace(/\n*\nAttached files \(saved in the workspace[\s\S]*$/i, "")
-    .trim();
+  return text.replace(/\n*\nAttached files \(saved in the workspace[\s\S]*$/i, "").trim();
 }
 
 /** Collapsible "extended thinking" block shown above an assistant answer.
@@ -100,23 +95,13 @@ export function ReasoningBlock({ text, streaming }: { text: string; streaming: b
         <span className="shrink-0">{streaming && !userToggled ? t("Thinking") : t("Thought")}</span>
         <ChevronIcon open={open} className="h-3 w-3 shrink-0 opacity-50" />
       </button>
-      {open && (
-        <div className="py-1 text-[12px] leading-5 whitespace-pre-wrap text-[var(--color-ink-dim)]">
-          {text}
-        </div>
-      )}
+      {open && <div className="py-1 text-[12px] leading-5 whitespace-pre-wrap text-[var(--color-ink-dim)]">{text}</div>}
     </div>
   );
 }
 
 /** Mid-run inject — left-aligned chip inside the turn, not a chat bubble. */
-export function SteerChip({
-  text,
-  density,
-}: {
-  text: string;
-  density: Density;
-}): React.ReactElement | null {
+export function SteerChip({ text, density }: { text: string; density: Density }): React.ReactElement | null {
   const body = text.trim();
   if (!body) return null;
   return (
@@ -144,25 +129,15 @@ function UndoNoticeRow({ text }: { text: string }): React.ReactElement {
   return (
     <div className="flex animate-fade-in items-center gap-2 py-1 text-[12px] text-[var(--color-ink-faint)]">
       <UndoIcon className="h-3 w-3 shrink-0" />
-      <span className="min-w-0 flex-1 truncate">
-        {label ? `${t("Turn file edits reverted")} — ${label}` : t("Turn file edits reverted")}
-      </span>
+      <span className="min-w-0 flex-1 truncate">{label ? `${t("Turn file edits reverted")} — ${label}` : t("Turn file edits reverted")}</span>
     </div>
   );
 }
 
 export { formatUserMessageTime } from "../../state/messageTime.js";
 
-export function MessageView({
-  msg,
-  density,
-  at,
-}: {
-  msg: MessageRow;
-  density: Density;
-  at?: number;
-}): React.ReactElement | null {
- // Assistant text is rendered inside AssistantTurnView (one avatar per Q&A).
+export function MessageView({ msg, density, at }: { msg: MessageRow; density: Density; at?: number }): React.ReactElement | null {
+  // Assistant text is rendered inside AssistantTurnView (one avatar per Q&A).
   if (msg.role !== "user") return null;
   if (msg.text.trimStart().startsWith("<undo_notice>")) {
     return <UndoNoticeRow text={msg.text} />;
@@ -178,15 +153,7 @@ export function MessageView({
  * render as regular body text so a pasted stack trace doesn't scream.
  * Forking ends the copy right before this message — the next prompt in the
  * fork replaces it while the original session keeps every event. */
-function UserMessageView({
-  msg,
-  density,
-  at,
-}: {
-  msg: MessageRow;
-  density: Density;
-  at?: number;
-}): React.ReactElement {
+function UserMessageView({ msg, at }: { msg: MessageRow; density: Density; at?: number }): React.ReactElement {
   const onFork = useContext(ForkUserMessageContext);
   const onEdit = useContext(EditUserMessageContext);
   const undoAnchor = useContext(UndoUserMessageContext);
@@ -228,12 +195,7 @@ function UserMessageView({
                 findable without hovering. */}
             <div className="cp-msg-actions">
               {undoAnchor?.messageId === msg.id ? (
-                <button
-                  type="button"
-                  title={t("Undo this turn's file edits")}
-                  onClick={() => undoAnchor.undo()}
-                  className="cp-msg-action"
-                >
+                <button type="button" title={t("Undo this turn's file edits")} onClick={() => undoAnchor.undo()} className="cp-msg-action">
                   <UndoIcon className="h-3.5 w-3.5" />
                 </button>
               ) : null}
@@ -249,12 +211,7 @@ function UserMessageView({
                 </button>
               ) : null}
               {onFork ? (
-                <button
-                  type="button"
-                  title={t("Create a new session from this message")}
-                  onClick={() => onFork(msg.id)}
-                  className="cp-msg-action"
-                >
+                <button type="button" title={t("Create a new session from this message")} onClick={() => onFork(msg.id)} className="cp-msg-action">
                   <ForkIcon className="h-3.5 w-3.5" />
                 </button>
               ) : null}
@@ -269,15 +226,7 @@ function UserMessageView({
 
 /** Long user text stays in the document and is clipped to the first lines, so
  * copy still returns the whole prompt. Past 12 lines the clip shows 8. */
-function FoldedUserText({
-  text,
-  className,
-  fadeColor,
-}: {
-  text: string;
-  className: string;
-  fadeColor?: string;
-}): React.ReactElement {
+function FoldedUserText({ text, className, fadeColor }: { text: string; className: string; fadeColor?: string }): React.ReactElement {
   const bodyRef = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [lines, setLines] = useState(0);
@@ -301,7 +250,7 @@ function FoldedUserText({
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [text]);
+  }, []);
   const folded = userPromptNeedsFold(lines) && !expanded;
   return (
     <div>
@@ -314,7 +263,10 @@ function FoldedUserText({
                 maxHeight: lineHeight * USER_PROMPT_FOLD_SHOW,
                 overflow: "hidden",
                 ...(fadeColor
-                  ? { maskImage: `linear-gradient(to bottom, #000 60%, transparent)`, WebkitMaskImage: `linear-gradient(to bottom, #000 60%, transparent)` }
+                  ? {
+                      maskImage: `linear-gradient(to bottom, #000 60%, transparent)`,
+                      WebkitMaskImage: `linear-gradient(to bottom, #000 60%, transparent)`,
+                    }
                   : {}),
               }
             : undefined
@@ -377,13 +329,7 @@ export function CopyButton({ text }: { text: string }): React.ReactElement {
 
 /** "Waiting for model · 12s" / "Running bash, grep · 34s" — tells the user
  * whether a slow turn is stuck on the provider or on a tool. */
-export function ActivityRow({
-  activity,
-  plan,
-}: {
-  activity?: Activity;
-  plan?: PlanStep[];
-}): React.ReactElement {
+export function ActivityRow({ activity, plan }: { activity?: Activity; plan?: PlanStep[] }): React.ReactElement {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
@@ -399,10 +345,7 @@ export function ActivityRow({
       : undefined;
   if (!activity) return <ThinkingRow label={stepLabel ?? t("Thinking")} sub={stepLabel ? t("Thinking") : undefined} />;
   const secs = Math.max(0, Math.round((now - activity.since) / 1000));
-  const detail =
-    activity.phase === "model"
-      ? t("Waiting for model response")
-      : `${t("Running tools")}: ${(activity.tools ?? []).join(", ")}`;
+  const detail = activity.phase === "model" ? t("Waiting for model response") : `${t("Running tools")}: ${(activity.tools ?? []).join(", ")}`;
   // When a plan step is active, lead with it and demote the tool/model line to
   // a dim sub-label; otherwise keep the original single line.
   if (stepLabel) return <ThinkingRow label={stepLabel} sub={`${detail} · ${secs}s`} />;
@@ -417,9 +360,7 @@ export function ThinkingRow({ label, sub }: { label: string; sub?: string }): Re
       </span>
       <span className="flex min-w-0 flex-col">
         <span className="cp-shimmer font-medium">{label}…</span>
-        {sub && (
-          <span className="mt-0.5 truncate text-[11px] text-[var(--color-ink-faint)]">{sub}</span>
-        )}
+        {sub && <span className="mt-0.5 truncate text-[11px] text-[var(--color-ink-faint)]">{sub}</span>}
       </span>
     </div>
   );
@@ -429,21 +370,15 @@ export function ThinkingRow({ label, sub }: { label: string; sub?: string }): Re
  * candidate, click enlarges into the lightbox. Bytes come through the
  * workspace file channel (the transcript event carries only paths), so a host
  * without file access degrades to the plain notice text. */
-function MediaImageCard({
-  paths,
-  width,
-  height,
-  label,
-}: {
-  paths: string[];
-  width?: number;
-  height?: number;
-  label: string;
-}): React.ReactElement {
+function MediaImageCard({ paths, width, height, label }: { paths: string[]; width?: number; height?: number; label: string }): React.ReactElement {
   const fetchImage = useContext(MediaImageFetchContext);
   /** null = still loading; array = fetch settled (entries missing when their
    * file is unreadable — the notice text below still lists every path). */
-  const [images, setImages] = useState<Array<{ path: string; mediaType: string; base64: string }> | null>(fetchImage ? null : []);
+  const [images, setImages] = useState<Array<{
+    path: string;
+    mediaType: string;
+    base64: string;
+  }> | null>(fetchImage ? null : []);
   const [preview, setPreview] = useState<PreviewImage | null>(null);
   const pathsKey = paths.join("\n");
 
@@ -482,14 +417,16 @@ function MediaImageCard({
             key={img.path}
             type="button"
             title={img.path}
-            onClick={() => setPreview({ name: img.path.split("/").pop() ?? img.path, mediaType: img.mediaType, base64: img.base64 })}
+            onClick={() =>
+              setPreview({
+                name: img.path.split("/").pop() ?? img.path,
+                mediaType: img.mediaType,
+                base64: img.base64,
+              })
+            }
             className="overflow-hidden rounded-sm border border-[var(--color-edge)] transition-colors hover:border-[var(--color-ink-faint)]"
           >
-            <img
-              src={`data:${img.mediaType};base64,${img.base64}`}
-              alt={img.path}
-              className="h-32 w-32 object-cover sm:h-36 sm:w-36"
-            />
+            <img src={`data:${img.mediaType};base64,${img.base64}`} alt={img.path} className="h-32 w-32 object-cover sm:h-36 sm:w-36" />
           </button>
         ))}
       </div>
@@ -518,12 +455,14 @@ function SystemNotice({
   mediaHeight?: number;
 }): React.ReactElement {
   const [open, setOpen] = useState(false);
-  const lines = text.split("\n").map((line) => line.trimEnd()).filter((line) => line.trim().length > 0);
+  const lines = text
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim().length > 0);
   const head = lines[0] ?? t("System notice");
   const label = noticeKindLabel(noticeKind);
-  const media = mediaKind === "image" && mediaPaths !== undefined && mediaPaths.length > 0
-    ? { paths: mediaPaths, width: mediaWidth, height: mediaHeight }
-    : undefined;
+  const media =
+    mediaKind === "image" && mediaPaths !== undefined && mediaPaths.length > 0 ? { paths: mediaPaths, width: mediaWidth, height: mediaHeight } : undefined;
   if (media) {
     return (
       <div>
@@ -592,11 +531,7 @@ export function MiscRow({
     }
     case "error":
       return (
-        <div
-          className={`animate-fade-in py-1 text-[13px] ${
-            row.recoverable ? "text-[var(--color-warn)]" : "text-[var(--color-remove)]"
-          }`}
-        >
+        <div className={`animate-fade-in py-1 text-[13px] ${row.recoverable ? "text-[var(--color-warn)]" : "text-[var(--color-remove)]"}`}>
           <div className="flex items-start gap-2">
             <AlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <div className="min-w-0 flex-1">
@@ -616,17 +551,13 @@ export function MiscRow({
         </div>
       );
     case "compaction":
-      return (
-        <CompactionNote
-          summary={row.summary}
-          foldKind={row.foldKind}
-          level={row.level}
-          rungs={row.rungs}
-          summaryFailure={row.summaryFailure}
-        />
-      );
+      return <CompactionNote summary={row.summary} foldKind={row.foldKind} level={row.level} rungs={row.rungs} summaryFailure={row.summaryFailure} />;
     case "mode":
-      return <Divider icon={<SparkIcon className="h-3 w-3" />}>{t("Mode switched to")} {row.mode}</Divider>;
+      return (
+        <Divider icon={<SparkIcon className="h-3 w-3" />}>
+          {t("Mode switched to")} {row.mode}
+        </Divider>
+      );
     case "system_notice":
       return (
         <SystemNotice
@@ -648,7 +579,10 @@ export function MiscRow({
 
 function BrowserDirectNote({ command, output, ok }: { command: string; output: string; ok: boolean }): React.ReactElement {
   const [open, setOpen] = useState(false);
-  const lines = output.split("\n").map((line) => line.trimEnd()).filter((line) => line.trim().length > 0);
+  const lines = output
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim().length > 0);
   const cap = 8;
   const shown = open ? lines : lines.slice(0, cap);
   const hidden = Math.max(0, lines.length - shown.length);
@@ -701,28 +635,44 @@ export function CompactionNote({
   summaryFailure?: { outcome: "aborted" | "hard-trim-fallback" };
 }): React.ReactElement {
   const [open, setOpen] = useState(false);
- // micro-fold is a routine, lossless token prune (old large tool results
- // swapped for retrievable stubs) — present it quietly, not as a scary
- // "context compacted". A real summary compaction is lossy and keeps the
- // original wording.
+  // micro-fold is a routine, lossless token prune (old large tool results
+  // swapped for retrievable stubs) — present it quietly, not as a scary
+  // "context compacted". A real summary compaction is lossy and keeps the
+  // original wording.
   const microFold = foldKind === "micro-fold";
   const budgetReset = rungs?.some((rung) => "rung" in rung && rung.rung === "budget-reset") === true;
-  const label = compactionTitle({ ...(foldKind ? { foldKind } : {}), budgetReset });
+  const label = compactionTitle({
+    ...(foldKind ? { foldKind } : {}),
+    budgetReset,
+  });
   const finalRung = rungs?.at(-1);
-  const tokenTrend = finalRung && finalRung.tokensAfter < finalRung.tokensBefore
-    ? `${finalRung.tokensBefore}→${finalRung.tokensAfter} tokens`
-    : undefined;
+  const tokenTrend = finalRung && finalRung.tokensAfter < finalRung.tokensBefore ? `${finalRung.tokensBefore}→${finalRung.tokensAfter} tokens` : undefined;
   return (
     <div>
       <button type="button" onClick={() => setOpen((v) => !v)} className="w-full">
         <Divider icon={<LayersIcon className="h-3 w-3" />}>
           {t(label)}
-          {level && level !== "verbatim" && <span className="text-[var(--color-ink-faint)]">· {t("level")} {t(level)}</span>}
+          {level && level !== "verbatim" && (
+            <span className="text-[var(--color-ink-faint)]">
+              · {t("level")} {t(level)}
+            </span>
+          )}
           {(budgetReset || summaryFailure?.outcome === "hard-trim-fallback") && (
             <span className="text-[var(--color-warn)]">
-              · {budgetReset
-                ? t(compactionAnnotation({ kind: "budget-reset", form: "short" }))
-                : t(compactionAnnotation({ kind: "hard-trim-fallback", form: "short" }))}
+              ·{" "}
+              {budgetReset
+                ? t(
+                    compactionAnnotation({
+                      kind: "budget-reset",
+                      form: "short",
+                    }),
+                  )
+                : t(
+                    compactionAnnotation({
+                      kind: "hard-trim-fallback",
+                      form: "short",
+                    }),
+                  )}
             </span>
           )}
           {tokenTrend && <span className="text-[var(--color-ink-faint)]">· {tokenTrend}</span>}
@@ -739,9 +689,7 @@ export function CompactionNote({
             </div>
           )}
           {microFold ? (
-            <pre className="m-0 whitespace-pre-wrap font-sans text-[12px] leading-[1.55] text-[var(--color-ink-dim)]">
-              {summary}
-            </pre>
+            <pre className="m-0 whitespace-pre-wrap font-sans text-[12px] leading-[1.55] text-[var(--color-ink-dim)]">{summary}</pre>
           ) : (
             <div className="cp-md text-[13px] leading-[1.55] text-[var(--color-ink-dim)] [&_.cp-md]:text-[13px]">
               <Markdown text={summary} final />

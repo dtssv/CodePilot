@@ -7,7 +7,7 @@ import type { CommandInfo } from "./commands.js";
 
 export interface RankedCommand {
   command: CommandInfo;
- /** Lower is better. */
+  /** Lower is better. */
   score: number;
 }
 
@@ -29,11 +29,7 @@ export function fuzzyScore(command: CommandInfo, query: string): number | null {
   return null;
 }
 
-export function filterCommands(
-  commands: readonly CommandInfo[],
-  query: string,
-  limit = 12,
-): CommandInfo[] {
+export function filterCommands(commands: readonly CommandInfo[], query: string, limit = 12): CommandInfo[] {
   const ranked: RankedCommand[] = [];
   for (const c of commands) {
     const score = fuzzyScore(c, query);
@@ -63,20 +59,16 @@ export function commonPrefix(names: readonly string[]): string {
 }
 
 export interface TabCompleteResult {
- /** Full input after completion, e.g. `/connect`. */
+  /** Full input after completion, e.g. `/connect`. */
   nextInput: string;
- /** Selection index to keep in the filtered list. */
+  /** Selection index to keep in the filtered list. */
   nextSelected: number;
- /** When true the palette can close (unique full name completed). */
+  /** When true the palette can close (unique full name completed). */
   closePalette: boolean;
 }
 
 /** Shell-style Tab completion for slash commands. */
-export function tabCompleteCommand(
-  commands: readonly CommandInfo[],
-  query: string,
-  selected: number,
-): TabCompleteResult | null {
+export function tabCompleteCommand(commands: readonly CommandInfo[], query: string, selected: number): TabCompleteResult | null {
   const filtered = filterCommands(commands, query);
   if (filtered.length === 0) return null;
 
@@ -84,7 +76,7 @@ export function tabCompleteCommand(
   const names = filtered.map((c) => c.name);
   const sel = Math.min(Math.max(0, selected), filtered.length - 1);
 
- // Already a full command name → cycle to the next candidate.
+  // Already a full command name → cycle to the next candidate.
   const exactIdx = names.findIndex((n) => n.toLowerCase() === q);
   if (exactIdx >= 0 && filtered.length > 1) {
     const next = (exactIdx + 1) % filtered.length;
@@ -95,7 +87,7 @@ export function tabCompleteCommand(
     return { nextInput: `/${names[0]}`, nextSelected: 0, closePalette: true };
   }
 
- // Prefer prefix matches for common-prefix extension (ignore desc-only hits).
+  // Prefer prefix matches for common-prefix extension (ignore desc-only hits).
   const prefixHits = names.filter((n) => n.toLowerCase().startsWith(q));
   if (prefixHits.length > 1) {
     const shared = commonPrefix(prefixHits.map((n) => n.toLowerCase()));
@@ -106,7 +98,7 @@ export function tabCompleteCommand(
         closePalette: false,
       };
     }
- // Shared prefix already typed — complete the highlighted row.
+    // Shared prefix already typed — complete the highlighted row.
     const name = names[sel]!;
     return {
       nextInput: `/${name}`,
@@ -115,7 +107,7 @@ export function tabCompleteCommand(
     };
   }
 
- // Unique prefix hit or fuzzy-only list: take selected (usually rank #0).
+  // Unique prefix hit or fuzzy-only list: take selected (usually rank #0).
   const name = names[sel]!;
   const uniquePrefix = prefixHits.length === 1 && prefixHits[0]!.toLowerCase() === name.toLowerCase();
   return {

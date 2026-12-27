@@ -8,7 +8,11 @@ import { batchEndsIdle } from "../src/ui/state.js";
 
 const status = (s: string): Event => ({ type: "status", status: s }) as Event;
 const delta = (id: string): Event =>
-  ({ type: "message_delta", messageId: id, delta: { type: "text", text: "x" } }) as Event;
+  ({
+    type: "message_delta",
+    messageId: id,
+    delta: { type: "text", text: "x" },
+  }) as Event;
 
 describe("batchEndsIdle", () => {
   it("true when the only status event is idle", () => {

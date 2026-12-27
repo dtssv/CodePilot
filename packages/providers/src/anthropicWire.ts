@@ -9,7 +9,7 @@ import { contentHasRuntimeContext } from "./runtimeContext.js";
 export function toAnthropicTool(
   tool: ProviderToolDef,
   attachCacheControl: boolean,
-  cacheControl: { type: "ephemeral"; ttl?: "1h" },
+  cacheControl: { type: "ephemeral"; ttl?: "1h" | undefined },
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {
     name: tool.name,
@@ -25,7 +25,8 @@ export function toAnthropicTool(
 /**
  * Lift harness `<runtime_context>` out of the conversation so it never becomes
  * a `user` block that `mergeConsecutiveRoles` would glue onto tool_results.
- * Returned notes ride an uncached trailing `system` text block instead.
+ * Returned notes ride an uncached trailing user message so `system` stays
+ * byte-stable and the cache breakpoint sits before the volatile tail.
  */
 export function peelRuntimeContextMessages(messages: ProviderMessage[]): {
   history: ProviderMessage[];
@@ -49,10 +50,9 @@ export function peelRuntimeContextMessages(messages: ProviderMessage[]): {
   return { history, runtimeNotes };
 }
 
-
 export function toAnthropicMessage(m: ProviderMessage): Record<string, unknown> {
   if (m.role === "system") {
- // Anthropic takes system as a top-level field; promote text.
+    // Anthropic takes system as a top-level field; promote text.
     const text = m.content
       .filter((c): c is { type: "text"; text: string } => c.type === "text")
       .map((c) => c.text)
@@ -74,6 +74,13 @@ export function toAnthropicMessage(m: ProviderMessage): Record<string, unknown> 
         type: "document",
         source: { type: "base64", media_type: c.mediaType, data: c.base64 },
       });
+    } else if (c.type === "audio") {
+      // The Anthropic Messages API has no audio input content block. Replace
+      // the attachment with an explicit note instead of silently dropping it.
+      content.push({
+        type: "text",
+        text: `[audio attachment omitted: the Anthropic Messages API does not accept audio input (${c.mediaType})]`,
+      });
     } else if (c.type === "tool_use") {
       content.push({
         type: "tool_use",
@@ -92,7 +99,11 @@ export function toAnthropicMessage(m: ProviderMessage): Record<string, unknown> 
       // Extended-thinking replay: once tool results follow, Anthropic rejects
       // the turn unless the original thinking blocks come back verbatim with
       // their signature. Unsigned reasoning is never put on the wire.
-      content.push({ type: "thinking", thinking: c.text, signature: c.signature });
+      content.push({
+        type: "thinking",
+        thinking: c.text,
+        signature: c.signature,
+      });
     }
   }
   return { role: m.role, content };
@@ -106,12 +117,12 @@ export function toAnthropicMessage(m: ProviderMessage): Record<string, unknown> 
 export function markConversationCache(
   messages: Array<Record<string, unknown>>,
   enabled: boolean,
-  cacheControl: { type: "ephemeral"; ttl?: "1h" },
+  cacheControl: { type: "ephemeral"; ttl?: "1h" | undefined },
   budget: number,
 ): number {
   if (!enabled || budget <= 0 || messages.length < 2) return 0;
   const isVolatile = (m: Record<string, unknown>): boolean => {
-    const content = m.content as Array<{ type?: string; text?: string }> | undefined;
+    const content = m.content as Array<{ type?: string | undefined; text?: string | undefined }> | undefined;
     return Array.isArray(content) && content.some((c) => c.type === "text" && c.text?.includes("<runtime_context>"));
   };
   const markOne = (m: Record<string, unknown>): boolean => {
@@ -126,11 +137,13 @@ export function markConversationCache(
     }
     return false;
   };
-  // Walk backward from the current turn (the final message), skipping the
-  // volatile tail, and mark up to `budget` stable messages.
+  // Walk backward from the current turn, skipping the volatile tail, and
+  // mark up to `budget` stable messages. A trailing runtime_context user
+  // message is outside the cached prefix, so skip it before the current turn.
   let placed = 0;
-  let idx = messages.length - 1; // skip the current turn
-  idx--;
+  let idx = messages.length - 1;
+  while (idx >= 0 && isVolatile(messages[idx]!)) idx--;
+  if (idx === messages.length - 1) idx--; // skip the current turn
   while (idx >= 0 && placed < budget) {
     const m = messages[idx]!;
     if (!isVolatile(m) && markOne(m)) placed += 1;
@@ -148,17 +161,12 @@ export function markConversationCache(
  * that rewrites already-sent tool_results and busts the prompt-cache prefix
  * (OpenAI already has the same guard). Prefer `peelRuntimeContextMessages`.
  */
-export function mergeConsecutiveRoles(
-  messages: Array<Record<string, unknown>>,
-): Array<Record<string, unknown>> {
+export function mergeConsecutiveRoles(messages: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
   return mergeAdjacentRoles(messages, (prev, cur) => {
     if (prev.role !== cur.role || !Array.isArray(prev.content) || !Array.isArray(cur.content)) {
       return false;
     }
-    if (
-      prev.role === "user" &&
-      (contentHasRuntimeContext(prev.content) || contentHasRuntimeContext(cur.content))
-    ) {
+    if (prev.role === "user" && (contentHasRuntimeContext(prev.content) || contentHasRuntimeContext(cur.content))) {
       return false;
     }
     prev.content = [...(prev.content as unknown[]), ...(cur.content as unknown[])];

@@ -1,18 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  findMentionAtCaret,
-  formatComposerRef,
-  mergeRefsIntoPrompt,
-  newComposerRef,
-} from "../src/state/composerRefs.js";
+import { findMentionAtCaret, formatComposerRef, mergeRefsIntoPrompt, newComposerRef } from "../src/state/composerRefs.js";
 
 describe("composerRefs", () => {
   it("formats path and range refs", () => {
     expect(formatComposerRef(newComposerRef({ path: "a/b.md" }))).toBe("@a/b.md");
-    expect(
-      formatComposerRef(newComposerRef({ path: "a.ts", startLine: 3, endLine: 9 })),
-    ).toBe("@a.ts:L3-9");
+    expect(formatComposerRef(newComposerRef({ path: "a.ts", startLine: 3, endLine: 9 }))).toBe("@a.ts:L3-9");
   });
 
   it("merges chips ahead of free text", () => {

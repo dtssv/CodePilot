@@ -2,23 +2,23 @@ import {
   applyPluginUserConfigWrite,
   describeMarketplaceEntry,
   discoverPlugins,
-  readUserConfigFile,
-  writeUserConfigFile,
-  resolvePluginUserConfig,
-  validatePluginUserConfigValue,
   inspectPluginSource,
   installPlugin,
   listPluginMarket,
-  pluginSensitiveTrusted,
   PluginTrustStore,
+  pluginSensitiveTrusted,
+  readUserConfigFile,
+  resolvePluginUserConfig,
   searchMarketplace,
   trustPlugin,
   uninstallPlugin,
+  validatePluginUserConfigValue,
+  writeUserConfigFile,
 } from "@codepilot/core";
 import { ErrorCode, RpcError } from "../../rpc.js";
 import type { ServerContext } from "../context.js";
 
-export async function handlePluginsMarket(p: { query?: string }): Promise<{
+export async function handlePluginsMarket(p: { query?: string | undefined }): Promise<{
   plugins: Awaited<ReturnType<typeof listPluginMarket>>;
   describe: Record<string, string>;
 }> {
@@ -38,16 +38,34 @@ export async function handlePluginsList(ctx: ServerContext): Promise<{
     enabled: boolean;
     trusted: boolean;
     /** Manifest-declared user configuration schema, when the plugin has one. */
-    userConfig?: Record<string, { type: "string" | "number" | "boolean"; title?: string; description?: string; default?: string | number | boolean; options?: string[] }>;
+    userConfig?:
+      | Record<
+          string,
+          {
+            type: "string" | "number" | "boolean";
+            title?: string | undefined;
+            description?: string | undefined;
+            default?: string | number | boolean | undefined;
+            options?: string[] | undefined;
+          }
+        >
+      | undefined;
     /** Effective values after resolution: user setting or declared default. */
-    userConfigValues?: Record<string, string | number | boolean>;
+    userConfigValues?: Record<string, string | number | boolean> | undefined;
   }>;
 }> {
   const discovered = await discoverPlugins(ctx.defaultCwd);
   const trust = new PluginTrustStore();
   await trust.load();
-  const { raw } = await readUserConfigFile().catch(() => ({ raw: {} as Record<string, unknown> }));
-  const stored = (raw as { pluginConfig?: Record<string, Record<string, string | number | boolean>> }).pluginConfig ?? {};
+  const { raw } = await readUserConfigFile().catch(() => ({
+    raw: {} as Record<string, unknown>,
+  }));
+  const stored =
+    (
+      raw as {
+        pluginConfig?: Record<string, Record<string, string | number | boolean>> | undefined;
+      }
+    ).pluginConfig ?? {};
   return {
     plugins: [...discovered.values()].map((pl) => {
       const sensitive = !!(pl.manifest.hooks || pl.manifest.mcpServers || pl.manifest.runtime);
@@ -59,7 +77,12 @@ export async function handlePluginsList(ctx: ServerContext): Promise<{
         source: pl.source,
         enabled: pl.manifest.enabled !== false,
         trusted: !sensitive || pluginSensitiveTrusted(pl, trust),
-        ...(schema ? { userConfig: schema, userConfigValues: resolvePluginUserConfig(pl.manifest, stored[pl.manifest.name]) } : {}),
+        ...(schema
+          ? {
+              userConfig: schema,
+              userConfigValues: resolvePluginUserConfig(pl.manifest, stored[pl.manifest.name]),
+            }
+          : {}),
       };
     }),
   };
@@ -74,7 +97,7 @@ export async function handlePluginSetUserConfig(p: {
   plugin: string;
   key: string;
   value: string | number | boolean | null;
-  cwd?: string;
+  cwd?: string | undefined;
 }): Promise<{ ok: true }> {
   const discovered = await discoverPlugins(p.cwd ?? process.cwd());
   const plugin = [...discovered.values()].find((pl) => pl.manifest.name === p.plugin);
@@ -93,30 +116,31 @@ export async function handlePluginSetUserConfig(p: {
   return { ok: true };
 }
 
-export async function handlePluginsInspect(p: {
-  source?: string;
-}): Promise<Awaited<ReturnType<typeof inspectPluginSource>>> {
+export async function handlePluginsInspect(p: { source?: string | undefined }): Promise<Awaited<ReturnType<typeof inspectPluginSource>>> {
   if (!p?.source?.trim()) throw new RpcError(ErrorCode.InvalidParams, "source required");
   return inspectPluginSource(p.source.trim());
 }
 
 export async function handlePluginsInstall(p: {
-  source?: string;
-  force?: boolean;
+  source?: string | undefined;
+  force?: boolean | undefined;
+  expectedHash?: string | undefined;
 }): Promise<{ name: string; path: string }> {
   if (!p?.source?.trim()) throw new RpcError(ErrorCode.InvalidParams, "source required");
+  const expectedHash = p.expectedHash?.trim();
+  if (!expectedHash || !/^[0-9a-f]{64}$/.test(expectedHash)) {
+    throw new RpcError(ErrorCode.InvalidParams, "expectedHash from plugins/inspect is required");
+  }
   const path = await installPlugin(p.source.trim(), {
     force: p.force === true,
     // RPC install is user-initiated after inspect/confirm in the UI.
     consent: true,
+    expectedHash,
   });
   return { name: path.split(/[/\\]/).filter(Boolean).pop() ?? "plugin", path };
 }
 
-export async function handlePluginsUninstall(
-  ctx: ServerContext,
-  p: { name?: string },
-): Promise<{ removed: boolean }> {
+export async function handlePluginsUninstall(ctx: ServerContext, p: { name?: string | undefined }): Promise<{ removed: boolean }> {
   if (!p?.name?.trim()) throw new RpcError(ErrorCode.InvalidParams, "name required");
   const removed = await uninstallPlugin(p.name.trim());
   if (removed) {
@@ -132,10 +156,7 @@ export async function handlePluginsUninstall(
   return { removed };
 }
 
-export async function handlePluginsTrust(
-  ctx: ServerContext,
-  p: { name?: string },
-): Promise<{ trusted: boolean }> {
+export async function handlePluginsTrust(ctx: ServerContext, p: { name?: string | undefined }): Promise<{ trusted: boolean }> {
   if (!p?.name?.trim()) throw new RpcError(ErrorCode.InvalidParams, "name required");
   const trusted = await trustPlugin(ctx.defaultCwd, p.name.trim());
   if (trusted) {

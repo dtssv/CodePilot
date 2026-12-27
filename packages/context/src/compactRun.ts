@@ -2,50 +2,33 @@
 
 import { projectContextEdits } from "./contextTransform.js";
 import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
-import { normalizePlanStepStatus, type PlanStep } from "@codepilot/contracts/blocks.js";
 import { type Event } from "@codepilot/contracts/events.js";
-import { extractFileLedger, type FileLedger, formatFileLedger, mergeFileLedgers } from "./fileLedger.js";
-import {
-  type CompactionResult,
-  defaultKeepRecentTokens,
-  findCutoff,
-  foldToolResults,
-  MIN_KEEP_RECENT_MESSAGES,
-} from "./fold.js";
+import { type CompactionResult, defaultKeepRecentTokens, findCutoff, MIN_KEEP_RECENT_MESSAGES } from "./fold.js";
 import type { CompactionOptions } from "./geometry.js";
-import {
-  estimateEventTokens,
-  forcedShrinkTarget,
-  shouldCompact,
-} from "./geometry.js";
+import { estimateEventTokens, forcedShrinkTarget, shouldCompact } from "./geometry.js";
 import { extractPlan, ledgerFromDropped, trimEventsToBudget } from "./hardTrim.js";
 import { levelOfCompactionOutcome } from "./transcriptLevels.js";
 import { assembleCompactionPrefix, carriedPins } from "./handoffContract.js";
-import { applyToolResultPruneOverlays } from "./prune.js";
 import { composeSummaryPrompt } from "./summaryPrompt.js";
 import type { CompactionRungTrace } from "./rungs.js";
-import { hasSummaryStructure, serializeEventsForSummaryWithinBudget } from "./summarySerialize.js";
-import { estimateTokens as defaultTokenEstimator, estimateMessagesTokens } from "./tokens.js";
-import { truncateToolCallInput } from "./toolInput.js";
-
+import { hasSummaryStructure } from "./summarySerialize.js";
+import { estimateTokens as defaultTokenEstimator } from "./tokens.js";
+import type { ProviderMessage } from "@codepilot/contracts/chatProvider.js";
 
 /**
- * Run the full layered compaction. If no summariser is provided only the
- * local fold + hard-trim passes run. The result is a new event list with a
- * synthetic compaction event prepended (if anything was dropped).
+ * Run summary compaction. If no summariser is provided only the hard-trim
+ * pass runs. The result is a new event list with a synthetic compaction
+ * event prepended (if anything was dropped).
  */
-export async function compact(
-  events: Event[],
-  opts: CompactionOptions
-): Promise<CompactionResult> {
+export async function compact(events: readonly Event[], opts: CompactionOptions): Promise<CompactionResult> {
   // Everything compaction produces is model-facing (summary, handoff, retained
   // tail), so context edits apply here too — redacted content must not flow
   // back into context through a summary. The on-disk archive keeps the raw
   // transcript: edits are a projection, not scrubbing.
-  events = projectContextEdits(events);
-  const decision = shouldCompact(events, opts);
+  const current = projectContextEdits(events);
+  const decision = shouldCompact(current, opts);
   if (!opts.force && !decision.shouldCompact) {
-    return { events, summary: "", foldedCount: 0 };
+    return { events: current, summary: "", foldedCount: 0 };
   }
 
   const rungs: CompactionRungTrace[] = [];
@@ -55,43 +38,140 @@ export async function compact(
   // of the context window rather than message count; `keepRecentMessages` is
   // only its floor. A caller that passes ONLY `keepRecentMessages` keeps the
   // legacy count-only behaviour.
-  const tokenMode =
-    opts.keepRecentTokens !== undefined || opts.keepRecentMessages === undefined;
+  const tokenMode = opts.keepRecentTokens !== undefined || opts.keepRecentMessages === undefined;
   const keep = opts.keepRecentMessages ?? MIN_KEEP_RECENT_MESSAGES;
   // Forced runs (API already over window) must aim well below the trigger;
   // otherwise the under-counting estimator thinks we're "fine" and drops nothing.
-  const target = opts.force
-    ? forcedShrinkTarget(opts.contextWindow, opts.shrinkRung ?? 0)
-    : opts.contextWindow;
-  // Never let the verbatim tail claim more than half of what we aim to keep.
-  const keepTokens = tokenMode
-    ? Math.min(
-        opts.keepRecentTokens ?? defaultKeepRecentTokens(opts.contextWindow),
-        Math.floor(target / 2),
-      )
-    : undefined;
+  const target = opts.force ? forcedShrinkTarget(opts.contextWindow, opts.shrinkRung ?? 0) : opts.contextWindow;
+  const keepTokens = tokenMode ? (opts.keepRecentTokens ?? defaultKeepRecentTokens(opts.contextWindow)) : undefined;
   const cutOpts = { keepRecentTokens: keepTokens, estimateTokens: est };
 
- // Pass 1: local folding of old tool results.
-  const pruneBefore = estimateEventTokens(events, est);
-  const folded = foldToolResults(events, { keepRecentMessages: keep, ...cutOpts });
-  let working = folded.events;
+  // Pass 2: model-driven summary if still over budget.
+  const summaryPass = await runSummarizePass({
+    events: current,
+    opts,
+    est,
+    keep,
+    cutOpts,
+    target,
+    rungs,
+  });
+  if (summaryPass.aborted) return summaryPass.aborted;
+  let working = summaryPass.working;
+  const droppedRange = summaryPass.droppedRange;
+  let summary = summaryPass.summary;
+  let summaryFailure: CompactionResult["summaryFailure"];
+  const pendingSummaryFailure = summaryPass.pendingSummaryFailure;
+
+  // Pass 3: hard local trim so we never leave the caller over budget.
+  // Runs when summariser was absent, failed, or the summary alone was
+  // not enough.
+  let hardTrimmed = false;
+  const hardTrimBefore = estimateEventTokens(working, est);
+  // Force without a summariser, or overflow recovery after a failed summary,
+  // must still shrink below the current size: the provider already rejected
+  // the request or the estimator disagrees with it. A forced manual compact
+  // whose summariser failed and whose working set is still under the shrink
+  // target leaves history intact. A successful summary that already fits the
+  // forced target is left intact so generation and handoff survive.
+  const forceNeedsShrink = opts.force === true && summary === "" && hardTrimBefore > 1 && (opts.mustShrink === true || opts.summariser === undefined);
+  if (forceNeedsShrink || hardTrimBefore >= target) {
+    const trimBudget = forceNeedsShrink ? Math.max(1, Math.min(target - 1, hardTrimBefore - 1)) : Math.max(1, target - 1);
+    const hard = trimEventsToBudget(working, trimBudget, {
+      keepRecentMessages: keep,
+      keepRecentTokens: keepTokens,
+      estimateTokens: est,
+    });
+    working = hard.events;
+    hardTrimmed = hard.trimmed;
+    if (hard.trimmed && !summary) {
+      const head = working.find((e) => e.type === "compaction");
+      summary = head && head.type === "compaction" ? head.summary : "";
+    }
+  }
+
   rungs.push({
-    rung: "prune",
-    fired: folded.foldedCount > 0,
-    reason:
-      folded.foldedCount > 0
-        ? `folded ${folded.foldedCount} tool result(s) beyond the keep window`
-        : "no foldable tool results beyond the keep window",
-    tokensBefore: pruneBefore,
+    rung: "hard-trim",
+    fired: hardTrimmed,
+    reason: hardTrimmed
+      ? opts.force
+        ? "forced run; trimmed to the shrink target"
+        : "still over target after prior rungs; trimmed to fit"
+      : "fits within target after prior rungs",
+    tokensBefore: hardTrimBefore,
     tokensAfter: estimateEventTokens(working, est),
   });
+
+  if (pendingSummaryFailure) {
+    summaryFailure = hardTrimmed ? pendingSummaryFailure : { ...pendingSummaryFailure, outcome: "aborted" };
+    if (!hardTrimmed) {
+      return {
+        events: current,
+        summary: "",
+        foldedCount: 0,
+        summaryFailure,
+        rungs,
+      };
+    }
+  }
+
+  const level = levelOfCompactionOutcome({
+    foldedCount: 0,
+    summary,
+    hardTrimmed,
+    ...(summaryFailure ? { summaryFailure } : {}),
+  });
+  // The durable boundary carries the tier it was produced at, so a resumed
+  // session reads its own degradation straight from the log.
+  for (const e of working) {
+    if (e.type === "compaction") {
+      (e as { level?: string | undefined }).level = level;
+      (e as { rungs?: CompactionRungTrace[] | undefined }).rungs = rungs;
+      if (summaryFailure) {
+        (e as { summaryFailure?: typeof summaryFailure | undefined }).summaryFailure = summaryFailure;
+      }
+      break;
+    }
+  }
+  return {
+    events: working,
+    summary,
+    foldedCount: 0,
+    droppedRange,
+    level,
+    rungs,
+    ...(summaryFailure ? { summaryFailure } : {}),
+  };
+}
+
+interface SummarizePassInput {
+  events: Event[];
+  opts: CompactionOptions;
+  est: (text: string) => number;
+  keep: number;
+  cutOpts: {
+    keepRecentTokens: number | undefined;
+    estimateTokens: (text: string) => number;
+  };
+  target: number;
+  rungs: CompactionRungTrace[];
+}
+
+interface SummarizePassResult {
+  working: Event[];
+  droppedRange: { from: number; to: number } | undefined;
+  summary: string;
+  pendingSummaryFailure: CompactionResult["summaryFailure"];
+  aborted?: CompactionResult | undefined;
+}
+
+async function runSummarizePass(input: SummarizePassInput): Promise<SummarizePassResult> {
+  const { events, opts, est, keep, cutOpts, target, rungs } = input;
+  let working = events;
   let droppedRange: { from: number; to: number } | undefined;
   let summary = "";
   let generation = 1;
-  let summaryFailure: CompactionResult["summaryFailure"];
-
- // Pass 2: model-driven summary if still over budget.
+  let pendingSummaryFailure: CompactionResult["summaryFailure"];
   const summarizeBefore = estimateEventTokens(working, est);
   const summarizeDue = opts.force || summarizeBefore >= target;
   let summarizeCutoff = 0;
@@ -127,10 +207,8 @@ export async function compact(
           opts.summaryModel,
           opts.extraInstructions,
           opts.cacheFriendlyPrefix,
-          Math.max(4_000, Math.floor(target / 2)),
-          est,
+          opts.contextWindow,
           opts.signal,
-          useCheckpoint ? { summary: cpEvent.summary, generation: cpGeneration } : undefined,
         );
       } catch (err) {
         // Abandon the whole run on cancel — a compaction applied without its
@@ -150,17 +228,28 @@ export async function compact(
             tokensAfter: summarizeBefore,
           });
           return {
-            events,
+            working,
+            droppedRange,
             summary: "",
-            foldedCount: 0,
-            summaryFailure: { cause: "error", detail, outcome: "aborted" },
-            rungs,
+            pendingSummaryFailure: undefined,
+            aborted: {
+              events,
+              summary: "",
+              foldedCount: 0,
+              summaryFailure: { cause: "error", detail, outcome: "aborted" },
+              rungs,
+            },
           };
         }
-        // Forced run (the provider is rejecting oversize input NOW): degraded
-        // beats stuck — fall through to hard trim, evidence attached.
-        summarizeNote = `summariser error, fell back to hard-trim: ${detail}`;
-        summaryFailure = { cause: "error", detail, outcome: "hard-trim-fallback" };
+        // Forced run continues so a later hard-trim can still shrink. The
+        // outcome is recorded after that pass: claiming a trim that did not
+        // happen would lie about the live transcript.
+        summarizeNote = `summariser error: ${detail}`;
+        pendingSummaryFailure = {
+          cause: "error",
+          detail,
+          outcome: "hard-trim-fallback",
+        };
         summary = "";
       }
       // Forward-progress gate: only adopt the summary when it genuinely shrinks
@@ -168,7 +257,12 @@ export async function compact(
       // make compaction a no-op/regression and persist a bloated blob. Otherwise
       // discard it and let Pass 3's hard local trim guarantee we fit.
       if (summary) {
-        const compactionEvent: Event = { type: "compaction", kind: "summary", summary, generation };
+        const compactionEvent: Event = {
+          type: "compaction",
+          kind: "summary",
+          summary,
+          generation,
+        };
         const replacement: Event[] = assembleCompactionPrefix({
           boundary: compactionEvent as Extract<Event, { type: "compaction" }>,
           ledger: ledgerFromDropped(drop),
@@ -186,8 +280,8 @@ export async function compact(
           // reason/return value don't claim a summary that wasn't applied.
           // Retrying the same input reproduces the same output, so this falls
           // through to hard trim rather than looping.
-          summarizeNote = "summary did not shrink the dropped range; fell back to hard-trim";
-          summaryFailure = {
+          summarizeNote = "summary did not shrink the dropped range";
+          pendingSummaryFailure = {
             cause: "degenerate",
             detail: "summary did not shrink the dropped range",
             outcome: "hard-trim-fallback",
@@ -206,7 +300,7 @@ export async function compact(
       reason: !opts.summariser
         ? "no summariser configured"
         : !summarizeDue
-          ? "under target after prune; not due"
+          ? "under target; not due"
           : summarizeCutoff <= 0
             ? "nothing droppable beyond the keep window"
             : summarizeNote || "summary applied over the dropped range",
@@ -214,65 +308,7 @@ export async function compact(
       tokensAfter: estimateEventTokens(working, est),
     });
   }
-
- // Pass 3: hard local trim so we never leave the caller over budget.
- // Runs when summariser was absent, failed, or the summary alone was
- // not enough.
-  let hardTrimmed = false;
-  const hardTrimBefore = estimateEventTokens(working, est);
-  if (opts.force || hardTrimBefore >= target) {
-    const hard = trimEventsToBudget(working, Math.max(1, target - 1), {
-      keepRecentMessages: keep,
-      keepRecentTokens: keepTokens,
-      estimateTokens: est,
-    });
-    working = hard.events;
-    hardTrimmed = hard.trimmed;
-    if (hard.trimmed && !summary) {
-      const head = working.find((e) => e.type === "compaction");
-      summary = head && head.type === "compaction" ? head.summary : "";
-    }
-  }
-
-  rungs.push({
-    rung: "hard-trim",
-    fired: hardTrimmed,
-    reason: hardTrimmed
-      ? opts.force
-        ? "forced run; trimmed to the shrink target"
-        : "still over target after prior rungs; trimmed to fit"
-      : "fits within target after prior rungs",
-    tokensBefore: hardTrimBefore,
-    tokensAfter: estimateEventTokens(working, est),
-  });
-
-  const level = levelOfCompactionOutcome({
-    foldedCount: folded.foldedCount,
-    summary,
-    hardTrimmed,
-    ...(summaryFailure ? { summaryFailure } : {}),
-  });
-  // The durable boundary carries the tier it was produced at, so a resumed
-  // session reads its own degradation straight from the log.
-  for (const e of working) {
-    if (e.type === "compaction") {
-      (e as { level?: string }).level = level;
-      (e as { rungs?: CompactionRungTrace[] }).rungs = rungs;
-      if (summaryFailure) {
-        (e as { summaryFailure?: typeof summaryFailure }).summaryFailure = summaryFailure;
-      }
-      break;
-    }
-  }
-  return {
-    events: working,
-    summary,
-    foldedCount: folded.foldedCount,
-    droppedRange,
-    level,
-    rungs,
-    ...(summaryFailure ? { summaryFailure } : {}),
-  };
+  return { working, droppedRange, summary, pendingSummaryFailure };
 }
 
 /** Output ceiling for one summary request. A structured handoff is a small
@@ -289,107 +325,78 @@ function summaryOutputCap(budgetTokens: number): number {
  * and summarizes the whole drop range fresh, so drift cannot compound. */
 export const SUMMARY_GENERATION_CAP = 4;
 
-export interface SummaryCheckpoint {
-  summary: string;
-  generation: number;
+/** Render events as the conversation prefix a summariser replays. Used when
+ * the caller did not supply the live provider prefix. */
+function messagesFromEvents(events: Event[]): ProviderMessage[] {
+  const messages: ProviderMessage[] = [];
+  for (const event of events) {
+    if (event.type === "message") {
+      messages.push({
+        role: event.role,
+        content: event.content as ProviderMessage["content"],
+      });
+      continue;
+    }
+    if (event.type === "tool_result") {
+      messages.push({
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            toolCallId: event.toolCallId,
+            content: event.content,
+            ...(event.isError ? { isError: true } : {}),
+            ...(event.name ? { name: event.name } : {}),
+          },
+        ],
+      });
+      continue;
+    }
+    if (event.type === "compaction" && event.summary) {
+      messages.push({
+        role: "user",
+        content: [{ type: "text", text: event.summary }],
+      });
+    }
+  }
+  return messages;
 }
 
 async function callSummariser(
   provider: ChatProvider,
   events: Event[],
   model: string | undefined,
-  extraInstructions?: string,
-  cacheFriendlyPrefix?: CompactionOptions["cacheFriendlyPrefix"],
-  budgetTokens = 32_000,
-  estimateTokens: (text: string) => number = defaultTokenEstimator,
+  extraInstructions: string | undefined,
+  cacheFriendlyPrefix: CompactionOptions["cacheFriendlyPrefix"] | undefined,
+  contextWindow: number,
   signal?: AbortSignal,
-  checkpoint?: SummaryCheckpoint,
 ): Promise<string> {
   const systemPrompt = composeSummaryPrompt(extraInstructions);
-  // Update framing: the checkpoint is the authoritative compression of the
-  // ancient range; the model extends it rather than rewriting, which both
-  // shrinks the serialized input and steadies the summary across generations.
-  const updateDirective = checkpoint
-    ? "You are UPDATING an existing conversation summary. The previous summary " +
-      "appears first inside <previous-summary>; the new conversation segment follows " +
-      "inside <new-conversation-segment>. Produce one complete updated summary in the " +
-      "required sections, carrying forward everything from the previous summary that " +
-      "remains relevant and folding in the new segment. Do not drop prior content just " +
-      "because it is absent from the new segment."
-    : "";
   const targetModel = model ?? provider.smallModel;
-  const promptTokens = estimateTokens(systemPrompt);
-  const transcriptBudget = Math.max(1, budgetTokens - promptTokens - 500);
-  if (
-    !checkpoint &&
-    cacheFriendlyPrefix &&
-    cacheFriendlyPrefix.messages.length > 0 &&
-    estimateMessagesTokens(cacheFriendlyPrefix.messages) +
-      promptTokens +
-      estimateTokens(JSON.stringify(cacheFriendlyPrefix.tools ?? [])) <=
-      budgetTokens
-  ) {
-    try {
-      const collected: string[] = [];
-      const stream = provider.stream({
-        model: targetModel,
-        messages: [
-          ...cacheFriendlyPrefix.messages,
-          {
-            role: "user",
-            content: [{ type: "text", text: `${systemPrompt}\n\nSummarize the conversation above following the required sections.` }],
-          },
-        ],
-        systemPrompt: cacheFriendlyPrefix.systemPrompt,
-        systemPromptBlocks: cacheFriendlyPrefix.systemPromptBlocks,
-        tools: cacheFriendlyPrefix.tools,
-        toolChoice: "none",
-        promptCacheKey: cacheFriendlyPrefix.promptCacheKey,
-        maxTokens: summaryOutputCap(budgetTokens),
-        auxiliary: true,
-        signal,
-      });
-      for await (const ev of stream) {
-        if (ev.kind === "text_delta") collected.push(ev.text);
-        if (ev.kind === "error") throw new Error(ev.message);
-      }
-      const text = collected.join("").trim();
-      if (hasSummaryStructure(text)) return text;
-      throw new Error("summary did not follow the required handoff structure");
-    } catch (err) {
-      // An aborted run abandons compaction entirely — falling through to the
-      // transcript path would just burn a second instantly-aborted request.
-      if (signal?.aborted) throw err;
-      // Fall back to compact serialized transcript on overflow or error.
-    }
-  }
-  const userContent = serializeEventsForSummaryWithinBudget(events, transcriptBudget, estimateTokens);
+  const prefix = cacheFriendlyPrefix && cacheFriendlyPrefix.messages.length > 0 ? cacheFriendlyPrefix : { messages: messagesFromEvents(events) };
   const collected: string[] = [];
-  const body = checkpoint
-    ? `<previous-summary>\n${checkpoint.summary}\n</previous-summary>\n\n` +
-      `<new-conversation-segment>\n${userContent}\n</new-conversation-segment>\n\n` +
-      `${systemPrompt}\n\n${updateDirective}`
-    : `<conversation-to-summarize>\n${userContent}\n</conversation-to-summarize>\n\n` +
-      `${systemPrompt}\n\nSummarize the conversation above following the required sections.`;
   const stream = provider.stream({
     model: targetModel,
-    // The template rides inside the user turn here as well — a system-prompted
-    // summariser persona is a second cache-breaking shape for no benefit.
     messages: [
+      ...prefix.messages,
       {
         role: "user",
         content: [
           {
             type: "text",
-            text: body,
+            text: `${systemPrompt}\n\nSummarize the conversation above following the required sections.`,
           },
         ],
       },
     ],
+    systemPrompt: prefix.systemPrompt,
+    systemPromptBlocks: prefix.systemPromptBlocks,
+    tools: prefix.tools,
     toolChoice: "none",
-    maxTokens: summaryOutputCap(budgetTokens),
-    signal,
+    promptCacheKey: prefix.promptCacheKey,
+    maxTokens: summaryOutputCap(Math.max(1, contextWindow)),
     auxiliary: true,
+    signal,
   });
   for await (const ev of stream) {
     if (ev.kind === "text_delta") collected.push(ev.text);

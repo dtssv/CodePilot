@@ -4,7 +4,11 @@
 import { runCommand, isCommand } from "../src/ui/commands.js";
 
 const ctx = {
-  controller: { kind: "mock" as const, listSessions: async () => [], runGoal: async () => ({ status: "blocked" as const }) },
+  controller: {
+    kind: "mock" as const,
+    listSessions: async () => [],
+    runGoal: async () => ({ status: "blocked" as const }),
+  },
   cwd: "/tmp",
 };
 

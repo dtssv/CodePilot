@@ -45,7 +45,6 @@ export function FindBar({
   onClose,
   placeholder,
   compact = false,
-  focusKey = 0,
 }: {
   find: DomFind;
   onClose(): void;
@@ -60,7 +59,7 @@ export function FindBar({
   useLayoutEffect(() => {
     inputRef.current?.focus();
     inputRef.current?.select();
-  }, [focusKey]);
+  }, []);
 
   const step = (dir: 1 | -1): void => {
     if (dir === 1) find.next();
@@ -97,16 +96,10 @@ export function FindBar({
         }}
         placeholder={placeholder}
         aria-label={placeholder}
-        className={`bg-transparent text-[13px] text-[var(--color-ink)] outline-none placeholder:text-[var(--color-ink-faint)] ${
-          compact ? "w-24" : "w-40"
-        }`}
+        className={`bg-transparent text-[13px] text-[var(--color-ink)] outline-none placeholder:text-[var(--color-ink-faint)] ${compact ? "w-24" : "w-40"}`}
       />
       <span className="min-w-[3.2rem] shrink-0 text-right text-[11px] tabular-nums text-[var(--color-ink-faint)]">
-        {find.total === 0
-          ? find.query === ""
-            ? ""
-            : t("No matches")
-          : `${find.current || 1}/${find.total}${find.truncated ? "+" : ""}`}
+        {find.total === 0 ? (find.query === "" ? "" : t("No matches")) : `${find.current || 1}/${find.total}${find.truncated ? "+" : ""}`}
       </span>
       {!compact && (
         <button
@@ -115,9 +108,7 @@ export function FindBar({
           title={t("Match case")}
           onClick={find.toggleCaseSensitive}
           className={`shrink-0 rounded-sm px-1 text-[11px] font-medium transition-colors ${
-            find.caseSensitive
-              ? "bg-[var(--color-surface-hover)] text-[var(--color-ink)]"
-              : "text-[var(--color-ink-faint)] hover:text-[var(--color-ink)]"
+            find.caseSensitive ? "bg-[var(--color-surface-hover)] text-[var(--color-ink)]" : "text-[var(--color-ink-faint)] hover:text-[var(--color-ink)]"
           }`}
         >
           Aa

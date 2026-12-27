@@ -21,11 +21,7 @@ export const ANTHROPIC_DEFAULT_MAX_TOKENS = 4096;
  * per-model wire (catalog) live in `reasoningWire.ts` so Anthropic and Gemini
  * share one mapping.
  */
-export function resolveThinkingBudget(
-  thinkingBudget: number | undefined,
-  reasoningEffort: ReasoningEffort | undefined,
-  wire?: ReasoningWire,
-): number {
+export function resolveThinkingBudget(thinkingBudget: number | undefined, reasoningEffort: ReasoningEffort | undefined, wire?: ReasoningWire): number {
   if (typeof thinkingBudget === "number") {
     return thinkingBudget > 0 ? Math.floor(thinkingBudget) : 0;
   }
@@ -44,11 +40,7 @@ export interface AnthropicOutputBudgetResolution extends OutputBudgetResolution 
 export function resolveAnthropicOutputBudget(
   opts: Pick<StreamChatOptions, "maxTokens" | "maxOutputTokens" | "thinkingBudget" | "reasoningEffort" | "reasoningWire">,
 ): AnthropicOutputBudgetResolution {
-  const requestedThinkingBudget = resolveThinkingBudget(
-    opts.thinkingBudget,
-    opts.reasoningEffort,
-    opts.reasoningWire,
-  );
+  const requestedThinkingBudget = resolveThinkingBudget(opts.thinkingBudget, opts.reasoningEffort, opts.reasoningWire);
   const answerHeadroom = headroomFor(opts.reasoningWire, ANTHROPIC_ANSWER_HEADROOM);
   const resolution = resolveOutputBudget({
     requestedMaxTokens: opts.maxTokens,

@@ -40,18 +40,39 @@ describe("AuditLogger", () => {
   it("records tool_call with a redaction-safe input summary and correlates the result", async () => {
     const log = new AuditLogger("sess-1", { dir });
     const events: Event[] = [
-      { type: "tool_call", id: "t1", name: "bash", input: { command: "ls -la /tmp" } },
-      { type: "tool_result", toolCallId: "t1", name: "bash", content: "a\nb\nc", isError: false },
+      {
+        type: "tool_call",
+        id: "t1",
+        name: "bash",
+        input: { command: "ls -la /tmp" },
+      },
+      {
+        type: "tool_result",
+        toolCallId: "t1",
+        name: "bash",
+        content: "a\nb\nc",
+        isError: false,
+      },
     ];
     for (const e of events) log.onEvent(e);
     await log.flushWrites();
 
     const recs = readRecords();
     const call = recs.find((r) => r.type === "tool_call");
-    expect(call).toMatchObject({ sessionId: "sess-1", tool: "bash", toolCallId: "t1", input: "ls -la /tmp" });
+    expect(call).toMatchObject({
+      sessionId: "sess-1",
+      tool: "bash",
+      toolCallId: "t1",
+      input: "ls -la /tmp",
+    });
     const result = recs.find((r) => r.type === "tool_result");
     // tool name is carried over from the matching call id.
-    expect(result).toMatchObject({ tool: "bash", toolCallId: "t1", isError: false, resultChars: 5 });
+    expect(result).toMatchObject({
+      tool: "bash",
+      toolCallId: "t1",
+      isError: false,
+      resultChars: 5,
+    });
   });
 
   it("records permission decision provenance without raw input", async () => {
@@ -124,8 +145,18 @@ describe("AuditLogger", () => {
 
   it("records invocation provenance and structured tool errors", async () => {
     const log = new AuditLogger("sess-invocation", { dir });
-    const invocation = { source: "mcp" as const, mcpServer: "docs", mcpToolName: "search" };
-    log.onEvent({ type: "tool_call", id: "t1", name: "mcp__docs__search", input: {}, invocation });
+    const invocation = {
+      source: "mcp" as const,
+      mcpServer: "docs",
+      mcpToolName: "search",
+    };
+    log.onEvent({
+      type: "tool_call",
+      id: "t1",
+      name: "mcp__docs__search",
+      input: {},
+      invocation,
+    });
     log.onEvent({
       type: "tool_result",
       toolCallId: "t1",
@@ -137,10 +168,16 @@ describe("AuditLogger", () => {
     });
     await log.flushWrites();
     const recs = readRecords();
-    expect(recs.find((r) => r.type === "tool_call")).toMatchObject({ invocation });
+    expect(recs.find((r) => r.type === "tool_call")).toMatchObject({
+      invocation,
+    });
     expect(recs.find((r) => r.type === "tool_result")).toMatchObject({
       invocation,
-      toolError: { code: "outcome_unknown", retryable: false, origin: "runtime" },
+      toolError: {
+        code: "outcome_unknown",
+        retryable: false,
+        origin: "runtime",
+      },
     });
   });
 
@@ -246,7 +283,11 @@ describe("AuditLogger", () => {
 
   it("records nested tool invocation lifecycle with parent correlation", async () => {
     const log = new AuditLogger("sess-nested", { dir });
-    const invocation = { source: "mcp" as const, mcpServer: "docs", mcpToolName: "search" };
+    const invocation = {
+      source: "mcp" as const,
+      mcpServer: "docs",
+      mcpToolName: "search",
+    };
     log.onEvent({
       type: "tool_invocation",
       invocationId: "nested_1",
@@ -304,19 +345,23 @@ describe("AuditLogger", () => {
         event,
       },
     });
-    log.onEvent(wrap({
-      type: "tool_call",
-      id: "call_inner",
-      name: "bash",
-      input: { command: "echo token=secret" },
-    }));
-    log.onEvent(wrap({
-      type: "tool_result",
-      toolCallId: "call_inner",
-      name: "bash",
-      content: "ok",
-      isError: false,
-    }));
+    log.onEvent(
+      wrap({
+        type: "tool_call",
+        id: "call_inner",
+        name: "bash",
+        input: { command: "echo token=secret" },
+      }),
+    );
+    log.onEvent(
+      wrap({
+        type: "tool_result",
+        toolCallId: "call_inner",
+        name: "bash",
+        content: "ok",
+        isError: false,
+      }),
+    );
     await log.flushWrites();
     const recs = readRecords();
     const call = recs.find((r) => r.type === "tool_call" && r.toolCallId === "call_inner");
@@ -368,10 +413,15 @@ describe("AuditLogger", () => {
       type: "tool_call",
       id: "t1",
       name: "web_fetch",
-      input: { url: "https://api.example.com", authorization: "Bearer SECRET-TOKEN-123" },
+      input: {
+        url: "https://api.example.com",
+        authorization: "Bearer SECRET-TOKEN-123",
+      },
     });
     await log.flushWrites();
-    const raw = readdirSync(dir).map((f) => readFileSync(join(dir, f), "utf-8")).join("");
+    const raw = readdirSync(dir)
+      .map((f) => readFileSync(join(dir, f), "utf-8"))
+      .join("");
     expect(raw).toContain("https://api.example.com");
     expect(raw).not.toContain("SECRET-TOKEN-123"); // non-primary keys are dropped
   });
@@ -379,8 +429,20 @@ describe("AuditLogger", () => {
   it("records net_proxy control evidence with counters and without secrets", async () => {
     const log = new AuditLogger("sess-net", { dir });
     const events: Event[] = [
-      { type: "net_proxy", kind: "refusal", host: "evil.example", port: 443, ts: Date.now() },
-      { type: "net_proxy", kind: "tunnel", host: "api.github.com", port: 443, ts: Date.now() },
+      {
+        type: "net_proxy",
+        kind: "refusal",
+        host: "evil.example",
+        port: 443,
+        ts: Date.now(),
+      },
+      {
+        type: "net_proxy",
+        kind: "tunnel",
+        host: "api.github.com",
+        port: 443,
+        ts: Date.now(),
+      },
       {
         type: "net_proxy",
         kind: "secret_failure",
@@ -397,8 +459,15 @@ describe("AuditLogger", () => {
 
     const recs = readRecords().filter((r) => r.type === "net_proxy");
     expect(recs).toHaveLength(3);
-    expect(recs[0]).toMatchObject({ netProxyKind: "refusal", host: "evil.example", port: 443 });
-    expect(recs[1]).toMatchObject({ netProxyKind: "tunnel", host: "api.github.com" });
+    expect(recs[0]).toMatchObject({
+      netProxyKind: "refusal",
+      host: "evil.example",
+      port: 443,
+    });
+    expect(recs[1]).toMatchObject({
+      netProxyKind: "tunnel",
+      host: "api.github.com",
+    });
     expect(recs[2]).toMatchObject({
       netProxyKind: "secret_failure",
       host: "api.github.com",
@@ -417,7 +486,12 @@ describe("AuditLogger", () => {
   it("records errors and compaction, ignores chat/status events", async () => {
     const log = new AuditLogger("sess-3", { dir });
     const events: Event[] = [
-      { type: "message", id: "m1", role: "user", content: [{ type: "text", text: "hi" }] },
+      {
+        type: "message",
+        id: "m1",
+        role: "user",
+        content: [{ type: "text", text: "hi" }],
+      },
       { type: "status", status: "running" },
       { type: "error", message: "boom", recoverable: true },
       { type: "compaction", summary: "earlier" },
@@ -431,7 +505,12 @@ describe("AuditLogger", () => {
 
   it("truncates a very long input summary", async () => {
     const log = new AuditLogger("sess-4", { dir });
-    log.onEvent({ type: "tool_call", id: "t1", name: "bash", input: { command: "x".repeat(500) } });
+    log.onEvent({
+      type: "tool_call",
+      id: "t1",
+      name: "bash",
+      input: { command: "x".repeat(500) },
+    });
     await log.flushWrites();
     const call = readRecords().find((r) => r.type === "tool_call");
     expect(call?.input?.length).toBeLessThanOrEqual(120);
@@ -448,7 +527,9 @@ describe("AuditLogger", () => {
       input: { command: `curl -H "Authorization: Bearer ${token}"` },
     });
     await log.flushWrites();
-    const raw = readdirSync(dir).map((f) => readFileSync(join(dir, f), "utf-8")).join("");
+    const raw = readdirSync(dir)
+      .map((f) => readFileSync(join(dir, f), "utf-8"))
+      .join("");
     expect(raw).not.toContain(token);
     expect(raw).toContain("REDACTED");
   });
@@ -456,9 +537,15 @@ describe("AuditLogger", () => {
   it("redacts a secret in an error message", async () => {
     const log = new AuditLogger("sess-6", { dir });
     const token = "sk-ant-abcdef0123456789abcdef0123";
-    log.onEvent({ type: "error", message: `auth failed with key ${token}`, recoverable: true });
+    log.onEvent({
+      type: "error",
+      message: `auth failed with key ${token}`,
+      recoverable: true,
+    });
     await log.flushWrites();
-    const raw = readdirSync(dir).map((f) => readFileSync(join(dir, f), "utf-8")).join("");
+    const raw = readdirSync(dir)
+      .map((f) => readFileSync(join(dir, f), "utf-8"))
+      .join("");
     expect(raw).not.toContain(token);
   });
 });
@@ -467,9 +554,24 @@ describe("readAuditLog", () => {
   it("filters by session and honours the limit", async () => {
     const a = new AuditLogger("A", { dir });
     const b = new AuditLogger("B", { dir });
-    a.onEvent({ type: "tool_call", id: "1", name: "glob", input: { pattern: "**/*.ts" } });
-    b.onEvent({ type: "tool_call", id: "2", name: "grep", input: { pattern: "TODO" } });
-    a.onEvent({ type: "tool_call", id: "3", name: "ls", input: { path: "/x" } });
+    a.onEvent({
+      type: "tool_call",
+      id: "1",
+      name: "glob",
+      input: { pattern: "**/*.ts" },
+    });
+    b.onEvent({
+      type: "tool_call",
+      id: "2",
+      name: "grep",
+      input: { pattern: "TODO" },
+    });
+    a.onEvent({
+      type: "tool_call",
+      id: "3",
+      name: "ls",
+      input: { path: "/x" },
+    });
     await Promise.all([a.flushWrites(), b.flushWrites()]);
 
     const all = await readAuditLog({ dir });

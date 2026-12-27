@@ -7,7 +7,13 @@ import type { Event } from "@codepilot/contracts/events.js";
 import type { ProviderFailureKind } from "@codepilot/contracts/chatProvider.js";
 
 interface RunUsageState {
-  totalUsage: { input: number; output: number; cacheRead: number; cacheWrite: number; costUSD?: number };
+  totalUsage: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    costUSD?: number | undefined;
+  };
   lastInputTokens: number;
 }
 
@@ -17,11 +23,17 @@ export interface RequestUsage {
   cacheRead: number;
   cacheWrite: number;
   cacheBreakpoints: number;
-  costUSD?: number;
+  costUSD?: number | undefined;
 }
 
 export function emptyRequestUsage(): RequestUsage {
-  return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheBreakpoints: 0 };
+  return {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    cacheBreakpoints: 0,
+  };
 }
 
 /** Apply one provider usage snapshot. Providers may emit the same cumulative
@@ -31,7 +43,7 @@ export function applyUsageSnapshot(
   state: RunUsageState,
   requestUsage: RequestUsage,
   usage: UsageInfo,
-  onUsage?: (delta: { input: number; output: number; cacheRead: number; cacheWrite: number; costUSD?: number }) => void,
+  onUsage?: (delta: { input: number; output: number; cacheRead: number; cacheWrite: number; costUSD?: number | undefined }) => void,
 ): RequestUsage | undefined {
   const snap: RequestUsage = {
     input: usage.input ?? 0,
@@ -68,7 +80,13 @@ export function applyUsageSnapshot(
   // lanes never overlap).
   const promptTotal = usage.promptTokens ?? snap.input + snap.cacheRead + snap.cacheWrite;
   if (promptTotal > 0) state.lastInputTokens = promptTotal;
-  onUsage?.({ input: dIn, output: dOut, cacheRead: dCr, cacheWrite: dCw, ...(dCost > 0 ? { costUSD: dCost } : {}) });
+  onUsage?.({
+    input: dIn,
+    output: dOut,
+    cacheRead: dCr,
+    cacheWrite: dCw,
+    ...(dCost > 0 ? { costUSD: dCost } : {}),
+  });
   return snap;
 }
 
@@ -78,17 +96,17 @@ export function applyUsageSnapshot(
 export function buildRequestEvent(args: {
   startedAt: number;
   finishedAt: number;
-  ttftMs?: number;
+  ttftMs?: number | undefined;
   model: string;
-  provider?: string;
+  provider?: string | undefined;
   usage: RequestUsage;
   ok: boolean;
-  systemNoticeIds?: readonly string[];
-  error?: string | null;
-  failureKind?: ProviderFailureKind;
-  inputFingerprint?: string;
-  traceId?: string;
-  spanId?: string;
+  systemNoticeIds?: readonly string[] | undefined;
+  error?: string | null | undefined;
+  failureKind?: ProviderFailureKind | undefined;
+  inputFingerprint?: string | undefined;
+  traceId?: string | undefined;
+  spanId?: string | undefined;
 }): Extract<Event, { type: "request" }> {
   return {
     type: "request",

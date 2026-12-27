@@ -22,11 +22,7 @@ export const EFFORT_BUDGET: Record<ReasoningEffort, number> = {
 };
 
 /** Assign `value` at a dotted path (`reasoning.effort`), creating objects. */
-export function setPath(
-  target: Record<string, unknown>,
-  path: string,
-  value: unknown,
-): void {
+export function setPath(target: Record<string, unknown>, path: string, value: unknown): void {
   const parts = path.split(".").filter(Boolean);
   if (parts.length === 0) return;
   let node = target;
@@ -43,11 +39,7 @@ export function setPath(
  * Returns false when the wire is not effort-shaped, so the caller can fall back
  * to its built-in field.
  */
-export function applyEffortWire(
-  body: Record<string, unknown>,
-  wire: ReasoningWire | undefined,
-  effort: ReasoningEffort,
-): boolean {
+export function applyEffortWire(body: Record<string, unknown>, wire: ReasoningWire | undefined, effort: ReasoningEffort): boolean {
   if (wire?.kind !== "effort") return false;
   if (wire.summary) {
     setPath(body, wire.field, effort);
@@ -64,11 +56,7 @@ export function applyEffortWire(
  * to enabling thinking. Providers that take a boolean get `true`; object-shaped
  * toggles (`{ type: "enabled" }`) are what the OpenAI-dialect gateways accept.
  */
-export function applyToggleWire(
-  body: Record<string, unknown>,
-  wire: ReasoningWire | undefined,
-  on: boolean,
-): boolean {
+export function applyToggleWire(body: Record<string, unknown>, wire: ReasoningWire | undefined, on: boolean): boolean {
   if (wire?.kind !== "toggle") return false;
   setPath(body, wire.field, on ? { type: "enabled" } : { type: "disabled" });
   return true;
@@ -79,10 +67,7 @@ export function applyToggleWire(
  * wins over the shared table; the wire's `min` floors the result so a model
  * never gets a budget the API would reject.
  */
-export function budgetForEffort(
-  effort: ReasoningEffort,
-  wire: ReasoningWire | undefined,
-): number {
+export function budgetForEffort(effort: ReasoningEffort, wire: ReasoningWire | undefined): number {
   const override = wire?.kind === "budget" ? wire.budgets?.[effort] : undefined;
   const budget = override ?? EFFORT_BUDGET[effort];
   const min = wire?.kind === "budget" ? (wire.min ?? 0) : 0;
@@ -91,7 +76,5 @@ export function budgetForEffort(
 
 /** Answer headroom to reserve above a thinking budget (catalog-first). */
 export function headroomFor(wire: ReasoningWire | undefined, fallback: number): number {
-  return wire?.kind === "budget" && typeof wire.answerHeadroom === "number"
-    ? wire.answerHeadroom
-    : fallback;
+  return wire?.kind === "budget" && typeof wire.answerHeadroom === "number" ? wire.answerHeadroom : fallback;
 }

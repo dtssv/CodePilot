@@ -20,14 +20,14 @@ export interface CredentialInjection {
   /** Host glob this rule applies to (same single-label `*` syntax as allow). */
   host: string;
   /** Env var in the HOST (daemon) process holding the secret. */
-  env?: string;
+  env?: string | undefined;
   /** Shell command run in the host process whose trimmed stdout is the secret
    * (keychain helpers, `gh auth token`, password-store CLIs). */
-  command?: string;
+  command?: string | undefined;
   /** Header to own on matching requests. Default "authorization". */
-  header?: string;
+  header?: string | undefined;
   /** Value prefix, e.g. "Bearer ". Default none. */
-  prefix?: string;
+  prefix?: string | undefined;
 }
 
 function injectionMatcher(rules: CredentialInjection[]): (host: string) => CredentialInjection[] {
@@ -44,7 +44,6 @@ function injectionMatcher(rules: CredentialInjection[]): (host: string) => Crede
     return compiled.filter((c) => c.re.test(h)).map((c) => c.rule);
   };
 }
-
 
 const COMMAND_TIMEOUT_MS = 5_000;
 const COMMAND_CACHE_TTL_MS = 60_000;
@@ -83,19 +82,14 @@ export function createSecretResolver(
       value = v !== undefined && v.trim() !== "" ? v : undefined;
     } else {
       value = await new Promise<string | undefined>((done) => {
-        execFile(
-          "/bin/sh",
-          ["-c", rule.command!],
-          { timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024 },
-          (err, stdout) => {
-            if (err) {
-              done(undefined);
-              return;
-            }
-            const trimmed = stdout.trim();
-            done(trimmed.length > 0 ? trimmed : undefined);
-          },
-        );
+        execFile("/bin/sh", ["-c", rule.command!], { timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (err, stdout) => {
+          if (err) {
+            done(undefined);
+            return;
+          }
+          const trimmed = stdout.trim();
+          done(trimmed.length > 0 ? trimmed : undefined);
+        });
       });
     }
     if (value === undefined) {
@@ -134,7 +128,7 @@ export async function startMitmTunnel(input: {
   port: number;
   ca: MitmCa;
   rules: CredentialInjection[];
-  upstreamCa?: string;
+  upstreamCa?: string | undefined;
   resolver: SecretResolver;
 }): Promise<MitmSession> {
   const { clientSocket, head, host, port, ca, rules, upstreamCa, resolver } = input;
@@ -182,11 +176,7 @@ export async function startMitmTunnel(input: {
  * host the user designated as brokered. Must run AFTER stripHopByHop: the
  * client's connection directive names headers to strip, and stripping after
  * injection would strip the credential itself. */
-async function applyInjections(
-  headers: Record<string, string | string[]>,
-  rules: CredentialInjection[],
-  resolver: SecretResolver,
-): Promise<void> {
+async function applyInjections(headers: Record<string, string | string[]>, rules: CredentialInjection[], resolver: SecretResolver): Promise<void> {
   for (const rule of rules) {
     const header = (rule.header ?? "authorization").toLowerCase();
     delete headers[header];
@@ -203,10 +193,20 @@ async function applyInjections(
  * injects (and, worse, turns stripping semantics into a manipulation vector).
  * `keep` covers the upgrade handshake, where connection/upgrade ARE the
  * end-to-end mechanism being negotiated. */
-const HOP_BY_HOP = ["connection", "keep-alive", "proxy-authorization", "proxy-authenticate", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade"];
+const HOP_BY_HOP = [
+  "connection",
+  "keep-alive",
+  "proxy-authorization",
+  "proxy-authenticate",
+  "proxy-connection",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+];
 
 export function stripHopByHop(headers: Record<string, string | string[]>, keep: ReadonlySet<string> = new Set()): void {
-  const conn = headers["connection"];
+  const conn = headers.connection;
   if (conn !== undefined) {
     const named = (Array.isArray(conn) ? conn.join(",") : conn).split(",");
     for (const raw of named) {
@@ -242,7 +242,9 @@ async function relayRequest(
   upstreamCa: string | undefined,
   resolver: SecretResolver,
 ): Promise<void> {
-  const headers: Record<string, string | string[]> = { ...(req.headers as Record<string, string | string[]>) };
+  const headers: Record<string, string | string[]> = {
+    ...(req.headers as Record<string, string | string[]>),
+  };
   stripHopByHop(headers);
   await applyInjections(headers, rules, resolver);
   headers.host = port === 443 ? host : `${host}:${port}`;
@@ -261,7 +263,9 @@ async function relayRequest(
       ...(upstreamCa ? { ca: upstreamCa } : {}),
     },
     (up) => {
-      const responseHeaders: Record<string, string | string[]> = { ...(up.headers as Record<string, string | string[]>) };
+      const responseHeaders: Record<string, string | string[]> = {
+        ...(up.headers as Record<string, string | string[]>),
+      };
       stripHopByHop(responseHeaders);
       res.writeHead(up.statusCode ?? 502, responseHeaders);
       up.pipe(res);
@@ -286,22 +290,33 @@ async function relayUpgrade(
 ): Promise<void> {
   // Upgrade traffic (websockets and friends) is opaque after the 101: open a
   // raw TLS pipe upstream, replay the handshake request, then splice bytes.
-  const injected: Record<string, string | string[]> = { ...(req.headers as Record<string, string | string[]>) };
+  const injected: Record<string, string | string[]> = {
+    ...(req.headers as Record<string, string | string[]>),
+  };
   stripHopByHop(injected, new Set(["connection", "upgrade"]));
   await applyInjections(injected, rules, resolver);
-  const up = tlsConnect({ host, port, servername: host, rejectUnauthorized: true, ...(upstreamCa ? { ca: upstreamCa } : {}) }, () => {
-    const lines = [`${req.method} ${originForm(req.url)} HTTP/1.1`];
-    for (const [k, v] of Object.entries(injected)) {
-      if (k.toLowerCase() === "host") {
-        lines.push(`Host: ${port === 443 ? host : `${host}:${port}`}`);
-      } else if (v !== undefined) {
-        lines.push(`${k}: ${Array.isArray(v) ? v.join(", ") : v}`);
+  const up = tlsConnect(
+    {
+      host,
+      port,
+      servername: host,
+      rejectUnauthorized: true,
+      ...(upstreamCa ? { ca: upstreamCa } : {}),
+    },
+    () => {
+      const lines = [`${req.method} ${originForm(req.url)} HTTP/1.1`];
+      for (const [k, v] of Object.entries(injected)) {
+        if (k.toLowerCase() === "host") {
+          lines.push(`Host: ${port === 443 ? host : `${host}:${port}`}`);
+        } else if (v !== undefined) {
+          lines.push(`${k}: ${Array.isArray(v) ? v.join(", ") : v}`);
+        }
       }
-    }
-    up.write(lines.join("\r\n") + "\r\n\r\n");
-    if (head && head.length > 0) up.write(head);
-    clientSide.pipe(up).pipe(clientSide);
-  });
+      up.write(`${lines.join("\r\n")}\r\n\r\n`);
+      if (head && head.length > 0) up.write(head);
+      clientSide.pipe(up).pipe(clientSide);
+    },
+  );
   up.on("error", () => clientSide.destroy());
   clientSide.on("error", () => up.destroy());
 }

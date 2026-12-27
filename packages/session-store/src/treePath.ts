@@ -7,13 +7,13 @@ import type { Event } from "@codepilot/contracts/events.js";
 interface BranchNode {
   id: string;
   /** Parent node id; undefined for the root. */
-  parentId?: string;
+  parentId?: string | undefined;
   /** Index of the event in the persisted file (line order). */
   index: number;
   event: Event;
   /** User-defined bookmark, resolved from `label` events targeting this node
    * (last write wins). Undefined when unlabeled. */
-  label?: string;
+  label?: string | undefined;
 }
 
 export interface BranchTree {
@@ -22,7 +22,7 @@ export interface BranchTree {
   order: string[];
   roots: string[];
   /** Last event id in file order (default leaf). */
-  lastId?: string;
+  lastId?: string | undefined;
 }
 
 function legacyId(index: number): string {
@@ -37,18 +37,10 @@ export function buildBranchTree(events: readonly Event[]): BranchTree {
   let previous: string | undefined;
   for (let index = 0; index < events.length; index++) {
     const event = events[index]!;
-    const baseId =
-      typeof event.nodeId === "string" && event.nodeId.length > 0
-        ? event.nodeId
-        : legacyId(index);
+    const baseId = typeof event.nodeId === "string" && event.nodeId.length > 0 ? event.nodeId : legacyId(index);
     let id = baseId;
     if (nodes.has(id)) id = `${baseId}#${index}`;
-    const parentId =
-      event.treeParent === null
-        ? undefined
-        : typeof event.treeParent === "string" && event.treeParent.length > 0
-          ? event.treeParent
-          : previous;
+    const parentId = event.treeParent === null ? undefined : typeof event.treeParent === "string" && event.treeParent.length > 0 ? event.treeParent : previous;
     // A missing parent (torn log / older prefix) is treated as a root so its
     // subtree is still reachable instead of disappearing.
     if (parentId && !nodes.has(parentId)) {
@@ -75,17 +67,12 @@ export function buildBranchTree(events: readonly Event[]): BranchTree {
   return { nodes, order, roots, lastId: previous };
 }
 
-
 /** Choose the leaf for a loaded log. Explicit branch/navigation facts are part
  * of the JSONL and therefore win over the legacy leaf sidecar, which exists only
  * for sessions navigated before navigation became durable in the log. */
 export function selectBranchLeaf(events: readonly Event[], leafOverride?: string): string | undefined {
   const tree = buildBranchTree(events);
-  const hasDurableNavigation = events.some(
-    (e) =>
-      e.type === "branch" ||
-      (e.type === "rewind" && (e.files !== undefined || e.undoTrail !== undefined)),
-  );
+  const hasDurableNavigation = events.some((e) => e.type === "branch" || (e.type === "rewind" && (e.files !== undefined || e.undoTrail !== undefined)));
   if (!hasDurableNavigation && leafOverride && tree.nodes.has(leafOverride)) return leafOverride;
   return tree.lastId;
 }

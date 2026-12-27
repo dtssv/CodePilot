@@ -8,7 +8,6 @@ import { type ServerContext } from "../context.js";
 import { resolve } from "node:path";
 import type { Session } from "@codepilot/core";
 
-
 export const execFileAsync = promisify(execFile);
 
 /** First live session whose cwd matches (for MCP resource listing). Falls back

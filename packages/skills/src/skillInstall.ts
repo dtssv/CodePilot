@@ -5,19 +5,27 @@
 
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { access, cp, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { access, cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, extname, isAbsolute, join, resolve } from "node:path";
+import { assertInstallName, installChildPath } from "@codepilot/platform/installName.js";
 import { promisify } from "node:util";
 import { archiveKind, extractArchive } from "./skillArchive.js";
 import { defaultSkillsDir } from "./skillManage.js";
 
 const execFileAsync = promisify(execFile);
 
-async function userSkillInstalled(
-  name: string,
-  skillsDir?: string,
-): Promise<boolean> {
+let skillInstallCrashAt: string | undefined;
+
+export function _setSkillInstallCrashForTests(point?: string): void {
+  skillInstallCrashAt = point;
+}
+
+function crashIf(point: string): void {
+  if (skillInstallCrashAt === point) throw new Error(`skill install crash at ${point}`);
+}
+
+async function userSkillInstalled(name: string, skillsDir?: string): Promise<boolean> {
   try {
     await access(join(skillsDir ?? defaultSkillsDir(), name, "SKILL.md"));
     return true;
@@ -37,7 +45,7 @@ async function walkSkillMd(dir: string, out: string[], depth = 0): Promise<void>
   for (const name of entries) {
     if (name === "node_modules" || name === ".git" || name === "__MACOSX") continue;
     const full = join(dir, name);
-    let st;
+    let st: Awaited<ReturnType<typeof lstat>>;
     try {
       st = await lstat(full);
     } catch {
@@ -54,10 +62,10 @@ async function walkSkillMd(dir: string, out: string[], depth = 0): Promise<void>
 function skillNameFromMarkdown(md: string, fallback: string): string {
   const m = md.match(/^---\s*\n([\s\S]*?)\n---/);
   if (m) {
-    const nameLine = m[1].match(/^name:\s*(.+)$/m);
+    const nameLine = (m[1] ?? "").match(/^name:\s*(.+)$/m);
     if (nameLine) {
-      const n = nameLine[1].trim().replace(/^["']|["']$/g, "");
-      if (n) return n.replace(/[^\w.\-]+/g, "-").replace(/^-+|-+$/g, "") || fallback;
+      const n = (nameLine[1] ?? "").trim().replace(/^["']|["']$/g, "");
+      if (n) return n.replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "") || fallback;
     }
   }
   return fallback;
@@ -91,7 +99,7 @@ export async function installSkillFromArchive(
   if (buf.length > 40 * 1024 * 1024) throw new Error("压缩包过大（上限 40MB）");
 
   const work = await mkdtemp(join(tmpdir(), "cp-skill-"));
-  const archivePath = join(work, basename(filename).replace(/[^\w.\-]+/g, "_") || `skill${extname(filename)}`);
+  const archivePath = join(work, basename(filename).replace(/[^\w.-]+/g, "_") || `skill${extname(filename)}`);
   const extractDir = join(work, "out");
   try {
     await writeFile(archivePath, buf);
@@ -110,10 +118,7 @@ export async function installSkillFromArchive(
  * and remote-source install vectors so both derive names, dedup and report
  * identically. Throws when the tree contains no SKILL.md (not a skill package).
  */
-async function installSkillsFromExtractedTree(
-  extractDir: string,
-  skillsDir?: string,
-): Promise<InstallSkillArchiveResult> {
+async function installSkillsFromExtractedTree(extractDir: string, skillsDir?: string): Promise<InstallSkillArchiveResult> {
   const skillMds: string[] = [];
   await walkSkillMd(extractDir, skillMds);
   if (skillMds.length === 0) {
@@ -130,11 +135,38 @@ async function installSkillsFromExtractedTree(
     const folder = join(mdPath, "..");
     const md = await readFile(mdPath, "utf-8");
     const fallback = basename(folder) || "skill";
-    const name = skillNameFromMarkdown(md, fallback);
-    const dest = join(root, name);
+    const name = assertInstallName(skillNameFromMarkdown(md, fallback));
+    const dest = await installChildPath(root, name);
     const existed = await userSkillInstalled(name, root);
-    await rm(dest, { recursive: true, force: true });
-    await cp(folder, dest, { recursive: true });
+    const staging = `${dest}.staging-${process.pid}`;
+    const backup = `${dest}.bak-${process.pid}`;
+    await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+    await cp(folder, staging, { recursive: true });
+    if (!existsSync(join(staging, "SKILL.md"))) {
+      await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+      throw new Error(`staged skill ${name} has no SKILL.md`);
+    }
+    try {
+      if (existed) {
+        await rename(dest, backup);
+        crashIf("backed-up");
+      }
+      await rename(staging, dest);
+      crashIf("switched");
+      await rm(backup, { recursive: true, force: true }).catch(() => undefined);
+    } catch (err) {
+      if (existed) {
+        try {
+          await access(backup);
+          await rm(dest, { recursive: true, force: true }).catch(() => undefined);
+          await rename(backup, dest);
+        } catch {
+          /* backup missing — leave whatever is on disk */
+        }
+      }
+      await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+      throw err;
+    }
     names.push(name);
     skillPaths.push(join(dest, "SKILL.md"));
     if (existed) replaced.push(name);
@@ -145,21 +177,14 @@ async function installSkillsFromExtractedTree(
     names: unique,
     replaced: [...new Set(replaced)],
     skillPaths,
-    message:
-      replaced.length > 0
-        ? `已安装技能：${unique.join(", ")}（替换：${[...new Set(replaced)].join(", ")}）`
-        : `已安装技能：${unique.join(", ")}`,
+    message: replaced.length > 0 ? `已安装技能：${unique.join(", ")}（替换：${[...new Set(replaced)].join(", ")}）` : `已安装技能：${unique.join(", ")}`,
   };
 }
 
 /** Whether a source string is a remote URL / git URL rather than a local path. */
 function isRemoteSkillSource(source: string): boolean {
   return (
-    source.startsWith("http://") ||
-    source.startsWith("https://") ||
-    source.startsWith("git@") ||
-    source.startsWith("git://") ||
-    source.startsWith("ssh://")
+    source.startsWith("http://") || source.startsWith("https://") || source.startsWith("git@") || source.startsWith("git://") || source.startsWith("ssh://")
   );
 }
 
@@ -180,10 +205,7 @@ function isRemoteSkillSource(source: string): boolean {
  * sandbox): skill install is an explicit, host-initiated Settings action, the
  * same trust level as uploading an archive.
  */
-export async function installSkillFromSource(
-  source: string,
-  opts?: { skillsDir?: string },
-): Promise<InstallSkillArchiveResult> {
+export async function installSkillFromSource(source: string, opts?: { skillsDir?: string }): Promise<InstallSkillArchiveResult> {
   const src = (source || "").trim();
   if (!src) throw new Error("空来源");
 
@@ -203,13 +225,15 @@ export async function installSkillFromSource(
         const buf = Buffer.from(await res.arrayBuffer());
         if (buf.length === 0) throw new Error("空文件");
         if (buf.length > 40 * 1024 * 1024) throw new Error("压缩包过大（上限 40MB）");
-        const archivePath = join(work, basename(src).replace(/[^\w.\-]+/g, "_") || `skill${extname(src)}`);
+        const archivePath = join(work, basename(src).replace(/[^\w.-]+/g, "_") || `skill${extname(src)}`);
         await writeFile(archivePath, buf);
         await extractArchive(archivePath, extractDir, kind);
       } else {
         // Remote repo: shallow clone. `--depth 1` keeps it cheap; 120s cap
         // matches the archive extraction timeout.
-        await execFileAsync("git", ["clone", "--depth", "1", src, extractDir], { timeout: 120_000 });
+        await execFileAsync("git", ["clone", "--depth", "1", src, extractDir], {
+          timeout: 120_000,
+        });
       }
     } else {
       // Local path: a directory tree or an archive file.
@@ -227,9 +251,4 @@ export async function installSkillFromSource(
   } finally {
     await rm(work, { recursive: true, force: true }).catch(() => undefined);
   }
-}
-
-/** @internal — kept for callers that may want to validate extensions client-side. */
-function supportedSkillArchiveExts(): string[] {
-  return [".zip", ".7z", ".tar", ".tar.gz", ".tgz"];
 }

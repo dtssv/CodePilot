@@ -68,6 +68,8 @@ jobs:
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           LLM_PROVIDER: ${{ vars.LLM_PROVIDER }}
           LLM_MODEL: ${{ vars.LLM_MODEL }}
+          # Comma-separated; when set, every variant runs once per model.
+          LLM_MODELS: ${{ vars.LLM_MODELS }}
           LLM_BASE_URL: ${{ vars.LLM_BASE_URL }}
           EVAL_REPETITIONS: ${{ inputs.repetitions || '3' }}
           EVAL_VARIANTS: ${{ inputs.variants || 'baseline' }}

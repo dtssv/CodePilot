@@ -6,28 +6,28 @@ import type { ProviderName } from "@codepilot/contracts/provider.js";
 
 export interface RedactedProviderPreset {
   provider: ProviderName;
-  displayName?: string;
-  baseURL?: string;
- /** True when an apiKey is configured (value never returned). */
+  displayName?: string | undefined;
+  baseURL?: string | undefined;
+  /** True when an apiKey is configured (value never returned). */
   hasApiKey: boolean;
- /** Last 4 chars of the key when present. */
-  apiKeyHint?: string;
-  model?: string;
-  smallModel?: string;
-  models?: string[];
+  /** Last 4 chars of the key when present. */
+  apiKeyHint?: string | undefined;
+  model?: string | undefined;
+  smallModel?: string | undefined;
+  models?: string[] | undefined;
   /** OpenAI dialect (chat vs responses). */
-  apiStyle?: "chat" | "responses";
+  apiStyle?: "chat" | "responses" | undefined;
   /** Bedrock wire (openai vs native messages). */
-  bedrockApi?: "openai" | "messages";
+  bedrockApi?: "openai" | "messages" | undefined;
   /** Extra request headers (gateway requirements). */
-  headers?: Record<string, string>;
- /** Per-model context ceiling + modalities (safe to show in UI). */
-  modelCapabilities?: Record<string, ModelCapabilities>;
+  headers?: Record<string, string> | undefined;
+  /** Per-model context ceiling + modalities (safe to show in UI). */
+  modelCapabilities?: Record<string, ModelCapabilities> | undefined;
 }
 
 export function redactApiKey(apiKey: string | undefined): {
   hasApiKey: boolean;
-  apiKeyHint?: string;
+  apiKeyHint?: string | undefined;
 } {
   if (!apiKey || apiKey.trim() === "") return { hasApiKey: false };
   const trimmed = apiKey.trim();

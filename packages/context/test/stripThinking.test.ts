@@ -1,10 +1,10 @@
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: literal template placeholders are fixture, seed, or config data
 import { describe, expect, it } from "vitest";
 import { hasVisibleAssistantContent, splitThinking, stripThinking, stripGoalStatus, type ThinkingSegment } from "@codepilot/context/stripThinking.js";
 
 describe("stripThinking", () => {
   it("removes closed think blocks and keeps the answer", () => {
-    const raw =
-      "<think>\nThe file has 3 rows.\nI should be direct.\n</think>\n\n平均薪资是 14000。";
+    const raw = "<think>\nThe file has 3 rows.\nI should be direct.\n</think>\n\n平均薪资是 14000。";
     expect(stripThinking(raw)).toBe("平均薪资是 14000。");
   });
 
@@ -31,14 +31,12 @@ describe("stripGoalStatus", () => {
   });
 
   it("removes blocked marker and reason block", () => {
-    const raw =
-      "Can't proceed.\n<goal_status>blocked</goal_status>\n<goal_blocked_reason>GH_TOKEN not set</goal_blocked_reason>";
+    const raw = "Can't proceed.\n<goal_status>blocked</goal_status>\n<goal_blocked_reason>GH_TOKEN not set</goal_blocked_reason>";
     expect(stripGoalStatus(raw)).toBe("Can't proceed.");
   });
 
   it("removes a completed-summary block", () => {
-    const raw =
-      "All green.\n<goal_completed_summary>migrated auth + tests pass</goal_completed_summary>\n<goal_status>completed</goal_status>";
+    const raw = "All green.\n<goal_completed_summary>migrated auth + tests pass</goal_completed_summary>\n<goal_status>completed</goal_status>";
     expect(stripGoalStatus(raw)).toBe("All green.");
   });
 
@@ -94,12 +92,9 @@ describe("unclosed think on a final turn is not a stuck 'Thinking…'", () => {
   });
 });
 
-
 describe("splitThinking", () => {
   it("separates think bodies from the answer", () => {
-    const segs = splitThinking(
-      "<think>\n先推理\n</think>\n\n最终答案",
-    );
+    const segs = splitThinking("<think>\n先推理\n</think>\n\n最终答案");
     expect(segs).toEqual([
       { kind: "think", text: "先推理" },
       { kind: "text", text: "\n\n最终答案" },
@@ -163,4 +158,3 @@ describe("hasVisibleAssistantContent", () => {
     expect(hasVisibleAssistantContent("<think>\nstreaming")).toBe(true);
   });
 });
-

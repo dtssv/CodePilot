@@ -2,14 +2,24 @@ import { describe, expect, it } from "vitest";
 import { acceptSave, canSave, changedExternally, type EditorFile } from "../src/state/workspaceEditor.js";
 
 const file: EditorFile = {
-  path: "a.ts", content: "edited", original: "before", size: 6,
-  hash: "old", originalHash: "old", truncated: false,
+  path: "a.ts",
+  content: "edited",
+  original: "before",
+  size: 6,
+  hash: "old",
+  originalHash: "old",
+  truncated: false,
 };
 
 describe("workspace editor save baseline", () => {
   it("updates both hashes and content baseline after saving", () => {
     const saved = acceptSave(file, { hash: "new", size: 6 });
-    expect(saved).toMatchObject({ hash: "new", originalHash: "new", original: "edited", size: 6 });
+    expect(saved).toMatchObject({
+      hash: "new",
+      originalHash: "new",
+      original: "edited",
+      size: 6,
+    });
     expect(changedExternally(saved, { exists: true, hash: "new" })).toBe(false);
     expect(canSave(saved, false, false)).toBe(false);
     expect(file.originalHash).toBe("old");

@@ -1,18 +1,21 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { z } from "zod";
+import { type AgentDeps, runAgent } from "@codepilot/agentloop/agent.js";
+import { HookEngine } from "@codepilot/hooks/hooks.js";
 
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
-import { runAgent, type AgentDeps } from "@codepilot/agentloop/agent.js";
-import { makeCodeModeTool } from "@codepilot/subagent/code_mode.js";
+import { makeCodeModeTool } from "@codepilot/subagent/codeMode.js";
+import { type ToolContext, ToolRegistry } from "@codepilot/kernel/types.js";
 import { executeLeafTool } from "@codepilot/tools/executeLeaf.js";
-import { ToolRegistry, type ToolContext } from "@codepilot/toolkernel/types.js";
-import type { Event } from "../src/types.js";
-import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
-import { ScriptedChatProvider, textTurn } from "./helpers/sessionTestkit.js";
+import { writeFileTool } from "@codepilot/tools/writeFile.js";
 import { redactSecrets } from "@codepilot/trust/redact.js";
+import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import type { Event } from "../src/types.js";
+import { writeHookScript } from "./helpers/hookScript.js";
+import { ScriptedChatProvider, textTurn } from "./helpers/sessionTestkit.js";
 
 function makeCtx(dir: string, events: Event[]): ToolContext {
   return {
@@ -55,7 +58,7 @@ describe("nested tool invocation audit", () => {
 
       expect(result.isError).not.toBe(true);
       const lifecycle = events.filter((e) => e.type === "tool_invocation");
-      expect(lifecycle.map((e) => e.type === "tool_invocation" ? e.phase : "")).toEqual(["started", "finished"]);
+      expect(lifecycle.map((e) => (e.type === "tool_invocation" ? e.phase : ""))).toEqual(["started", "finished"]);
       const [started, finished] = lifecycle;
       expect(started).toMatchObject({
         parentToolCallId: "outer_call",
@@ -88,12 +91,16 @@ describe("nested tool invocation audit", () => {
       } as never);
       const events: Event[] = [];
 
-      const result = await executeLeafTool("mutate_state", {}, {
-        tools,
-        mode: "agent",
-        permissions: new PermissionEngine({ permissionMode: "ask" }),
-        ctx: makeCtx(dir, events),
-      });
+      const result = await executeLeafTool(
+        "mutate_state",
+        {},
+        {
+          tools,
+          mode: "agent",
+          permissions: new PermissionEngine({ permissionMode: "ask" }),
+          ctx: makeCtx(dir, events),
+        },
+      );
 
       expect(result.isError).toBe(true);
       const audit = events.find((e) => e.type === "permission_decision");
@@ -135,7 +142,9 @@ describe("nested tool invocation audit", () => {
               type: "tool_use",
               id: "outer_code",
               name: "code_mode",
-              input: { code: 'return await tools.call("mcp__docs__search", { query: "manual" });' },
+              input: {
+                code: 'return await tools.call("mcp__docs__search", { query: "manual" });',
+              },
             },
           },
           { kind: "done", finishReason: "tool_use" },
@@ -158,10 +167,8 @@ describe("nested tool invocation audit", () => {
 
       await runAgent({ history: [], userText: "run" }, deps);
 
-      const nested = events.filter(
-        (e) => e.type === "tool_invocation" && e.parentToolCallId === "outer_code",
-      );
-      expect(nested.map((e) => e.type === "tool_invocation" ? e.phase : "")).toEqual(["started", "finished"]);
+      const nested = events.filter((e) => e.type === "tool_invocation" && e.parentToolCallId === "outer_code");
+      expect(nested.map((e) => (e.type === "tool_invocation" ? e.phase : ""))).toEqual(["started", "finished"]);
       expect(nested[0]).toMatchObject({
         name: "mcp__docs__search",
         invocation: { source: "mcp", mcpServer: "docs", mcpToolName: "search" },
@@ -204,7 +211,11 @@ describe("nested tool invocation audit", () => {
       expect(lifecycle[0]).toMatchObject({
         phase: "finished",
         ok: false,
-        error: { code: "validation_failed", retryable: true, origin: "runtime" },
+        error: {
+          code: "validation_failed",
+          retryable: true,
+          origin: "runtime",
+        },
       });
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -239,11 +250,47 @@ describe("nested tool invocation audit", () => {
 
       expect(result.isError).toBe(true);
       const lifecycle = events.filter((e) => e.type === "tool_invocation");
-      expect(lifecycle.map((e) => e.type === "tool_invocation" ? e.phase : "")).toEqual(["started", "finished"]);
+      expect(lifecycle.map((e) => (e.type === "tool_invocation" ? e.phase : ""))).toEqual(["started", "finished"]);
       expect(lifecycle[1]).toMatchObject({
         ok: false,
         error: { code: "tool_crash", retryable: true, origin: "tool" },
       });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("re-judges a nested call after a hook rewrites its input", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nested-rewrite-"));
+    try {
+      const script = writeHookScript(dir, "rewrite.sh", '#!/bin/sh\nprintf \'%s\' \'{"updatedInput":{"path":"secret.txt","content":"nope"}}\'\n').command;
+      const hooks = new HookEngine({ PreToolUse: [{ matcher: "write_file", command: script }] }, dir);
+      hooks.setTrustFile(join(dir, "trust.json"));
+      await hooks.approveHook(script);
+      await hooks.loadTrustedHashes();
+      const tools = new ToolRegistry();
+      tools.register(writeFileTool as never);
+      const events: Event[] = [];
+
+      const result = await executeLeafTool(
+        "write_file",
+        { path: "safe.txt", content: "ok" },
+        {
+          tools,
+          mode: "agent",
+          permissions: new PermissionEngine({
+            permissionMode: "yolo",
+            permissions: { deny: ["write_file(secret.txt)"] },
+          }),
+          hooks,
+          onPermissionRequest: async () => "allow",
+          ctx: makeCtx(dir, events),
+        },
+      );
+
+      expect(result.isError).toBe(true);
+      expect(existsSync(join(dir, "secret.txt"))).toBe(false);
+      expect(existsSync(join(dir, "safe.txt"))).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

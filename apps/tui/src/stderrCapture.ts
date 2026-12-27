@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noControlCharactersInRegex: matching ANSI/control bytes is intentional
 /**
  * While the Ink UI owns the terminal, anything written straight to stderr
  * (provider retry notes, library warnings, MCP auth URLs) lands in the middle
@@ -28,7 +29,6 @@ export function onCapturedStderr(listener: Listener): () => void {
   };
 }
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: strip ANSI
 const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g;
 
 export function installStderrCapture(logFile: string = defaultStderrLogPath()): () => void {

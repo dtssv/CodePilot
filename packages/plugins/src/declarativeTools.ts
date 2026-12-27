@@ -8,11 +8,7 @@
 export function isToolDefShape(v: unknown): boolean {
   if (!v || typeof v !== "object") return false;
   const o = v as Record<string, unknown>;
-  return (
-    typeof o.name === "string" &&
-    typeof o.description === "string" &&
-    typeof o.execute === "function"
-  );
+  return typeof o.name === "string" && typeof o.description === "string" && typeof o.execute === "function";
 }
 
 /** Pick ToolDef-shaped values out of a module's exports: the default export,

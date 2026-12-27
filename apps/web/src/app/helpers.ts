@@ -83,11 +83,7 @@ export function joinPath(cwd: string, path: string): string {
  * "subagent.ts" opens the real file instead of joining to the wrong root and
  * failing with "Failed to open path". Falls back to a plain join if the
  * resolve RPC is unavailable. Strips a trailing `:line[:col]` anchor first. */
-export async function openResolvedPath(
-  client: CodepilotClient,
-  cwd: string,
-  rawPath: string,
-): Promise<void> {
+export async function openResolvedPath(client: CodepilotClient, cwd: string, rawPath: string): Promise<void> {
   const path = parseReference(rawPath).path;
   let abs = joinPath(cwd, path);
   try {

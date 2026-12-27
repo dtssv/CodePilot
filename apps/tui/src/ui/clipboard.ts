@@ -22,12 +22,13 @@ const OSC52_MAX = 100_000;
  * Put `text` on the clipboard. Returns how it succeeded so the caller can tell
  * the user whether to copy by hand instead.
  */
-export function copyToClipboard(
-  text: string,
-  opts: { platform?: string; write?: (chunk: string) => void } = {},
-): "command" | "osc52" | "failed" {
+export function copyToClipboard(text: string, opts: { platform?: string; write?: (chunk: string) => void } = {}): "command" | "osc52" | "failed" {
   for (const [cmd, ...args] of clipboardCandidates(opts.platform)) {
-    const res = spawnSync(cmd, args, { input: text, stdio: ["pipe", "ignore", "ignore"], timeout: 3000 });
+    const res = spawnSync(cmd, args, {
+      input: text,
+      stdio: ["pipe", "ignore", "ignore"],
+      timeout: 3000,
+    });
     if (!res.error && res.status === 0) return "command";
   }
   // OSC 52: `ESC ] 52 ; c ; <base64> BEL`. Skipped for huge payloads — some

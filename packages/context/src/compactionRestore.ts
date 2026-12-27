@@ -14,13 +14,13 @@ interface RestoreOptions {
   cwd: string;
   maxFiles: number;
   /** @deprecated Ignored — bodies are never re-embedded. Kept for call-site compat. */
-  perFileTokens?: number;
+  perFileTokens?: number | undefined;
   /** @deprecated Ignored — bodies are never re-embedded. Kept for call-site compat. */
-  totalTokens?: number;
+  totalTokens?: number | undefined;
   /** @deprecated Ignored — bodies are never re-embedded. Kept for call-site compat. */
-  estimateTokens?: (text: string) => number;
+  estimateTokens?: ((text: string) => number) | undefined;
   canRead: (absPath: string) => boolean | Promise<boolean>;
-  artifactRefs?: ReadonlyMap<string, string>;
+  artifactRefs?: ReadonlyMap<string, string> | undefined;
 }
 
 interface RestoredFile {
@@ -28,7 +28,7 @@ interface RestoredFile {
   mtimeMs: number;
   size: number;
   hash: string;
-  artifactRef?: string;
+  artifactRef?: string | undefined;
 }
 
 export function droppedFileArtifacts(dropped: Event[], cwd: string): Map<string, string> {
@@ -37,7 +37,7 @@ export function droppedFileArtifacts(dropped: Event[], cwd: string): Map<string,
   const refs = new Map<string, string>();
   for (const e of dropped) {
     if (e.type === "tool_call" && FILE_TOOLS.has(e.name)) {
-      const p = (e.input as { path?: unknown } | null)?.path;
+      const p = (e.input as { path?: unknown | undefined } | null)?.path;
       if (typeof p === "string" && p.length > 0) {
         callPath.set(e.id, abs(p));
       }
@@ -57,7 +57,7 @@ export function droppedFilePaths(dropped: Event[], retained: Event[], cwd: strin
   const abs = (p: string) => (isAbsolute(p) ? resolve(p) : resolve(cwd, p));
   const pathOf = (e: Event): string | null => {
     if (e.type !== "tool_call" || !FILE_TOOLS.has(e.name)) return null;
-    const p = (e.input as { path?: unknown } | null)?.path;
+    const p = (e.input as { path?: unknown | undefined } | null)?.path;
     return typeof p === "string" && p.length > 0 ? abs(p) : null;
   };
   const stillVisible = new Set<string>();
@@ -83,10 +83,7 @@ export function droppedFilePaths(dropped: Event[], retained: Event[], cwd: strin
  * Does not read or paste file contents — the model should `read_file` / grep
  * the history archive when it needs exact text.
  */
-export async function renderRestoredFiles(
-  paths: string[],
-  opts: RestoreOptions,
-): Promise<{ text: string; files: RestoredFile[] }> {
+export async function renderRestoredFiles(paths: string[], opts: RestoreOptions): Promise<{ text: string; files: RestoredFile[] }> {
   const lines: string[] = [];
   const files: RestoredFile[] = [];
   let hasArtifact = false;

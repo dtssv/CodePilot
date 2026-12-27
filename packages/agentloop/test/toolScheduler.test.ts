@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import type { ToolUseBlock } from "@codepilot/contracts/blocks.js";
 import { ToolScheduler, cancelledExclusiveStub } from "@codepilot/agentloop/toolScheduler.js";
-import type { ToolExecResult } from "@codepilot/agentloop/agent-tools.js";
+import type { ToolExecResult } from "@codepilot/agentloop/agentTools.js";
 
 function tc(id: string, name: string): ToolUseBlock {
   return { type: "tool_use", id, name, input: {} } as ToolUseBlock;
@@ -44,7 +44,9 @@ async function drainBatch(
   for (const [id, name] of calls) sched.admit(tc(id, name));
   const settled = await sched.awaitAll();
   const results = new Map<string, ToolExecResult>();
-  settled.forEach((r, i) => results.set(calls[i]![0]!, r));
+  settled.forEach((r, i) => {
+    results.set(calls[i]![0]!, r);
+  });
   return { results, ran };
 }
 

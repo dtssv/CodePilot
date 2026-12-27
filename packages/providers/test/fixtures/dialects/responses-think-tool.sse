@@ -1,0 +1,17 @@
+event: response.reasoning_summary_text.delta
+data: {"type":"response.reasoning_summary_text.delta","delta":"need a listing"}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","item_id":"rs_1","item":{"type":"reasoning","id":"rs_1","encrypted_content":"sig-think-1","summary":[{"type":"summary_text","text":"need a listing"}]}}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","item_id":"fc_1","item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"bash","arguments":""}}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","item_id":"fc_1","delta":"{\"command\":\"ls\"}"}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","item_id":"fc_1","item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"bash","arguments":"{\"command\":\"ls\"}"}}
+
+event: response.completed
+data: {"type":"response.completed","response":{"usage":{"input_tokens":18,"output_tokens":6}}}

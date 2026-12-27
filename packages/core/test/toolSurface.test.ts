@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { seedActivatedToolNames, seedAdvertisedToolNames } from "@codepilot/agentloop/toolSelection.js";
-import { Session } from "../src/session/session.js";
-import { projectStateRoot } from "@codepilot/paths/projectState.js";
+import { Session } from "@codepilot/session/session.js";
+import { projectStateRoot } from "@codepilot/platform/projectState.js";
 import { readPersistedEvents, textTurn, toolCallTurn, ScriptedChatProvider } from "./helpers/sessionTestkit.js";
 
 describe("seedAdvertisedToolNames", () => {
@@ -102,7 +102,9 @@ describe("tool_surface durable control event", () => {
     await session.lifecycle.init();
     await promptAndWait(session, "first");
     const names = (readPersistedEvents(session.id).find((e) => e.type === "tool_surface") as { names: string[] }).names;
-    const beforeDispose = session as unknown as { advertisedToolNames: Set<string> };
+    const beforeDispose = session as unknown as {
+      advertisedToolNames: Set<string>;
+    };
     for (const n of names) expect(beforeDispose.advertisedToolNames.has(n)).toBe(true);
     await session.lifecycle.dispose();
     session = undefined;
@@ -160,7 +162,9 @@ describe("tool_surface durable control event", () => {
         type: "tool_use",
         id: "call_goal",
         name: "code_mode",
-        input: { code: 'return await tools.call("goal", { action: "status", status: "completed", reason: "green" });' },
+        input: {
+          code: 'return await tools.call("goal", { action: "status", status: "completed", reason: "green" });',
+        },
       }),
       textTurn("done"),
     ]);

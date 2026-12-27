@@ -14,8 +14,8 @@ export default [
   {
     name: "tier-order-reversed",
     file: "packages/hooks/src/hookAdjudication.ts",
-    find: 'const tierOrder: HookTier[] = ["managed", "user", "builtin"];',
-    replace: 'const tierOrder: HookTier[] = ["builtin", "user", "managed"];',
+    find: 'const TIER_ORDER: HookTier[] = ["managed", "user", "builtin"];',
+    replace: 'const TIER_ORDER: HookTier[] = ["builtin", "user", "managed"];',
     test: "packages/hooks/test/hookAdjudication.test.ts",
     expectFail: "managed hooks execute before user hooks",
   },

@@ -8,7 +8,6 @@ import type {
   BackgroundSubagentJob,
   PermissionMode,
   PermissionPresetName,
-  SelectableModel,
   SessionPublic,
   SlashCommand,
   ToolInvocationLedgerEntry,
@@ -21,7 +20,11 @@ import type { DiffFileSection } from "../diffParse.js";
 
 export type SlashCommandDone = { kind: "done" };
 
-export type SlashCommandPrompt = { kind: "prompt"; text: string; displayAs?: string };
+export type SlashCommandPrompt = {
+  kind: "prompt";
+  text: string;
+  displayAs?: string;
+};
 
 export type SlashCommandOutcome = SlashCommandDone | SlashCommandPrompt;
 
@@ -42,16 +45,12 @@ export interface TextOverlayState {
   onSubmit: (text: string) => void;
   onCancel?: () => void;
 }
-
-export interface SlashCommandHost {
+export interface SlashCommandHostPart1 {
   session: SessionPublic;
   controller: SessionController;
   cwd: string;
   customCommands: SlashCommand[];
-  state: Pick<
-    TuiState,
-    "permissionMode" | "agentMode" | "plan" | "rows" | "busy" | "model" | "providerId" | "reasoningEffort"
-  >;
+  state: Pick<TuiState, "permissionMode" | "agentMode" | "plan" | "rows" | "busy" | "model" | "providerId" | "reasoningEffort">;
   dispatch: React.Dispatch<TuiAction>;
   permissionBridge: PermissionBridge;
   questionBridge: QuestionBridge;
@@ -70,11 +69,16 @@ export interface SlashCommandHost {
   setShowHelp: (show: boolean) => void;
   /** Open the /diff review overlay; null closes it. */
   setDiffViewer: (
-    viewer: { sections: DiffFileSection[]; branch?: string; initialPath?: string } | null,
+    viewer: {
+      sections: DiffFileSection[];
+      branch?: string;
+      initialPath?: string;
+    } | null,
   ) => void;
-  setInvocationViewer: (
-    viewer: { entries: ToolInvocationLedgerEntry[]; args?: string } | null,
-  ) => void;
+}
+
+export interface SlashCommandHostPart2 {
+  setInvocationViewer: (viewer: { entries: ToolInvocationLedgerEntry[]; args?: string } | null) => void;
   setTaskViewer: (viewer: { jobs: BackgroundSubagentJob[] } | null) => void;
   setHistoryEpoch: React.Dispatch<React.SetStateAction<number>>;
   setExitPending: (pending: boolean) => void;
@@ -95,3 +99,5 @@ export interface SlashCommandHost {
   runGoal: (objective: string) => Promise<void>;
   resumeSessionById: (id: string) => Promise<void>;
 }
+
+export type SlashCommandHost = SlashCommandHostPart1 & SlashCommandHostPart2;

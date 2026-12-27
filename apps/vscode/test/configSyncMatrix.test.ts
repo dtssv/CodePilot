@@ -3,15 +3,10 @@
 // CODEPILOT_CONFIG_PATH override keeps every write inside temp fixtures.
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  readUserConfig,
-  writeUserConfig,
-  pullCodepilotConfigIntoIde,
-  pushIdeSettingToCodepilot,
-} from "../src/configSync.js";
+import { readUserConfig, writeUserConfig, pullCodepilotConfigIntoIde, pushIdeSettingToCodepilot } from "../src/configSync.js";
 import { __resetConfig, __setConfig } from "./__mocks__/vscode.js";
 
 let dir: string;
@@ -64,7 +59,11 @@ describe("writeUserConfig", () => {
 
 describe("pullCodepilotConfigIntoIde matrix", () => {
   it("mirrors only the sync keys present in the user config", async () => {
-    writeUserConfig({ model: "m2", permissionMode: "yolo", other: "untouched" });
+    writeUserConfig({
+      model: "m2",
+      permissionMode: "yolo",
+      other: "untouched",
+    });
     await pullCodepilotConfigIntoIde();
     const { workspace } = await import("./__mocks__/vscode.js");
     expect(workspace.getConfiguration().get("codepilot.model")).toBe("m2");
@@ -83,7 +82,9 @@ describe("pullCodepilotConfigIntoIde matrix", () => {
 
 describe("pushIdeSettingToCodepilot matrix", () => {
   function eventFor(section: string) {
-    return { affectsConfiguration: (s: string) => section === s || section.startsWith(`${s}.`) };
+    return {
+      affectsConfiguration: (s: string) => section === s || section.startsWith(`${s}.`),
+    };
   }
 
   it("writes only when a synced key actually changed", () => {

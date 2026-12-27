@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { projectStatePath } from "@codepilot/paths/projectState.js";
+import { projectStatePath } from "@codepilot/platform/projectState.js";
 
 type ImageJobStatus = "running" | "done" | "failed";
 
@@ -18,23 +18,23 @@ export interface ImageJobMeta {
   kind: "image" | "video";
   /** Owning top-level session when the tool context carried one. Lets a later
    * reopen recover a completion that fired while that session was disposed. */
-  ownerSessionId?: string;
+  ownerSessionId?: string | undefined;
   /** Shortened prompt for UI/steering text. */
   promptExcerpt: string;
   /** Workspace-relative output path the job writes to. */
   outputRel: string;
   status: ImageJobStatus;
   startedAt: number;
-  finishedAt?: number;
+  finishedAt?: number | undefined;
   /** Final workspace-relative paths, one per generated candidate (extension
    * follows the real media type). */
-  resultPaths?: string[];
+  resultPaths?: string[] | undefined;
   /** Legacy single-path field in records written before multi-candidate
    * support — read tolerance only, never written. */
-  resultPath?: string;
-  width?: number;
-  height?: number;
-  error?: string;
+  resultPath?: string | undefined;
+  width?: number | undefined;
+  height?: number | undefined;
+  error?: string | undefined;
 }
 
 interface Registry {
@@ -90,9 +90,13 @@ export function spawnImageJob(
   spec: {
     prompt: string;
     outputRel: string;
-    kind?: "image" | "video";
-    ownerSessionId?: string;
-    work: (jobId: string) => Promise<{ resultPaths: string[]; width?: number; height?: number }>;
+    kind?: "image" | "video" | undefined;
+    ownerSessionId?: string | undefined;
+    work: (jobId: string) => Promise<{
+      resultPaths: string[];
+      width?: number | undefined;
+      height?: number | undefined;
+    }>;
   },
 ): ImageJobMeta {
   const r = registryFor(cwd);
@@ -141,10 +145,7 @@ export function spawnImageJob(
 
 /** Register a listener fired when any image job in this cwd finishes.
  * Returns an unsubscribe function — same shape as the bash-job channel. */
-export function onImageJobCompletion(
-  cwd: string,
-  listener: (meta: ImageJobMeta) => void,
-): () => void {
+export function onImageJobCompletion(cwd: string, listener: (meta: ImageJobMeta) => void): () => void {
   const r = registryFor(cwd);
   r.listeners.add(listener);
   return () => r.listeners.delete(listener);
@@ -152,19 +153,14 @@ export function onImageJobCompletion(
 
 /** Snapshot of jobs in this cwd, newest first — for `/jobs`-style surfaces. */
 export function listImageJobs(cwd: string): ImageJobMeta[] {
-  return [...registryFor(cwd).jobs.values()]
-    .map((m) => ({ ...m }))
-    .sort((a, b) => b.startedAt - a.startedAt);
+  return [...registryFor(cwd).jobs.values()].map((m) => ({ ...m })).sort((a, b) => b.startedAt - a.startedAt);
 }
 
 /** Terminal image jobs owned by `ownerSessionId` that a reopened session should
  * consider for delivery. Running rows recovered from disk without a matching
  * live in-process job are generation failures: process exit cancels the HTTP
  * work even though the stale metadata still says running. */
-export async function recoverableImageJobCompletions(
-  cwd: string,
-  ownerSessionId: string,
-): Promise<ImageJobMeta[]> {
+export async function recoverableImageJobCompletions(cwd: string, ownerSessionId: string): Promise<ImageJobMeta[]> {
   const recovered = new Map<string, ImageJobMeta>();
   const liveRegistry = registries.get(cwd);
   for (const live of liveRegistry?.jobs.values() ?? []) {

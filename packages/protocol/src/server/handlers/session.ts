@@ -24,8 +24,10 @@ export {
 } from "./sessionLifecycle.js";
 export {
   handleSessionAbortUserBash,
+  handleSessionCommandGrants,
   handleSessionDescribeAgents,
   handleSessionDescribeHooks,
+  handleSessionDescribeSkills,
   handleSessionExport,
   handleSessionGetBudgetReport,
   handleSessionGetUsage,
@@ -44,6 +46,7 @@ export {
   handleSessionSetPreset,
   handleSessionSetProjectTrust,
   handleSessionSetReasoningEffort,
+  handleSessionShare,
   handleSessionUndo,
   handleSessionBrowserDirect,
   handleSessionUserBash,
@@ -63,5 +66,12 @@ export {
   handlePermissionsRemove,
   handleQuestionRespond,
 } from "./sessionPermissions.js";
-export { handleSessionSubagentInterrupt, handleSessionSubagentList, handleSessionSubagentWait } from "./sessionSubagents.js";
-export { handleSessionPluginUiEvent, handleSessionPluginUiState } from "./sessionPluginUi.js";
+export {
+  handleSessionSubagentInterrupt,
+  handleSessionSubagentList,
+  handleSessionSubagentWait,
+} from "./sessionSubagents.js";
+export {
+  handleSessionPluginUiEvent,
+  handleSessionPluginUiState,
+} from "./sessionPluginUi.js";

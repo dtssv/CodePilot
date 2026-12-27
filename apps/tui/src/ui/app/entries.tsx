@@ -41,15 +41,7 @@ export interface BuildEntriesArgs {
   liveMaxLines: number;
 }
 
-export function buildTranscriptEntries({
-  rows,
-  keys,
-  cols,
-  interaction,
-  welcome,
-  liveFrom,
-  liveMaxLines,
-}: BuildEntriesArgs): TranscriptEntry[] {
+export function buildTranscriptEntries({ rows, keys, cols, interaction, welcome, liveFrom, liveMaxLines }: BuildEntriesArgs): TranscriptEntry[] {
   const out: TranscriptEntry[] = [
     {
       key: "welcome",
@@ -76,12 +68,7 @@ export function buildTranscriptEntries({
       open,
       render: () => (
         <Box paddingX={1} flexDirection="column">
-          <TranscriptItem
-            row={row}
-            live={live}
-            view={{ open, focused, runsNested: nested }}
-            maxLines={liveMaxLines}
-          />
+          <TranscriptItem row={row} live={live} view={{ open, focused, runsNested: nested }} maxLines={liveMaxLines} />
         </Box>
       ),
     });
@@ -99,14 +86,7 @@ export function buildTranscriptEntries({
         drill: { key, run: run.index },
         render: () => (
           <Box paddingLeft={3} paddingRight={1}>
-            <SubagentRunView
-              run={run}
-              multi={runs.length > 1}
-              live={run.state === "running"}
-              open={childFocused}
-              focused={childFocused}
-              drillable
-            />
+            <SubagentRunView run={run} multi={runs.length > 1} live={run.state === "running"} open={childFocused} focused={childFocused} drillable />
           </Box>
         ),
       });
@@ -126,11 +106,7 @@ function focusable(entries: readonly TranscriptEntry[]): number[] {
 }
 
 /** Next focusable entry in `delta` direction, wrapping. -1 when there is none. */
-export function nextFocusable(
-  entries: readonly TranscriptEntry[],
-  from: number,
-  delta: number,
-): number {
+export function nextFocusable(entries: readonly TranscriptEntry[], from: number, delta: number): number {
   const candidates = focusable(entries);
   if (candidates.length === 0) return -1;
   const at = candidates.indexOf(from);
@@ -145,11 +121,7 @@ export function lastFocusable(entries: readonly TranscriptEntry[]): number {
 }
 
 /** Sub-agent runs of the tool row with `key`, for the drill-down view. */
-export function runsForKey(
-  rows: readonly Row[],
-  keys: readonly string[],
-  key: string,
-): readonly SubagentRun[] {
+export function runsForKey(rows: readonly Row[], keys: readonly string[], key: string): readonly SubagentRun[] {
   const i = keys.indexOf(key);
   const row = i >= 0 ? rows[i] : undefined;
   return row && row.kind === "tool" ? (row.tool.subagents ?? []) : [];
@@ -167,12 +139,7 @@ export function entryTop(heights: readonly number[], index: number): number {
  * possible. Returns `scroll` unchanged when it is already visible, so moving the
  * cursor follows it instead of jumping around.
  */
-export function scrollToShow(
-  heights: readonly number[],
-  height: number,
-  scroll: number,
-  index: number,
-): number {
+export function scrollToShow(heights: readonly number[], height: number, scroll: number, index: number): number {
   if (index < 0 || index >= heights.length) return scroll;
   const start = entryTop(heights, index);
   const h = Math.max(1, heights[index]!);

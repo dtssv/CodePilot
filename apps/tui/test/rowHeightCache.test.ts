@@ -21,7 +21,10 @@ function toolRow(resultLines: number): Row {
 }
 
 function assistantRow(text: string): Row {
-  return { kind: "assistant", msg: { id: "a", text, role: "assistant" } } as unknown as Row;
+  return {
+    kind: "assistant",
+    msg: { id: "a", text, role: "assistant" },
+  } as unknown as Row;
 }
 
 describe("rowHeight identity cache", () => {

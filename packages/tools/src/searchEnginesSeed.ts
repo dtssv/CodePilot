@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: literal template placeholders are fixture, seed, or config data
 import type { SearchEngineTemplate } from "./searchEngines.js";
 
 /**

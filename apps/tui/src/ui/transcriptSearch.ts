@@ -43,11 +43,7 @@ function snippetAround(text: string, at: number, halfwidth = 30): string {
 }
 
 /** Case-insensitive substring search across rows, chronological order. */
-export function searchRows(
-  rows: readonly Row[],
-  keys: readonly string[],
-  query: string,
-): SearchMatch[] {
+export function searchRows(rows: readonly Row[], keys: readonly string[], query: string): SearchMatch[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
   const out: SearchMatch[] = [];
@@ -56,7 +52,11 @@ export function searchRows(
     if (!text) return;
     const at = text.toLowerCase().indexOf(q);
     if (at < 0) return;
-    out.push({ rowIndex: i, key: keys[i] ?? `row-${i}`, snippet: snippetAround(text, at) });
+    out.push({
+      rowIndex: i,
+      key: keys[i] ?? `row-${i}`,
+      snippet: snippetAround(text, at),
+    });
   });
   return out;
 }

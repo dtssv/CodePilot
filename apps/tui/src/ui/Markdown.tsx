@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noArrayIndexKey: positional rendered rows have no stable id; index preserves display order
 /**
  * Minimal markdown renderer for Ink. Handles a pragmatic subset for assistant
  * messages: fenced and inline code, bold, italic, headings, lists, blockquotes,
@@ -50,7 +51,7 @@ function parseInline(s: string): InlineToken[] {
   };
   while (i < s.length) {
     const c = s[i]!;
- // Inline code
+    // Inline code
     if (c === "`") {
       const end = s.indexOf("`", i + 1);
       if (end > i) {
@@ -60,7 +61,7 @@ function parseInline(s: string): InlineToken[] {
         continue;
       }
     }
- // Link [text](url)
+    // Link [text](url)
     if (c === "[" && s[i + 1] !== undefined) {
       const closeText = s.indexOf("]", i + 1);
       if (closeText > i && s[closeText + 1] === "(") {
@@ -77,7 +78,7 @@ function parseInline(s: string): InlineToken[] {
         }
       }
     }
- // Bold (**…**)
+    // Bold (**…**)
     if (c === "*" && s[i + 1] === "*") {
       const end = s.indexOf("**", i + 2);
       if (end > i + 1) {
@@ -87,7 +88,7 @@ function parseInline(s: string): InlineToken[] {
         continue;
       }
     }
- // Italic (*…*)
+    // Italic (*…*)
     if (c === "*") {
       const end = s.indexOf("*", i + 1);
       if (end > i) {
@@ -140,6 +141,7 @@ function renderInline(s: string, key: string): React.ReactNode {
           </Text>
         );
     }
+    return null;
   });
 }
 
@@ -152,15 +154,17 @@ export interface Block {
   rows?: string[][];
 }
 
-
-
 export function parseBlocks(md: string): Block[] {
   const canonical = parseMarkdownBlocks(md);
   const blocks: Block[] = [];
   for (const b of canonical) {
     switch (b.kind) {
       case "code":
-        blocks.push({ kind: "code", lang: b.lang ?? "", text: b.lines.join("\n") });
+        blocks.push({
+          kind: "code",
+          lang: b.lang ?? "",
+          text: b.lines.join("\n"),
+        });
         break;
       case "heading":
         blocks.push({ kind: "heading", level: b.level, text: b.text });
@@ -221,10 +225,10 @@ export function normalizeSectionNumbers(blocks: Block[]): Block[] {
 
 export interface MarkdownProps {
   children: string;
- /** Optional dimming for partial streams. */
+  /** Optional dimming for partial streams. */
   dimColor?: boolean;
- /** True once the turn has finished streaming. A trailing unclosed `<think>`
-  * then renders as a completed Thought instead of a perpetual "Thinking…". */
+  /** True once the turn has finished streaming. A trailing unclosed `<think>`
+   * then renders as a completed Thought instead of a perpetual "Thinking…". */
   final?: boolean;
 }
 
@@ -278,23 +282,10 @@ function MarkdownBlocks({ text, dimColor }: { text: string; dimColor?: boolean }
             );
           case "code":
             return (
-              <Box
-                key={key}
-                borderStyle="round"
-                borderColor={palette.edge}
-                flexDirection="column"
-                paddingX={1}
-                alignSelf="flex-start"
-              >
-                {(b.lang ?? "") !== "" ? (
-                  <Text color={palette.faint}>
-                    {b.lang}
-                  </Text>
-                ) : null}
+              <Box key={key} borderStyle="round" borderColor={palette.edge} flexDirection="column" paddingX={1} alignSelf="flex-start">
+                {(b.lang ?? "") !== "" ? <Text color={palette.faint}>{b.lang}</Text> : null}
                 {isHighlightable(b.lang) ? (
-                  (b.text ?? "").split("\n").map((line, li) => (
-                    <CodeLine key={`${key}-cl-${li}`} line={line} lang={b.lang} keyPrefix={`${key}-cl-${li}`} />
-                  ))
+                  (b.text ?? "").split("\n").map((line, li) => <CodeLine key={`${key}-cl-${li}`} line={line} lang={b.lang} keyPrefix={`${key}-cl-${li}`} />)
                 ) : (
                   <Text>{b.text ?? ""}</Text>
                 )}
@@ -327,14 +318,13 @@ function MarkdownBlocks({ text, dimColor }: { text: string; dimColor?: boolean }
           case "quote":
             return (
               <Box key={key} flexDirection="column" paddingLeft={2}>
-                <Text color={palette.faint}>
-                  │ {(b.text ?? "").split("\n").join("\n│ ")}
-                </Text>
+                <Text color={palette.faint}>│ {(b.text ?? "").split("\n").join("\n│ ")}</Text>
               </Box>
             );
           case "blank":
             return <Text key={key}> </Text>;
         }
+        return null;
       })}
     </Box>
   );

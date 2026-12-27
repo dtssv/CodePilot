@@ -13,7 +13,7 @@
 import { existsSync, readdirSync, statSync, watch as fsWatch } from "node:fs";
 import { join } from "node:path";
 import { watch as chokidarWatch } from "chokidar";
-import { pluginTreeContentHash } from "./plugins-trust.js";
+import { pluginTreeContentHash } from "./pluginsTrust.js";
 
 /** Minimal watcher surface the debounce layer needs — chokidar's FSWatcher
  * and the native recursive adapter both satisfy it. */
@@ -30,7 +30,10 @@ interface WatcherAdapter {
  * native binding callback — an uncatchable process-level exception. The
  * recursive handle reports the removal as ordinary events instead. */
 function nativeRecursiveWatcher(roots: string[]): WatcherAdapter {
-  const listeners: { all: Array<() => void>; error: Array<() => void> } = { all: [], error: [] };
+  const listeners: { all: Array<() => void>; error: Array<() => void> } = {
+    all: [],
+    error: [],
+  };
   const readyCallbacks: Array<() => void> = [];
   const subs: Array<{ close(): void }> = [];
   for (const root of roots) {
@@ -49,9 +52,8 @@ function nativeRecursiveWatcher(roots: string[]): WatcherAdapter {
       /* a root that cannot be attached contributes no events */
     }
   }
-  // Native watching attaches synchronously and has no scan phase, so
-  // readiness is immediate — reported on the next tick because consumers
-  // subscribe after construction.
+  // There is no scan phase to wait for. Reported on the next tick because
+  // consumers subscribe after construction.
   const readyTimer = setTimeout(() => {
     for (const cb of readyCallbacks.splice(0)) cb();
   }, 0);
@@ -100,10 +102,12 @@ function defaultWatcherFactory(roots: string[], usePolling: boolean): WatcherAda
   return chokidarAdapter(roots, usePolling);
 }
 
+/** FSEvents attaches on its own thread and never says when it is live. */
+const ATTACH_GRACE_MS = 1_000;
+
 export interface PluginWatchHandle {
-  /** Resolves once chokidar's initial scan is complete — events before this
-   * point can be missed, so tests and callers that need determinism await it
-   * before mutating files. */
+  /** Resolves once the watcher is attached. Changes made after this point are
+   * always reported, though possibly only by the catch-up check. */
   readonly ready: Promise<void>;
   close(): Promise<void>;
 }
@@ -115,16 +119,16 @@ export interface PluginWatchOptions {
   roots: string[];
   /** Quiet-period debounce in ms. Default 300 — long enough to swallow a
    * multi-file save burst, short enough to feel instant in the dev loop. */
-  debounceMs?: number;
+  debounceMs?: number | undefined;
   /** chokidar usePolling — the escape hatch for network drives and the
    * filesystems whose events are unreliable (documented Windows pain). */
-  usePolling?: boolean;
+  usePolling?: boolean | undefined;
   /** Fired once per quiet period in which at least one plugin tree's content
    * fingerprint actually changed. Receives the names of the changed plugin
    * directories (across all roots) for logging and notices. */
   onChange: (changedPlugins: string[]) => void;
   /** Test seam: replace the chokidar watcher factory. */
-  watcherFactory?: typeof chokidarWatch;
+  watcherFactory?: typeof chokidarWatch | undefined;
 }
 
 /** Fingerprint of one plugin root: immediate subdirectory name → tree content
@@ -217,6 +221,9 @@ export function startPluginWatcher(opts: PluginWatchOptions): PluginWatchHandle 
     watcher.once("ready", () => resolve());
   });
   watcher.on("all", schedule);
+  // A change made while the OS was still attaching raises no event.
+  const catchUp = setTimeout(schedule, ATTACH_GRACE_MS);
+  if (typeof catchUp.unref === "function") catchUp.unref();
   // Watcher errors are non-fatal by construction: watching is a dev-time
   // convenience layered over the manual reload path, never a hard dependency.
   watcher.on("error", () => undefined);
@@ -225,6 +232,7 @@ export function startPluginWatcher(opts: PluginWatchOptions): PluginWatchHandle 
     ready,
     close: async () => {
       closed = true;
+      clearTimeout(catchUp);
       if (timer) {
         clearTimeout(timer);
         timer = null;

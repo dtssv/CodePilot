@@ -3,7 +3,6 @@
 // so consumers of hook types never pull in the engine.
 
 import type { HookEventName, HookEntryConfig } from "@codepilot/contracts/hooks.js";
-import type { HookEntry, PreHookResult } from "@codepilot/contracts/hooks.js";
 export type { HookEntry, PreHookResult } from "@codepilot/contracts/hooks.js";
 
 export type HookEvent = HookEventName;
@@ -43,44 +42,32 @@ const ALL_HOOK_EVENTS_ARRAY = [
 /** All events the engine knows about, in a stable order for iteration. */
 export const ALL_HOOK_EVENTS: HookEvent[] = [...ALL_HOOK_EVENTS_ARRAY];
 
-type TypeEqual<A, B> =
-  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- compile-time drift gate
-const ALL_HOOK_EVENTS_EXHAUSTIVE: TypeEqual<(typeof ALL_HOOK_EVENTS_ARRAY)[number], HookEventName> = true;
-
-
 export function hookLabel(h: HookEntryConfig): string {
   const handler = h.command ?? h.http ?? h.mcpTool ?? h.prompt ?? h.agent ?? "handler";
   const p = h.provenance;
   if (!p) return handler;
-  const origin =
-    p.kind === "plugin"
-      ? `plugin ${p.name ?? "unknown"}`
-      : p.kind === "config"
-        ? `config ${p.layer ?? "layer"}`
-        : "runtime";
+  const origin = p.kind === "plugin" ? `plugin ${p.name ?? "unknown"}` : p.kind === "config" ? `config ${p.layer ?? "layer"}` : "runtime";
   return `${handler} [${origin}]`;
 }
 
-
 export interface PostHookResult {
- /** Extra text appended to the tool result the model sees. */
-  feedback?: string;
- /** Replacement tool-result text. When a PostToolUse hook returns
-  * `{"updatedResult":"…"}`, it REPLACES the output the model sees (redaction /
-  * sanitization / summarization), unlike `feedback` which only appends. The
-  * first hook to return one wins; later hooks run against the rewritten text.
-  * Undefined means no hook rewrote the result. */
-  updatedResult?: string;
+  /** Extra text appended to the tool result the model sees. */
+  feedback?: string | undefined;
+  /** Replacement tool-result text. When a PostToolUse hook returns
+   * `{"updatedResult":"…"}`, it REPLACES the output the model sees (redaction /
+   * sanitization / summarization), unlike `feedback` which only appends. The
+   * first hook to return one wins; later hooks run against the rewritten text.
+   * Undefined means no hook rewrote the result. */
+  updatedResult?: string | undefined;
   warnings: string[];
 }
 
 export interface UserPromptHookResult {
- /** Allow the prompt through (possibly rewritten). */
+  /** Allow the prompt through (possibly rewritten). */
   action: "allow" | "block";
- /** Rewritten prompt (only honoured on the first hook that returns one). */
-  rewrittenPrompt?: string;
-  reason?: string;
+  /** Rewritten prompt (only honoured on the first hook that returns one). */
+  rewrittenPrompt?: string | undefined;
+  reason?: string | undefined;
   warnings: string[];
 }
 

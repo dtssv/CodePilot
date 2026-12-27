@@ -46,10 +46,7 @@ export const CACHE_WARM_TTL_FRACTION = 0.9;
  * no inline cache we warm (only Anthropic's `ephemeral` cache is refreshable;
  * OpenAI/Gemini are provider-managed). `promptCache.ttl` selects 5m/1h.
  */
-export function cacheTtlMs(
-  model: string | undefined,
-  ttl?: "5m" | "1h",
-): number | undefined {
+export function cacheTtlMs(model: string | undefined, ttl?: "5m" | "1h"): number | undefined {
   const id = (model ?? "").toLowerCase();
   if (id.includes("claude")) return ttl === "1h" ? 60 * 60_000 : 5 * 60_000;
   return undefined;
@@ -81,16 +78,16 @@ export function decideCacheWarm(input: CacheWarmInput): CacheWarmDecision {
   // Miss cost: re-billing the whole prefix at full input price.
   const missCost = estimateCostUSD(input.model, { input: input.prefixTokens });
   // Warm cost: the warm serves the prefix from cache, so it pays cache-read.
-  const warmCost = estimateCostUSD(input.model, { cacheRead: input.prefixTokens });
+  const warmCost = estimateCostUSD(input.model, {
+    cacheRead: input.prefixTokens,
+  });
   if (missCost === undefined || warmCost === undefined) {
     return none("model not priced");
   }
 
   const expectedSavingsUSD = p * missCost - warmCost;
   if (expectedSavingsUSD < CACHE_WARM_MIN_SAVINGS_USD) {
-    return none(
-      `expected savings $${expectedSavingsUSD.toFixed(4)} below $${CACHE_WARM_MIN_SAVINGS_USD} threshold`,
-    );
+    return none(`expected savings $${expectedSavingsUSD.toFixed(4)} below $${CACHE_WARM_MIN_SAVINGS_USD} threshold`);
   }
 
   return {

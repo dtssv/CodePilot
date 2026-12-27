@@ -4,25 +4,16 @@
 // dependency-free; never throws from detection.
 
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { realpath } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
+import { tmpdir } from "node:os";
+import { resolve, sep } from "node:path";
 import type { SandboxConfig } from "@codepilot/contracts/permissions.js";
-import { filterSpuriousWritablePaths } from "@codepilot/paths/deliveryRoots.js";
-import { projectStatePath } from "@codepilot/paths/projectState.js";
-import { detectSandboxBackend, slirp4netnsPath } from "./backend.js";
+import { filterSpuriousWritablePaths } from "@codepilot/platform/deliveryRoots.js";
+import { projectStatePath } from "@codepilot/platform/projectState.js";
+import { detectSandboxBackend, jobObjectLauncherPath, slirp4netnsPath, winAclNetProvisioned } from "./backend.js";
 import { winPathToWsl } from "./pathUtils.js";
-import { isUnder, join2, normPath } from "./pathUtils.js";
-import { CODEPILOT_CONTROL_FILES, CODEPILOT_CREDENTIAL_FILES, CREDENTIAL_METADATA_DIRS } from "./sensitivePaths.js";
-import { parseShell } from "./shellParse.js";
-import {
-  type DangerCheck,
-  type PathCheckResult,
-  type ResolvedSandbox,
-  SANDBOX_PROMPT_EXTRA_ROOTS_CAP,
-  type SandboxBackend,
-  type SandboxMode,
-} from "@codepilot/contracts/sandbox.js";
+import { isUnder, join2 } from "./pathUtils.js";
+import { codepilotControlRoots, CREDENTIAL_METADATA_DIRS } from "./sensitivePaths.js";
+import { type ResolvedSandbox, SANDBOX_PROMPT_EXTRA_ROOTS_CAP, type SandboxBackend, type SandboxMode } from "@codepilot/contracts/sandbox.js";
 
 /**
  * Lean sandbox posture for volatile session notes. Advertise mode/network and
@@ -37,35 +28,34 @@ export function formatSandboxPromptNote(opts: {
   /** User/config extras only (`writablePaths`), not cwd/tmp/.codepilot. */
   extraWritablePaths: readonly string[];
   /** Temp posture to describe in the jail rule. Default matches resolveSandbox. */
-  tmpWrite?: "private" | "host" | "off";
+  tmpWrite?: "private" | "host" | "off" | undefined;
   /** Project-private temp directory, included in the rule when private. */
-  privateTmpDir?: string;
+  privateTmpDir?: string | undefined;
   /** When set, append the unavailable-backend warning. */
-  unavailableHint?: string;
+  unavailableHint?: string | undefined;
   /** Cap on how many extras to list (default {@link SANDBOX_PROMPT_EXTRA_ROOTS_CAP}). */
-  extraCap?: number;
+  extraCap?: number | undefined;
   /** Backend enforcement strength (Landlock = partial). */
-  enforcement?: "full" | "partial" | "unavailable";
+  enforcement?: "full" | "partial" | "unavailable" | undefined;
   /** Backend id for the note (seatbelt / bwrap / landlock / …). */
-  backend?: string;
+  backend?: string | undefined;
   /** What the partial backend cannot enforce (e.g. network-namespace). */
-  missing?: readonly string[];
+  missing?: readonly string[] | undefined;
   /** Normalized network mode. "proxy" is spelled out so the model knows bash
    * egress is limited to the allowlist. Omit → allowed/blocked from `network`. */
-  networkMode?: "off" | "full" | "proxy";
+  networkMode?: "off" | "full" | "proxy" | undefined;
   /** Number of proxy allowlist entries (0 = no bash egress). */
-  proxyAllowCount?: number;
+  proxyAllowCount?: number | undefined;
   /** Whether the proxy is OS-enforced or only cooperative environment variables. */
-  proxyEnforcement?: "enforced" | "best-effort" | "unavailable";
+  proxyEnforcement?: "enforced" | "best-effort" | "unavailable" | undefined;
+  /** Deny-default reads. Omit/false → host-readable except credential paths. */
+  strictReadModel?: boolean | undefined;
 }): string {
   const cap = opts.extraCap ?? SANDBOX_PROMPT_EXTRA_ROOTS_CAP;
   const extras = opts.extraWritablePaths.filter((p) => p.trim().length > 0);
   const shown = extras.slice(0, cap);
   const omitted = extras.length - shown.length;
-  const enforce =
-    opts.enforcement && opts.enforcement !== "full"
-      ? `, enforcement=${opts.enforcement}`
-      : "";
+  const enforce = opts.enforcement && opts.enforcement !== "full" ? `, enforcement=${opts.enforcement}` : "";
   const backend = opts.backend ? `, backend=${opts.backend}` : "";
   const net =
     opts.networkMode === "proxy"
@@ -74,32 +64,21 @@ export function formatSandboxPromptNote(opts: {
         ? "allowed"
         : "blocked";
   const tmpWrite = opts.tmpWrite ?? "private";
-  const tempLabel =
-    tmpWrite === "host"
-      ? "OS temp"
-      : tmpWrite === "off"
-        ? "no OS temp"
-        : "project-private TMPDIR";
+  const tempLabel = tmpWrite === "host" ? "OS temp" : tmpWrite === "off" ? "no OS temp" : "project-private TMPDIR";
   // Inside the WSL distro the Windows form of the path means nothing to bash;
   // the note shows the form the shell actually sees.
   const shownTmpDir =
-    tmpWrite === "private" && opts.privateTmpDir
-      ? opts.backend === "wsl-bwrap"
-        ? winPathToWsl(opts.privateTmpDir)
-        : opts.privateTmpDir
-      : undefined;
+    tmpWrite === "private" && opts.privateTmpDir ? (opts.backend === "wsl-bwrap" ? winPathToWsl(opts.privateTmpDir) : opts.privateTmpDir) : undefined;
   const bindsTmp = opts.backend === "bwrap" || opts.backend === "wsl-bwrap";
-  const tmpDetail = shownTmpDir
-    ? ` (${shownTmpDir}${bindsTmp ? "; /tmp maps to it" : "; use it instead of /tmp"})`
-    : "";
-  // Only backends whose read scope differs from the writable roots say so;
-  // elsewhere the denial message already names the path.
+  const tmpDetail = shownTmpDir ? ` (${shownTmpDir}${bindsTmp ? "; /tmp maps to it" : "; use it instead of /tmp"})` : "";
+  // Spell out the read scope so the model does not escalate merely to list
+  // or inspect a path outside the workspace.
   const reads =
-    opts.backend === "wsl-bwrap"
-      ? " Reads: anywhere except credential paths."
+    opts.strictReadModel === true
+      ? " Reads: workspace, system toolchains, and configured readablePaths."
       : opts.backend === "win32-acl"
         ? " Reads: not limited to these roots."
-        : "";
+        : " Reads: anywhere except credential paths.";
   const lines: string[] = [
     `Sandbox: mode=${opts.mode}, network=${net}${backend}${enforce}.`,
     `Writable: cwd + ${tempLabel}${tmpDetail} + project scratch (~/.codepilot itself is read-only)` +
@@ -113,9 +92,7 @@ export function formatSandboxPromptNote(opts: {
         `web_fetch / web_search are gated by per-domain approval instead.`,
     );
     if (opts.proxyEnforcement === "best-effort") {
-      lines.push(
-        "WARNING: the network proxy is cooperative on this backend; proxy environment variables are set, but raw sockets can bypass it.",
-      );
+      lines.push("WARNING: the network proxy is cooperative on this backend; proxy environment variables are set, but raw sockets can bypass it.");
     } else if (opts.proxyEnforcement === "unavailable") {
       lines.push(
         "WARNING: the network proxy cannot be enforced on this backend; sandboxed bash runs with ALL egress denied (or is refused on filesystem-only backends) rather than running with unrestricted egress.",
@@ -136,9 +113,7 @@ export function formatSandboxPromptNote(opts: {
     }
   }
   if (opts.enforcement === "unavailable" && opts.mode !== "off" && !opts.unavailableHint) {
-    lines.push(
-      "WARNING: no OS sandbox backend is enforcing bash; filesystem and network restrictions are not OS-enforced.",
-    );
+    lines.push("WARNING: no OS sandbox backend is enforcing bash; filesystem and network restrictions are not OS-enforced.");
   }
   if (shown.length > 0) {
     lines.push("Extra writable roots:");
@@ -148,9 +123,7 @@ export function formatSandboxPromptNote(opts: {
     }
   }
   if (opts.unavailableHint) {
-    lines.push(
-      `WARNING: no OS sandbox backend is available on this host; \`bash\` commands will be REFUSED. ${opts.unavailableHint}`,
-    );
+    lines.push(`WARNING: no OS sandbox backend is available on this host; \`bash\` commands will be REFUSED. ${opts.unavailableHint}`);
   }
   return lines.join("\n");
 }
@@ -182,7 +155,10 @@ export function resolveSandbox(
   /** Overrides for the network default (tests / callers that already probed).
    * Omit → {@link detectSandboxBackend} / {@link slirp4netnsPath}, probed only
    * when `sandbox.network` is unset. */
-  opts?: { backend?: SandboxBackend; slirpAvailable?: boolean },
+  opts?: {
+    backend?: SandboxBackend | undefined;
+    slirpAvailable?: boolean | undefined;
+  },
 ): ResolvedSandbox {
   const mode: SandboxMode = config?.mode ?? "workspace-write";
   // Drop prose-slash false positives (attempt/claim, Seatbelt/bwrap, /plan, …)
@@ -210,33 +186,24 @@ export function resolveSandbox(
   // outputs); the private tmp root is added separately when tmpWrite=private.
   const writableRoots = [
     resolve(cwd),
-    ...(tmpWrite === "host"
-      ? defaultTempWritableRoots()
-      : tmpWrite === "private"
-        ? [privateTmpDir]
-        : []),
+    ...(tmpWrite === "host" ? defaultTempWritableRoots() : tmpWrite === "private" ? [privateTmpDir] : []),
     scratchDir,
     ...cleanedExtras,
   ];
   // Default network mode, computed only when `sandbox.network` is unset.
-  const networkPolicy = normalizeNetworkPolicy(config?.network, () =>
-    defaultNetworkMode(mode, opts?.backend ?? detectSandboxBackend(), opts?.slirpAvailable),
-  );
+  const networkPolicy = normalizeNetworkPolicy(config?.network, () => defaultNetworkMode(mode, opts?.backend ?? detectSandboxBackend(), opts?.slirpAvailable));
   // Precedence: `gitWrite` wins when set; otherwise legacy `protectGit`
   // (true ≡ "protect", false ≡ "allow-git-cli"). Unset protects the metadata
   // that can redirect execution while leaving object/index/ref writes usable.
-  const gitWrite =
-    config?.gitWrite ??
-    (config?.protectGit === true ? "protect" : config?.protectGit === false ? "allow-git-cli" : "protect-metadata");
+  const gitWrite = config?.gitWrite ?? (config?.protectGit === true ? "protect" : config?.protectGit === false ? "allow-git-cli" : "protect-metadata");
   const protectGit = gitWrite === "protect";
   const protectGitMetadata = gitWrite === "protect-metadata" || gitWrite === "ask";
   return {
     mode,
-    // Deny-default reads are the default posture: the jail sees the workspace,
-    // the system/toolchain allowlist, and configured readablePaths — not the
-    // host. `strictReadModel: false` restores host-readable legacy semantics
-    // for environments whose toolchains the allowlist cannot anticipate.
-    strictReadModel: config?.strictReadModel !== false,
+    // Workspace-write reads the host except credential paths, matching the
+    // usual coding-agent posture. `strictReadModel: true` restores deny-default
+    // reads for environments that want the jail closed to other trees.
+    strictReadModel: config?.strictReadModel === true,
     readableRoots,
     network: networkPolicy.mode !== "off",
     networkPolicy,
@@ -248,60 +215,17 @@ export function resolveSandbox(
     gitWrite,
     writableRoots,
     protectedSubpaths: [
-      ...(protectGit
-        ? resolveProtectedGitPaths(writableRoots)
-        : protectGitMetadata
-          ? resolveProtectedGitMetadataPaths(writableRoots)
-          : []),
+      ...(protectGit ? resolveProtectedGitPaths(writableRoots) : protectGitMetadata ? resolveProtectedGitMetadataPaths(writableRoots) : []),
       ...credentialMetadataUnderRoots(writableRoots),
     ],
     controlPaths: codepilotControlPaths(cwd),
   };
 }
 
-/** Files under `~/.codepilot` that only the host process may write: config
- * and MCP settings, trust stores (global + this project's), user plugins and
- * skills, scheduled prompts, the self-updating binary, daemon credentials. */
+/** Trees only the host process may write. Scratch and tmp are re-opened by
+ * the backends after these roots are carved out. */
 export function codepilotControlPaths(cwd: string): string[] {
-  const root = resolve(homedir(), ".codepilot");
-  return [
-    ...[...CODEPILOT_CONTROL_FILES, ...CODEPILOT_CREDENTIAL_FILES].map((n) => join2(root, n)),
-    projectStatePath(cwd, "mcp-trust.json"),
-    projectStatePath(cwd, "hook_trust.json"),
-    // Detached-subagent control plane: the spec carries the frozen permission
-    // posture, the result file is the completion signal, the mailbox is the
-    // steer channel. A sandboxed write here (reachable when a writable root
-    // overlaps ~/.codepilot, e.g. running in the home directory) is result
-    // poisoning and steer injection into a non-interactive agent.
-    projectStatePath(cwd, "detached"),
-    // The repo config can carry `permissions.allow` — a sandboxed write here
-    // would be self-escalation on the next load. Same for the folder-trust
-    // store, which decides which directories may run unattended.
-    resolve(cwd, ".codepilot", "config.json"),
-    join2(root, "trusted-folders.json"),
-    // Tamper-evident audit sink, session store, memory, and job/control state:
-    // the keyed audit chain only evidences tampering while the key stays
-    // unreachable (it is in CODEPILOT_CREDENTIAL_FILES); a writable root
-    // overlapping ~/.codepilot (running in the home directory) must not let a
-    // jailed command rewrite session history, poison future-session memory,
-    // or forge background-job control signals.
-    join2(root, "audit"),
-    join2(root, "sessions"),
-    join2(root, "memory"),
-    join2(root, "write-locks"),
-    join2(root, "gateway"),
-    projectStatePath(cwd, "artifacts"),
-    projectStatePath(cwd, "cache"),
-    projectStatePath(cwd, "checkpoints"),
-    projectStatePath(cwd, "codemode-store"),
-    projectStatePath(cwd, "image-jobs"),
-    projectStatePath(cwd, "jobs"),
-    projectStatePath(cwd, "mcp-tokens"),
-    projectStatePath(cwd, "plans"),
-    projectStatePath(cwd, "shadow-git"),
-    projectStatePath(cwd, "snapshots"),
-    projectStatePath(cwd, "uploads"),
-  ];
+  return codepilotControlRoots(cwd);
 }
 
 /**
@@ -374,8 +298,7 @@ function addGitMetadataPaths(gitdir: string, worktreeRoot: string, out: Set<stri
   for (const name of ["hooks", "config", "config.worktree", "commondir", "gitdir"]) {
     out.add(join2(gitdir, name));
   }
-  const hooksPath =
-    readHooksPath(join2(gitdir, "config.worktree")) ?? readHooksPath(join2(gitdir, "config"));
+  const hooksPath = readHooksPath(join2(gitdir, "config.worktree")) ?? readHooksPath(join2(gitdir, "config"));
   if (hooksPath) {
     out.add(hooksPath.startsWith("/") ? resolve(hooksPath) : resolve(worktreeRoot, hooksPath));
   }
@@ -473,33 +396,23 @@ export function refreshGitProtectedSubpaths(policy: ResolvedSandbox): ResolvedSa
 }
 
 /**
- * Default egress for an unset `sandbox.network`: "proxy" with an empty
- * allowlist wherever the backend can enforce it, otherwise the strongest mode
- * that still lets commands run (an empty-allowlist proxy and "off" give bash
- * the same reach — none — so "off" is no loss):
- * - sandbox mode "off" → "full" (there is no jail to restrict; no proxy started);
- * - Landlock → "full": a filesystem-only jail that refuses EVERY command under
- *   "proxy" and "off" (wrap.ts), so the permission layer (curl/wget upload ask,
- *   web-tool domain approval) is the guard there;
- * - bwrap without slirp4netns → "off": "proxy" would refuse every command;
- * - WSL bwrap → "off": its proxy would be cooperative only;
- * - Seatbelt / bwrap + slirp4netns (enforced) and "none" → "proxy".
+ * Default egress for an unset `sandbox.network`:
+ * - sandbox mode "off" → "full" (there is no jail to restrict);
+ * - a backend that can force traffic through the local proxy → "proxy"
+ *   with an empty allowlist;
+ * - any other backend → "off". Direct egress is never the fallback.
  */
-export function defaultNetworkMode(
-  sandboxMode: SandboxMode,
-  backend: SandboxBackend,
-  slirpAvailable?: boolean,
-): ResolvedSandbox["networkPolicy"]["mode"] {
-  void backend;
-  void slirpAvailable;
-  // Convenience-first default: direct
-  // network egress — curl/ping/package registries just work. The jail's real
-  // defense is the CONTENT layer (sensitive read/write paths, workspace write
-  // geometry, git-metadata protection), none of which depends on egress
-  // blocking. Users who want egress filtering opt into "proxy" / an allowlist
-  // explicitly; ICMP probes can never ride a TCP proxy, so the proxy default
-  // made even benign connectivity checks impossible for no real gain.
-  return "full";
+export function defaultNetworkMode(sandboxMode: SandboxMode, backend: SandboxBackend, slirpAvailable?: boolean): ResolvedSandbox["networkPolicy"]["mode"] {
+  if (sandboxMode === "off") return "full";
+  const slirp = slirpAvailable ?? slirp4netnsPath() !== null;
+  if (backend === "seatbelt" || (backend === "bwrap" && slirp)) return "proxy";
+  if (backend === "win32-acl") {
+    const helper = jobObjectLauncherPath();
+    if (helper && winAclNetProvisioned(helper)) return "proxy";
+  }
+  // A backend that cannot force traffic through the local proxy must not
+  // fall back to direct egress.
+  return "off";
 }
 
 /** Whether jailed commands get no network at all: mode "off", or "proxy"
@@ -517,12 +430,15 @@ export function networkDenied(policy: ResolvedSandbox): boolean {
  * Unset → the default from {@link defaultNetworkMode} (single source of
  * truth; DEFAULT_CONFIG leaves `sandbox.network` unset), marked `defaulted`.
  */
-function normalizeNetworkPolicy(
-  net: SandboxConfig["network"],
-  defaultMode: () => ResolvedSandbox["networkPolicy"]["mode"],
-): ResolvedSandbox["networkPolicy"] {
+function normalizeNetworkPolicy(net: SandboxConfig["network"], defaultMode: () => ResolvedSandbox["networkPolicy"]["mode"]): ResolvedSandbox["networkPolicy"] {
   if (net === undefined) {
-    return { mode: defaultMode(), allow: [], allowPorts: [80, 443], denyLog: true, defaulted: true };
+    return {
+      mode: defaultMode(),
+      allow: [],
+      allowPorts: [80, 443],
+      denyLog: true,
+      defaulted: true,
+    };
   }
   if (net === true || net === "full") {
     return { mode: "full", allow: [], allowPorts: [80, 443], denyLog: true };
@@ -538,7 +454,7 @@ function normalizeNetworkPolicy(
     allow: net.allow ?? [],
     allowPorts: net.allowPorts && net.allowPorts.length > 0 ? net.allowPorts : [80, 443],
     denyLog: net.denyLog ?? true,
-    allowLocal: net.allowLocal,
+    ...(net.allowLocal !== undefined ? { allowLocal: net.allowLocal } : {}),
     ...(net.inject && net.inject.length > 0 ? { inject: net.inject } : {}),
   };
 }

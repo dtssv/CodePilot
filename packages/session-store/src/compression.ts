@@ -4,7 +4,8 @@
 // writing. A session is either live (`.jsonl`) or cold (`.jsonl.br`), never
 // both; a failed op leaves the existing file untouched.
 
-import { readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { chmod, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import { brotliCompressSync, brotliDecompressSync, constants as zlibConstants } from "node:zlib";
 
 import { compressedSessionPath, sessionPath } from "./paths.js";
@@ -52,30 +53,72 @@ export async function readColdSessionText(id: string): Promise<string | null> {
   }
 }
 
+export type ColdStorageStep = "wrote-temp" | "synced-temp" | "verified" | "replaced" | "synced-dir" | "removed-source";
+
+let crashAfter: ColdStorageStep | undefined;
+
+/** Test-only power-loss injection. The next freeze/thaw throws after `step`. */
+export function _setColdStorageCrashForTests(step: ColdStorageStep | undefined): void {
+  crashAfter = step;
+}
+
+function maybeCrash(step: ColdStorageStep): void {
+  if (crashAfter !== step) return;
+  crashAfter = undefined;
+  throw new Error(`injected cold-storage crash after ${step}`);
+}
+
+async function syncPath(path: string): Promise<void> {
+  const fh = await open(path, "r");
+  try {
+    await fh.sync();
+  } finally {
+    await fh.close();
+  }
+}
+
+async function writeSynced(path: string, data: Buffer | string): Promise<void> {
+  await writeFile(path, data, { mode: 0o600 });
+  try {
+    await chmod(path, 0o600);
+  } catch {
+    /* posix bits are advisory on some filesystems */
+  }
+  maybeCrash("wrote-temp");
+  await syncPath(path);
+  maybeCrash("synced-temp");
+}
+
 /**
- * Freeze a live session: compress `.jsonl` to `.jsonl.br`, then remove the
- * plaintext. No-op when already cold or on error. The compressed file is
- * written before the plaintext is unlinked, so a crash never loses the transcript.
+ * Freeze a live session: compress to a temp file, fsync, verify the round
+ * trip, atomically replace the cold path, fsync the directory, then delete
+ * the plaintext. A crash at any step leaves at least one readable copy.
  */
 export async function freezeSession(id: string): Promise<boolean> {
   const live = sessionPath(id);
   const cold = compressedSessionPath(id);
+  const tmp = `${cold}.tmp`;
   try {
     const text = await readFile(live, "utf-8");
     const compressed = compressSessionText(text);
-    // Write to a temp then rename so a reader never sees a partial `.br`.
-    const tmp = `${cold}.tmp`;
-    await writeFile(tmp, compressed);
+    await writeSynced(tmp, compressed);
+    const roundTrip = decompressSessionBuffer(await readFile(tmp));
+    if (roundTrip !== text) throw new Error("cold-storage verify failed");
+    maybeCrash("verified");
     await rename(tmp, cold);
+    maybeCrash("replaced");
+    await syncPath(dirname(cold));
+    maybeCrash("synced-dir");
     await unlink(live);
+    maybeCrash("removed-source");
     return true;
   } catch (err) {
-    // Clean up a partial temp if present; leave the plaintext intact.
     try {
-      await unlink(`${cold}.tmp`);
+      await unlink(tmp);
     } catch {
       /* ignore */
     }
+    if (err instanceof Error && err.message.startsWith("injected cold-storage crash")) throw err;
     return false;
   }
 }
@@ -103,19 +146,29 @@ export async function thawSession(id: string): Promise<boolean> {
   } catch {
     /* no live file — proceed to decompress */
   }
+  const tmp = `${live}.tmp`;
   try {
     const text = decompressSessionBuffer(coldBuf);
-    const tmp = `${live}.tmp`;
-    await writeFile(tmp, text, "utf-8");
+    await writeSynced(tmp, text);
+    if ((await readFile(tmp, "utf-8")) !== text) throw new Error("thaw verify failed");
+    maybeCrash("verified");
     await rename(tmp, live);
+    maybeCrash("replaced");
+    await syncPath(dirname(live));
+    maybeCrash("synced-dir");
     await unlink(cold).catch(() => undefined);
+    maybeCrash("removed-source");
     return true;
   } catch (err) {
     try {
-      await unlink(`${live}.tmp`);
+      await unlink(tmp);
     } catch {
       /* ignore */
     }
+    if (err instanceof Error && err.message.startsWith("injected cold-storage crash")) throw err;
     return false;
   }
 }
+
+void COLD_SUFFIX;
+void LIVE_SUFFIX;

@@ -11,12 +11,7 @@
  */
 
 import { lookupModelReasoning, wireForEntry } from "./modelReasoning.js";
-import {
-  REASONING_EFFORTS,
-  type ReasoningEffort,
-  type ReasoningEffortCaps,
-  type ReasoningEffortChoice,
-} from "@codepilot/contracts/reasoningEffort.js";
+import { type ReasoningEffort, type ReasoningEffortCaps, type ReasoningEffortChoice } from "@codepilot/contracts/reasoningEffort.js";
 
 export {
   REASONING_EFFORTS,
@@ -74,11 +69,7 @@ function geminiVersion(id: string): number | undefined {
  *
  * Precedence: explicit caps → remote catalog → id / provider heuristics.
  */
-export function reasoningEffortChoicesForModel(
-  model: string,
-  provider?: string,
-  caps?: ReasoningEffortCaps | null,
-): ReasoningEffortChoice[] {
+export function reasoningEffortChoicesForModel(model: string, provider?: string, caps?: ReasoningEffortCaps | null): ReasoningEffortChoice[] {
   if (caps?.reasoningEffortChoices) {
     return [...caps.reasoningEffortChoices];
   }
@@ -188,25 +179,17 @@ export function reasoningEffortChoicesForModel(
   return [];
 }
 
-export function supportsReasoningEffort(
-  model: string,
-  provider?: string,
-  caps?: ReasoningEffortCaps | null,
-): boolean {
+export function supportsReasoningEffort(model: string, provider?: string, caps?: ReasoningEffortCaps | null): boolean {
   return reasoningEffortChoicesForModel(model, provider, caps).length > 0;
 }
 
 /** Map a UI choice onto the config value (`undefined` = thinking off). */
-export function reasoningEffortFromChoice(
-  choice: ReasoningEffortChoice | null | undefined,
-): ReasoningEffort | undefined {
+export function reasoningEffortFromChoice(choice: ReasoningEffortChoice | null | undefined): ReasoningEffort | undefined {
   if (!choice || choice === "off") return undefined;
   return choice;
 }
 
-export function reasoningEffortToChoice(
-  effort: ReasoningEffort | undefined | null,
-): ReasoningEffortChoice {
+export function reasoningEffortToChoice(effort: ReasoningEffort | undefined | null): ReasoningEffortChoice {
   if (!effort) return "off";
   return effort;
 }

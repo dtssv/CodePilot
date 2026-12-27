@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { createSession, getSessionsDir } from "../src/session/session.js";
+import { createSession, getSessionsDir } from "@codepilot/session/session.js";
 import type { Event } from "../src/types.js";
 import { ScriptedChatProvider, textTurn } from "./helpers/sessionTestkit.js";
 
@@ -22,13 +22,33 @@ describe("full-history fork request projection", () => {
     const parentId = "fork-projection-parent";
     const parentPath = join(getSessionsDir(), `${parentId}.jsonl`);
     const lines = [
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "old question" }] },
-      { type: "message", id: "a1", role: "assistant", content: [{ type: "text", text: "old answer" }] },
-      { type: "compaction", summary: "parent summary", kind: "summary", keepFrom: 3 },
-      { type: "message", id: "u2", role: "user", content: [{ type: "text", text: "new question" }] },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "old question" }],
+      },
+      {
+        type: "message",
+        id: "a1",
+        role: "assistant",
+        content: [{ type: "text", text: "old answer" }],
+      },
+      {
+        type: "compaction",
+        summary: "parent summary",
+        kind: "summary",
+        keepFrom: 3,
+      },
+      {
+        type: "message",
+        id: "u2",
+        role: "user",
+        content: [{ type: "text", text: "new question" }],
+      },
     ];
     mkdirSync(getSessionsDir(), { recursive: true });
-    writeFileSync(parentPath, lines.map((line) => JSON.stringify(line)).join("\n") + "\n", "utf-8");
+    writeFileSync(parentPath, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`, "utf-8");
 
     const parent = await createSession({ cwd: workDir, sessionId: parentId });
     await parent.lifecycle.dispose();

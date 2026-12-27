@@ -4,13 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-  HttpRecorder,
-  REDACTED,
-  resolveRecordMode,
-  withHttpRecorder,
-  type Cassette,
-} from "../src/recorder.js";
+import { HttpRecorder, REDACTED, resolveRecordMode, withHttpRecorder, type Cassette } from "../src/recorder.js";
 
 const CHUNKS = ['data: {"n":1}\n\n', 'data: {"n":2}\n\n', "data: [DONE]\n\n"];
 const FULL = CHUNKS.join("");
@@ -75,7 +69,10 @@ async function readAll(res: Response): Promise<{ text: string; error?: string }>
 const post = (url: string) =>
   fetch(url, {
     method: "POST",
-    headers: { authorization: "Bearer sk-live-secret", "content-type": "application/json" },
+    headers: {
+      authorization: "Bearer sk-live-secret",
+      "content-type": "application/json",
+    },
     body: '{"q":1}',
   });
 
@@ -83,9 +80,7 @@ describe("HttpRecorder", () => {
   const cassettePath = path.join(tmp, "chat", "stream.json");
 
   it("records a streamed response with secrets redacted, then replays it without the network", async () => {
-    const recorded = await withHttpRecorder({ cassettePath, mode: "record" }, async () =>
-      readAll(await post(`${base}/v1/chat/completions?key=abc`)),
-    );
+    const recorded = await withHttpRecorder({ cassettePath, mode: "record" }, async () => readAll(await post(`${base}/v1/chat/completions?key=abc`)));
     expect(recorded).toEqual({ text: FULL });
 
     const raw = readFileSync(cassettePath, "utf8");
@@ -100,9 +95,7 @@ describe("HttpRecorder", () => {
     expect(hit!.response.incomplete).toBeUndefined();
 
     const before = seenAuth.length;
-    const replayed = await withHttpRecorder({ cassettePath, mode: "replay" }, async () =>
-      readAll(await post(`${base}/v1/chat/completions?key=abc`)),
-    );
+    const replayed = await withHttpRecorder({ cassettePath, mode: "replay" }, async () => readAll(await post(`${base}/v1/chat/completions?key=abc`)));
     expect(replayed).toEqual({ text: FULL });
     expect(seenAuth.length).toBe(before); // the server was not hit
     expect(resolveRecordMode("auto", cassettePath)).toBe("replay");
@@ -111,20 +104,32 @@ describe("HttpRecorder", () => {
 
   it("injects a clean early EOF, a mid-body reset and a status override on replay", async () => {
     const eof = await withHttpRecorder(
-      { cassettePath, mode: "replay", faults: { 0: { kind: "eof", atByte: 10 } } },
+      {
+        cassettePath,
+        mode: "replay",
+        faults: { 0: { kind: "eof", atByte: 10 } },
+      },
       async () => readAll(await post(`${base}/v1/chat/completions`)),
     );
     expect(eof).toEqual({ text: FULL.slice(0, 10) });
 
     const reset = await withHttpRecorder(
-      { cassettePath, mode: "replay", faults: { 0: { kind: "reset", atByte: CHUNKS[0]!.length } } },
+      {
+        cassettePath,
+        mode: "replay",
+        faults: { 0: { kind: "reset", atByte: CHUNKS[0]!.length } },
+      },
       async () => readAll(await post(`${base}/v1/chat/completions`)),
     );
     expect(reset.text).toBe(CHUNKS[0]);
     expect(reset.error).toBe("terminated");
 
     const status = await withHttpRecorder(
-      { cassettePath, mode: "replay", faults: { 0: { kind: "status", status: 529, body: "overloaded" } } },
+      {
+        cassettePath,
+        mode: "replay",
+        faults: { 0: { kind: "status", status: 529, body: "overloaded" } },
+      },
       async () => post(`${base}/v1/chat/completions`),
     );
     expect(status.status).toBe(529);
@@ -133,24 +138,18 @@ describe("HttpRecorder", () => {
 
   it("replays a disconnect that happened while recording", async () => {
     const dropPath = path.join(tmp, "drop.json");
-    const live = await withHttpRecorder({ cassettePath: dropPath, mode: "record" }, async () =>
-      readAll(await post(`${base}/drop`)),
-    );
+    const live = await withHttpRecorder({ cassettePath: dropPath, mode: "record" }, async () => readAll(await post(`${base}/drop`)));
     expect(live.text).toBe(CHUNKS[0]);
     expect(live.error).toBeDefined();
     const cassette = JSON.parse(readFileSync(dropPath, "utf8")) as Cassette;
     expect(cassette.interactions[0]!.response.error).toBe(live.error);
 
-    const again = await withHttpRecorder({ cassettePath: dropPath, mode: "replay" }, async () =>
-      readAll(await post(`${base}/drop`)),
-    );
+    const again = await withHttpRecorder({ cassettePath: dropPath, mode: "replay" }, async () => readAll(await post(`${base}/drop`)));
     expect(again).toEqual(live);
   });
 
   it("fails loudly on a request the cassette does not expect, or one too many", async () => {
-    await expect(
-      withHttpRecorder({ cassettePath, mode: "replay" }, () => post(`${base}/v1/other`)),
-    ).rejects.toThrow(/mismatch at request #0/);
+    await expect(withHttpRecorder({ cassettePath, mode: "replay" }, () => post(`${base}/v1/other`))).rejects.toThrow(/mismatch at request #0/);
     await expect(
       withHttpRecorder({ cassettePath, mode: "replay" }, async () => {
         await readAll(await post(`${base}/v1/chat/completions`));
@@ -164,9 +163,7 @@ describe("HttpRecorder", () => {
     const a = new HttpRecorder({ cassettePath, mode: "replay" });
     await a.install();
     expect(globalThis.fetch).not.toBe(original);
-    await expect(new HttpRecorder({ cassettePath, mode: "replay" }).install()).rejects.toThrow(
-      /already installed/,
-    );
+    await expect(new HttpRecorder({ cassettePath, mode: "replay" }).install()).rejects.toThrow(/already installed/);
     await a.uninstall();
     expect(globalThis.fetch).toBe(original);
   });
@@ -174,8 +171,6 @@ describe("HttpRecorder", () => {
   it("rejects a cassette from an unknown format version", async () => {
     const bad = path.join(tmp, "bad.json");
     writeFileSync(bad, JSON.stringify({ version: 2, interactions: [] }));
-    await expect(new HttpRecorder({ cassettePath: bad, mode: "replay" }).install()).rejects.toThrow(
-      /unsupported cassette version/,
-    );
+    await expect(new HttpRecorder({ cassettePath: bad, mode: "replay" }).install()).rejects.toThrow(/unsupported cassette version/);
   });
 });

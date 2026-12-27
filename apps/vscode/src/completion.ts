@@ -135,11 +135,14 @@ export class CompletionProvider implements vscode.InlineCompletionItemProvider {
         onCancel.dispose();
         resolve(false);
       });
-      this.debounceTimer = setTimeout(() => {
-        this.debounceTimer = undefined;
-        onCancel.dispose();
-        resolve(true);
-      }, Math.max(0, ms));
+      this.debounceTimer = setTimeout(
+        () => {
+          this.debounceTimer = undefined;
+          onCancel.dispose();
+          resolve(true);
+        },
+        Math.max(0, ms),
+      );
     });
   }
 

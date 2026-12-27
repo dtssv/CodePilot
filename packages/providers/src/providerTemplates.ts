@@ -11,7 +11,7 @@ import type { ModelModality } from "@codepilot/contracts/modelCapabilities.js";
 import { loadCatalogDocument } from "./remoteCatalog.js";
 
 export interface SelectableModel {
- /** Stable id: `${providerId}/${model}`. */
+  /** Stable id: `${providerId}/${model}`. */
   id: string;
   providerId: string;
   providerLabel: string;
@@ -24,38 +24,37 @@ export interface ProviderTemplate {
   id: string;
   displayName: string;
   provider: ProviderName;
-  baseURL?: string;
-  models?: string[];
-  smallModel?: string;
+  baseURL?: string | undefined;
+  models?: string[] | undefined;
+  smallModel?: string | undefined;
   /** Default OpenAI dialect when `provider` is openai. */
-  apiStyle?: "chat" | "responses";
+  apiStyle?: "chat" | "responses" | undefined;
   /** Bedrock wire when `provider` is bedrock. */
-  bedrockApi?: "openai" | "messages";
- /** Hint shown in the settings UI. */
-  description?: string;
- /**
- * When true the settings UI requires the user to supply `baseURL`
- * (custom OpenAI-compatible gateways). Built-ins hide baseURL.
- */
-  requiresBaseURL?: boolean;
+  bedrockApi?: "openai" | "messages" | undefined;
+  /** Hint shown in the settings UI. */
+  description?: string | undefined;
+  /**
+   * When true the settings UI requires the user to supply `baseURL`
+   * (custom OpenAI-compatible gateways). Built-ins hide baseURL.
+   */
+  requiresBaseURL?: boolean | undefined;
 }
 
 /** One model row from a provider `/models` probe (context + modalities). */
 export interface RemoteModelInfo {
   id: string;
- /** Provider-reported context ceiling in tokens, when known. */
-  contextWindowMax?: number;
-  modalities?: ModelModality[];
-  maxOutputTokens?: number;
+  /** Provider-reported context ceiling in tokens, when known. */
+  contextWindowMax?: number | undefined;
+  modalities?: ModelModality[] | undefined;
+  maxOutputTokens?: number | undefined;
 }
 
 /** Desensitized preset for `config/get`. */
 
-
 interface ProviderTemplatesDoc {
-  version?: number;
-  updatedAt?: string;
-  templates?: ProviderTemplate[];
+  version?: number | undefined;
+  updatedAt?: string | undefined;
+  templates?: ProviderTemplate[] | undefined;
 }
 
 /**
@@ -121,6 +120,20 @@ export const BUNDLED_PROVIDER_TEMPLATES: readonly ProviderTemplate[] = [
     description: "Local OpenAI-compatible",
   },
   {
+    id: "lmstudio",
+    displayName: "LM Studio",
+    provider: "openai",
+    baseURL: "http://127.0.0.1:1234/v1",
+    description: "Local OpenAI-compatible",
+  },
+  {
+    id: "llamacpp",
+    displayName: "llama.cpp",
+    provider: "openai",
+    baseURL: "http://127.0.0.1:8080/v1",
+    description: "Local OpenAI-compatible",
+  },
+  {
     id: "openrouter",
     displayName: "OpenRouter",
     provider: "openai",
@@ -141,8 +154,7 @@ export const BUNDLED_PROVIDER_TEMPLATES: readonly ProviderTemplate[] = [
     apiStyle: "chat",
     models: [],
     requiresBaseURL: true,
-    description:
-      "OpenAI Chat Completions (/v1/chat/completions). Requires a baseURL; optional custom headers.",
+    description: "OpenAI Chat Completions (/v1/chat/completions). Requires a baseURL; optional custom headers.",
   },
   {
     id: "custom-openai-responses",
@@ -151,8 +163,7 @@ export const BUNDLED_PROVIDER_TEMPLATES: readonly ProviderTemplate[] = [
     apiStyle: "responses",
     models: [],
     requiresBaseURL: true,
-    description:
-      "OpenAI Responses API (/v1/responses). Requires a baseURL; optional custom headers.",
+    description: "OpenAI Responses API (/v1/responses). Requires a baseURL; optional custom headers.",
   },
   {
     id: "custom-anthropic",
@@ -168,8 +179,7 @@ export const BUNDLED_PROVIDER_TEMPLATES: readonly ProviderTemplate[] = [
     provider: "gemini",
     models: [],
     requiresBaseURL: true,
-    description:
-      "Gemini generateContent (/v1beta/models/<model>:streamGenerateContent). Requires a baseURL.",
+    description: "Gemini generateContent (/v1beta/models/<model>:streamGenerateContent). Requires a baseURL.",
   },
   {
     id: "amazon-bedrock-openai",
@@ -255,9 +265,7 @@ function bundledProviderTemplates(): ProviderTemplate[] {
     // the package-local candidate covers any future package-bundled copy.
     for (const base of [join(here, ".."), join(here, "..", "..", "core")]) {
       try {
-        const doc = JSON.parse(
-          readFileSync(join(base, "catalog", "provider-templates.json"), "utf-8"),
-        ) as ProviderTemplatesDoc;
+        const doc = JSON.parse(readFileSync(join(base, "catalog", "provider-templates.json"), "utf-8")) as ProviderTemplatesDoc;
         if (Array.isArray(doc.templates) && doc.templates.length > 0) return doc.templates;
       } catch {
         /* try the next candidate, else the embedded seed */
@@ -273,10 +281,7 @@ function bundledProviderTemplates(): ProviderTemplate[] {
  * {@link listProviderTemplates}. */
 export const PROVIDER_TEMPLATES: readonly ProviderTemplate[] = bundledProviderTemplates();
 
-function mergeTemplates(
-  base: readonly ProviderTemplate[],
-  overlay: ProviderTemplate[],
-): ProviderTemplate[] {
+function mergeTemplates(base: readonly ProviderTemplate[], overlay: ProviderTemplate[]): ProviderTemplate[] {
   const map = new Map<string, ProviderTemplate>();
   for (const t of base) map.set(t.id, t);
   for (const t of overlay) {
@@ -304,16 +309,10 @@ function mergeTemplates(
  * extra templates on top of bundled+remote and wins on id clash; plugin ids are
  * namespaced `<plugin>/<id>` so collisions with built-ins don't occur.
  */
-export async function listProviderTemplates(opts?: {
-  force?: boolean;
-  overlay?: ProviderTemplate[];
-}): Promise<ProviderTemplate[]> {
+export async function listProviderTemplates(opts?: { force?: boolean | undefined; overlay?: ProviderTemplate[] | undefined }): Promise<ProviderTemplate[]> {
   const overlay = opts?.overlay ?? [];
   try {
-    const { data } = await loadCatalogDocument<ProviderTemplatesDoc>(
-      "provider-templates",
-      opts,
-    );
+    const { data } = await loadCatalogDocument<ProviderTemplatesDoc>("provider-templates", opts);
     const remote = Array.isArray(data.templates) ? data.templates : [];
     return mergeTemplates(mergeTemplates(PROVIDER_TEMPLATES, remote), overlay);
   } catch {

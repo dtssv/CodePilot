@@ -3,11 +3,7 @@
  * server strip `:line[:col]` the same way. Import via `@codepilot/protocol/paths`
  * (not the package root) so the browser bundle never pulls in the RPC server. */
 
-import {
-  looksLikeWorkspacePath as protocolLooksLike,
-  parseReference,
-  type ParsedReference,
-} from "@codepilot/protocol/paths";
+import { looksLikeWorkspacePath as protocolLooksLike, parseReference, type ParsedReference } from "@codepilot/protocol/paths";
 
 export { parseReference, type ParsedReference };
 

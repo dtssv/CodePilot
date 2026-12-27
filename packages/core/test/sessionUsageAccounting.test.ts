@@ -5,7 +5,13 @@ import { foldSubagentTreeSpendUSD, recordAdoptedUsage, summarizeSessionUsage } f
 import { sumUsageFromEvents } from "@codepilot/subagent/usage.js";
 
 function usageEvent(
-  usage: { input: number; output: number; cacheRead?: number; cacheWrite?: number; costUSD?: number },
+  usage: {
+    input: number;
+    output: number;
+    cacheRead?: number;
+    cacheWrite?: number;
+    costUSD?: number;
+  },
   extra: Partial<Extract<Event, { type: "usage" }>> = {},
 ): Event {
   return { type: "usage", usage, ...extra } as Event;
@@ -50,8 +56,16 @@ describe("session usage accounting", () => {
     expect(summary.input).toBe(600);
     expect(summary.output).toBe(60);
     expect(summary.costUSD).toBeCloseTo(0.06);
-    expect(summary.direct).toMatchObject({ input: 100, output: 10, costUSD: 0.01 });
-    expect(summary.subagents).toMatchObject({ input: 500, output: 50, costUSD: 0.05 });
+    expect(summary.direct).toMatchObject({
+      input: 100,
+      output: 10,
+      costUSD: 0.01,
+    });
+    expect(summary.subagents).toMatchObject({
+      input: 500,
+      output: 50,
+      costUSD: 0.05,
+    });
     expect(summary.subagentRows).toHaveLength(2);
     expect(summary.subagentRows[1]).toMatchObject({
       parentToolCallId: "call_2",
@@ -76,7 +90,7 @@ describe("session usage accounting", () => {
 
 describe("nested team-tree rollup transitivity", () => {
   it("a grandchild's cost reaches the root through the inclusive rollup chain without double counting", () => {
- // C's terminal rollup lands in B's transcript as an attributed usage row
+    // C's terminal rollup lands in B's transcript as an attributed usage row
     const cRollupInB = usageEvent(
       { input: 30, output: 20, costUSD: 0.003 },
       {
@@ -88,22 +102,23 @@ describe("nested team-tree rollup transitivity", () => {
         },
       },
     );
-    const bEvents: Event[] = [
-      usageEvent({ input: 100, output: 50, costUSD: 0.01 }),
-      cRollupInB,
-    ];
- // B's runner-facing usage sums every usage row in its own transcript,
- // direct and delegated alike — the inclusive subtree total
+    const bEvents: Event[] = [usageEvent({ input: 100, output: 50, costUSD: 0.01 }), cRollupInB];
+    // B's runner-facing usage sums every usage row in its own transcript,
+    // direct and delegated alike — the inclusive subtree total
     const bInclusive = sumUsageFromEvents(bEvents, "m");
     expect(bInclusive.input).toBe(130);
     expect(bInclusive.output).toBe(70);
     expect(bInclusive.costUSD).toBeCloseTo(0.013);
 
- // that inclusive total is what B's completion rolls up into A's transcript
+    // that inclusive total is what B's completion rolls up into A's transcript
     const aEvents: Event[] = [
       usageEvent({ input: 200, output: 100, costUSD: 0.02 }),
       usageEvent(
-        { input: bInclusive.input, output: bInclusive.output, costUSD: bInclusive.costUSD },
+        {
+          input: bInclusive.input,
+          output: bInclusive.output,
+          costUSD: bInclusive.costUSD,
+        },
         {
           rollup: true,
           attribution: {
@@ -120,17 +135,23 @@ describe("nested team-tree rollup transitivity", () => {
     expect(summary.costUSD).toBeCloseTo(0.033);
     expect(summary.direct).toMatchObject({ input: 200, output: 100 });
     expect(summary.subagents).toMatchObject({ input: 130, output: 70 });
- // C is folded into B's row, not double-counted as a separate row: the root
- // ledger shows one row per direct child, inclusive of that child's subtree
+    // C is folded into B's row, not double-counted as a separate row: the root
+    // ledger shows one row per direct child, inclusive of that child's subtree
     expect(summary.subagentRows).toHaveLength(1);
-    expect(summary.subagentRows[0]).toMatchObject({ subagentSessionId: "sub_b", events: 1 });
+    expect(summary.subagentRows[0]).toMatchObject({
+      subagentSessionId: "sub_b",
+      events: 1,
+    });
     expect(summary.subagentRows[0]!.usage.input).toBe(130);
   });
 
   it("usage rows nested inside progress wrappers are not double-billed by either fold", () => {
     const wrapped = {
       type: "subagent_progress",
-      event: { type: "usage", usage: { input: 999, output: 999, costUSD: 9.99 } },
+      event: {
+        type: "usage",
+        usage: { input: 999, output: 999, costUSD: 9.99 },
+      },
     } as unknown as Event;
     const events: Event[] = [usageEvent({ input: 10, output: 5, costUSD: 0.001 }), wrapped];
     expect(sumUsageFromEvents(events, "m").input).toBe(10);
@@ -179,11 +200,25 @@ describe("foldSubagentTreeSpendUSD", () => {
       usageEvent({ input: 1000, output: 500, costUSD: 0.5 }),
       usageEvent(
         { input: 100, output: 50, costUSD: 0.1 },
-        { rollup: true, attribution: { kind: "subagent", parentToolCallId: "a", subagentSessionId: "s1" } },
+        {
+          rollup: true,
+          attribution: {
+            kind: "subagent",
+            parentToolCallId: "a",
+            subagentSessionId: "s1",
+          },
+        },
       ),
       usageEvent(
         { input: 200, output: 100, costUSD: 0.2 },
-        { rollup: true, attribution: { kind: "subagent", parentToolCallId: "b", subagentSessionId: "s2" } },
+        {
+          rollup: true,
+          attribution: {
+            kind: "subagent",
+            parentToolCallId: "b",
+            subagentSessionId: "s2",
+          },
+        },
       ),
     ];
     expect(foldSubagentTreeSpendUSD(events, "m")).toBeCloseTo(0.3);
@@ -192,12 +227,22 @@ describe("foldSubagentTreeSpendUSD", () => {
   it("progress-wrapped usage rows are not counted", () => {
     const wrapped = {
       type: "subagent_progress",
-      event: { type: "usage", usage: { input: 999, output: 999, costUSD: 9.99 } },
+      event: {
+        type: "usage",
+        usage: { input: 999, output: 999, costUSD: 9.99 },
+      },
     } as unknown as Event;
     const events: Event[] = [
       usageEvent(
         { input: 100, output: 50, costUSD: 0.1 },
-        { rollup: true, attribution: { kind: "subagent", parentToolCallId: "a", subagentSessionId: "s1" } },
+        {
+          rollup: true,
+          attribution: {
+            kind: "subagent",
+            parentToolCallId: "a",
+            subagentSessionId: "s1",
+          },
+        },
       ),
       wrapped,
     ];
@@ -208,11 +253,27 @@ describe("foldSubagentTreeSpendUSD", () => {
     const events: Event[] = [
       usageEvent(
         { input: 1_000_000, output: 0 },
-        { rollup: true, attribution: { kind: "subagent", parentToolCallId: "a", subagentSessionId: "s1", model: "gemini-2.5-flash-lite" } },
+        {
+          rollup: true,
+          attribution: {
+            kind: "subagent",
+            parentToolCallId: "a",
+            subagentSessionId: "s1",
+            model: "gemini-2.5-flash-lite",
+          },
+        },
       ),
       usageEvent(
         { input: 1_000_000, output: 0 },
-        { rollup: true, attribution: { kind: "subagent", parentToolCallId: "b", subagentSessionId: "s2", model: "not-a-priced-model" } },
+        {
+          rollup: true,
+          attribution: {
+            kind: "subagent",
+            parentToolCallId: "b",
+            subagentSessionId: "s2",
+            model: "not-a-priced-model",
+          },
+        },
       ),
     ];
     const folded = foldSubagentTreeSpendUSD(events, "also-unpriced");
@@ -242,7 +303,13 @@ describe("recordAdoptedUsage", () => {
     const { host, persisted } = harness();
     recordAdoptedUsage(host as never, {
       sessionId: "sub_1",
-      usage: { input: 100, output: 40, cacheRead: 0, cacheWrite: 0, costUSD: 0.25 },
+      usage: {
+        input: 100,
+        output: 40,
+        cacheRead: 0,
+        cacheWrite: 0,
+        costUSD: 0.25,
+      },
       model: "gpt-5",
     });
     expect(persisted).toHaveLength(1);
@@ -257,7 +324,13 @@ describe("recordAdoptedUsage", () => {
     const { host, tracked } = harness();
     recordAdoptedUsage(host as never, {
       sessionId: "sub_1",
-      usage: { input: 100, output: 40, cacheRead: 0, cacheWrite: 0, costUSD: 0.25 },
+      usage: {
+        input: 100,
+        output: 40,
+        cacheRead: 0,
+        cacheWrite: 0,
+        costUSD: 0.25,
+      },
     });
     expect(tracked).toEqual([0.25]);
   });
@@ -274,10 +347,16 @@ describe("recordAdoptedUsage", () => {
 
   it("a missing ledger skips the feed without failing the persist", () => {
     const persisted: unknown[] = [];
-    recordAdoptedUsage(
-      { persistEvent: (e: unknown) => persisted.push(e) } as never,
-      { sessionId: "sub_1", usage: { input: 5, output: 5, cacheRead: 0, cacheWrite: 0, costUSD: 0.1 } },
-    );
+    recordAdoptedUsage({ persistEvent: (e: unknown) => persisted.push(e) } as never, {
+      sessionId: "sub_1",
+      usage: {
+        input: 5,
+        output: 5,
+        cacheRead: 0,
+        cacheWrite: 0,
+        costUSD: 0.1,
+      },
+    });
     expect(persisted).toHaveLength(1);
   });
 });

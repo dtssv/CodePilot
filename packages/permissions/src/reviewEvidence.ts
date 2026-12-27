@@ -32,7 +32,14 @@ export interface TranscriptEvidenceSnapshot {
  * the pair is complete. Atomicity is what makes tail-truncation pair-safe. */
 type EvidenceUnit =
   | { kind: "message"; role: string; text: string }
-  | { kind: "tool"; name: string; inputLine?: string; outcome?: "ok" | "error"; outputLine?: string; unpaired?: boolean };
+  | {
+      kind: "tool";
+      name: string;
+      inputLine?: string | undefined;
+      outcome?: "ok" | "error" | undefined;
+      outputLine?: string | undefined;
+      unpaired?: boolean | undefined;
+    };
 
 const DEFAULT_MAX_EVENTS = 20;
 const DEFAULT_TOKEN_BUDGET = 6_000;
@@ -49,7 +56,7 @@ function estimateTokens(text: string): number {
 
 function oneLine(text: string, cap: number): string {
   const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > cap ? flat.slice(0, cap - 3) + "..." : flat;
+  return flat.length > cap ? `${flat.slice(0, cap - 3)}...` : flat;
 }
 
 /** Short best-effort primary argument for a tool input: the command, path or
@@ -80,9 +87,7 @@ function textOfMessage(content: unknown): string {
   if (!Array.isArray(content)) return "";
   return content
     .flatMap((b) =>
-      b && typeof b === "object" && (b as { type?: string }).type === "text"
-        ? [(b as { text?: string }).text ?? ""]
-        : [],
+      b && typeof b === "object" && (b as { type?: string | undefined }).type === "text" ? [(b as { text?: string | undefined }).text ?? ""] : [],
     )
     .join("\n")
     .trim();
@@ -109,7 +114,13 @@ function collectUnits(events: readonly Event[]): EvidenceUnit[] {
       const outputLine = outputLineOf(e.content);
       // Position the unit where the result happened; a later-encountered call
       // merges into it, so the pair keeps the result's transcript position.
-      units.push({ kind: "tool", name: e.name, outcome, ...(outputLine ? { outputLine } : {}), unpaired: true });
+      units.push({
+        kind: "tool",
+        name: e.name,
+        outcome,
+        ...(outputLine ? { outputLine } : {}),
+        unpaired: true,
+      });
       waitingResults.set(e.toolCallId, units.length - 1);
     } else if (e.type === "tool_call") {
       const inputLine = inputLineOf(e.input);
@@ -124,11 +135,20 @@ function collectUnits(events: readonly Event[]): EvidenceUnit[] {
           waitingResults.delete(e.id);
         }
       } else {
-        units.push({ kind: "tool", name: e.name, ...(inputLine ? { inputLine } : {}) });
+        units.push({
+          kind: "tool",
+          name: e.name,
+          ...(inputLine ? { inputLine } : {}),
+        });
       }
     } else if (e.type === "message" && (e.role === "user" || e.role === "assistant")) {
       const text = textOfMessage(e.content);
-      if (text) units.push({ kind: "message", role: e.role, text: oneLine(text, MESSAGE_LINE_CAP) });
+      if (text)
+        units.push({
+          kind: "message",
+          role: e.role,
+          text: oneLine(text, MESSAGE_LINE_CAP),
+        });
     }
   }
   return units;
@@ -136,9 +156,7 @@ function collectUnits(events: readonly Event[]): EvidenceUnit[] {
 
 function renderUnit(unit: EvidenceUnit): string {
   if (unit.kind === "message") return `${unit.role}: ${unit.text}`;
-  const head = unit.unpaired
-    ? `tool_result ${unit.name}`
-    : `tool ${unit.name}${unit.inputLine ? `(${unit.inputLine})` : ""}`;
+  const head = unit.unpaired ? `tool_result ${unit.name}` : `tool ${unit.name}${unit.inputLine ? `(${unit.inputLine})` : ""}`;
   if (unit.outcome === undefined) return `${head} → (no result yet)`;
   const tail = unit.outputLine ? `: ${unit.outputLine}` : "";
   return `${head} → ${unit.outcome}${tail}`;
@@ -151,7 +169,7 @@ function renderUnit(unit: EvidenceUnit): string {
  */
 export function buildTranscriptEvidence(
   events: readonly Event[],
-  opts?: { maxEvents?: number; tokenBudget?: number },
+  opts?: { maxEvents?: number | undefined; tokenBudget?: number | undefined },
 ): TranscriptEvidenceSnapshot | undefined {
   const maxEvents = opts?.maxEvents ?? DEFAULT_MAX_EVENTS;
   const tokenBudget = opts?.tokenBudget ?? DEFAULT_TOKEN_BUDGET;

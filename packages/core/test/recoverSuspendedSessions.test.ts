@@ -8,23 +8,12 @@
 // carrying the claim so the sweep (and later resumers) can key off it.
 
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  mkdtempSync,
-  rmSync,
-  writeFileSync,
-  readFileSync,
-  existsSync,
-  mkdirSync,
-} from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { Session } from "../src/session/session.js";
-import {
-  sessionPath,
-  SESSIONS_DIR,
-  recoverSuspendedSessions,
-} from "../src/session/session-utils.js";
+import { Session } from "@codepilot/session/session.js";
+import { sessionPath, SESSIONS_DIR, recoverSuspendedSessions } from "@codepilot/session/sessionUtils.js";
 import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 
@@ -39,11 +28,7 @@ const silentProvider: ChatProvider = {
 
 function seedSession(id: string, events: Event[]): void {
   mkdirSync(SESSIONS_DIR, { recursive: true });
-  writeFileSync(
-    sessionPath(id),
-    events.map((e) => JSON.stringify(e)).join("\n") + "\n",
-    "utf-8",
-  );
+  writeFileSync(sessionPath(id), `${events.map((e) => JSON.stringify(e)).join("\n")}\n`, "utf-8");
 }
 
 function readPersisted(id: string): Event[] {
@@ -102,7 +87,9 @@ describe("durable-execution claim written at prompt start", () => {
       pluginRuntimes: false,
     });
     await session.lifecycle.init();
-    const mutable = session as unknown as { persistEvent(event: Event): Promise<void> };
+    const mutable = session as unknown as {
+      persistEvent(event: Event): Promise<void>;
+    };
     const original = mutable.persistEvent.bind(session);
     mutable.persistEvent = async (event: Event): Promise<void> => {
       if (event.type === "status" && event.status === "running" && event.claim) {
@@ -112,10 +99,11 @@ describe("durable-execution claim written at prompt start", () => {
     };
     await expect(session.turns.prompt("hello")).rejects.toThrow("claim write-ahead unavailable");
     expect(streamCalls).toBe(0);
-    expect(readPersisted(id).some((e) =>
-      e.type === "message" && e.role === "user" &&
-      Array.isArray(e.content) && e.content.some((b) => b.type === "text" && b.text === "hello"),
-    )).toBe(true);
+    expect(
+      readPersisted(id).some(
+        (e) => e.type === "message" && e.role === "user" && Array.isArray(e.content) && e.content.some((b) => b.type === "text" && b.text === "hello"),
+      ),
+    ).toBe(true);
   });
 
   it("appends a `running` status carrying claim metadata before the agent loop", async () => {
@@ -159,9 +147,7 @@ describe("durable-execution claim written at prompt start", () => {
 
     // The claim is persisted to the JSONL (survives a crash for the sweep).
     const persisted = readPersisted(id);
-    expect(
-      persisted.some((e) => e.type === "status" && e.status === "running" && e.claim),
-    ).toBe(true);
+    expect(persisted.some((e) => e.type === "status" && e.status === "running" && e.claim)).toBe(true);
   });
 });
 
@@ -181,7 +167,12 @@ describe("recoverSuspendedSessions boot sweep", () => {
 
     // Suspended: tail is a `running` status with a claim + an unanswered call.
     seedSession(suspendedId, [
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "go" }] },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "go" }],
+      },
       {
         type: "status",
         status: "running",
@@ -203,7 +194,12 @@ describe("recoverSuspendedSessions boot sweep", () => {
     ]);
     // Clean: ends on idle.
     seedSession(cleanId, [
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "hi" }] },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "hi" }],
+      },
       { type: "status", status: "idle" },
     ]);
 
@@ -222,12 +218,8 @@ describe("recoverSuspendedSessions boot sweep", () => {
 
     // On disk, the suspended session is now sealed: orphan tool_result + idle.
     const sealed = readPersisted(suspendedId);
-    expect(
-      sealed.some((e) => e.type === "tool_result" && e.toolCallId === "call_1" && e.isError),
-    ).toBe(true);
-    const lastStatus = [...sealed]
-      .reverse()
-      .find((e) => e.type === "status") as Extract<Event, { type: "status" }>;
+    expect(sealed.some((e) => e.type === "tool_result" && e.toolCallId === "call_1" && e.isError)).toBe(true);
+    const lastStatus = [...sealed].reverse().find((e) => e.type === "status") as Extract<Event, { type: "status" }>;
     expect(lastStatus.status).toBe("idle");
 
     // The clean session is byte-for-byte unchanged (two events).
@@ -239,7 +231,12 @@ describe("recoverSuspendedSessions boot sweep", () => {
     const id = `recover_${stamp}_idem`;
     ids.push(id);
     seedSession(id, [
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "go" }] },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "go" }],
+      },
       { type: "status", status: "running" },
     ]);
 

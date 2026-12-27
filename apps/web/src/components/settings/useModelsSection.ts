@@ -16,21 +16,13 @@ import type {
 } from "../../protocol/client.js";
 import { describeError } from "../../protocol/client.js";
 import { t } from "../../i18n.js";
-import type {
-  DraftMode,
-  EngineUpdateRow,
-  HeaderRow,
-  SettingsNav,
-  WireProtocol,
-} from "./panelTypes.js";
+import type { DraftMode, EngineUpdateRow, HeaderRow, WireProtocol } from "./panelTypes.js";
 import {
-  ALL_MODALITIES,
   DEFAULT_MAX_OUTPUT,
   apiStyleFromWire,
   buildEndpointRows,
   clampContext,
   defaultCaps,
-  formatContextTokens,
   headersToRows,
   isLocalBaseURL,
   mergeCustomTemplates,
@@ -49,7 +41,53 @@ import { safeExternalUrl } from "../../state/safeUrl.js";
 
 export type ModelsSectionApi = ReturnType<typeof useModelsSection>;
 
-export function useModelsSection(cp: Codepilot, open: boolean) {
+function customProviderSpec(kind: WireProtocol): {
+  base: string;
+  label: string;
+} {
+  const base =
+    kind === "openai-responses" ? "custom-openai-responses" : kind === "gemini" ? "custom-gemini" : kind === "anthropic" ? "custom-anthropic" : "custom-openai";
+  const labels: Record<WireProtocol, string> = {
+    "openai-chat": t("Custom (OpenAI Chat Completions)"),
+    "openai-responses": t("Custom (OpenAI Responses)"),
+    anthropic: t("Custom (Anthropic Messages)"),
+    gemini: t("Custom (Google Gemini)"),
+    copilot: t("GitHub Copilot"),
+    azure: t("Azure OpenAI"),
+  };
+  return { base, label: labels[kind] };
+}
+
+function buildProviderPreset(input: {
+  protocol: ConfigProviderPreset["provider"];
+  displayName: string;
+  resolvedBase: string;
+  apiKey: string;
+  defaultModel: string;
+  smallModel: string;
+  enabled: string[];
+  modelCapabilities: Record<string, ModelCapabilities>;
+  wire: WireProtocol;
+  headerRows: HeaderRow[];
+  templateDisplayName: string | undefined;
+  id: string;
+}): ConfigProviderPreset {
+  const style = apiStyleFromWire(input.wire);
+  return {
+    provider: input.protocol,
+    displayName: input.displayName.trim() || input.templateDisplayName || input.id,
+    baseURL: input.resolvedBase || undefined,
+    apiKey: input.apiKey.trim() || undefined,
+    model: input.defaultModel.trim() || input.enabled[0],
+    smallModel: input.smallModel.trim() || undefined,
+    models: input.enabled,
+    modelCapabilities: input.modelCapabilities,
+    ...(style ? { apiStyle: style } : {}),
+    headers: rowsToHeaders(input.headerRows),
+  };
+}
+
+function useModelsCore(cp: Codepilot, open: boolean) {
   const { state, client } = cp;
   const [snap, setSnap] = useState<ConfigSnapshot | null>(null);
   const [error, setError] = useState<string | undefined>();
@@ -57,75 +95,8 @@ export function useModelsSection(cp: Codepilot, open: boolean) {
   const [draft, setDraft] = useState<DraftMode | null>(null);
   const [chooserOpen, setChooserOpen] = useState(false);
 
-  const [apiKey, setApiKey] = useState("");
-  const [baseURL, setBaseURL] = useState("");
-  const [displayName, setDisplayName] = useState("");
-  const [endpointId, setEndpointId] = useState("");
-  const [wire, setWire] = useState<WireProtocol>("openai-chat");
-  const [headerRows, setHeaderRows] = useState<HeaderRow[]>([]);
-  const [showBaseURL, setShowBaseURL] = useState(true);
-  const [enabled, setEnabled] = useState<string[]>([]);
-  const [defaultModel, setDefaultModel] = useState("");
-  const [smallModel, setSmallModel] = useState("");
-  const [remote, setRemote] = useState<RemoteModelInfo[] | null>(null);
-  const [caps, setCaps] = useState<Record<string, ModelCapabilities>>({});
-  /** Model ids whose context/modality panel is expanded (collapsed by default). */
-  const [expandedModels, setExpandedModels] = useState<Set<string>>(() => new Set());
-  const [fetching, setFetching] = useState(false);
-  /** GitHub device flow state for the Copilot row (polled while pending). */
-  const [copilotAuth, setCopilotAuth] = useState<CopilotAuthSnapshot | null>(null);
-  const [engineUpdate, setEngineUpdate] = useState<EngineUpdateRow | null>(null);
-  const [updateBusy, setUpdateBusy] = useState(false);
-  const [updateMsg, setUpdateMsg] = useState<string | undefined>();
-
-  const protocol = providerFromWire(wire);
-
   const rows = useMemo(() => buildEndpointRows(snap), [snap]);
   const editing = draft?.kind === "edit" ? rows.find((r) => r.id === draft.id) : null;
-
-  const checkUpdates = useCallback(async (): Promise<void> => {
-    if (state.connection !== "connected") return;
-    setUpdateBusy(true);
-    setUpdateMsg(undefined);
-    try {
-      const { engine } = await client.checkEngineUpdate();
-      setEngineUpdate({
-        current: engine.current,
-        latest: engine.latest,
-        available: engine.available,
-        canAutoApply: engine.canAutoApply,
-      });
-      // Up-to-date is shown inline next to the button; clear prior messages.
-      if (!engine.available) setUpdateMsg(undefined);
-      else if (!engine.canAutoApply) {
-        setUpdateMsg(t("Cannot auto-apply here (not a prefix install). Run: codepilot update"));
-      }
-    } catch (err) {
-      setUpdateMsg(describeError(err));
-    } finally {
-      setUpdateBusy(false);
-    }
-  }, [client, state.connection]);
-
-  const applyEngine = useCallback(async (): Promise<void> => {
-    setUpdateBusy(true);
-    setUpdateMsg(undefined);
-    try {
-      const r = await client.applyEngineUpdate();
-      setUpdateMsg(r.message ?? (r.applied ? t("Restart CodePilot after updating the engine.") : undefined));
-      if (r.applied) {
-        setEngineUpdate((prev) =>
-          prev
-            ? { ...prev, current: r.version, available: false, latest: r.version }
-            : { current: r.version, latest: r.version, available: false, canAutoApply: true },
-        );
-      }
-    } catch (err) {
-      setUpdateMsg(describeError(err));
-    } finally {
-      setUpdateBusy(false);
-    }
-  }, [client]);
 
   const reload = useCallback(async () => {
     if (state.connection !== "connected") return;
@@ -157,8 +128,46 @@ export function useModelsSection(cp: Codepilot, open: boolean) {
     });
   }, [open, reload]);
 
- // Load editor fields when the draft target changes.
+  return {
+    snap,
+    setSnap,
+    error,
+    setError,
+    busy,
+    setBusy,
+    draft,
+    setDraft,
+    chooserOpen,
+    setChooserOpen,
+    rows,
+    editing,
+    reload,
+  };
+}
 
+type ModelsCore = ReturnType<typeof useModelsCore>;
+
+function useModelsEditor({ core }: { core: ModelsCore }) {
+  const { snap, draft, editing, setChooserOpen } = core;
+  const [apiKey, setApiKey] = useState("");
+  const [baseURL, setBaseURL] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [endpointId, setEndpointId] = useState("");
+  const [wire, setWire] = useState<WireProtocol>("openai-chat");
+  const [headerRows, setHeaderRows] = useState<HeaderRow[]>([]);
+  const [showBaseURL, setShowBaseURL] = useState(true);
+  const [enabled, setEnabled] = useState<string[]>([]);
+  const [defaultModel, setDefaultModel] = useState("");
+  const [smallModel, setSmallModel] = useState("");
+  const [remote, setRemote] = useState<RemoteModelInfo[] | null>(null);
+  const [caps, setCaps] = useState<Record<string, ModelCapabilities>>({});
+  /** Model ids whose context/modality panel is expanded (collapsed by default). */
+  const [expandedModels, setExpandedModels] = useState<Set<string>>(() => new Set());
+  const [fetching, setFetching] = useState(false);
+
+  const protocol = providerFromWire(wire);
+
+  // Load editor fields when the draft target changes.
   useEffect(() => {
     if (!draft) return;
     setRemote(null);
@@ -167,16 +176,8 @@ export function useModelsSection(cp: Codepilot, open: boolean) {
     setExpandedModels(new Set());
     if (draft.kind === "add") {
       setEndpointId(draft.id);
-      const tmpl =
-        draft.fromTemplate && snap
-          ? snap.templates.find((t) => t.id === draft.fromTemplate)
-          : undefined;
-      setWire(
-        wireFromSaved(
-          draft.provider,
-          tmpl?.apiStyle ?? (draft.provider === "openai" ? "chat" : undefined),
-        ),
-      );
+      const tmpl = draft.fromTemplate && snap ? snap.templates.find((t) => t.id === draft.fromTemplate) : undefined;
+      setWire(wireFromSaved(draft.provider, tmpl?.apiStyle ?? (draft.provider === "openai" ? "chat" : undefined)));
       setDisplayName(draft.displayName);
       setBaseURL(draft.baseURL);
       setShowBaseURL(draft.showBaseURL);
@@ -213,111 +214,7 @@ export function useModelsSection(cp: Codepilot, open: boolean) {
       if (!nextCaps[m]) nextCaps[m] = defaultCaps(m);
     }
     setCaps(nextCaps);
-  }, [draft, snap]);
-
-  // The device flow runs inside the daemon; this just follows it. The token is
-  // written to config server-side, so a reload is the only UI-side work.
-  const copilotState = copilotAuth?.state;
-  useEffect(() => {
-    if (!open || copilotState !== "pending") return;
-    let stopped = false;
-    const timer = setInterval(() => {
-      void client
-        .copilotAuthStatus()
-        .then((next) => {
-          if (stopped) return;
-          setCopilotAuth(next);
-          if (next.state === "authorized") {
-            cp.notify(t("GitHub account connected"));
-            void reload();
-          } else if (next.state === "error") {
-            setError(next.error ?? t("GitHub authorization failed"));
-          }
-        })
-        .catch((err: unknown) => setError(describeError(err)));
-    }, 3000);
-    return () => {
-      stopped = true;
-      clearInterval(timer);
-    };
-  }, [open, copilotState, client, reload, cp]);
-
-
-  const beginCopilotAuth = async (): Promise<void> => {
-    const id = (draft?.kind === "add" ? endpointId.trim() : draft?.id)?.trim();
-    setBusy(true);
-    setError(undefined);
-    try {
-      const next = await client.startCopilotAuth(id ? { providerId: id } : undefined);
-      setCopilotAuth(next);
-      if (next.state === "error") setError(next.error ?? t("GitHub authorization failed"));
-      else if (next.verificationUri) { const u = safeExternalUrl(next.verificationUri); if (u) window.open(u, "_blank", "noopener"); }
-    } catch (err) {
-      setError(describeError(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const stopCopilotAuth = async (): Promise<void> => {
-    try {
-      setCopilotAuth(await client.cancelCopilotAuth());
-    } catch (err) {
-      setError(describeError(err));
-    }
-  };
-
-  const beginFromTemplate = (tmpl: ProviderTemplateInfo): void => {
-    const existing = snap ? Object.keys(snap.providers) : [];
-    const id = nextEndpointId(tmpl.id, existing);
-    const needsBase = !!tmpl.requiresBaseURL;
-    const label = templateLabel(tmpl);
-    setDraft({
-      kind: "add",
-      id,
-      provider: tmpl.provider,
-      displayName:
-        existing.includes(tmpl.id) || existing.some((x) => x.startsWith(`${tmpl.id}-`))
-          ? `${label} (${id})`
-          : label,
-      baseURL: tmpl.baseURL ?? "",
-      showBaseURL: needsBase,
-      fromTemplate: tmpl.id,
-    });
-    setWire(wireFromSaved(tmpl.provider, tmpl.apiStyle));
-  };
-
-  const beginCustom = (kind: WireProtocol): void => {
-    const existing = snap ? Object.keys(snap.providers) : [];
-    const provider = providerFromWire(kind);
-    const base =
-      kind === "openai-responses"
-        ? "custom-openai-responses"
-        : kind === "gemini"
-          ? "custom-gemini"
-          : kind === "anthropic"
-            ? "custom-anthropic"
-            : "custom-openai";
-    const labels: Record<WireProtocol, string> = {
-      "openai-chat": t("Custom (OpenAI Chat Completions)"),
-      "openai-responses": t("Custom (OpenAI Responses)"),
-      anthropic: t("Custom (Anthropic Messages)"),
-      gemini: t("Custom (Google Gemini)"),
-      copilot: t("GitHub Copilot"),
-      azure: t("Azure OpenAI"),
-    };
-    const id = nextEndpointId(base, existing);
-    setDraft({
-      kind: "add",
-      id,
-      provider,
-      displayName: labels[kind],
-      baseURL: "",
-      showBaseURL: true,
-      fromTemplate: base,
-    });
-    setWire(kind);
-  };
+  }, [draft, snap, setChooserOpen]);
 
   const effectiveBaseURL = (): string => {
     if (showBaseURL) return baseURL.trim();
@@ -330,6 +227,181 @@ export function useModelsSection(cp: Codepilot, open: boolean) {
       return templateForEndpoint(snap, editing.id, editing.saved)?.baseURL ?? "";
     }
     return "";
+  };
+
+  const ensureCaps = (id: string): ModelCapabilities => {
+    const existing = caps[id];
+    if (existing) return existing;
+    const fromRemote = remote?.find((m) => m.id === id);
+    return defaultCaps(id, fromRemote);
+  };
+
+  const toggleModel = (id: string): void => {
+    if (enabled.includes(id)) {
+      setEnabled(enabled.filter((m) => m !== id));
+      return;
+    }
+    setEnabled([...enabled, id]);
+    if (!caps[id]) {
+      setCaps({
+        ...caps,
+        [id]: defaultCaps(
+          id,
+          remote?.find((r) => r.id === id),
+        ),
+      });
+    }
+  };
+
+  const setModelContext = (id: string, value: number): void => {
+    setCaps((prev) => {
+      const cur = prev[id] ?? ensureCaps(id);
+      return {
+        ...prev,
+        [id]: {
+          ...cur,
+          contextWindow: clampContext(value, cur.contextWindowMax),
+        },
+      };
+    });
+  };
+
+  const setModelMaxOutput = (id: string, value: number): void => {
+    const n = Math.floor(value);
+    setCaps((prev) => {
+      const cur = prev[id] ?? ensureCaps(id);
+      return {
+        ...prev,
+        [id]: {
+          ...cur,
+          maxOutputTokens: Number.isFinite(n) && n > 0 ? n : DEFAULT_MAX_OUTPUT,
+        },
+      };
+    });
+  };
+
+  const toggleModality = (id: string, modality: ModelModality): void => {
+    if (modality === "text") return;
+    setCaps((prev) => {
+      const cur = prev[id] ?? ensureCaps(id);
+      const has = cur.modalities.includes(modality);
+      const modalities = has ? cur.modalities.filter((m) => m !== modality) : [...cur.modalities, modality];
+      if (!modalities.includes("text")) modalities.unshift("text");
+      return { ...prev, [id]: { ...cur, modalities } };
+    });
+  };
+
+  const toggleExpanded = (id: string): void => {
+    setExpandedModels((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  return {
+    apiKey,
+    setApiKey,
+    baseURL,
+    setBaseURL,
+    displayName,
+    setDisplayName,
+    endpointId,
+    setEndpointId,
+    wire,
+    setWire,
+    headerRows,
+    setHeaderRows,
+    showBaseURL,
+    setShowBaseURL,
+    enabled,
+    setEnabled,
+    defaultModel,
+    setDefaultModel,
+    smallModel,
+    setSmallModel,
+    remote,
+    setRemote,
+    caps,
+    setCaps,
+    expandedModels,
+    setExpandedModels,
+    fetching,
+    setFetching,
+    protocol,
+    effectiveBaseURL,
+    ensureCaps,
+    toggleModel,
+    setModelContext,
+    setModelMaxOutput,
+    toggleModality,
+    toggleExpanded,
+  };
+}
+
+type ModelsEditor = ReturnType<typeof useModelsEditor>;
+
+function useModelsActions({ cp, core, editor }: { cp: Codepilot; core: ModelsCore; editor: ModelsEditor }) {
+  const { client } = cp;
+  const { snap, draft, setDraft, reload, editing, setError, setBusy } = core;
+  const {
+    protocol,
+    apiKey,
+    baseURL,
+    displayName,
+    endpointId,
+    wire,
+    headerRows,
+    showBaseURL,
+    enabled,
+    defaultModel,
+    smallModel,
+    caps,
+    setApiKey,
+    setWire,
+    setEnabled,
+    setDefaultModel,
+    setSmallModel,
+    setRemote,
+    setCaps,
+    setFetching,
+    effectiveBaseURL,
+    ensureCaps,
+  } = editor;
+
+  const beginFromTemplate = (tmpl: ProviderTemplateInfo): void => {
+    const existing = snap ? Object.keys(snap.providers) : [];
+    const id = nextEndpointId(tmpl.id, existing);
+    const needsBase = !!tmpl.requiresBaseURL;
+    const label = templateLabel(tmpl);
+    setDraft({
+      kind: "add",
+      id,
+      provider: tmpl.provider,
+      displayName: existing.includes(tmpl.id) || existing.some((x) => x.startsWith(`${tmpl.id}-`)) ? `${label} (${id})` : label,
+      baseURL: tmpl.baseURL ?? "",
+      showBaseURL: needsBase,
+      fromTemplate: tmpl.id,
+    });
+    setWire(wireFromSaved(tmpl.provider, tmpl.apiStyle));
+  };
+
+  const beginCustom = (kind: WireProtocol): void => {
+    const existing = snap ? Object.keys(snap.providers) : [];
+    const provider = providerFromWire(kind);
+    const { base, label } = customProviderSpec(kind);
+    const id = nextEndpointId(base, existing);
+    setDraft({
+      kind: "add",
+      id,
+      provider,
+      displayName: label,
+      baseURL: "",
+      showBaseURL: true,
+      fromTemplate: base,
+    });
+    setWire(kind);
   };
 
   const fetchModels = async (): Promise<void> => {
@@ -372,73 +444,6 @@ export function useModelsSection(cp: Codepilot, open: boolean) {
     }
   };
 
-  const ensureCaps = (id: string): ModelCapabilities => {
-    const existing = caps[id];
-    if (existing) return existing;
-    const fromRemote = remote?.find((m) => m.id === id);
-    return defaultCaps(id, fromRemote);
-  };
-
-  const toggleModel = (id: string): void => {
-    if (enabled.includes(id)) {
-      setEnabled(enabled.filter((m) => m !== id));
-      return;
-    }
-    setEnabled([...enabled, id]);
-    if (!caps[id]) {
-      setCaps({ ...caps, [id]: defaultCaps(id, remote?.find((r) => r.id === id)) });
-    }
-  };
-
-  const setModelContext = (id: string, value: number): void => {
-    setCaps((prev) => {
-      const cur = prev[id] ?? ensureCaps(id);
-      return {
-        ...prev,
-        [id]: {
-          ...cur,
-          contextWindow: clampContext(value, cur.contextWindowMax),
-        },
-      };
-    });
-  };
-
-  const setModelMaxOutput = (id: string, value: number): void => {
-    const n = Math.floor(value);
-    setCaps((prev) => {
-      const cur = prev[id] ?? ensureCaps(id);
-      return {
-        ...prev,
-        [id]: {
-          ...cur,
-          maxOutputTokens: Number.isFinite(n) && n > 0 ? n : DEFAULT_MAX_OUTPUT,
-        },
-      };
-    });
-  };
-
-  const toggleModality = (id: string, modality: ModelModality): void => {
-    if (modality === "text") return;
-    setCaps((prev) => {
-      const cur = prev[id] ?? ensureCaps(id);
-      const has = cur.modalities.includes(modality);
-      const modalities = has
-        ? cur.modalities.filter((m) => m !== modality)
-        : [...cur.modalities, modality];
-      if (!modalities.includes("text")) modalities.unshift("text");
-      return { ...prev, [id]: { ...cur, modalities } };
-    });
-  };
-
-  const toggleExpanded = (id: string): void => {
-    setExpandedModels((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
   const save = async (): Promise<void> => {
     const id = (draft?.kind === "add" ? endpointId.trim() : draft?.id)?.trim();
     if (!id) {
@@ -459,26 +464,25 @@ export function useModelsSection(cp: Codepilot, open: boolean) {
         : editing
           ? templateForEndpoint(snap!, editing.id, editing.saved)
           : snap?.templates.find((t) => t.id === id);
-    const resolvedBase = showBaseURL
-      ? baseURL.trim()
-      : (tmpl?.baseURL ?? effectiveBaseURL());
+    const resolvedBase = showBaseURL ? baseURL.trim() : (tmpl?.baseURL ?? effectiveBaseURL());
     const modelCapabilities: Record<string, ModelCapabilities> = {};
     for (const modelId of enabled) {
       modelCapabilities[modelId] = caps[modelId] ?? ensureCaps(modelId);
     }
-    const style = apiStyleFromWire(wire);
-    const preset: ConfigProviderPreset = {
-      provider: protocol,
-      displayName: displayName.trim() || tmpl?.displayName || id,
-      baseURL: resolvedBase || undefined,
-      apiKey: apiKey.trim() || undefined,
-      model: defaultModel.trim() || enabled[0],
-      smallModel: smallModel.trim() || undefined,
-      models: enabled,
+    const preset = buildProviderPreset({
+      protocol,
+      displayName,
+      resolvedBase,
+      apiKey,
+      defaultModel,
+      smallModel,
+      enabled,
       modelCapabilities,
-      ...(style ? { apiStyle: style } : {}),
-      headers: rowsToHeaders(headerRows),
-    };
+      wire,
+      headerRows,
+      templateDisplayName: tmpl?.displayName,
+      id,
+    });
     setBusy(true);
     try {
       await client.upsertProvider(id, preset);
@@ -493,6 +497,13 @@ export function useModelsSection(cp: Codepilot, open: boolean) {
       setBusy(false);
     }
   };
+
+  return { beginFromTemplate, beginCustom, fetchModels, save };
+}
+
+function useModelsProviderLifecycle({ cp, core }: { cp: Codepilot; core: ModelsCore }) {
+  const { client, state } = cp;
+  const { setDraft, reload, editing, setError, setBusy } = core;
 
   const setDefault = async (): Promise<void> => {
     if (!editing?.saved) {
@@ -531,100 +542,182 @@ export function useModelsSection(cp: Codepilot, open: boolean) {
     }
   };
 
-  const catalogIds = (() => {
-    const ids = new Set<string>();
-    if (remote) {
-      for (const m of remote) ids.add(m.id);
-      return [...ids].sort((a, b) => a.localeCompare(b));
-    }
-    for (const m of enabled) ids.add(m);
-    return [...ids].sort((a, b) => a.localeCompare(b));
-  })();
-  const localEndpoint = isLocalBaseURL(effectiveBaseURL());
-  const canFetch =
-    protocol === "copilot" ||
-    localEndpoint ||
-    apiKey.trim().length > 0 ||
-    !!editing?.saved.hasApiKey;
+  return { setDefault, remove };
+}
 
-  // Copilot needs no baseURL either; its apiKey is a GitHub token, so it
-  // belongs with the built-in vendors rather than under “Custom”.
-  const vendorTemplates = (snap?.templates ?? []).filter((tmpl) => !tmpl.requiresBaseURL);
-  const customTemplates = mergeCustomTemplates(snap?.templates ?? []);
+function useModelsCopilot({ cp, open, core, editor }: { cp: Codepilot; open: boolean; core: ModelsCore; editor: ModelsEditor }) {
+  const { client } = cp;
+  const { draft, reload, setError, setBusy } = core;
+  const { endpointId } = editor;
+  /** GitHub device flow state for the Copilot row (polled while pending). */
+  const [copilotAuth, setCopilotAuth] = useState<CopilotAuthSnapshot | null>(null);
+
+  // The device flow runs inside the daemon; this just follows it. The token is
+  // written to config server-side, so a reload is the only UI-side work.
+  const copilotState = copilotAuth?.state;
+  useEffect(() => {
+    if (!open || copilotState !== "pending") return;
+    let stopped = false;
+    const timer = setInterval(() => {
+      void client
+        .copilotAuthStatus()
+        .then((next) => {
+          if (stopped) return;
+          setCopilotAuth(next);
+          if (next.state === "authorized") {
+            cp.notify(t("GitHub account connected"));
+            void reload();
+          } else if (next.state === "error") {
+            setError(next.error ?? t("GitHub authorization failed"));
+          }
+        })
+        .catch((err: unknown) => setError(describeError(err)));
+    }, 3000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [open, copilotState, client, reload, cp, setError]);
+
+  const beginCopilotAuth = async (): Promise<void> => {
+    const id = (draft?.kind === "add" ? endpointId.trim() : draft?.id)?.trim();
+    setBusy(true);
+    setError(undefined);
+    try {
+      const next = await client.startCopilotAuth(id ? { providerId: id } : undefined);
+      setCopilotAuth(next);
+      if (next.state === "error") setError(next.error ?? t("GitHub authorization failed"));
+      else if (next.verificationUri) {
+        const u = safeExternalUrl(next.verificationUri);
+        if (u) window.open(u, "_blank", "noopener");
+      }
+    } catch (err) {
+      setError(describeError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const stopCopilotAuth = async (): Promise<void> => {
+    try {
+      setCopilotAuth(await client.cancelCopilotAuth());
+    } catch (err) {
+      setError(describeError(err));
+    }
+  };
+
+  return { copilotAuth, setCopilotAuth, beginCopilotAuth, stopCopilotAuth };
+}
+
+function useModelsEngineUpdate({ cp }: { cp: Codepilot }) {
+  const { state, client } = cp;
+  const [engineUpdate, setEngineUpdate] = useState<EngineUpdateRow | null>(null);
+  const [updateBusy, setUpdateBusy] = useState(false);
+  const [updateMsg, setUpdateMsg] = useState<string | undefined>();
+
+  const checkUpdates = useCallback(async (): Promise<void> => {
+    if (state.connection !== "connected") return;
+    setUpdateBusy(true);
+    setUpdateMsg(undefined);
+    try {
+      const { engine } = await client.checkEngineUpdate();
+      setEngineUpdate({
+        current: engine.current,
+        latest: engine.latest,
+        available: engine.available,
+        canAutoApply: engine.canAutoApply,
+      });
+      // Up-to-date is shown inline next to the button; clear prior messages.
+      if (!engine.available) setUpdateMsg(undefined);
+      else if (!engine.canAutoApply) {
+        setUpdateMsg(t("Cannot auto-apply here (not a prefix install). Run: codepilot update"));
+      }
+    } catch (err) {
+      setUpdateMsg(describeError(err));
+    } finally {
+      setUpdateBusy(false);
+    }
+  }, [client, state.connection]);
+
+  const applyEngine = useCallback(async (): Promise<void> => {
+    setUpdateBusy(true);
+    setUpdateMsg(undefined);
+    try {
+      const r = await client.applyEngineUpdate();
+      setUpdateMsg(r.message ?? (r.applied ? t("Restart CodePilot after updating the engine.") : undefined));
+      if (r.applied) {
+        setEngineUpdate((prev) =>
+          prev
+            ? {
+                ...prev,
+                current: r.version,
+                available: false,
+                latest: r.version,
+              }
+            : {
+                current: r.version,
+                latest: r.version,
+                available: false,
+                canAutoApply: true,
+              },
+        );
+      }
+    } catch (err) {
+      setUpdateMsg(describeError(err));
+    } finally {
+      setUpdateBusy(false);
+    }
+  }, [client]);
 
   return {
-    snap,
-    setSnap,
-    error,
-    setError,
-    busy,
-    setBusy,
-    draft,
-    setDraft,
-    chooserOpen,
-    setChooserOpen,
-    apiKey,
-    setApiKey,
-    baseURL,
-    setBaseURL,
-    displayName,
-    setDisplayName,
-    endpointId,
-    setEndpointId,
-    wire,
-    setWire,
-    headerRows,
-    setHeaderRows,
-    showBaseURL,
-    setShowBaseURL,
-    enabled,
-    setEnabled,
-    defaultModel,
-    setDefaultModel,
-    smallModel,
-    setSmallModel,
-    remote,
-    setRemote,
-    caps,
-    setCaps,
-    expandedModels,
-    setExpandedModels,
-    fetching,
-    setFetching,
-    copilotAuth,
-    setCopilotAuth,
     engineUpdate,
     setEngineUpdate,
     updateBusy,
     setUpdateBusy,
     updateMsg,
     setUpdateMsg,
-    protocol,
-    rows,
-    editing,
     checkUpdates,
     applyEngine,
-    reload,
-    beginCopilotAuth,
-    stopCopilotAuth,
-    beginFromTemplate,
-    beginCustom,
-    effectiveBaseURL,
-    fetchModels,
-    ensureCaps,
-    toggleModel,
-    setModelContext,
-    setModelMaxOutput,
-    toggleModality,
-    toggleExpanded,
-    save,
-    setDefault,
-    remove,
+  };
+}
+
+export function useModelsSection(cp: Codepilot, open: boolean) {
+  const core = useModelsCore(cp, open);
+  const editor = useModelsEditor({ core });
+  const actions = useModelsActions({ cp, core, editor });
+  const lifecycle = useModelsProviderLifecycle({ cp, core });
+  const copilot = useModelsCopilot({ cp, open, core, editor });
+  const update = useModelsEngineUpdate({ cp });
+
+  const catalogIds = (() => {
+    const ids = new Set<string>();
+    if (editor.remote) {
+      for (const m of editor.remote) ids.add(m.id);
+      return [...ids].sort((a, b) => a.localeCompare(b));
+    }
+    for (const m of editor.enabled) ids.add(m);
+    return [...ids].sort((a, b) => a.localeCompare(b));
+  })();
+  const localEndpoint = isLocalBaseURL(editor.effectiveBaseURL());
+  const canFetch = editor.protocol === "copilot" || localEndpoint || editor.apiKey.trim().length > 0 || !!core.editing?.saved.hasApiKey;
+
+  // Copilot needs no baseURL either; its apiKey is a GitHub token, so it
+  // belongs with the built-in vendors rather than under “Custom”.
+  const vendorTemplates = (core.snap?.templates ?? []).filter((tmpl) => !tmpl.requiresBaseURL);
+  const customTemplates = mergeCustomTemplates(core.snap?.templates ?? []);
+
+  return {
+    ...core,
+    ...editor,
+    ...actions,
+    ...lifecycle,
+    ...copilot,
+    ...update,
     catalogIds,
     localEndpoint,
     canFetch,
     vendorTemplates,
     customTemplates,
-    state
+    state: cp.state,
   };
 }

@@ -4,9 +4,7 @@
 // metadata inheritance, and leaf projection — plus the structural proof that
 // an in-memory artifact store satisfies the store host contract.
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { readSessionDiskImage } from "@codepilot/session-store/read.js";
 import type { StoreReadHost } from "@codepilot/session-store/hostTypes.js";
@@ -33,18 +31,32 @@ function memoryArtifacts() {
 }
 
 function host(id: string, readOnly = false): StoreReadHost & { tornTailRepairs: number } {
-  return { id, readOnly, tornTailRepairs: 0, artifacts: memoryArtifacts() };
+  const h = {
+    id,
+    readOnly,
+    tornTailRepairs: 0,
+    artifacts: memoryArtifacts(),
+    setTornTailRepairs(value: number) {
+      h.tornTailRepairs = value;
+    },
+  };
+  return h;
 }
 
 const identity = (events: Event[]): Event[] => events;
 
 function writeJsonl(id: string, lines: string[]): void {
   mkdirSync(SESSIONS_DIR, { recursive: true });
-  writeFileSync(sessionPath(id), lines.join("\n") + "\n", "utf-8");
+  writeFileSync(sessionPath(id), `${lines.join("\n")}\n`, "utf-8");
 }
 
 function msg(text: string): string {
-  return JSON.stringify({ type: "message", role: "user", content: text, schemaVersion: 1 });
+  return JSON.stringify({
+    type: "message",
+    role: "user",
+    content: text,
+    schemaVersion: 1,
+  });
 }
 
 describe("session-store read pipeline (independent of the Session facade)", () => {
@@ -53,7 +65,7 @@ describe("session-store read pipeline (independent of the Session facade)", () =
     writeJsonl(id, [msg("one"), msg("two")]);
     // tear the tail: strip the trailing newline and append a partial JSON fragment
     const p = sessionPath(id);
-    writeFileSync(p, readFileSync(p, "utf-8") + '{"type":"mess', "utf-8");
+    writeFileSync(p, `${readFileSync(p, "utf-8")}{"type":"mess`, "utf-8");
     const h = host(id);
     const image = await readSessionDiskImage(h, identity);
     expect(image).not.toBeNull();
@@ -73,6 +85,8 @@ describe("session-store read pipeline (independent of the Session facade)", () =
     const events = image!.events.filter((e) => e.type === "message");
     expect(events).toHaveLength(1);
     expect((events[0] as { schemaVersion?: number }).schemaVersion).toBe(1);
+    expect(readFileSync(sessionPath(id), "utf-8").startsWith('{"type":"format"')).toBe(true);
+    expect(readFileSync(`${sessionPath(id)}.v0`, "utf-8")).toContain("legacy");
   });
 
   it("resolves fork metadata and inherits the parent prefix", async () => {
@@ -80,7 +94,11 @@ describe("session-store read pipeline (independent of the Session facade)", () =
     const parent = "store_parent1";
     writeJsonl(parent, [formatSessionHeaderLine(undefined).trim(), msg("parent-one"), msg("parent-two")]);
     const child = "store_child1";
-    const header = formatSessionHeaderLine({ sessionId: parent, atEventIndex: undefined, fullHistory: false } as never).trim();
+    const header = formatSessionHeaderLine({
+      sessionId: parent,
+      atEventIndex: undefined,
+      fullHistory: false,
+    } as never).trim();
     writeJsonl(child, [header, msg("child-one")]);
     const h = host(child);
     const image = await readSessionDiskImage(h, identity);
@@ -95,8 +113,21 @@ describe("session-store read pipeline (independent of the Session facade)", () =
   it("selects the leaf recorded in the sidecar over the tree default", async () => {
     const id = "store_leaf1";
     // two chained events carrying explicit node ids: n_x_1 then n_x_2
-    const e1 = JSON.stringify({ type: "message", role: "user", content: "a", schemaVersion: 1, nodeId: `n_${id}_1` });
-    const e2 = JSON.stringify({ type: "message", role: "assistant", content: "b", schemaVersion: 1, nodeId: `n_${id}_2`, treeParent: `n_${id}_1` });
+    const e1 = JSON.stringify({
+      type: "message",
+      role: "user",
+      content: "a",
+      schemaVersion: 1,
+      nodeId: `n_${id}_1`,
+    });
+    const e2 = JSON.stringify({
+      type: "message",
+      role: "assistant",
+      content: "b",
+      schemaVersion: 1,
+      nodeId: `n_${id}_2`,
+      treeParent: `n_${id}_1`,
+    });
     writeJsonl(id, [e1, e2]);
     mkdirSync(SESSIONS_DIR, { recursive: true });
     writeFileSync(leafSidecarPath(id), `n_${id}_1`, "utf-8");
@@ -115,7 +146,7 @@ describe("session-store read pipeline (independent of the Session facade)", () =
     const id = "store_torn_ro";
     writeJsonl(id, [msg("one")]);
     const p = sessionPath(id);
-    writeFileSync(p, readFileSync(p, "utf-8") + '{"type":"mess', "utf-8");
+    writeFileSync(p, `${readFileSync(p, "utf-8")}{"type":"mess`, "utf-8");
     const before = readFileSync(p, "utf-8");
     const h = host(id, true);
     const image = await readSessionDiskImage(h, identity);
@@ -135,7 +166,8 @@ describe("session-store corruption surfacing (B3)", () => {
     const image = await readSessionDiskImage(h, identity);
     expect(image).not.toBeNull();
     expect(image!.corruptLines).toBe(1);
-    expect(image!.events).toHaveLength(2);
+    expect(image!.events.filter((e) => e.type === "message")).toHaveLength(2);
+    expect(image!.events.some((e) => e.type === "log_gap")).toBe(true);
   });
 
   it("counts envelope-invalid events (missing string type) as corrupt", async () => {
@@ -144,13 +176,24 @@ describe("session-store corruption surfacing (B3)", () => {
     const h = host(id, true);
     const image = await readSessionDiskImage(h, identity);
     expect(image!.corruptLines).toBe(1);
-    expect(image!.events).toHaveLength(1);
+    expect(image!.events.filter((e) => e.type === "message")).toHaveLength(1);
+    expect(image!.events.some((e) => e.type === "log_gap")).toBe(true);
   });
 
   it("flags non-monotonic schemaVersion sequences", async () => {
     const id = "store_corrupt3";
-    const older = JSON.stringify({ type: "message", role: "user", content: "old", schemaVersion: 1 });
-    const newer = JSON.stringify({ type: "message", role: "user", content: "new", schemaVersion: 2 });
+    const older = JSON.stringify({
+      type: "message",
+      role: "user",
+      content: "old",
+      schemaVersion: 1,
+    });
+    const newer = JSON.stringify({
+      type: "message",
+      role: "user",
+      content: "new",
+      schemaVersion: 2,
+    });
     writeJsonl(id, [newer, older]);
     const h = host(id, true);
     const image = await readSessionDiskImage(h, identity);
@@ -175,27 +218,31 @@ describe("session migration chain integrity (B3)", () => {
 
   it("detects a gap in the chain", async () => {
     const { validateMigrationChain } = await import("@codepilot/session-store/migrate.js");
-    const problems = validateMigrationChain([
-      { from: 0, to: 1, migrate: (e) => e },
-      { from: 2, to: 3, migrate: (e) => e },
-    ], 3);
+    const problems = validateMigrationChain(
+      [
+        { from: 0, to: 1, migrate: (e) => e },
+        { from: 2, to: 3, migrate: (e) => e },
+      ],
+      3,
+    );
     expect(problems.some((p) => p.includes("no migration leaves v1"))).toBe(true);
   });
 
   it("detects a forked chain", async () => {
     const { validateMigrationChain } = await import("@codepilot/session-store/migrate.js");
-    const problems = validateMigrationChain([
-      { from: 0, to: 1, migrate: (e) => e },
-      { from: 0, to: 2, migrate: (e) => e },
-    ], 2);
+    const problems = validateMigrationChain(
+      [
+        { from: 0, to: 1, migrate: (e) => e },
+        { from: 0, to: 2, migrate: (e) => e },
+      ],
+      2,
+    );
     expect(problems.some((p) => p.includes("forked"))).toBe(true);
   });
 
   it("detects non-upward steps", async () => {
     const { validateMigrationChain } = await import("@codepilot/session-store/migrate.js");
-    const problems = validateMigrationChain([
-      { from: 1, to: 0, migrate: (e) => e },
-    ], 1);
+    const problems = validateMigrationChain([{ from: 1, to: 0, migrate: (e) => e }], 1);
     expect(problems.some((p) => p.includes("strictly upward"))).toBe(true);
   });
 });

@@ -5,11 +5,27 @@ import type { Row } from "../src/ui/state.js";
 const user = (id: string): Row => ({ kind: "user", id, text: "hi" });
 const edit = (id: string, input: unknown): Row => ({
   kind: "tool",
-  tool: { id, name: "edit_file", inputSummary: "", category: "edit", target: "", status: "ok", input },
+  tool: {
+    id,
+    name: "edit_file",
+    inputSummary: "",
+    category: "edit",
+    target: "",
+    status: "ok",
+    input,
+  },
 });
 const bash = (id: string): Row => ({
   kind: "tool",
-  tool: { id, name: "bash", inputSummary: "", category: "bash", target: "", status: "ok", input: { command: "ls" } },
+  tool: {
+    id,
+    name: "bash",
+    inputSummary: "",
+    category: "bash",
+    target: "",
+    status: "ok",
+    input: { command: "ls" },
+  },
 });
 
 describe("turnTouchedPaths", () => {
@@ -19,7 +35,9 @@ describe("turnTouchedPaths", () => {
       user("u1"),
       bash("t2"),
       edit("t3", { path: "src/auth.ts" }),
-      edit("t4", { patch: "*** Update File: src/multi.ts\n@@\n*** Add File: src/new.ts\n" }),
+      edit("t4", {
+        patch: "*** Update File: src/multi.ts\n@@\n*** Add File: src/new.ts\n",
+      }),
     ];
     expect(turnTouchedPaths(rows).sort()).toEqual(["src/auth.ts", "src/multi.ts", "src/new.ts"].sort());
   });

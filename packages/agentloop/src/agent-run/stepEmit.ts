@@ -30,15 +30,18 @@ export async function emitTurnBudget(
  * the persisted one; the persisted snapshot is updated in place. */
 export async function emitToolSurfaceIfDrifted(
   advertisedToolNames: ReadonlySet<string> | undefined,
-  persistedToolSurface: Set<string> | undefined,
+  persistedToolSurface: ReadonlySet<string> | undefined,
+  replacePersistedToolSurface: ((names: readonly string[]) => void) | undefined,
   emit: (e: Event) => Promise<void>,
 ): Promise<void> {
   if (!advertisedToolNames || !persistedToolSurface) return;
   const union = [...advertisedToolNames].sort();
-  const drifted =
-    union.length !== persistedToolSurface.size || union.some((n) => !persistedToolSurface.has(n));
+  const drifted = union.length !== persistedToolSurface.size || union.some((n) => !persistedToolSurface.has(n));
   if (!drifted) return;
   await emit({ type: "tool_surface", names: union });
-  persistedToolSurface.clear();
-  for (const n of union) persistedToolSurface.add(n);
+  if (replacePersistedToolSurface) replacePersistedToolSurface(union);
+  if (persistedToolSurface instanceof Set) {
+    persistedToolSurface.clear();
+    for (const n of union) persistedToolSurface.add(n);
+  }
 }

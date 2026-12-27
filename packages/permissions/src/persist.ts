@@ -1,7 +1,8 @@
+import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { atomicWriteFile } from "@codepilot/paths/atomicWrite.js";
-import { getUserConfigPath } from "@codepilot/paths/configPaths.js";
+import { atomicWriteFile } from "@codepilot/platform/atomicWrite.js";
+import { getLocalConfigPath, getRepoConfigPath, getUserConfigPath } from "@codepilot/platform/configPaths.js";
 import lockfile from "proper-lockfile";
 import type { RuleBuckets, RuleEffect } from "./permissionEngine.js";
 
@@ -58,23 +59,15 @@ async function withConfigFileLock<T>(path: string, work: () => Promise<T>): Prom
 /**
  * Persist a rule into `permissions.<effect>` in a config file. Merges with
  * existing content; creates when missing. Throws on malformed JSON.
- * @param scope "repo" (`<cwd>/.codepilot/config.json`) or "user" (`~/.codepilot/config.json`).
+ * @param scope "repo" for this project only, "user" for every project. Both
+ * are files of the user's own; the project's config file is never written.
  */
-export async function persistRule(
-  cwd: string,
-  rule: string,
-  effect: RuleEffect = "allow",
-  scope: "repo" | "user" = "repo"
-): Promise<string> {
+export async function persistRule(cwd: string, rule: string, effect: RuleEffect = "allow", scope: "repo" | "user" = "repo"): Promise<string> {
   const path = configPathFor(cwd, scope);
   return serialized(path, () => persistRuleSerialized(path, rule, effect));
 }
 
-async function persistRuleSerialized(
-  path: string,
-  rule: string,
-  effect: RuleEffect,
-): Promise<string> {
+async function persistRuleSerialized(path: string, rule: string, effect: RuleEffect): Promise<string> {
   let json: Record<string, unknown> = {};
   try {
     json = JSON.parse(await readFile(path, "utf-8")) as Record<string, unknown>;
@@ -92,15 +85,19 @@ async function persistRuleSerialized(
   // Atomic replace (temp + fsync + rename, mode 0600 — the file carries allow
   // rules, and a torn or world-readable rule file is a security surface, same
   // class as the session JSONL) — never a half-written config after a crash.
-  await atomicWriteFile(path, JSON.stringify(json, null, 2) + "\n", "utf-8");
+  await atomicWriteFile(path, `${JSON.stringify(json, null, 2)}\n`, "utf-8");
   return path;
 }
 
-/** Config file path for a persisted-rule scope. */
 function configPathFor(cwd: string, scope: "repo" | "user"): string {
-  return scope === "user"
-    ? getUserConfigPath()
-    : join(cwd, ".codepilot", "config.json");
+  return scope === "user" ? getUserConfigPath() : getLocalConfigPath(cwd);
+}
+
+/** Files that hold a scope's rules. The project's own file counts for "repo":
+ * its rules are in force too, so they must be visible and removable. */
+function ruleFilesFor(cwd: string, scope: "repo" | "user"): string[] {
+  const own = configPathFor(cwd, scope);
+  return scope === "user" ? [own] : [own, getRepoConfigPath(cwd)];
 }
 
 /**
@@ -108,21 +105,17 @@ function configPathFor(cwd: string, scope: "repo" | "user"): string {
  * file. Returns true when a rule was removed, false when it was not present (or
  * the file is missing). Mirrors {@link persistRule}; throws on malformed JSON.
  */
-export async function removePersistedRule(
-  cwd: string,
-  rule: string,
-  effect: RuleEffect = "allow",
-  scope: "repo" | "user" = "repo",
-): Promise<boolean> {
-  const path = configPathFor(cwd, scope);
-  return serialized(path, () => removePersistedRuleSerialized(path, rule, effect));
+export async function removePersistedRule(cwd: string, rule: string, effect: RuleEffect = "allow", scope: "repo" | "user" = "repo"): Promise<boolean> {
+  let removed = false;
+  for (const path of ruleFilesFor(cwd, scope)) {
+    // Locking creates the file, and a removal must not leave one behind.
+    if (!existsSync(path)) continue;
+    if (await serialized(path, () => removePersistedRuleSerialized(path, rule, effect))) removed = true;
+  }
+  return removed;
 }
 
-async function removePersistedRuleSerialized(
-  path: string,
-  rule: string,
-  effect: RuleEffect,
-): Promise<boolean> {
+async function removePersistedRuleSerialized(path: string, rule: string, effect: RuleEffect): Promise<boolean> {
   let json: Record<string, unknown> = {};
   try {
     json = JSON.parse(await readFile(path, "utf-8")) as Record<string, unknown>;
@@ -136,17 +129,19 @@ async function removePersistedRuleSerialized(
   if (next.length === list.length) return false;
   perms[effect] = next;
   json.permissions = perms;
-  await atomicWriteFile(path, JSON.stringify(json, null, 2) + "\n", "utf-8");
+  await atomicWriteFile(path, `${JSON.stringify(json, null, 2)}\n`, "utf-8");
   return true;
 }
 
 /** The persisted permission rules in a scope's config file (empty when the file
  * is missing). Throws on malformed JSON. */
-export async function listPersistedRules(
-  cwd: string,
-  scope: "repo" | "user" = "repo",
-): Promise<RuleBuckets> {
-  const path = configPathFor(cwd, scope);
+export async function listPersistedRules(cwd: string, scope: "repo" | "user" = "repo"): Promise<RuleBuckets> {
+  const lists = await Promise.all(ruleFilesFor(cwd, scope).map(rulesIn));
+  const union = (effect: RuleEffect): string[] => [...new Set(lists.flatMap((l) => l[effect]))];
+  return { allow: union("allow"), ask: union("ask"), deny: union("deny") };
+}
+
+async function rulesIn(path: string): Promise<RuleBuckets> {
   let json: Record<string, unknown> = {};
   try {
     json = JSON.parse(await readFile(path, "utf-8")) as Record<string, unknown>;
@@ -157,7 +152,6 @@ export async function listPersistedRules(
     throw new Error(`cannot read rules: ${path} is not valid JSON`);
   }
   const perms = (json.permissions ?? {}) as Record<string, unknown>;
-  const pick = (k: RuleEffect): string[] =>
-    Array.isArray(perms[k]) ? (perms[k] as string[]).filter((r) => typeof r === "string") : [];
+  const pick = (k: RuleEffect): string[] => (Array.isArray(perms[k]) ? (perms[k] as string[]).filter((r) => typeof r === "string") : []);
   return { allow: pick("allow"), ask: pick("ask"), deny: pick("deny") };
 }

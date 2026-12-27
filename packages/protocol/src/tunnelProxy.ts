@@ -19,7 +19,7 @@ export interface TunnelProxyOptions {
   /** The daemon connection token — the credential the proxy demands. */
   token: string;
   /** Audit hook for accepted tunnels; receives the CONNECT/forward target. */
-  onTunnel?: (target: string) => void;
+  onTunnel?: ((target: string) => void) | undefined;
 }
 
 export interface TunnelProxy {
@@ -48,11 +48,7 @@ function authorized(req: IncomingMessage, token: string): boolean {
 }
 
 function challenge407(socket: Socket): void {
-  socket.write(
-    "HTTP/1.1 407 Proxy Authentication Required\r\n" +
-      'Proxy-Authenticate: Basic realm="codepilot-daemon"\r\n' +
-      "Content-Length: 0\r\n\r\n",
-  );
+  socket.write("HTTP/1.1 407 Proxy Authentication Required\r\n" + 'Proxy-Authenticate: Basic realm="codepilot-daemon"\r\n' + "Content-Length: 0\r\n\r\n");
   socket.destroySoon();
 }
 
@@ -114,7 +110,11 @@ export function createTunnelProxy(options: TunnelProxyOptions): TunnelProxy {
         return true;
       }
       if (!authorized(req, options.token)) {
-        res.writeHead(407, { "proxy-authenticate": 'Basic realm="codepilot-daemon"' }).end();
+        res
+          .writeHead(407, {
+            "proxy-authenticate": 'Basic realm="codepilot-daemon"',
+          })
+          .end();
         return true;
       }
       options.onTunnel?.(`forward:${target.host}${target.pathname}`);

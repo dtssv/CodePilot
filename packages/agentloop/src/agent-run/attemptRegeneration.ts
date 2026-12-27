@@ -5,8 +5,9 @@
 import type { ImageAttachment, ToolUseBlock } from "@codepilot/contracts/blocks.js";
 import type { ProviderMessage } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "@codepilot/contracts/events.js";
-import type { AgentDeps } from "@codepilot/agentkernel/types.js";
-import { buildProviderMessages } from "../agent-messages.js";
+import type { AgentDeps } from "@codepilot/kernel/agentTypes.js";
+import { buildProviderMessages } from "../agentMessages.js";
+import { boundProviderProvenance } from "../providerCall.js";
 import { emitSupersededInvocationAudit } from "./attemptSealing.js";
 import type { RunTranscriptState } from "./transcriptState.js";
 
@@ -19,17 +20,13 @@ interface AttemptRegenerationBaseParams {
   dropDiscardedPartial: () => void;
   transcript: RunTranscriptState;
   userText: string;
-  userImages?: ImageAttachment[];
-  contextBudget?: number;
-  maxUnfoldedToolResults?: number;
-  foldStubMemo?: Map<string, string>;
+  userImages?: ImageAttachment[] | undefined;
 }
 
 interface AttemptRegenerationOptions {
   hardBudget: number;
-  maxUnfoldedToolResults?: number;
-  dropImages?: boolean;
-  dropReasoning?: boolean;
+  dropImages?: boolean | undefined;
+  dropReasoning?: boolean | undefined;
 }
 
 /** Bind the invariant parts of one failed attempt's regeneration. The returned
@@ -49,21 +46,15 @@ export function createAttemptRegenerationPreparer(
       });
       await base.discardScheduler();
       base.dropDiscardedPartial();
-      const maxUnfoldedToolResults = opts.maxUnfoldedToolResults ?? base.maxUnfoldedToolResults;
-      return buildProviderMessages(
-        base.transcript.history,
-        base.transcript.produced,
-        base.userText,
-        base.userImages,
-        {
-          ...(base.contextBudget !== undefined ? { contextBudget: base.contextBudget } : {}),
-          hardBudget: opts.hardBudget,
-          ...(maxUnfoldedToolResults !== undefined ? { maxUnfoldedToolResults } : {}),
-          ...(base.foldStubMemo ? { stubMemo: base.foldStubMemo } : {}),
-          ...(opts.dropImages ? { dropImages: true } : {}),
-          ...(opts.dropReasoning ? { dropReasoning: true } : {}),
-        },
-      );
+      const provenance = boundProviderProvenance(base.deps, base.deps.provider);
+      return buildProviderMessages(base.transcript.history, base.transcript.produced, base.userText, base.userImages, {
+        hardBudget: opts.hardBudget,
+        model: provenance.model,
+        ...(provenance.provider ? { provider: provenance.provider } : {}),
+        ...(provenance.endpoint ? { endpoint: provenance.endpoint } : {}),
+        ...(opts.dropImages ? { dropImages: true } : {}),
+        ...(opts.dropReasoning ? { dropReasoning: true } : {}),
+      });
     } catch {
       return null;
     }

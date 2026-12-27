@@ -14,19 +14,14 @@ const NETWORK_DEFAULTS_NOTICE_ID = "network-defaults";
 
 /** The notice text, or undefined when the user already configured
  * `sandbox.network` or `permissions.network` (nothing changed for them). */
-export function networkDefaultsNoticeText(
-  config: Pick<CodepilotConfig, "sandbox" | "permissions">,
-): string | undefined {
+export function networkDefaultsNoticeText(config: Pick<CodepilotConfig, "sandbox" | "permissions">): string | undefined {
   if (config.sandbox?.network !== undefined) return undefined;
   if (config.permissions?.network !== undefined) return undefined;
   return (
-    "Network defaults changed: web_fetch / web_search now ask once per domain " +
-    "(documentation and package-registry sites are pre-approved; choose \"Always\" to allow a domain " +
-    "for this session or \"Always (project)\" to save it), and sandboxed bash reaches the network only " +
-    "through an allowlist proxy (sandbox.network.allow) or a user-approved escalate_sandbox " +
-    "(the Landlock backend cannot restrict egress and keeps full network).\n" +
-    "To restore the previous behaviour set \"sandbox\": { \"network\": \"full\" } in ~/.codepilot/config.json " +
-    "(\"permissions\": { \"network\": \"full\" } restores only the web tools). See docs/CONFIG.md \"Network defaults\"."
+    "Sandboxed bash reaches the network only through a local allowlist proxy. " +
+    "The first request to an unknown host asks; package-registry hosts can be allowed together. " +
+    "A backend that cannot enforce the proxy starts with the network blocked.\n" +
+    'To restore unrestricted egress set "sandbox": { "network": "full" } in ~/.codepilot/config.json.'
   );
 }
 
@@ -37,7 +32,7 @@ export function networkDefaultsNoticeText(
  */
 export async function takeNetworkDefaultsNotice(
   config: Pick<CodepilotConfig, "sandbox" | "permissions">,
-  opts?: { home?: string },
+  opts?: { home?: string | undefined },
 ): Promise<string | undefined> {
   const text = networkDefaultsNoticeText(config);
   if (!text) return undefined;

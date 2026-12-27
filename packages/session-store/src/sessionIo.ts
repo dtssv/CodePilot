@@ -1,21 +1,14 @@
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { readFile, unlink } from "node:fs/promises";
 import type { Event } from "@codepilot/contracts/events.js";
 import { buildToolInvocationLedger } from "./invocationLedger.js";
-import {
-  formatSessionHeaderLine,
-  parseSessionForkOrigin,
-  parseSessionFormatHeader,
-} from "./format.js";
-import { buildBranchPath } from "./treePath.js";
+import { formatSessionHeaderLine } from "./format.js";
 import {
   compressedSessionPath,
   cwdSidecarPath,
   historyArchivePath,
   inboxSidecarPath,
   leafSidecarPath,
-  normalizeCwd,
   pruneEmptyTierDirs,
-  SESSIONS_DIR,
   sessionPath,
   stateSidecarPath,
   titleSidecarPath,
@@ -27,8 +20,8 @@ import { readSessionEventsWithFork } from "./readEvents.js";
  * from the JSONL event log so toggling pin/archive is a cheap single-file
  * write and the SQLite index (which folds sidecar mtimes) picks it up. */
 export interface SessionState {
-  pinned?: boolean;
-  archived?: boolean;
+  pinned?: boolean | undefined;
+  archived?: boolean | undefined;
 }
 
 /** Format for `exportSession`: transcript markdown/JSONL, or the derived
@@ -37,7 +30,10 @@ export type SessionExportFormat = "markdown" | "jsonl" | "invocations" | "html" 
 
 export { compressSessionText, decompressSessionBuffer } from "./compression.js";
 
-export { readSessionEventsWithFork, readSessionJsonlText } from "./readEvents.js";
+export {
+  readSessionEventsWithFork,
+  readSessionJsonlText,
+} from "./readEvents.js";
 
 export async function readSessionSearchCorpus(id: string): Promise<string> {
   try {
@@ -92,9 +88,7 @@ export function renderMarkdownTranscript(events: Event[], id: string): string {
           out.push(`> _tool result${b.isError ? " (error)" : ""}_`);
           if (b.artifactRef) out.push(`> artifact: \`${b.artifactRef}\``);
           out.push("");
-          const c = b.content.length > 1500
-            ? b.content.slice(0, 1500) + `\n\n[...truncated ${b.content.length - 1500} chars]`
-            : b.content;
+          const c = b.content.length > 1500 ? `${b.content.slice(0, 1500)}\n\n[...truncated ${b.content.length - 1500} chars]` : b.content;
           out.push("```");
           out.push(c);
           out.push("```", "");
@@ -110,9 +104,7 @@ export function renderMarkdownTranscript(events: Event[], id: string): string {
       out.push(`### Result \`${e.name}\`${e.isError ? " (error)" : ""}${when}`);
       out.push("");
       if (e.artifactRef) out.push(`artifact: \`${e.artifactRef}\``, "");
-      const c = e.content.length > 1500
-        ? e.content.slice(0, 1500) + `\n\n[...truncated ${e.content.length - 1500} chars]`
-        : e.content;
+      const c = e.content.length > 1500 ? `${e.content.slice(0, 1500)}\n\n[...truncated ${e.content.length - 1500} chars]` : e.content;
       out.push("```");
       out.push(c);
       out.push("```", "");
@@ -125,7 +117,9 @@ export function renderMarkdownTranscript(events: Event[], id: string): string {
         e.ttftMs !== undefined ? `ttft=${e.ttftMs}ms` : null,
         `${e.durationMs}ms`,
         e.ok ? "ok" : "fail",
-      ].filter(Boolean).join(" · ");
+      ]
+        .filter(Boolean)
+        .join(" · ");
       out.push(`_request${e.provider ? ` (${e.provider}${e.model ? `/${e.model}` : ""})` : e.model ? ` (${e.model})` : ""}: ${tokens}_`, "");
     } else if (e.type === "tool_invocation") {
       const src = e.invocation?.source ? ` · ${e.invocation.source}` : "";
@@ -194,17 +188,12 @@ export async function loadSessionState(id: string): Promise<SessionState> {
 /** Delete a session's persisted file + sidecars. Refuses while a live process
  * holds the single-writer lease unless `force` is set; runs an artifact
  * mark-and-sweep for the project (pass `skipGc` to suppress). */
-export async function deleteSession(
-  id: string,
-  opts?: { force?: boolean; skipGc?: boolean },
-): Promise<void> {
+export async function deleteSession(id: string, opts?: { force?: boolean | undefined; skipGc?: boolean | undefined }): Promise<void> {
   if (!opts?.force) {
     const { liveSessionLockOwner } = await import("./sessionLock.js");
     const owner = liveSessionLockOwner(id);
     if (owner) {
-      throw new Error(
-        `cannot delete session ${id}: owned by live pid ${owner.pid}`,
-      );
+      throw new Error(`cannot delete session ${id}: owned by live pid ${owner.pid}`);
     }
     // Fork children merge their inherited prefix out of this file at load
     // time — deleting it silently truncates their history. Refuse and name
@@ -212,9 +201,7 @@ export async function deleteSession(
     const { forkChildrenIdsSync } = await import("./forkChain.js");
     const children = forkChildrenIdsSync(id);
     if (children.length > 0) {
-      throw new Error(
-        `cannot delete session ${id}: forked child session(s) ${children.join(", ")} inherit from it`,
-      );
+      throw new Error(`cannot delete session ${id}: forked child session(s) ${children.join(", ")} inherit from it`);
     }
   }
   // Resolve the session's project BEFORE unlinking its cwd sidecar, so a
@@ -235,7 +222,7 @@ export async function deleteSession(
     try {
       await unlink(p);
     } catch {
- /* ignore */
+      /* ignore */
     }
   }
   // Drop the now-empty tiered day chain when the session was the last one in
@@ -249,7 +236,7 @@ export async function deleteSession(
     try {
       await artifactsGcHook(sessionCwd);
     } catch {
- /* ignore — GC is best-effort */
+      /* ignore — GC is best-effort */
     }
   }
 }
@@ -268,10 +255,7 @@ export function registerSessionDeleteArtifactsGc(fn: (cwd: string) => Promise<vo
   artifactsGcHook = fn;
 }
 
-export async function exportSession(
-  id: string,
-  format: SessionExportFormat
-): Promise<string> {
+export async function exportSession(id: string, format: SessionExportFormat): Promise<string> {
   const events = await readSessionEventsWithFork(id);
   if (format === "html") {
     const { renderHtmlTranscript } = await import("./sessionExportHtml.js");
@@ -281,27 +265,20 @@ export async function exportSession(
     // Offline diagnostic artifact: content-free projection (spans, attempts,
     // canonical metrics) — see telemetry/traceBundle.ts for the contract.
     const { buildTraceBundle } = await import("@codepilot/telemetry/traceBundle.js");
-    return JSON.stringify(buildTraceBundle(events), null, 2) + "\n";
+    return `${JSON.stringify(buildTraceBundle(events), null, 2)}\n`;
   }
   if (format === "invocations") {
     // Derived audit artifact: one canonical invocation ledger entry per line.
     // This is intentionally not a session-event JSONL export; it contains no
     // tool input and remains fully rebuildable from the authoritative log.
     const entries = buildToolInvocationLedger(events);
-    return entries.length === 0
-      ? ""
-      : entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n";
+    return entries.length === 0 ? "" : `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`;
   }
   if (format === "jsonl") {
     // Self-contained archive: one plain header + the merged events (the fork
     // origin is intentionally dropped, since the export may be moved away
     // from its parent session).
-    return (
-      formatSessionHeaderLine() +
-      "\n" +
-      events.map((e) => JSON.stringify(e)).join("\n") +
-      "\n"
-    );
+    return `${formatSessionHeaderLine()}\n${events.map((e) => JSON.stringify(e)).join("\n")}\n`;
   }
   return renderMarkdownTranscript(events, id);
 }

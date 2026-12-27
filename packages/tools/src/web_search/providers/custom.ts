@@ -1,5 +1,5 @@
 import type { CustomSearchTemplate } from "@codepilot/contracts/config.js";
-import { htmlToText } from "../../web_fetch.js";
+import { htmlToText } from "../../webFetch.js";
 import { httpSearchError, type SearchHit, type SearchLocale } from "../types.js";
 
 /**
@@ -11,7 +11,10 @@ import { httpSearchError, type SearchHit, type SearchLocale } from "../types.js"
 export function interpolateEnv(
   s: string,
   env: NodeJS.ProcessEnv = process.env,
-  opts?: { fallbacks?: Record<string, string>; storedKey?: string },
+  opts?: {
+    fallbacks?: Record<string, string> | undefined;
+    storedKey?: string | undefined;
+  },
 ): string {
   return s.replace(/\$\{([A-Z0-9_]+)\}/gi, (_m, name: string) => {
     const fromEnv = env[name];
@@ -29,7 +32,12 @@ export function interpolateEnv(
  */
 function fillPlaceholders(
   template: string,
-  values: { query: string; max: number; language?: string; region?: string },
+  values: {
+    query: string;
+    max: number;
+    language?: string | undefined;
+    region?: string | undefined;
+  },
   encode: boolean,
 ): string {
   const enc = (v: string): string => {
@@ -75,12 +83,20 @@ export async function customSearch(
   tpl: CustomSearchTemplate | undefined,
   locale: SearchLocale,
   signal: AbortSignal,
-  opts?: { storedKey?: string; env?: Record<string, string> },
+  opts?: {
+    storedKey?: string | undefined;
+    env?: Record<string, string> | undefined;
+  },
 ): Promise<SearchHit[]> {
   if (!tpl?.url) {
     throw new Error("missing webSearch.custom.url (define the custom search template)");
   }
-  const values = { query, max, language: locale.language, region: locale.region };
+  const values = {
+    query,
+    max,
+    language: locale.language,
+    region: locale.region,
+  };
   const interp = (s: string, encode: boolean): string =>
     interpolateEnv(fillPlaceholders(s, values, encode), process.env, {
       fallbacks: opts?.env,
@@ -92,9 +108,13 @@ export async function customSearch(
   for (const [k, v] of Object.entries(tpl.headers ?? {})) {
     headers[k] = interp(v, true);
   }
-  const body =
-    method === "POST" && tpl.body !== undefined ? interp(tpl.body, false) : undefined;
-  const res = await fetch(url, { method, signal, headers, body });
+  const body = method === "POST" && tpl.body !== undefined ? interp(tpl.body, false) : undefined;
+  const res = await fetch(url, {
+    method,
+    signal,
+    headers,
+    ...(body !== undefined ? { body } : {}),
+  });
   if (!res.ok) throw httpSearchError(res);
   const json = (await res.json()) as unknown;
   const arr = dotPath(json, tpl.resultsPath);

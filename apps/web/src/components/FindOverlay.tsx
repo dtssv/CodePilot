@@ -40,13 +40,7 @@ export function FindOverlay({
   return (
     <div className={`pointer-events-none absolute z-20 flex justify-end ${className}`}>
       <div className="pointer-events-auto">
-        <FindBar
-          find={find}
-          onClose={onClose}
-          placeholder={placeholder ?? t("Find in conversation…")}
-          compact={compact}
-          focusKey={focusKey}
-        />
+        <FindBar find={find} onClose={onClose} placeholder={placeholder ?? t("Find in conversation…")} compact={compact} focusKey={focusKey} />
       </div>
     </div>
   );

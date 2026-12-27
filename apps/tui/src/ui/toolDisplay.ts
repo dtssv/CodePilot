@@ -3,13 +3,15 @@
  * label, its subject (command / path / pattern…), a few preview lines of the
  * result and, for edits, a compact diff. Pure so it can be unit-tested.
  */
+
+import { t } from "../i18n.js";
 import type { ToolRow } from "./state.js";
 import { oneLine, toolTarget } from "./theme.js";
 
 export function toolLabel(tool: Pick<ToolRow, "name" | "category" | "input">): string {
   const n = tool.name;
   // A pre-seal streaming row can exist before the wire carries the name.
-  if (!n) return "Tool";
+  if (!n) return t("Tool");
   // apply_patch: label by what the patch does, not the tool name.
   if (n === "apply_patch" && tool.input && typeof tool.input === "object") {
     const patch = (tool.input as Record<string, unknown>).patch;
@@ -23,46 +25,44 @@ export function toolLabel(tool: Pick<ToolRow, "name" | "category" | "input">): s
           return null;
         })
         .filter((x): x is "add" | "update" | "delete" => x !== null);
-      if (touches.length > 0 && touches.every((t) => t === "add")) return "Write";
-      if (touches.length > 0 && touches.every((t) => t === "delete")) return "Delete";
-      if (touches.length > 0) return "Update";
+      if (touches.length > 0 && touches.every((t) => t === "add")) return t("Write");
+      if (touches.length > 0 && touches.every((t) => t === "delete")) return t("Delete");
+      if (touches.length > 0) return t("Update");
     }
   }
   switch (tool.category) {
     case "bash":
-      return n === "bash_output" ? "Shell output" : n === "bash_kill" ? "Stop shell" : n === "write_stdin" ? "Shell input" : "Bash";
+      return n === "bash_output" ? t("Shell output") : n === "bash_kill" ? t("Stop shell") : n === "write_stdin" ? t("Shell input") : t("Bash");
     case "read":
-      return "Read";
+      return t("Read");
     case "list":
-      return "List";
+      return t("List");
     case "search":
-      return n === "glob" ? "Glob" : n === "grep" ? "Grep" : "Search";
+      return n === "glob" ? t("Glob") : n === "grep" ? t("Grep") : t("Search");
     case "edit":
-      return "Update";
+      return t("Update");
     case "write":
-      return "Write";
+      return t("Write");
     case "web":
-      return n === "web_search" ? "Web search" : "Fetch";
+      return n === "web_search" ? t("Web search") : t("Fetch");
     case "task": {
-      if (n === "skill") return "Skill";
-      if (n === "team") return "Team";
-      if (n === "goal") return actionOf(tool.input) === "status" ? "Goal status" : "Start goal";
-      if (n === "task_board") return "Board task";
-      if (n === "start_new_task") return "New task";
+      if (n === "skill") return t("Skill");
+      if (n === "team") return t("Team");
+      if (n === "goal") return actionOf(tool.input) === "status" ? t("Goal status") : t("Start goal");
+      if (n === "task_board") return t("Board task");
+      if (n === "start_new_task") return t("New task");
       const action = actionOf(tool.input);
-      if (action === "wait") return "Wait subtask";
-      if (action === "interrupt") return "Interrupt subtask";
-      if (action === "list") return "List subtasks";
-      return "Task";
+      if (action === "wait") return t("Wait subtask");
+      if (action === "interrupt") return t("Interrupt subtask");
+      if (action === "list") return t("List subtasks");
+      return t("Task");
     }
     case "memory":
-      return "Memory";
+      return t("Memory");
     case "plan":
-      return (tool.input as { action?: string } | undefined)?.action === "done"
-        ? "Plan ready"
-        : "Plan";
+      return (tool.input as { action?: string } | undefined)?.action === "done" ? t("Plan ready") : t("Plan");
     case "ask":
-      return "Question";
+      return t("Question");
     default: {
       const mcp = /^mcp__([^_]+(?:_[^_]+)*?)__(.+)$/.exec(n);
       return mcp ? `${mcp[1]} · ${mcp[2]}` : n;
@@ -120,7 +120,11 @@ export function agentType(tool: Pick<ToolRow, "input">): string | undefined {
 
 export function outputLines(text: string | undefined): string[] {
   if (!text) return [];
-  const lines = text.replace(/\r\n?/g, "\n").replace(/\n+$/, "").split("\n").map((l) => l.trimEnd());
+  const lines = text
+    .replace(/\r\n?/g, "\n")
+    .replace(/\n+$/, "")
+    .split("\n")
+    .map((l) => l.trimEnd());
   return lines.length === 1 && lines[0] === "" ? [] : lines;
 }
 
@@ -232,12 +236,7 @@ const FENCE_LINE = /^\s*```(?:json)?[ \t]*$/;
 const OMISSION_LINE = /^\[\.\.\. .*omitted/;
 
 function unquoteJson(s: string): string {
-  return s
-    .replace(/\\"/g, '"')
-    .replace(/\\\\/g, "\\")
-    .replace(/\\n/g, " ")
-    .replace(/\\t/g, " ")
-    .trim();
+  return s.replace(/\\"/g, '"').replace(/\\\\/g, "\\").replace(/\\n/g, " ").replace(/\\t/g, " ").trim();
 }
 
 /** Drop the wrapping quotes of a JSON string value; a cut value keeps its text. */
@@ -301,7 +300,11 @@ function scanJson(text: string, max: number): string[] {
   if (!lines.some((l) => FENCE_LINE.test(l))) {
     // No fence: only a bare JSON document is ours to flatten.
     if (!/^[[{]/.test(text.trim())) return lines;
-    emitJsonBlock(lines.filter((l) => !OMISSION_LINE.test(l.trim())), out, max);
+    emitJsonBlock(
+      lines.filter((l) => !OMISSION_LINE.test(l.trim())),
+      out,
+      max,
+    );
     const marker = lines.find((l) => OMISSION_LINE.test(l.trim()));
     if (marker) out.push(marker.trim());
     return out.length > 0 ? out : [oneLine(text, 120)];
@@ -351,7 +354,10 @@ export function harnessResultPreview(text: string | undefined): { line: string; 
   if (!text) return undefined;
   if (text.startsWith("[interrupted:")) {
     if (text.includes("outcome is UNKNOWN") || text.includes("result was recorded")) {
-      return { line: "Interrupted: outcome unknown — verify state before retrying.", tone: "faint" };
+      return {
+        line: "Interrupted: outcome unknown — verify state before retrying.",
+        tone: "faint",
+      };
     }
     if (text.includes("user message was injected")) {
       return {
@@ -360,13 +366,14 @@ export function harnessResultPreview(text: string | undefined): { line: string; 
       };
     }
     if (text.includes("before this tool started")) {
-      return { line: "Interrupted: this tool never started — safe to retry.", tone: "faint" };
+      return {
+        line: "Interrupted: this tool never started — safe to retry.",
+        tone: "faint",
+      };
     }
     return { line: "Interrupted.", tone: "faint" };
   }
-  const invalid = /^invalid arguments for tool (\S+):\n([\s\S]*?)\nFix the arguments and call the tool again\.?\s*$/.exec(
-    text,
-  );
+  const invalid = /^invalid arguments for tool (\S+):\n([\s\S]*?)\nFix the arguments and call the tool again\.?\s*$/.exec(text);
   if (invalid) {
     const issues = invalid[2]!.trim().split("\n").slice(0, 3).join(" ");
     return {
@@ -379,10 +386,16 @@ export function harnessResultPreview(text: string | undefined): { line: string; 
   const unknown = /^unknown tool: (.+)$/.exec(text);
   if (unknown) return { line: `Unknown tool: ${unknown[1]}`, tone: "error" };
   if (text.startsWith("This tool call was cut off by the output-token limit")) {
-    return { line: "Tool call truncated by output limit — not executed.", tone: "error" };
+    return {
+      line: t("Tool call truncated by output limit — not executed."),
+      tone: "error",
+    };
   }
   if (text.startsWith("This tool call's arguments were not valid JSON")) {
-    return { line: "Tool call arguments were not valid JSON — not executed.", tone: "error" };
+    return {
+      line: t("Tool call arguments were not valid JSON — not executed."),
+      tone: "error",
+    };
   }
   // apply_patch multiline failures — localize the stable English head.
   const applyFailed = /^apply failed \(no files written\): ([\s\S]+)$/.exec(text);
@@ -390,12 +403,15 @@ export function harnessResultPreview(text: string | undefined): { line: string; 
     const detail = applyFailed[1]!;
     if (detail.includes("context/removed lines not found")) {
       return {
-        line: `apply failed: hunk context/removed lines not found${detail.includes("Closest in file:") ? " (see closest snippet)" : ""}.`,
+        line: `apply failed: hunk context/removed lines not found${detail.includes("Closest in file:") ? t(" (see closest snippet)") : ""}.`,
         tone: "error",
       };
     }
     if (detail.includes("ambiguous match")) {
-      return { line: "apply failed: hunk matched ambiguously — add more context.", tone: "error" };
+      return {
+        line: "apply failed: hunk matched ambiguously — add more context.",
+        tone: "error",
+      };
     }
     const one = detail.split("\n")[0] ?? detail;
     return {
@@ -411,7 +427,7 @@ export function harnessResultPreview(text: string | undefined): { line: string; 
     const identical = detail.includes("search and replace are identical");
     return {
       line: identical
-        ? `edit_file failed (${editFailed[1]}): search and replace are identical — no changes written.`
+        ? t("edit_file failed ({kind}): search and replace are identical — no changes written.", { kind: editFailed[1]! })
         : `edit_file failed (${editFailed[1]}): ${detail.slice(0, 120)}${detail.length > 120 ? "…" : ""}`,
       tone: "error",
     };
@@ -420,7 +436,10 @@ export function harnessResultPreview(text: string | undefined): { line: string; 
     return { line: text.replace(/\s*$/, ""), tone: "error" };
   }
   if (/was modified on disk while applying the edit/.test(text)) {
-    return { line: "edit_file failed: file changed on disk — re-read and retry.", tone: "error" };
+    return {
+      line: t("edit_file failed: file changed on disk — re-read and retry."),
+      tone: "error",
+    };
   }
   return undefined;
 }
@@ -434,24 +453,44 @@ export function resultPreview(tool: ToolRow, max = 4): Preview {
   const lines = displayLines(tool);
   if (tool.status === "error") {
     const shown = lines.slice(0, Math.max(max, 6));
-    return { lines: shown.length ? shown : ["(failed with no output)"], hidden: lines.length - shown.length, tone: "error" };
+    return {
+      lines: shown.length ? shown : [t("(failed with no output)")],
+      hidden: lines.length - shown.length,
+      tone: "error",
+    };
   }
   switch (tool.category) {
     case "bash": {
-      if (lines.length === 0) return { lines: ["(no output)"], hidden: 0, tone: "faint" };
+      if (lines.length === 0) return { lines: [t("(no output)")], hidden: 0, tone: "faint" };
       // Tail, not head: test summaries and error trails live at the end of
       // command output, so a collapsed preview that shows the first lines
       // consistently hides the one line the user is looking for.
       const shown = lines.slice(-max);
-      return { lines: shown, hidden: lines.length - shown.length, tone: "normal" };
+      return {
+        lines: shown,
+        hidden: lines.length - shown.length,
+        tone: "normal",
+      };
     }
     case "read":
-      return { lines: [`Read ${plural(lines.length, "line")}`], hidden: 0, tone: "faint" };
+      return {
+        lines: [`Read ${plural(lines.length, "line")}`],
+        hidden: 0,
+        tone: "faint",
+      };
     case "list":
-      return { lines: [plural(lines.filter((l) => l.trim()).length, "entry", "entries")], hidden: 0, tone: "faint" };
+      return {
+        lines: [plural(lines.filter((l) => l.trim()).length, "entry", "entries")],
+        hidden: 0,
+        tone: "faint",
+      };
     case "search": {
       const hits = lines.filter((l) => l.trim()).length;
-      return { lines: [hits === 0 ? "No matches" : plural(hits, "result")], hidden: 0, tone: "faint" };
+      return {
+        lines: [hits === 0 ? t("No matches") : plural(hits, "result")],
+        hidden: 0,
+        tone: "faint",
+      };
     }
     case "edit":
     case "write":
@@ -460,7 +499,11 @@ export function resultPreview(tool: ToolRow, max = 4): Preview {
       return { lines: [], hidden: 0, tone: "faint" };
     default: {
       const shown = lines.slice(0, 2);
-      return { lines: shown, hidden: lines.length - shown.length, tone: "faint" };
+      return {
+        lines: shown,
+        hidden: lines.length - shown.length,
+        tone: "faint",
+      };
     }
   }
 }
@@ -478,7 +521,10 @@ function editPairs(input: unknown): { before: string; after: string }[] {
     const before = e.search ?? e.old_string ?? e.old_str;
     const after = e.replace ?? e.new_string ?? e.new_str;
     if (typeof before === "string" || typeof after === "string") {
-      pairs.push({ before: typeof before === "string" ? before : "", after: typeof after === "string" ? after : "" });
+      pairs.push({
+        before: typeof before === "string" ? before : "",
+        after: typeof after === "string" ? after : "",
+      });
     }
   };
   one(o);

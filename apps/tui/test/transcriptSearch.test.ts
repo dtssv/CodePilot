@@ -17,8 +17,23 @@ describe("rowSearchText", () => {
   });
 
   it("includes errors and system notices", () => {
-    expect(rowSearchText({ kind: "error", message: "boom", recoverable: false, at: 0 })).toBe("boom");
-    expect(rowSearchText({ kind: "system_notice", id: "n", noticeKind: "x", text: "notice here", at: 0 })).toBe("notice here");
+    expect(
+      rowSearchText({
+        kind: "error",
+        message: "boom",
+        recoverable: false,
+        at: 0,
+      }),
+    ).toBe("boom");
+    expect(
+      rowSearchText({
+        kind: "system_notice",
+        id: "n",
+        noticeKind: "x",
+        text: "notice here",
+        at: 0,
+      }),
+    ).toBe("notice here");
   });
 
   it("excludes tool rows (noise-dominated)", () => {

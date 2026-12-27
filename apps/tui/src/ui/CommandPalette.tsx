@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noArrayIndexKey: positional rendered rows have no stable id; index preserves display order
 /**
  * Command palette — fuzzy-searchable command picker. Opened via Ctrl+K (empty
  * query) or `/` as the first input char (rest of line is the live query). Keys
@@ -5,21 +6,23 @@
  * and run, Esc close, typing refines. Pure controlled component: the parent
  * (InputBox) owns all key handling, so input focus logic stays in one place.
  */
-import React from "react";
+
 import { Box } from "ink";
-import { Text } from "./safeText.js";
-import { color, glyph } from "./theme.js";
+import React from "react";
+import { t } from "../i18n.js";
 import type { CommandInfo } from "./commands.js";
 import { filterCommands } from "./palette.js";
+import { Text } from "./safeText.js";
+import { color, glyph } from "./theme.js";
 
 export interface CommandPaletteProps {
- /** Current fuzzy query (text after the `/` or after Ctrl+K). */
+  /** Current fuzzy query (text after the `/` or after Ctrl+K). */
   query: string;
- /** Full command list (built-ins + custom). */
+  /** Full command list (built-ins + custom). */
   commands: readonly CommandInfo[];
- /** Currently selected index into the *filtered* list. */
+  /** Currently selected index into the *filtered* list. */
   selected: number;
- /** Terminal rows available for the menu (we show at most maxRows). */
+  /** Terminal rows available for the menu (we show at most maxRows). */
   maxRows?: number;
 }
 
@@ -29,14 +32,9 @@ export interface PaletteState {
 }
 
 /** Filter + clamp selection. Pure; exported for tests. */
-export function paletteState(
-  commands: readonly CommandInfo[],
-  query: string,
-  selected: number,
-): PaletteState {
+export function paletteState(commands: readonly CommandInfo[], query: string, selected: number): PaletteState {
   const filtered = filterCommands(commands, query);
-  const clamped =
-    filtered.length === 0 ? 0 : Math.min(Math.max(0, selected), filtered.length - 1);
+  const clamped = filtered.length === 0 ? 0 : Math.min(Math.max(0, selected), filtered.length - 1);
   return { filtered, selected: clamped };
 }
 
@@ -44,11 +42,7 @@ export function paletteState(
  * Compute the scroll window so the selected row stays visible. Centres the
  * cursor and clamps to the list bounds. Pure; exported for tests.
  */
-export function paletteWindow(
-  total: number,
-  selected: number,
-  maxRows: number,
-): { start: number; end: number } {
+export function paletteWindow(total: number, selected: number, maxRows: number): { start: number; end: number } {
   if (total <= maxRows) return { start: 0, end: total };
   const start = Math.max(0, Math.min(selected - Math.floor(maxRows / 2), total - maxRows));
   return { start, end: start + maxRows };
@@ -71,13 +65,7 @@ export function CommandPalette(props: CommandPaletteProps): React.ReactElement {
   const overflow = hiddenAbove + hiddenBelow > 0 ? `${sel + 1}/${filtered.length}` : "";
 
   return (
-    <Box
-      flexDirection="column"
-      borderStyle="round"
-      borderColor={color.accent}
-      paddingX={1}
-      marginBottom={0}
-    >
+    <Box flexDirection="column" borderStyle="round" borderColor={color.accent} paddingX={1} marginBottom={0}>
       <Box flexShrink={0}>
         <Text color={color.accent}>{glyph.logo} </Text>
         <Text bold>Command</Text>
@@ -90,7 +78,7 @@ export function CommandPalette(props: CommandPaletteProps): React.ReactElement {
       </Box>
       {filtered.length === 0 ? (
         <Box flexDirection="column" marginTop={1} flexShrink={0}>
-          <Text color={color.faint}>No matching command. Try /help.</Text>
+          <Text color={color.faint}>{t("No matching command. Try /help.")}</Text>
           {Array.from({ length: Math.max(0, padRows - 1) }, (_, i) => (
             <Text key={`pad-${i}`}> </Text>
           ))}

@@ -19,11 +19,7 @@
 // or merge trees, or remember event sequences. State ownership stays in the
 // worker; the mirror is a framebuffer, not a model.
 
-import {
-  validatePluginUiFrame,
-  validatePluginUiEvent,
-  type PluginUiFrame,
-} from "./uiContract.js";
+import { validatePluginUiFrame, validatePluginUiEvent, type PluginUiFrame } from "./uiContract.js";
 
 /** Panels per plugin cap. Bounds host memory and client render cost against
  * a worker looping render calls; legitimate dashboards need a handful. */
@@ -34,7 +30,7 @@ export interface PluginUiLifecycleEvent {
   plugin: string;
   panelId: string;
   op: "render" | "update" | "unrender";
-  frame?: Record<string, unknown>;
+  frame?: Record<string, unknown> | undefined;
 }
 
 export interface PluginUiHostOptions {
@@ -45,12 +41,7 @@ export interface PluginUiHostOptions {
   emit: (event: PluginUiLifecycleEvent) => void;
   /** Audit row sink for refusals. Rows mirror the extension_audit shape;
    * the session persists them through its normal audit channel. */
-  audit: (row: {
-    kind: "capability_denied" | "schema_validation";
-    subject: string;
-    outcome: "denied" | "rejected";
-    detail: string;
-  }) => void;
+  audit: (row: { kind: "capability_denied" | "schema_validation"; subject: string; outcome: "denied" | "rejected"; detail: string }) => void;
 }
 
 type Sink = (panelId: string, event: unknown) => void;
@@ -73,21 +64,28 @@ export class PluginUiHost {
   }
 
   private deny(plugin: string, detail: string): string {
-    this.audit({ kind: "capability_denied", subject: plugin, outcome: "denied", detail });
+    this.audit({
+      kind: "capability_denied",
+      subject: plugin,
+      outcome: "denied",
+      detail,
+    });
     return detail;
   }
 
   private reject(plugin: string, detail: string): string {
-    this.audit({ kind: "schema_validation", subject: plugin, outcome: "rejected", detail });
+    this.audit({
+      kind: "schema_validation",
+      subject: plugin,
+      outcome: "rejected",
+      detail,
+    });
     return detail;
   }
 
   private gate(plugin: string): string | null {
     if (!this.allowsUi(plugin)) {
-      return this.deny(
-        plugin,
-        `plugin "${plugin}" pushed a UI frame without declaring the "ui" permission in its manifest — refused`.slice(0, 300),
-      );
+      return this.deny(plugin, `plugin "${plugin}" pushed a UI frame without declaring the "ui" permission in its manifest — refused`.slice(0, 300));
     }
     return null;
   }
@@ -131,12 +129,14 @@ export class PluginUiHost {
     if (denied) return denied;
     const existing = this.panels.get(plugin)?.get(panelId);
     if (!existing) {
-      return this.reject(
-        plugin,
-        `plugin "${plugin}" updated panel "${panelId}" which it has not rendered — render creates, update replaces`.slice(0, 300),
-      );
+      return this.reject(plugin, `plugin "${plugin}" updated panel "${panelId}" which it has not rendered — render creates, update replaces`.slice(0, 300));
     }
-    const candidate = { v: existing.frame.v, panelId, title: existing.frame.title, root };
+    const candidate = {
+      v: existing.frame.v,
+      panelId,
+      title: existing.frame.title,
+      root,
+    };
     const result = validatePluginUiFrame(candidate);
     if (!result.ok) return this.reject(plugin, result.reason.slice(0, 300));
     this.panels.get(plugin)!.set(panelId, { frame: result.frame });
@@ -186,7 +186,11 @@ export class PluginUiHost {
   /** Current frame mirror for late-joining clients. Plain data, newest
    * frame per panel — the same facts the live channel already emitted. */
   frames(): Array<{ plugin: string; panelId: string; frame: PluginUiFrame }> {
-    const out: Array<{ plugin: string; panelId: string; frame: PluginUiFrame }> = [];
+    const out: Array<{
+      plugin: string;
+      panelId: string;
+      frame: PluginUiFrame;
+    }> = [];
     for (const [plugin, owned] of this.panels) {
       for (const [panelId, record] of owned) {
         out.push({ plugin, panelId, frame: record.frame });

@@ -14,13 +14,7 @@ export type EngineUpdateRow = {
 export type ProviderKind = ProviderName;
 
 /** UI wire-protocol selector (maps onto provider + apiStyle). */
-export type WireProtocol =
-  | "openai-chat"
-  | "openai-responses"
-  | "anthropic"
-  | "gemini"
-  | "copilot"
-  | "azure";
+export type WireProtocol = "openai-chat" | "openai-responses" | "anthropic" | "gemini" | "copilot" | "azure";
 
 export type HeaderRow = { key: string; value: string };
 
@@ -31,7 +25,7 @@ export type EndpointRow = {
   provider: ProviderKind;
   baseURL?: string;
   saved: ConfigProviderRedacted;
- /** Template id this was spawned from, if any (for UI hints only). */
+  /** Template id this was spawned from, if any (for UI hints only). */
   fromTemplate?: string;
 };
 
@@ -39,12 +33,12 @@ export type DraftMode =
   | { kind: "edit"; id: string }
   | {
       kind: "add";
- /** Suggested providers-map id (editable). */
+      /** Suggested providers-map id (editable). */
       id: string;
       provider: ProviderKind;
       displayName: string;
       baseURL: string;
- /** Built-in vendors hide baseURL; custom / ollama show it. */
+      /** Built-in vendors hide baseURL; custom / ollama show it. */
       showBaseURL: boolean;
       fromTemplate?: string;
     };

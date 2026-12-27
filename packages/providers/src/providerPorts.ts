@@ -3,9 +3,8 @@
 // the contract while the provider composition module points the port at the
 // real credential machinery before public entry points use it.
 
-
 interface ProviderCatalogAuth {
-  createBedrockSignedFetch(opts: { region: string; service?: string }): typeof fetch;
+  createBedrockSignedFetch(opts: { region: string; service?: string | undefined }): typeof fetch;
   resolveVertexAccessToken(explicit?: string): Promise<string>;
   isVertexAnthropicBaseURL(baseURL: string): boolean;
   isVertexGeminiBaseURL(baseURL: string): boolean;
@@ -19,7 +18,9 @@ interface ProviderCatalogAuth {
  * config type does not even declare `providers` (presets layer on top), so
  * constraining to it would overstate coupling and understate honesty — any
  * object carrying a providers record is refreshable. */
-type CredentialRefreshShape = { providers?: Record<string, { apiKey?: string }> };
+type CredentialRefreshShape = {
+  providers?: Record<string, { apiKey?: string | undefined }> | undefined;
+};
 
 type CredentialRefresher = <T extends CredentialRefreshShape>(config: T) => Promise<T>;
 
@@ -36,9 +37,7 @@ export function registerCredentialRefresher(refresh: CredentialRefresher): void 
 
 export function providerCatalogAuth(): ProviderCatalogAuth {
   if (!catalogAuth) {
-    throw new Error(
-      "provider catalog auth is not registered; import the provider composition module before listing remote models",
-    );
+    throw new Error("provider catalog auth is not registered; import the provider composition module before listing remote models");
   }
   return catalogAuth;
 }

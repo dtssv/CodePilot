@@ -12,7 +12,13 @@ describe("handleRewind", () => {
       rewindTargets: () => [{ messageId: "m2", text: "second", ts: 1 }],
       rewindConversation: async (messageId: string, opts: { files: boolean }) => {
         calls.push({ messageId, opts });
-        return { messageId, text: "second", turns: 1, restored: [], deleted: [] };
+        return {
+          messageId,
+          text: "second",
+          turns: 1,
+          restored: [],
+          deleted: [],
+        };
       },
     });
     const host = {

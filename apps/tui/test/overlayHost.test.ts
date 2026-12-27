@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noControlCharactersInRegex: matching ANSI/control bytes is the purpose
 import { EventEmitter } from "node:events";
 import { render } from "ink";
 import React from "react";
@@ -15,11 +16,14 @@ function renderText(el: React.ReactElement, columns = 100): string {
       return true;
     },
   });
-  const app = render(el, { stdout: out as never, debug: true, patchConsole: false });
+  const app = render(el, {
+    stdout: out as never,
+    debug: true,
+    patchConsole: false,
+  });
   app.unmount();
   // Ink's CI unmount appends `lastOutput + "\n"`. Debug mode never stores
   // lastOutput, so that frame is a blank line after the real paint.
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: strip ANSI
   const frames = out.frames.map((frame) => frame.replace(/\u001b\[[0-9;]*m/g, ""));
   const painted = [...frames].reverse().find((frame) => frame.trim().length > 0);
   return painted ?? frames.at(-1) ?? "";

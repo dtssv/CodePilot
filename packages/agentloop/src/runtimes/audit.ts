@@ -4,15 +4,9 @@
 // section costs another reformat turn. Everything else is inherited via the toolkit.
 
 import type { AgentDeps, AgentRunInput, AgentRunResult } from "@codepilot/agentloop/agent.js";
-import type {
-  AgentRuntime,
-  AgentRuntimeState,
-  RuntimeFactory,
-  RuntimeFactoryDeps,
-  RuntimeToolkit,
-} from "@codepilot/agentloop/runtime.js";
+import type { AgentRuntime, AgentRuntimeState, RuntimeFactory, RuntimeFactoryDeps, RuntimeToolkit } from "@codepilot/agentloop/runtime.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
-import { aborted, mergeRunResults, withPromptSuffix } from "./_shared.js";
+import { aborted, mergeRunResults, withPromptSuffix } from "./shared.js";
 import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
 
 export const AUDIT_RUNTIME_NAME = "audit";
@@ -56,20 +50,18 @@ function repairInstruction(missing: string[]): string {
 
 /** Required sections absent from a report body. */
 export function missingAuditSections(report: string): string[] {
-  return AUDIT_REQUIRED_SECTIONS.filter(
-    (section) => !new RegExp(`^#{1,3}\\s*${section}\\b`, "im").test(report),
-  );
+  return AUDIT_REQUIRED_SECTIONS.filter((section) => !new RegExp(`^#{1,3}\\s*${section}\\b`, "im").test(report));
 }
 
 export interface AuditRuntimeOptions {
- /**
- * Collaboration mode the audit runs in. Default `"chat"` (read-only baseline);
- * `"plan"` also allows `plan`/`memory_write` to leave notes. `"agent"`
- * is rejected — it would defeat the runtime's read-only guarantee.
- */
-  mode?: Exclude<AgentMode, "agent">;
- /** How many reformat turns to spend on a non-conforming report. Default 1. */
-  maxRepairAttempts?: number;
+  /**
+   * Collaboration mode the audit runs in. Default `"chat"` (read-only baseline);
+   * `"plan"` also allows `plan`/`memory_write` to leave notes. `"agent"`
+   * is rejected — it would defeat the runtime's read-only guarantee.
+   */
+  mode?: Exclude<AgentMode, "agent"> | undefined;
+  /** How many reformat turns to spend on a non-conforming report. Default 1. */
+  maxRepairAttempts?: number | undefined;
 }
 
 export class AuditRuntime implements AgentRuntime {
@@ -82,13 +74,11 @@ export class AuditRuntime implements AgentRuntime {
     private readonly toolkit: RuntimeToolkit,
     opts: AuditRuntimeOptions = {},
   ) {
- // Checked at runtime too: the type excludes "agent", but options can
- // arrive from JSON config, and a read-only runtime that quietly accepted
- // a writable mode would be worse than one that refuses to start.
+    // Checked at runtime too: the type excludes "agent", but options can
+    // arrive from JSON config, and a read-only runtime that quietly accepted
+    // a writable mode would be worse than one that refuses to start.
     if ((opts.mode as AgentMode | undefined) === "agent") {
-      throw new Error(
-        'audit runtime: mode "agent" defeats the read-only guarantee; use "chat" or "plan"',
-      );
+      throw new Error('audit runtime: mode "agent" defeats the read-only guarantee; use "chat" or "plan"');
     }
     this.mode = opts.mode ?? "chat";
     this.maxRepairAttempts = Math.max(0, opts.maxRepairAttempts ?? 1);
@@ -108,27 +98,20 @@ export class AuditRuntime implements AgentRuntime {
 
       for (let attempt = 0; attempt < this.maxRepairAttempts; attempt++) {
         if (missing.length === 0 || aborted(deps)) break;
- // Replay everything produced so far as history so the rewrite keeps
- // the findings instead of re-reading the codebase.
+        // Replay everything produced so far as history so the rewrite keeps
+        // the findings instead of re-reading the codebase.
         const history = [...input.history, ...runs.flatMap((r) => r.events)];
-        runs.push(
-          await this.toolkit.runDefault(
-            { history, userText: repairInstruction(missing) },
-            auditDeps,
-          ),
-        );
+        runs.push(await this.toolkit.runDefault({ history, userText: repairInstruction(missing) }, auditDeps));
         missing = missingAuditSections(runs[runs.length - 1]!.finalText);
       }
 
       const merged = mergeRunResults(runs);
       if (missing.length > 0 && !aborted(deps)) {
- // The contract could not be met. Say so rather than passing a
- // malformed report off as a clean audit.
+        // The contract could not be met. Say so rather than passing a
+        // malformed report off as a clean audit.
         const event = withRecoveryHint({
           type: "error" as const,
-          message:
-            `audit runtime: report is still missing ${missing.join(", ")} after ` +
-            `${this.maxRepairAttempts} repair attempt(s)`,
+          message: `audit runtime: report is still missing ${missing.join(", ")} after ` + `${this.maxRepairAttempts} repair attempt(s)`,
           recoverable: true,
         });
         merged.events = [...merged.events, event];
@@ -141,7 +124,7 @@ export class AuditRuntime implements AgentRuntime {
   }
 
   cancel(): void {
- // Cancellation flows through deps.signal, which the built-in loop honours.
+    // Cancellation flows through deps.signal, which the built-in loop honours.
   }
 
   state(): AgentRuntimeState {

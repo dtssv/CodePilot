@@ -46,13 +46,7 @@ export function SessionActions({
       <button type="button" className="cp-icon-btn" onClick={onFork} disabled={!canFork} title={t("Fork from here")}>
         <ForkIcon />
       </button>
-      <button
-        type="button"
-        className="cp-icon-btn"
-        onClick={() => void openBranch()}
-        disabled={!canBranch}
-        title={t("Move branch leaf")}
-      >
+      <button type="button" className="cp-icon-btn" onClick={() => void openBranch()} disabled={!canBranch} title={t("Move branch leaf")}>
         <BranchIcon />
       </button>
       {onUndo ? (
@@ -69,10 +63,7 @@ export function SessionActions({
         <RefreshIcon />
       </button>
       {branchOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-          onClick={() => setBranchOpen(false)}
-        >
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setBranchOpen(false)}>
           <div
             className="flex max-h-[70vh] w-[min(640px,92vw)] flex-col overflow-hidden rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface)] shadow-xl"
             onClick={(e) => e.stopPropagation()}
@@ -84,12 +75,8 @@ export function SessionActions({
               </button>
             </div>
             <div className="min-h-0 flex-1 overflow-auto p-2">
-              {branchError && (
-                <div className="px-2 py-2 text-[12px] text-[var(--color-remove)]">{branchError}</div>
-              )}
-              {!branchError && branchNodes === null && (
-                <div className="px-2 py-2 text-[12px] text-[var(--color-ink-dim)]">{t("Loading…")}</div>
-              )}
+              {branchError && <div className="px-2 py-2 text-[12px] text-[var(--color-remove)]">{branchError}</div>}
+              {!branchError && branchNodes === null && <div className="px-2 py-2 text-[12px] text-[var(--color-ink-dim)]">{t("Loading…")}</div>}
               {branchNodes?.map((node) => (
                 <button
                   key={node.id}
@@ -100,9 +87,7 @@ export function SessionActions({
                   }}
                   className="flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left text-[12px] hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
                 >
-                  <span className="w-12 shrink-0 tabular-nums text-[var(--color-ink-faint)]">
-                    {node.index + 1}
-                  </span>
+                  <span className="w-12 shrink-0 tabular-nums text-[var(--color-ink-faint)]">{node.index + 1}</span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[var(--color-ink)]">{node.label}</span>
                     <span className="text-[11px] text-[var(--color-ink-faint)]">

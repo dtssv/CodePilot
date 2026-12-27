@@ -1,10 +1,5 @@
 import { beforeEach, describe, expect, test } from "vitest";
-import {
-  attachBrowserHost,
-  executeBrowserHostCommand,
-  resetBrowserHostAttachments,
-  onBrowserHostAgentActive,
-} from "../src/browser/hostClient.js";
+import { attachBrowserHost, executeBrowserHostCommand, resetBrowserHostAttachments, onBrowserHostAgentActive } from "../src/browser/hostClient.js";
 import type { WebviewLike } from "../src/browser/host.js";
 
 function fakeWebview(): WebviewLike {
@@ -46,7 +41,11 @@ describe("browser host client wiring", () => {
     const attachment = await attachBrowserHost(transport, "s1", fakeWebview);
     expect(requests.length).toBe(1);
     expect(requests[0]!.method).toBe("browserHost/attach");
-    const params = requests[0]!.params as { sessionId: string; surface: string; attachmentId: string };
+    const params = requests[0]!.params as {
+      sessionId: string;
+      surface: string;
+      attachmentId: string;
+    };
     expect(params.sessionId).toBe("s1");
     expect(params.surface).toBe("desktop");
     expect(params.attachmentId).toBe(attachment.attachmentId);
@@ -65,7 +64,10 @@ describe("browser host client wiring", () => {
 
   test("commands for unknown attachments reject loudly", async () => {
     await expect(
-      executeBrowserHostCommand({ attachmentId: "missing", command: { kind: "openTab", tabId: "t" } }),
+      executeBrowserHostCommand({
+        attachmentId: "missing",
+        command: { kind: "openTab", tabId: "t" },
+      }),
     ).rejects.toThrow(/unknown browser host attachment/);
   });
 
@@ -74,7 +76,10 @@ describe("browser host client wiring", () => {
     const attachment = await attachBrowserHost(transport, "s1", fakeWebview);
     attachment.detach();
     await expect(
-      executeBrowserHostCommand({ attachmentId: attachment.attachmentId, command: { kind: "openTab", tabId: "t" } }),
+      executeBrowserHostCommand({
+        attachmentId: attachment.attachmentId,
+        command: { kind: "openTab", tabId: "t" },
+      }),
     ).rejects.toThrow(/unknown browser host attachment/);
   });
 
@@ -87,7 +92,11 @@ describe("browser host client wiring", () => {
     });
     const events = notifications.filter((n) => n.method === "browserHost/event");
     expect(events.length).toBeGreaterThan(0);
-    const params = events[0]!.params as { sessionId: string; attachmentId: string; event: { kind: string } };
+    const params = events[0]!.params as {
+      sessionId: string;
+      attachmentId: string;
+      event: { kind: string };
+    };
     expect(params.sessionId).toBe("s1");
     expect(params.attachmentId).toBe(attachment.attachmentId);
     expect(params.event.kind).toBe("detached");

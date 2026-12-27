@@ -7,7 +7,10 @@ function stableStringify(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "undefined";
   if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
   const rec = value as Record<string, unknown>;
-  return `{${Object.keys(rec).sort().map((k) => `${JSON.stringify(k)}:${stableStringify(rec[k])}`).join(",")}}`;
+  return `{${Object.keys(rec)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${stableStringify(rec[k])}`)
+    .join(",")}}`;
 }
 
 /** Stable correlation fingerprint for a permission decision. The session log
@@ -19,20 +22,20 @@ export function permissionInputHash(input: unknown): string {
 
 export function buildPermissionDecisionEvent(input: {
   invocationId: string;
-  requestId?: string;
-  toolCallId?: string;
-  parentToolCallId?: string;
+  requestId?: string | undefined;
+  toolCallId?: string | undefined;
+  parentToolCallId?: string | undefined;
   tool: string;
   decision: "allow" | "deny";
   source: PermissionDecisionAuditSource;
   scope: PermissionDecisionAuditScope;
-  reason?: string;
-  cause?: PolicyProvenance;
-  matrixStep?: PreflightPolicyMatrixStep;
+  reason?: string | undefined;
+  cause?: PolicyProvenance | undefined;
+  matrixStep?: PreflightPolicyMatrixStep | undefined;
   policyVersion: number;
   toolInput: unknown;
-  grantedRules?: string[];
-  classifier?: Extract<Event, { type: "permission_decision" }>["classifier"];
+  grantedRules?: string[] | undefined;
+  classifier?: Extract<Event, { type: "permission_decision" }>["classifier"] | undefined;
 }): Extract<Event, { type: "permission_decision" }> {
   return {
     type: "permission_decision",

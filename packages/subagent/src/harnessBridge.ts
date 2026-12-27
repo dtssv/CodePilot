@@ -6,7 +6,7 @@
 
 import { z } from "zod";
 import { spawn } from "node:child_process";
-import type { ToolDef } from "@codepilot/toolkernel/types.js";
+import type { ToolDef } from "@codepilot/kernel/types.js";
 import { wrapCommand, resolveSandbox, refreshGitProtectedSubpaths } from "@codepilot/sandbox/sandbox.js";
 import { terminateTree } from "@codepilot/sandbox/terminateTree.js";
 import { runCodexAppServerTurn } from "@codepilot/tools/harnessCodexProto.js";
@@ -44,11 +44,11 @@ const SECRET_KEY_PATTERNS = [
 
 interface ChildEnvScrubOptions {
   /** Master switch. Default true → secret-looking keys are removed. */
-  scrubSecrets?: boolean;
+  scrubSecrets?: boolean | undefined;
   /** Exact key names to keep despite matching a secret pattern. */
-  envKeep?: string[];
+  envKeep?: string[] | undefined;
   /** Exact key names to force-remove in addition to the patterns. */
-  envScrub?: string[];
+  envScrub?: string[] | undefined;
 }
 
 /** Whether an env key name looks like a secret. */
@@ -60,10 +60,7 @@ export function isSecretEnvKey(key: string): boolean {
 /** Build the child env for a spawned harness. By default secret-looking keys
  * are dropped so the child can't read the parent's credentials; `envKeep`
  * adds keys back, `envScrub` removes more. `scrubSecrets:false` inherits all. */
-export function scrubChildEnv(
-  base: NodeJS.ProcessEnv,
-  opts: ChildEnvScrubOptions = {},
-): NodeJS.ProcessEnv {
+export function scrubChildEnv(base: NodeJS.ProcessEnv, opts: ChildEnvScrubOptions = {}): NodeJS.ProcessEnv {
   if (opts.scrubSecrets === false) return { ...base };
   const keep = new Set(opts.envKeep ?? []);
   const forceScrub = new Set(opts.envScrub ?? []);
@@ -84,47 +81,27 @@ export function scrubChildEnv(
 const schema = z.object({
   harness: z
     .enum(HARNESS_KINDS)
-    .describe(
-      "Which external harness to invoke: \"claude-code\" (claude CLI), " +
-        "\"codex\" (codex CLI), or \"custom\" (your own command)."
-    ),
-  prompt: z
-    .string()
-    .describe("The self-contained objective to hand to the external harness."),
-  cwd: z
-    .string()
-    .optional()
-    .describe("Working directory for the harness (default: session cwd)."),
-  timeout_ms: z
-    .number()
-    .int()
-    .positive()
-    .max(MAX_TIMEOUT_MS)
-    .optional()
-    .describe("Max wall-clock time in ms (default 120000, max 600000)."),
-  custom_command: z
-    .string()
-    .optional()
-    .describe("Required when harness is \"custom\": the CLI command to run (e.g. \"my-agent\")."),
-  custom_args: z
-    .array(z.string())
-    .optional()
-    .describe("Additional arguments for a custom harness, inserted before the prompt."),
+    .describe('Which external harness to invoke: "claude-code" (claude CLI), ' + '"codex" (codex CLI), or "custom" (your own command).'),
+  prompt: z.string().describe("The self-contained objective to hand to the external harness."),
+  cwd: z.string().optional().describe("Working directory for the harness (default: session cwd)."),
+  timeout_ms: z.number().int().positive().max(MAX_TIMEOUT_MS).optional().describe("Max wall-clock time in ms (default 120000, max 600000)."),
+  custom_command: z.string().optional().describe('Required when harness is "custom": the CLI command to run (e.g. "my-agent").'),
+  custom_args: z.array(z.string()).optional().describe("Additional arguments for a custom harness, inserted before the prompt."),
   backend: z
     .enum(["cli", "protocol"])
     .optional()
     .describe(
-      "Transport for the harness. \"cli\" (default) runs the one-shot CLI and " +
-        "returns its output. \"protocol\" drives the harness's official protocol " +
-        "(currently only \"codex\" via its app-server) for a structured final " +
+      'Transport for the harness. "cli" (default) runs the one-shot CLI and ' +
+        'returns its output. "protocol" drives the harness\'s official protocol ' +
+        '(currently only "codex" via its app-server) for a structured final ' +
         "answer; it is only honoured when enabled in config and falls back to " +
-        "\"cli\" otherwise.",
+        '"cli" otherwise.',
     ),
 });
 
 /** Shell-quote a single argument for `/bin/sh -c` (single-quote style). */
 export function shellQuoteArg(s: string): string {
-  return "'" + s.replace(/'/g, "'\\''") + "'";
+  return `'${s.replace(/'/g, "'\\''")}'`;
 }
 
 /**
@@ -135,16 +112,16 @@ export function shellQuoteArg(s: string): string {
 export function buildHarnessCommand(input: {
   harness: HarnessKind;
   prompt: string;
-  custom_command?: string;
-  custom_args?: string[];
+  custom_command?: string | undefined;
+  custom_args?: string[] | undefined;
 }): { ok: true; command: string } | { ok: false; error: string } {
   const prompt = shellQuoteArg(input.prompt);
   switch (input.harness) {
     case "claude-code":
- // One-shot print mode with a JSON envelope; we extract `.result`.
+      // One-shot print mode with a JSON envelope; we extract `.result`.
       return { ok: true, command: `claude -p --output-format json ${prompt}` };
     case "codex":
- // Non-interactive exec mode; final answer on stdout.
+      // Non-interactive exec mode; final answer on stdout.
       return { ok: true, command: `codex exec ${prompt}` };
     case "custom": {
       const cmd = input.custom_command?.trim();
@@ -177,7 +154,7 @@ export function extractHarnessOutput(harness: HarnessKind, stdout: string): stri
         return `claude-code reported an error: ${stdout.slice(0, 2_000)}`;
       }
     } catch {
- /* not JSON — fall through to raw text */
+      /* not JSON — fall through to raw text */
     }
   }
   return stdout;
@@ -194,7 +171,12 @@ interface RunHarnessResult {
 /** Spawn the harness with no stdin, piped output, timeout + abort wiring. */
 function runHarnessCommand(
   cmd: string,
-  opts: { cwd: string; timeout: number; signal?: AbortSignal; env?: NodeJS.ProcessEnv }
+  opts: {
+    cwd: string;
+    timeout: number;
+    signal?: AbortSignal | undefined;
+    env?: NodeJS.ProcessEnv | undefined;
+  },
 ): Promise<RunHarnessResult> {
   return new Promise((resolve) => {
     // detached so we can kill the whole process group (sh -c sleep … leaves
@@ -217,13 +199,13 @@ function runHarnessCommand(
         try {
           terminateTree(child.pid, sig);
         } catch {
- /* ignore — group may already be gone */
+          /* ignore — group may already be gone */
         }
       }
       try {
         child.kill(sig);
       } catch {
- /* ignore */
+        /* ignore */
       }
     };
     const timer = setTimeout(() => {
@@ -275,7 +257,7 @@ function runHarnessCommand(
       resolve(result);
     };
     child.on("error", (err) => {
- // e.g. ENOENT when the harness CLI is not installed / not in PATH.
+      // e.g. ENOENT when the harness CLI is not installed / not in PATH.
       done({
         stdout: Buffer.concat(outChunks).toString("utf-8"),
         stderr: err.message,
@@ -305,19 +287,19 @@ export const harnessBridgeTool: ToolDef<typeof schema> = {
     "and not for interactive stdin. " +
     "`claude-code` → `claude -p --output-format json` (result field); `codex` → `codex exec` stdout; " +
     "`custom` → `custom_command … <prompt>` stdout. Output capped at 100KB; timeout default 2m (max 10). " +
-    "Optional `backend:\"protocol\"` with `harness:\"codex\"` when enabled in config; otherwise CLI scrape.",
+    'Optional `backend:"protocol"` with `harness:"codex"` when enabled in config; otherwise CLI scrape.',
   inputSchema: schema,
   permission: "execute",
   permissionDomain: { kind: "content" },
-  interrupt: { behavior: "cancel", termination: "terminating", graceMs: 10_000 },
+  interrupt: {
+    behavior: "cancel",
+    termination: "terminating",
+    graceMs: 10_000,
+  },
   async execute(input, ctx) {
     // Invoking an external harness is still delegation, and that harness may
     // fan out again — the same fork-bomb brake as `task`, single-sourced.
-    const depthRefusal = delegationDepthRefusal(
-      ctx.subagentDepth ?? 0,
-      ctx.config?.subagentMaxDepth ?? DEFAULT_SUBAGENT_MAX_DEPTH,
-      "harness_bridge",
-    );
+    const depthRefusal = delegationDepthRefusal(ctx.subagentDepth ?? 0, ctx.config?.subagentMaxDepth ?? DEFAULT_SUBAGENT_MAX_DEPTH, "harness_bridge");
     if (depthRefusal) {
       return { content: depthRefusal, isError: true };
     }
@@ -375,73 +357,74 @@ export const harnessBridgeTool: ToolDef<typeof schema> = {
  * fallback). Extracted so both the direct path and the protocol-fallback path
  * share one implementation. */
 async function runCliHarness(
-  input: { harness: HarnessKind; prompt: string; custom_command?: string; custom_args?: string[] },
+  input: {
+    harness: HarnessKind;
+    prompt: string;
+    custom_command?: string | undefined;
+    custom_args?: string[] | undefined;
+  },
   cwd: string,
   timeout: number,
   ctx: Parameters<NonNullable<typeof harnessBridgeTool.execute>>[1],
   childEnv?: NodeJS.ProcessEnv,
 ): Promise<{ content: string; isError: boolean }> {
-    const built = buildHarnessCommand(input);
-    if (!built.ok) {
-      return { content: built.error, isError: true };
-    }
+  const built = buildHarnessCommand(input);
+  if (!built.ok) {
+    return { content: built.error, isError: true };
+  }
 
   // Wrap the harness command in the session's OS sandbox policy (no persistent
   // shell — one-shot subprocess).
-    const policy = refreshGitProtectedSubpaths(ctx.sandbox ?? resolveSandbox(undefined, cwd));
-    const wrapped = wrapCommand(built.command, policy);
+  const policy = refreshGitProtectedSubpaths(ctx.sandbox ?? resolveSandbox(undefined, cwd));
+  const wrapped = wrapCommand(built.command, policy);
 
-    const r = await runHarnessCommand(wrapped.command, {
-      cwd,
-      timeout,
-      signal: ctx.signal,
-      env: childEnv,
-    });
+  const r = await runHarnessCommand(wrapped.command, {
+    cwd,
+    timeout,
+    signal: ctx.signal,
+    env: childEnv,
+  });
 
-    if (r.timedOut) {
-      return {
-        content:
-          `harness_bridge: ${input.harness} timed out after ${timeout}ms ` +
-          `(pid killed). Partial output:\n${truncate(r.stdout + (r.stderr ? "\n" + r.stderr : ""))}`,
-        isError: true,
-      };
-    }
-
- // Spawn-level failure (e.g. CLI not found) surfaces via exit 127 from
- // sh, or a child "error" event message in stderr.
-    const spawnFailed =
-      r.stderr.includes("ENOENT") || r.stderr.includes("command not found") || r.code === 127;
-    const failed = r.code !== 0 || spawnFailed;
-
-    let output = extractHarnessOutput(input.harness, r.stdout);
-    // Result contract: on SUCCESS the model sees only the harness's final
-    // output — stderr is the harness's own diagnostics/log noise and is NOT
-    // merged in. On FAILURE, stderr is the safe diagnostic needed to explain
-    // the error, so it is included (behind an [exit] marker).
-    if (failed && r.stderr.length > 0) {
-      output += (output.length > 0 ? "\n" : "") + `[stderr]\n${r.stderr}`;
-    }
-    if (wrapped.warning) {
-      output = wrapped.warning + "\n" + output;
-    }
-    if (r.code !== 0) {
-      output = `[exit ${r.code ?? "?"}]\n${output}`;
-    }
-    output = truncate(output);
-    if (output.trim().length === 0) {
-      output = "(harness produced no output)";
-    }
-
+  if (r.timedOut) {
     return {
-      content: output,
-      isError: failed,
+      content:
+        `harness_bridge: ${input.harness} timed out after ${timeout}ms ` +
+        `(pid killed). Partial output:\n${truncate(r.stdout + (r.stderr ? `\n${r.stderr}` : ""))}`,
+      isError: true,
     };
+  }
+
+  // Spawn-level failure (e.g. CLI not found) surfaces via exit 127 from
+  // sh, or a child "error" event message in stderr.
+  const spawnFailed = r.stderr.includes("ENOENT") || r.stderr.includes("command not found") || r.code === 127;
+  const failed = r.code !== 0 || spawnFailed;
+
+  let output = extractHarnessOutput(input.harness, r.stdout);
+  // Result contract: on SUCCESS the model sees only the harness's final
+  // output — stderr is the harness's own diagnostics/log noise and is NOT
+  // merged in. On FAILURE, stderr is the safe diagnostic needed to explain
+  // the error, so it is included (behind an [exit] marker).
+  if (failed && r.stderr.length > 0) {
+    output += `${output.length > 0 ? "\n" : ""}[stderr]\n${r.stderr}`;
+  }
+  if (wrapped.warning) {
+    output = `${wrapped.warning}\n${output}`;
+  }
+  if (r.code !== 0) {
+    output = `[exit ${r.code ?? "?"}]\n${output}`;
+  }
+  output = truncate(output);
+  if (output.trim().length === 0) {
+    output = "(harness produced no output)";
+  }
+
+  return {
+    content: output,
+    isError: failed,
+  };
 }
 
 function truncate(s: string): string {
   if (s.length <= MAX_OUTPUT_CHARS) return s;
-  return (
-    s.slice(0, MAX_OUTPUT_CHARS) +
-    `\n\n[... output truncated at ${MAX_OUTPUT_CHARS.toLocaleString()} chars (${s.length.toLocaleString()} total) ...]`
-  );
+  return `${s.slice(0, MAX_OUTPUT_CHARS)}\n\n[... output truncated at ${MAX_OUTPUT_CHARS.toLocaleString()} chars (${s.length.toLocaleString()} total) ...]`;
 }

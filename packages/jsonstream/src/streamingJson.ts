@@ -50,10 +50,7 @@ export type JsonValue = string | number | boolean | null | JsonValue[] | { [key:
 type JsonContainer = { [key: string]: JsonValue } | JsonValue[];
 
 /** Where a value sits in its parent; absent for a value in an invalid position, which is read but dropped. */
-type Slot =
-  | { readonly kind: "root" }
-  | { readonly kind: "member"; readonly key: string }
-  | { readonly kind: "element"; readonly index: number };
+type Slot = { readonly kind: "root" } | { readonly kind: "member"; readonly key: string } | { readonly kind: "element"; readonly index: number };
 
 /** A path from the root value: member keys and array indices. */
 export type JsonPath = readonly (string | number)[];
@@ -228,8 +225,7 @@ export class StreamingJsonParser {
         return;
       case ":": {
         const frame = this.#stack.at(-1);
-        if (frame !== undefined && !Array.isArray(frame.container) && frame.phase === "colon")
-          frame.phase = "value";
+        if (frame !== undefined && !Array.isArray(frame.container) && frame.phase === "colon") frame.phase = "value";
         return;
       }
       case ",": {
@@ -259,17 +255,27 @@ export class StreamingJsonParser {
   #startString(): void {
     const frame = this.#stack.at(-1);
     // A missing comma is tolerated: `{"a": 1 "b": 2}` reads the second member.
-    if (
-      frame !== undefined &&
-      !Array.isArray(frame.container) &&
-      (frame.phase === "key" || frame.phase === "comma")
-    ) {
-      this.#string = { target: "key", slot: undefined, text: "", escape: "", path: undefined, change: undefined };
+    if (frame !== undefined && !Array.isArray(frame.container) && (frame.phase === "key" || frame.phase === "comma")) {
+      this.#string = {
+        target: "key",
+        slot: undefined,
+        text: "",
+        escape: "",
+        path: undefined,
+        change: undefined,
+      };
       return;
     }
     const slot = this.#valueSlot();
     const path = this.#reportedPath(slot);
-    this.#string = { target: "value", slot, text: "", escape: "", path, change: undefined };
+    this.#string = {
+      target: "value",
+      slot,
+      text: "",
+      escape: "",
+      path,
+      change: undefined,
+    };
     this.#place(slot, "");
     if (path !== undefined) this.#string.change = this.#report({ kind: "set", path, value: "" });
   }
@@ -388,7 +394,12 @@ export class StreamingJsonParser {
     this.#pathCost += 1;
     this.#dirty = true;
     // A fresh container: the working one keeps changing, and a change never does.
-    if (path !== undefined) this.#report({ kind: "set", path, value: Array.isArray(container) ? [] : {} });
+    if (path !== undefined)
+      this.#report({
+        kind: "set",
+        path,
+        value: Array.isArray(container) ? [] : {},
+      });
   }
 
   #closeContainer(): void {
@@ -512,7 +523,12 @@ function setSlot(container: JsonContainer, slot: Slot, value: JsonValue): void {
 function setMember(members: { [key: string]: JsonValue }, key: string, value: JsonValue): void {
   // `__proto__` must become an own member, as in JSON.parse(), not the prototype.
   if (key === "__proto__") {
-    Object.defineProperty(members, key, { value, writable: true, enumerable: true, configurable: true });
+    Object.defineProperty(members, key, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
   } else {
     members[key] = value;
   }

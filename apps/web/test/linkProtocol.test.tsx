@@ -43,14 +43,7 @@ describe("safeExternalUrl choke point", () => {
   });
 
   it("rejects every non-http(s) scheme", () => {
-    for (const v of [
-      "javascript:alert(1)",
-      "data:text/html,<script>1</script>",
-      "file:///etc/passwd",
-      "vbscript:x",
-      "mailto:a@b.c",
-      "custom-scheme://x",
-    ]) {
+    for (const v of ["javascript:alert(1)", "data:text/html,<script>1</script>", "file:///etc/passwd", "vbscript:x", "mailto:a@b.c", "custom-scheme://x"]) {
       expect(safeExternalUrl(v), v).toBeNull();
     }
   });

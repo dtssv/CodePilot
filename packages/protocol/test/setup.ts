@@ -9,6 +9,16 @@ process.env.ANTHROPIC_API_KEY = "";
 process.env.OPENAI_API_KEY = "";
 process.env.GITHUB_TOKEN = "";
 
+const { afterEach } = await import("vitest");
+afterEach(async () => {
+  try {
+    const { releaseControlPlaceholders } = await import("@codepilot/sandbox/wrap.js");
+    releaseControlPlaceholders();
+  } catch {
+    /* protocol does not depend on the sandbox package */
+  }
+});
+
 // The provider catalog refreshes from GitHub when no cache exists — under a
 // fresh temp HOME every test process would otherwise hit the network (slow,
 // flaky, and not hermetic). Point at a fast-fail loopback so the bundled

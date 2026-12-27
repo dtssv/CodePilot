@@ -4,11 +4,7 @@
 // capability offer (zero user disturbance); control visibility comes from the
 // agent-active signal consumers render, never from the attach itself.
 
-import {
-  attachBrowserHost,
-  type BrowserHostAttachment,
-  type HostClientTransport,
-} from "./hostClient.js";
+import { attachBrowserHost, type BrowserHostAttachment, type HostClientTransport } from "./hostClient.js";
 import type { WebviewLike } from "./host.js";
 
 export interface BrowserHostControllerDeps {

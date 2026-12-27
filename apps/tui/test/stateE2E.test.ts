@@ -20,22 +20,14 @@
  * makes this a reliable e2e smoke test for the state layer.
  */
 import { describe, expect, it } from "vitest";
-import {
-  initialState,
-  reducer,
-  type Row,
-  type TuiState,
-} from "../src/ui/state.js";
+import { initialState, reducer, type Row, type TuiState } from "../src/ui/state.js";
 import type { Event } from "@codepilot/core";
 
 function findAssistantRows(rows: Row[]): Row[] {
   return rows.filter((r) => r.kind === "assistant");
 }
 function findToolRows(rows: Row[]): Extract<Row, { kind: "tool" }>[] {
-  return rows.filter((r) => r.kind === "tool") as Extract<
-    Row,
-    { kind: "tool" }
-  >[];
+  return rows.filter((r) => r.kind === "tool") as Extract<Row, { kind: "tool" }>[];
 }
 
 describe("TUI durable system notices", () => {
@@ -111,7 +103,11 @@ describe("TUI interrupted recovery notice", () => {
           {
             toolCallId: "call_1",
             name: "bash",
-            error: { code: "outcome_unknown", retryable: false, origin: "runtime" },
+            error: {
+              code: "outcome_unknown",
+              retryable: false,
+              origin: "runtime",
+            },
           },
           {
             toolCallId: "call_2",
@@ -143,13 +139,13 @@ describe("TUI state machine — end-to-end session lifecycle", () => {
       agentMode: "agent",
     });
 
- // 1. User types a prompt and submits.
+    // 1. User types a prompt and submits.
     state = reducer(state, { type: "set-input", value: "list files" });
     expect(state.input).toBe("list files");
     state = reducer(state, { type: "set-busy", busy: true });
     state = reducer(state, { type: "set-status", status: "thinking" });
 
- // 2. User message event arrives.
+    // 2. User message event arrives.
     const userMsg: Event = {
       type: "message",
       id: "u1",
@@ -159,7 +155,7 @@ describe("TUI state machine — end-to-end session lifecycle", () => {
     state = reducer(state, { type: "event", event: userMsg });
     expect(state.rows.some((r) => r.kind === "user")).toBe(true);
 
- // 3. Assistant streams a partial delta.
+    // 3. Assistant streams a partial delta.
     state = reducer(state, {
       type: "event",
       event: {
@@ -176,7 +172,7 @@ describe("TUI state machine — end-to-end session lifecycle", () => {
       expect(assistants[0]!.msg.streaming).toBe(true);
     }
 
- // 4. Second delta chunk folds into the same row.
+    // 4. Second delta chunk folds into the same row.
     state = reducer(state, {
       type: "event",
       event: {
@@ -191,10 +187,10 @@ describe("TUI state machine — end-to-end session lifecycle", () => {
       expect(assistants[0]!.msg.text).toBe("I'll list the files for you.");
     }
 
- // 5. Final assistant message (replaces the streaming row). In a real
- // provider, the final `message` event arrives right after the deltas,
- // before any tool_call/tool_result — so the streaming row is still
- // the last assistant row at this point.
+    // 5. Final assistant message (replaces the streaming row). In a real
+    // provider, the final `message` event arrives right after the deltas,
+    // before any tool_call/tool_result — so the streaming row is still
+    // the last assistant row at this point.
     state = reducer(state, {
       type: "event",
       event: {
@@ -212,8 +208,8 @@ describe("TUI state machine — end-to-end session lifecycle", () => {
       expect(assistants[0]!.msg.model).toBe("claude-sonnet-4-5");
     }
 
- // 6. Tool call: bash ls. (Arrives after the final message, as a separate
- // turn — the model decided to call a tool after its text.)
+    // 6. Tool call: bash ls. (Arrives after the final message, as a separate
+    // turn — the model decided to call a tool after its text.)
     state = reducer(state, {
       type: "event",
       event: {
@@ -229,7 +225,7 @@ describe("TUI state machine — end-to-end session lifecycle", () => {
     expect(tools[0]!.tool.status).toBe("running");
     expect(tools[0]!.tool.inputSummary).toContain("ls");
 
- // 7. Tool result.
+    // 7. Tool result.
     state = reducer(state, {
       type: "event",
       event: {
@@ -245,7 +241,7 @@ describe("TUI state machine — end-to-end session lifecycle", () => {
     expect(toolsAfter[0]!.tool.resultText).toBe("file1.txt\nfile2.ts");
     expect(toolsAfter[0]!.tool.resultIsError).toBeFalsy();
 
- // 8. Usage event.
+    // 8. Usage event.
     state = reducer(state, {
       type: "event",
       event: {
@@ -257,13 +253,13 @@ describe("TUI state machine — end-to-end session lifecycle", () => {
     expect(state.usage.output).toBe(50);
     expect(state.usage.costUSD).toBeCloseTo(0.01);
 
- // 9. Status → idle, busy → false.
+    // 9. Status → idle, busy → false.
     state = reducer(state, { type: "set-status", status: "idle" });
     state = reducer(state, { type: "set-busy", busy: false });
     expect(state.status).toBe("idle");
     expect(state.busy).toBe(false);
 
- // 10. Row count: 1 user + 1 assistant + 1 tool + 1 usage = 4.
+    // 10. Row count: 1 user + 1 assistant + 1 tool + 1 usage = 4.
     expect(state.rows).toHaveLength(4);
   });
 
@@ -277,7 +273,7 @@ describe("TUI state machine — end-to-end session lifecycle", () => {
     });
     state = reducer(state, { type: "set-busy", busy: true });
 
- // Permission request arrives.
+    // Permission request arrives.
     state = reducer(state, {
       type: "permission-pending",
       req: {
@@ -290,8 +286,8 @@ describe("TUI state machine — end-to-end session lifecycle", () => {
     expect(state.status).toBe("waiting_permission");
     expect(state.permission?.toolName).toBe("write_file");
 
- // While waiting, a tool_call event arrives (the model emitted it before
- // the permission engine intercepted). It should still land in the rows.
+    // While waiting, a tool_call event arrives (the model emitted it before
+    // the permission engine intercepted). It should still land in the rows.
     state = reducer(state, {
       type: "event",
       event: {
@@ -303,12 +299,12 @@ describe("TUI state machine — end-to-end session lifecycle", () => {
     });
     expect(state.rows.some((r) => r.kind === "tool")).toBe(true);
 
- // User approves → permission resolves, status stays as it was (the
- // agent loop continues).
+    // User approves → permission resolves, status stays as it was (the
+    // agent loop continues).
     state = reducer(state, { type: "permission-resolve" });
     expect(state.permission).toBeUndefined();
 
- // Tool result arrives after the approval.
+    // Tool result arrives after the approval.
     state = reducer(state, {
       type: "event",
       event: {
@@ -334,11 +330,21 @@ describe("TUI state machine — end-to-end session lifecycle", () => {
     state = reducer(state, { type: "set-busy", busy: true });
     state = reducer(state, {
       type: "permission-pending",
-      req: { requestId: "pr-head", toolName: "bash", input: { command: "npm test" }, reason: "run" },
+      req: {
+        requestId: "pr-head",
+        toolName: "bash",
+        input: { command: "npm test" },
+        reason: "run",
+      },
     });
     state = reducer(state, {
       type: "permission-pending",
-      req: { requestId: "pr-queued", toolName: "bash", input: { command: "npm build" }, reason: "run" },
+      req: {
+        requestId: "pr-queued",
+        toolName: "bash",
+        input: { command: "npm build" },
+        reason: "run",
+      },
     });
     expect(state.permission?.requestId).toBe("pr-head");
     expect(state.queuedPermissions?.map((p) => p.requestId)).toEqual(["pr-queued"]);
@@ -390,11 +396,19 @@ describe("TUI state machine — end-to-end session lifecycle", () => {
     // Thinking streams before any answer text.
     state = reducer(state, {
       type: "event",
-      event: { type: "message_delta", messageId: "a1", delta: { type: "reasoning", text: "Let me " } },
+      event: {
+        type: "message_delta",
+        messageId: "a1",
+        delta: { type: "reasoning", text: "Let me " },
+      },
     });
     state = reducer(state, {
       type: "event",
-      event: { type: "message_delta", messageId: "a1", delta: { type: "reasoning", text: "reason." } },
+      event: {
+        type: "message_delta",
+        messageId: "a1",
+        delta: { type: "reasoning", text: "reason." },
+      },
     });
     let assistants = findAssistantRows(state.rows);
     expect(assistants).toHaveLength(1);
@@ -407,7 +421,11 @@ describe("TUI state machine — end-to-end session lifecycle", () => {
     // Then the visible answer streams into the same row.
     state = reducer(state, {
       type: "event",
-      event: { type: "message_delta", messageId: "a1", delta: { type: "text", text: "Done." } },
+      event: {
+        type: "message_delta",
+        messageId: "a1",
+        delta: { type: "text", text: "Done." },
+      },
     });
     // Terminal message carries only the answer; reasoning must survive.
     state = reducer(state, {
@@ -475,7 +493,7 @@ describe("TUI state machine — end-to-end session lifecycle", () => {
     expect(state.rows.length).toBeGreaterThan(0);
     state = reducer(state, { type: "clear" });
     expect(state.rows).toEqual([]);
- // Input + identity preserved.
+    // Input + identity preserved.
     expect(state.input).toBe("draft text");
     expect(state.sessionId).toBe("s4");
     expect(state.cwd).toBe("/tmp");
@@ -493,11 +511,7 @@ describe("TUI state machine — end-to-end session lifecycle", () => {
       type: "event",
       event: { type: "compaction", summary: "Summarized 50 events" },
     });
-    expect(
-      state.rows.some(
-        (r) => r.kind === "compaction" && r.summary.includes("Summarized"),
-      ),
-    ).toBe(true);
+    expect(state.rows.some((r) => r.kind === "compaction" && r.summary.includes("Summarized"))).toBe(true);
   });
 
   it("renders team_message events as team rows without disturbing the turn", () => {
@@ -529,9 +543,7 @@ describe("TUI state machine — end-to-end session lifecycle", () => {
       kind: "conflict",
     });
 
-    const team = state.rows.filter(
-      (r): r is Extract<Row, { kind: "team" }> => r.kind === "team",
-    );
+    const team = state.rows.filter((r): r is Extract<Row, { kind: "team" }> => r.kind === "team");
     expect(team).toHaveLength(2);
     expect(team[0]).toMatchObject({
       from: "lead",
@@ -540,7 +552,7 @@ describe("TUI state machine — end-to-end session lifecycle", () => {
       at: 1700,
     });
     expect(team[1]?.msgKind).toBe("conflict");
- // Team traffic is auxiliary: it must not change the turn's status.
+    // Team traffic is auxiliary: it must not change the turn's status.
     expect(state.status).toBe("thinking");
   });
 
@@ -622,7 +634,12 @@ describe("TUI state — goal loop is visible as a durable row", () => {
     // Round 1 running: a durable goal row appears (not just a transient notice).
     state = reducer(state, {
       type: "event",
-      event: { type: "goal_progress", round: 1, maxRounds: 5, status: "running" },
+      event: {
+        type: "goal_progress",
+        round: 1,
+        maxRounds: 5,
+        status: "running",
+      },
     });
     let goalRows = state.rows.filter((r) => r.kind === "goal");
     expect(goalRows.length).toBe(1);
@@ -631,7 +648,12 @@ describe("TUI state — goal loop is visible as a durable row", () => {
     // Round 2 running: still one row, updated in place.
     state = reducer(state, {
       type: "event",
-      event: { type: "goal_progress", round: 2, maxRounds: 5, status: "running" },
+      event: {
+        type: "goal_progress",
+        round: 2,
+        maxRounds: 5,
+        status: "running",
+      },
     });
     goalRows = state.rows.filter((r) => r.kind === "goal");
     expect(goalRows.length).toBe(1);

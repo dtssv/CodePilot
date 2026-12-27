@@ -30,14 +30,18 @@ describe("task tool — team mode", () => {
   it("runs a team and returns the merged report", async () => {
     const mock = mockRunner();
     taskTool.runner = mock.runner;
-    taskTool._sem = undefined;
+    taskTool.admission = undefined;
     const events: Event[] = [];
     const r = await taskTool.execute(
       {
         objective: "migrate the config loader",
         team: [
           { role: "worker", name: "fe", objective: "update the callers" },
-          { role: "specialist", name: "sec", objective: "audit the new parser" },
+          {
+            role: "specialist",
+            name: "sec",
+            objective: "audit the new parser",
+          },
         ],
       } as never,
       ctx({ emitEvent: (e: Event) => void events.push(e) }),
@@ -47,9 +51,9 @@ describe("task tool — team mode", () => {
     expect(r.content).toMatch(/Team finished: 2\/2 members succeeded/);
     expect(r.content).toMatch(/update the callers/);
     expect(r.content).toMatch(/audit the new parser/);
- // Members run one level deeper than the caller.
+    // Members run one level deeper than the caller.
     expect(mock.specs.every((s) => s.depth === 1)).toBe(true);
- // Team traffic reached the host as team_message events.
+    // Team traffic reached the host as team_message events.
     const team = events.filter((e) => e.type === "team_message");
     expect(team.length).toBeGreaterThanOrEqual(3);
   });
@@ -57,7 +61,7 @@ describe("task tool — team mode", () => {
   it("works without an emitEvent channel", async () => {
     const mock = mockRunner();
     taskTool.runner = mock.runner;
-    taskTool._sem = undefined;
+    taskTool.admission = undefined;
     const r = await taskTool.execute(
       {
         objective: "g",
@@ -72,11 +76,8 @@ describe("task tool — team mode", () => {
   it("reports an invalid team as a tool error rather than throwing", async () => {
     const mock = mockRunner();
     taskTool.runner = mock.runner;
-    taskTool._sem = undefined;
-    const r = await taskTool.execute(
-      { objective: "g", team: [{ role: "leader" }] } as never,
-      ctx(),
-    );
+    taskTool.admission = undefined;
+    const r = await taskTool.execute({ objective: "g", team: [{ role: "leader" }] } as never, ctx());
     expect(r.isError).toBe(true);
     expect(r.content).toMatch(/team run failed: invalid team: team has only a leader/);
     expect(mock.specs).toHaveLength(0);
@@ -86,10 +87,13 @@ describe("task tool — team mode", () => {
     const parse = (v: unknown) => taskTool.inputSchema.safeParse(v);
     expect(parse({ objective: "g", team: [{ role: "worker", objective: "w" }] }).success).toBe(true);
     expect(
-      parse({ team: [{ role: "worker", objective: "w" }], tasks: [{ objective: "x" }] }).success,
+      parse({
+        team: [{ role: "worker", objective: "w" }],
+        tasks: [{ objective: "x" }],
+      }).success,
     ).toBe(false);
     expect(parse({ team: [{ role: "worker", objective: "w" }], csv: "a,b" }).success).toBe(false);
- // Team mode without an objective is allowed when members carry their own.
+    // Team mode without an objective is allowed when members carry their own.
     expect(parse({ team: [{ role: "worker", objective: "w" }] }).success).toBe(true);
   });
 
@@ -116,19 +120,16 @@ describe("task tool — team mode", () => {
   it("still honours the depth guard in team mode", async () => {
     const mock = mockRunner();
     taskTool.runner = mock.runner;
-    taskTool._sem = undefined;
+    taskTool.admission = undefined;
     taskTool.maxDepth = 2;
-    const r = await taskTool.execute(
-      { objective: "g", team: [{ role: "worker", objective: "w" }] } as never,
-      ctx({ subagentDepth: 2 }),
-    );
+    const r = await taskTool.execute({ objective: "g", team: [{ role: "worker", objective: "w" }] } as never, ctx({ subagentDepth: 2 }));
     expect(r.isError).toBe(true);
     expect(r.content).toMatch(/would exceed the max/);
     expect(mock.specs).toHaveLength(0);
   });
 
   it("attributes team-member cost rollups by role and member name", async () => {
-    taskTool._sem = undefined;
+    taskTool.admission = undefined;
     taskTool.runner = {
       async run(spec: SubagentRunSpec) {
         return {
@@ -151,7 +152,10 @@ describe("task tool — team mode", () => {
           { role: "specialist", name: "sec", objective: "security review" },
         ],
       } as never,
-      ctx({ toolCallId: "team_call", emitEvent: (e: Event) => void events.push(e) }),
+      ctx({
+        toolCallId: "team_call",
+        emitEvent: (e: Event) => void events.push(e),
+      }),
     );
     expect(r.isError).toBeFalsy();
 
@@ -162,27 +166,37 @@ describe("task tool — team mode", () => {
     expect(rollups.every((e) => e.attribution?.parentToolCallId === "team_call")).toBe(true);
     expect(rollups.every((e) => e.attribution?.model === "team-model")).toBe(true);
 
-    const terminals = events.filter((e): e is Extract<Event, { type: "subagent" }> =>
-      e.type === "subagent" && e.state === "ok"
-    );
+    const terminals = events.filter((e): e is Extract<Event, { type: "subagent" }> => e.type === "subagent" && e.state === "ok");
     expect(new Set(terminals.map((e) => e.teamMember))).toEqual(new Set(["fe", "sec"]));
     expect(terminals.every((e) => e.usage?.costUSD === 0.001)).toBe(true);
   });
-
 });
 
-describe("task tool — live sub-agent progress", () => {  it("tags each sub-agent's live events with the parent call id and index", async () => {
-    taskTool._sem = undefined;
+describe("task tool — live sub-agent progress", () => {
+  it("tags each sub-agent's live events with the parent call id and index", async () => {
+    taskTool.admission = undefined;
     taskTool.runner = {
       async run(spec: SubagentRunSpec) {
-        spec.onLiveEvent?.({ type: "tool_call", id: "c1", name: "read_file", input: { path: spec.objective } });
-        return { conclusion: "done", steps: 1, ok: !spec.objective.includes("bad") };
+        spec.onLiveEvent?.({
+          type: "tool_call",
+          id: "c1",
+          name: "read_file",
+          input: { path: spec.objective },
+        });
+        return {
+          conclusion: "done",
+          steps: 1,
+          ok: !spec.objective.includes("bad"),
+        };
       },
     };
     const events: Event[] = [];
     await taskTool.execute(
       { tasks: [{ objective: "a.ts" }, { objective: "bad.ts" }] } as never,
-      ctx({ toolCallId: "call_1", emitEvent: (e: Event) => void events.push(e) }),
+      ctx({
+        toolCallId: "call_1",
+        emitEvent: (e: Event) => void events.push(e),
+      }),
     );
     const sub = events.filter((e): e is Extract<Event, { type: "subagent" }> => e.type === "subagent");
     expect(sub.every((e) => e.parentToolCallId === "call_1")).toBe(true);
@@ -190,7 +204,7 @@ describe("task tool — live sub-agent progress", () => {  it("tags each sub-age
     expect(sub.filter((e) => e.index === 1).map((e) => e.state ?? e.event?.type)).toEqual(["running", "tool_call", "failed"]);
   });
   it("carries terminal usage and rollup attribution for fan-out sub-agents", async () => {
-    taskTool._sem = undefined;
+    taskTool.admission = undefined;
     taskTool.runner = {
       async run(spec: SubagentRunSpec) {
         return {
@@ -207,13 +221,18 @@ describe("task tool — live sub-agent progress", () => {  it("tags each sub-age
     const events: Event[] = [];
     await taskTool.execute(
       { tasks: [{ objective: "child work" }] } as never,
-      ctx({ toolCallId: "call_usage", emitEvent: (e: Event) => void events.push(e) }),
+      ctx({
+        toolCallId: "call_usage",
+        emitEvent: (e: Event) => void events.push(e),
+      }),
     );
 
-    const terminal = events.find((e): e is Extract<Event, { type: "subagent" }> =>
-      e.type === "subagent" && e.state === "ok"
-    );
-    expect(terminal?.usage).toMatchObject({ input: 120, output: 12, costUSD: 0.002 });
+    const terminal = events.find((e): e is Extract<Event, { type: "subagent" }> => e.type === "subagent" && e.state === "ok");
+    expect(terminal?.usage).toMatchObject({
+      input: 120,
+      output: 12,
+      costUSD: 0.002,
+    });
     expect(terminal?.agentType).toBe("worker");
     expect(terminal?.model).toBe("child-model");
 
@@ -227,5 +246,4 @@ describe("task tool — live sub-agent progress", () => {  it("tags each sub-age
     });
     expect(rollup?.attribution?.subagentSessionId).toMatch(/^sub_/);
   });
-
 });

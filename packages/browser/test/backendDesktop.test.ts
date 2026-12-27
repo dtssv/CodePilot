@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { createDesktopBackend, type DesktopBackendChannel, type DesktopHostEvent } from "../src/backend-desktop.js";
+import { createDesktopBackend, type DesktopBackendChannel, type DesktopHostEvent } from "../src/backendDesktop.js";
 
 /** Channel double: records every command the backend sends and scripts the
  * host's responses/events, so the command protocol and generation bookkeeping
@@ -15,7 +15,12 @@ class FakeChannel implements DesktopBackendChannel {
     if (this.responses.has(kind)) return this.responses.get(kind);
     if (kind === "openTab") return { url: command.url ?? "about:blank", title: "" };
     if (kind === "navigate") return { url: command.url, title: "" };
-    if (kind === "capture") return { pngBase64: Buffer.from([0x89, 0x50, 1, 2]).toString("base64"), width: 800, height: 600 };
+    if (kind === "capture")
+      return {
+        pngBase64: Buffer.from([0x89, 0x50, 1, 2]).toString("base64"),
+        width: 800,
+        height: 600,
+      };
     return null;
   }
 
@@ -43,9 +48,7 @@ describe("desktop backend", () => {
 
   test("snapshot ships the shared extraction walker serialized for executeJavaScript", async () => {
     const channel = new FakeChannel();
-    channel.responses.set("evaluate", [
-      { role: "button", name: "go", tag: "button", backendKey: "k1", depth: 0 },
-    ]);
+    channel.responses.set("evaluate", [{ role: "button", name: "go", tag: "button", backendKey: "k1", depth: 0 }]);
     const backend = createDesktopBackend({ channel });
     const tab = await backend.openTab({ url: "http://fixture/" });
     const snap = await backend.snapshot(tab.tabId, { maxNodes: 100 });
@@ -90,7 +93,9 @@ describe("desktop backend", () => {
     };
     const backend = createDesktopBackend({ channel });
     const tab = await backend.openTab({ url: "http://fixture/" });
-    await expect(backend.click(tab.tabId, "k1")).rejects.toMatchObject({ code: "document_changed" });
+    await expect(backend.click(tab.tabId, "k1")).rejects.toMatchObject({
+      code: "document_changed",
+    });
     expect(channel.sent.some((c) => c.kind === "click")).toBe(false);
     await backend.close();
   });
@@ -100,7 +105,11 @@ describe("desktop backend", () => {
     const backend = createDesktopBackend({ channel });
     const tab = await backend.openTab({ url: "http://fixture/" });
     expect(tab.generation).toBe(1);
-    channel.emit({ kind: "navigated", tabId: tab.tabId, url: "http://fixture/next" });
+    channel.emit({
+      kind: "navigated",
+      tabId: tab.tabId,
+      url: "http://fixture/next",
+    });
     const result = await backend.press(tab.tabId, "Enter");
     expect(result.generation).toBe(2);
     expect(result.url).toBe("http://fixture/next");
@@ -143,7 +152,9 @@ describe("desktop backend", () => {
     const backend = createDesktopBackend({ channel });
     const tab = await backend.openTab({ url: "http://fixture/" });
     channel.emit({ kind: "detached" });
-    await expect(backend.press(tab.tabId, "Enter")).rejects.toMatchObject({ code: "unsupported" });
+    await expect(backend.press(tab.tabId, "Enter")).rejects.toMatchObject({
+      code: "unsupported",
+    });
     await backend.close();
   });
 

@@ -7,13 +7,13 @@ import { type RpcTransport } from "./rpc.js";
 
 export interface WebSocketBackpressureOptions {
   /** Maximum frames waiting for the socket's current send to flush. Default 4096. */
-  maxQueuedMessages?: number;
+  maxQueuedMessages?: number | undefined;
   /** Soft maximum bytes waiting to flush. Default 4 MiB; one oversized frame is admitted. */
-  maxQueuedBytes?: number;
+  maxQueuedBytes?: number | undefined;
   /** Maximum complete inbound NDJSON lines retained while the RPC read loop is busy. Default 4096. */
-  maxInboundMessages?: number;
+  maxInboundMessages?: number | undefined;
   /** Maximum bytes retained in complete inbound NDJSON lines. Default 32 MiB. */
-  maxInboundBytes?: number;
+  maxInboundBytes?: number | undefined;
 }
 
 type OutboundFrame = {
@@ -64,8 +64,8 @@ export class WebSocketTransport implements RpcTransport {
     this.maxInboundMessages = backpressure.maxInboundMessages ?? DEFAULT_MAX_INBOUND_MESSAGES;
     this.maxInboundBytes = backpressure.maxInboundBytes ?? DEFAULT_MAX_INBOUND_BYTES;
     socket.on("message", (data: unknown, isBinary?: boolean) => {
- // Binary frames are not part of the protocol; ignoring them keeps a
- // stray frame from desynchronising the JSON-RPC stream.
+      // Binary frames are not part of the protocol; ignoring them keeps a
+      // stray frame from desynchronising the JSON-RPC stream.
       if (isBinary) return;
       this.push(toText(data));
     });
@@ -96,10 +96,7 @@ export class WebSocketTransport implements RpcTransport {
     });
     this.outbound.push(frame);
     this.outboundBytes += frame.bytes;
-    if (
-      this.outbound.length > this.maxQueuedMessages ||
-      (this.outbound.length > 1 && this.outboundBytes > this.maxQueuedBytes)
-    ) {
+    if (this.outbound.length > this.maxQueuedMessages || (this.outbound.length > 1 && this.outboundBytes > this.maxQueuedBytes)) {
       this.failOutbound(new Error("websocket outbound queue overflow"), true);
       return written;
     }
@@ -124,7 +121,7 @@ export class WebSocketTransport implements RpcTransport {
     try {
       this.socket.close(1000, "server closing");
     } catch {
- /* already gone */
+      /* already gone */
     }
   }
 
@@ -203,11 +200,7 @@ export class WebSocketTransport implements RpcTransport {
     for (const line of text.split("\n")) {
       if (line.trim() === "") continue;
       const bytes = Buffer.byteLength(line);
-      if (
-        bytes > this.maxInboundBytes ||
-        this.queue.length >= this.maxInboundMessages ||
-        this.inboundBytes + bytes > this.maxInboundBytes
-      ) {
+      if (bytes > this.maxInboundBytes || this.queue.length >= this.maxInboundMessages || this.inboundBytes + bytes > this.maxInboundBytes) {
         this.failInbound(new Error("websocket inbound queue overflow"));
         return;
       }
@@ -249,8 +242,8 @@ export class WebSocketTransport implements RpcTransport {
   private end(): void {
     if (this.ended) return;
     this.ended = true;
- // Deliver anything already buffered first; the waiter only learns about
- // EOF once the queue is empty.
+    // Deliver anything already buffered first; the waiter only learns about
+    // EOF once the queue is empty.
     this.drain();
     if (this.waiter && this.queue.length === 0) {
       const w = this.waiter;

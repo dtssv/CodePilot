@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildLiveContext } from "@codepilot/agentloop/agent-convergence.js";
-import { didMutateWorkspace } from "@codepilot/agentloop/agent-tools.js";
+import { buildLiveContext } from "@codepilot/agentloop/agentConvergence.js";
+import { didMutateWorkspace } from "@codepilot/agentloop/agentTools.js";
 import { compact } from "@codepilot/context/compaction.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
@@ -17,7 +17,12 @@ describe("convergence and doom-loop guards", () => {
 
   it("PLAN_STALL_NOTICE prompts updating plan instead of forbidding turn close", () => {
     const ctx = buildLiveContext(
-      [{ type: "plan", steps: [{ id: "1", title: "step", status: "in_progress" }] }],
+      [
+        {
+          type: "plan",
+          steps: [{ id: "1", title: "step", status: "in_progress" }],
+        },
+      ],
       [],
       { planStalled: true },
     );
@@ -26,11 +31,21 @@ describe("convergence and doom-loop guards", () => {
     expect(ctx).not.toMatch(/Do not close the turn/i);
   });
 
-  it("cache-friendly compaction sends prefix + trailing user prompt and falls back on error", async () => {
+  it("cache-friendly compaction sends prefix + trailing user prompt and does not open a second summary request", async () => {
     const events: Event[] = [];
     for (let i = 0; i < 12; i++) {
-      events.push({ type: "message", id: `u${i}`, role: "user", content: [{ type: "text", text: `q${i} ${"x".repeat(400)}` }] });
-      events.push({ type: "message", id: `a${i}`, role: "assistant", content: [{ type: "text", text: `r${i} ${"y".repeat(400)}` }] });
+      events.push({
+        type: "message",
+        id: `u${i}`,
+        role: "user",
+        content: [{ type: "text", text: `q${i} ${"x".repeat(400)}` }],
+      });
+      events.push({
+        type: "message",
+        id: `a${i}`,
+        role: "assistant",
+        content: [{ type: "text", text: `r${i} ${"y".repeat(400)}` }],
+      });
     }
 
     const calls: StreamChatOptions[] = [];
@@ -40,12 +55,7 @@ describe("convergence and doom-loop guards", () => {
       smallModel: "m",
       async *stream(opts: StreamChatOptions): AsyncIterable<StreamEvent> {
         calls.push(opts);
-        if (calls.length === 1) {
-          yield { kind: "error", message: "context_length_exceeded" };
-          return;
-        }
-        yield { kind: "text_delta", messageId: "s1", text: "## Goals\nshort\n\n## Concepts\n- (none)\n\n## Key files\n- (none)\n\n## Errors\n- (none)\n\n## Done\n- (none)\n\n## Pending\n- (none)\n\n## Current\n- (none)" };
-        yield { kind: "done", finishReason: "stop" };
+        yield { kind: "error", message: "context_length_exceeded" };
       },
     };
 
@@ -62,12 +72,11 @@ describe("convergence and doom-loop guards", () => {
       },
     });
 
-    expect(calls.length).toBe(2);
+    expect(calls.length).toBe(1);
     expect(calls[0]?.toolChoice).toBe("none");
     expect(calls[0]?.systemPromptBlocks).toEqual(["static", "stable"]);
     expect(calls[0]?.promptCacheKey).toBe("sess-1");
     expect(calls[0]?.messages.length).toBe(2);
-    expect(calls[1]?.toolChoice).toBe("none");
-    expect(res.summary).toContain("## Goals");
+    expect(res.summaryFailure?.cause).toBe("error");
   });
 });

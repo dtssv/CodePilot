@@ -14,11 +14,7 @@ import { discoverCustomAgents, parseAgentFile } from "@codepilot/skills/customAg
 
 function writeAgent(dir: string, name: string, description = "an agent", body = "body"): void {
   mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    join(dir, `${name}.md`),
-    `---\nname: ${name}\ndescription: ${description}\n---\n${body}\n`,
-    "utf-8",
-  );
+  writeFileSync(join(dir, `${name}.md`), `---\nname: ${name}\ndescription: ${description}\n---\n${body}\n`, "utf-8");
 }
 
 let tmp: string;

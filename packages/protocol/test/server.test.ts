@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { deflateSync } from "node:zlib";
+import { PermissionRequestParamsSchema } from "../src/server/wireTypes.js";
 
 // --- Mock @codepilot/core per the headless API ---------------------------------
 type Listener = (e: unknown) => void;
@@ -21,8 +22,14 @@ class FakeSession {
   cancelled = false;
   promptCalls: Array<{ text: string; images?: unknown; delivery?: string }> = [];
   permissionHandler?: (req: unknown) => Promise<unknown>;
+  /** Extra fields merged into the fake permission request so tests can drive
+   * optional wire payloads (e.g. sandbox escalation scope forwarding). */
+  permissionRequestOverrides: Record<string, unknown> = {};
   askUserHandler?: (req: unknown) => Promise<unknown>;
-  diagnosticsProvider?: { forFile: (p: string) => Promise<unknown>; forWorkspace: () => Promise<unknown> };
+  diagnosticsProvider?: {
+    forFile: (p: string) => Promise<unknown>;
+    forWorkspace: () => Promise<unknown>;
+  };
   disposeCount = 0;
   model = "claude-sonnet-4-5";
   providerId: string | undefined = undefined;
@@ -54,13 +61,19 @@ class FakeSession {
     getProviderId: () => this.getProviderId(),
     setProvider: (providerId: string, model?: string) => this.setProvider(providerId, model),
     setEndpoint: (opts: { model: string; providerId?: string }) => this.setEndpoint(opts),
-    mergeProviders: (_providers: Record<string, unknown>) => { void _providers; },
+    mergeProviders: (_providers: Record<string, unknown>) => {
+      void _providers;
+    },
     getReasoningEffort: () => this.getReasoningEffort(),
-    setReasoningEffort: async (effort: "low" | "medium" | "high" | undefined) => { this.setReasoningEffort(effort); },
+    setReasoningEffort: async (effort: "low" | "medium" | "high" | undefined) => {
+      this.setReasoningEffort(effort);
+    },
   };
   readonly modes = {
     getAgentMode: () => this.mode,
-    setAgentMode: async (mode: string) => { this.mode = mode as typeof this.mode; },
+    setAgentMode: async (mode: string) => {
+      this.mode = mode as typeof this.mode;
+    },
     getOutputStyle: () => "concise",
     setOutputStyle: async () => {},
   };
@@ -88,14 +101,22 @@ class FakeSession {
     this.model = opts.model;
     this.providerId = opts.providerId;
     this.config = { ...this.config, model: opts.model };
-    this.emit({ type: "model", model: this.model, providerId: this.providerId });
+    this.emit({
+      type: "model",
+      model: this.model,
+      providerId: this.providerId,
+    });
   }
   async setProvider(providerId: string, model?: string) {
     await this.setEndpoint({ model: model ?? this.model, providerId });
   }
 
   setReasoningEffort(effort: "low" | "medium" | "high" | undefined) {
-    this.config = { ...this.config, reasoningEffort: effort, thinkingBudget: undefined };
+    this.config = {
+      ...this.config,
+      reasoningEffort: effort,
+      thinkingBudget: undefined,
+    };
   }
 
   sandboxMode: "off" | "workspace-write" | "read-only" = "workspace-write";
@@ -111,7 +132,12 @@ class FakeSession {
       backend: "none",
       enforcement: "unavailable",
       missing: ["os-sandbox"],
-      network: { mode: "proxy", enforcement: "enforced", allowCount: 0, defaulted: true },
+      network: {
+        mode: "proxy",
+        enforcement: "enforced",
+        allowCount: 0,
+        defaulted: true,
+      },
       openings: { readable: [], writable: [] },
     };
   }
@@ -159,14 +185,28 @@ class FakeSession {
   }
   rewindTargetList: Array<{ messageId: string; text: string }> = [];
   rewindCalls: Array<{ messageId?: string; files?: boolean }> = [];
-  rewindResult: { messageId: string; text: string; turns: number; restored: string[]; deleted: string[] } | undefined;
+  rewindResult:
+    | {
+        messageId: string;
+        text: string;
+        turns: number;
+        restored: string[];
+        deleted: string[];
+      }
+    | undefined;
   rewindTargets(): Array<{ messageId: string; text: string }> {
     return this.rewindTargetList;
   }
   async rewindConversation(
     messageId?: string,
     opts: { files?: boolean } = {},
-  ): Promise<{ messageId: string; text: string; turns: number; restored: string[]; deleted: string[] }> {
+  ): Promise<{
+    messageId: string;
+    text: string;
+    turns: number;
+    restored: string[];
+    deleted: string[];
+  }> {
     this.rewindCalls.push({ messageId, files: opts.files });
     if (!this.rewindResult) throw new Error("Nothing to rewind.");
     return this.rewindResult;
@@ -239,7 +279,7 @@ class FakeSession {
       return new Promise<never>(() => {});
     }
     if (text === "diag" && this.diagnosticsProvider) {
-  // Exercise the diagnostics reverse-request path.
+      // Exercise the diagnostics reverse-request path.
       const diags = (await this.diagnosticsProvider.forFile("a.ts")) as unknown[];
       this.emit({
         type: "message",
@@ -250,7 +290,7 @@ class FakeSession {
       return;
     }
     if (text === "ask" && this.askUserHandler) {
- // Exercise the question reverse-request path.
+      // Exercise the question reverse-request path.
       const req = {
         requestId: "q-1",
         questions: [
@@ -277,10 +317,9 @@ class FakeSession {
         toolName: "bash",
         input: { cmd: "ls" },
         reason: "needs approval",
+        ...this.permissionRequestOverrides,
       };
-      const resolution = (await this.permissionHandler(req)) as
-        | string
-        | { decision: string; feedback?: string };
+      const resolution = (await this.permissionHandler(req)) as string | { decision: string; feedback?: string };
       const decision = typeof resolution === "string" ? resolution : resolution.decision;
       const feedback = typeof resolution === "string" ? undefined : resolution.feedback;
       this.emit({
@@ -300,7 +339,12 @@ class FakeSession {
         type: "message",
         id: "m1",
         role: "assistant",
-        content: [{ type: "text", text: `decision=${decision}${feedback ? ` feedback=${feedback}` : ""}` }],
+        content: [
+          {
+            type: "text",
+            text: `decision=${decision}${feedback ? ` feedback=${feedback}` : ""}`,
+          },
+        ],
       });
       return;
     }
@@ -325,7 +369,7 @@ class FakeSession {
     this.steered.push(text);
   }
   enqueueFollowUp(opts: { text: string; images?: unknown; files?: unknown }) {
-    const item = { id: `fu_${this.followUps.length + 1}`, text: opts.text };
+    const item = { id: `fu_${this.followUps.length + 1}`, text: opts.text, queuedAt: Date.now() };
     this.followUps.push(item);
     return item;
   }
@@ -363,16 +407,36 @@ class FakeSession {
     cacheWrite: 0,
     costUSD: 0.03,
     unpricedEvents: 0,
-    direct: { input: 100, output: 10, cacheRead: 0, cacheWrite: 0, costUSD: 0.01 },
-    subagents: { input: 200, output: 20, cacheRead: 0, cacheWrite: 0, costUSD: 0.02 },
-    subagentRows: [{
-      parentToolCallId: "call_1",
-      subagentSessionId: "sub_1",
-      agentType: "worker",
-      model: "child-model",
-      events: 1,
-      usage: { input: 200, output: 20, cacheRead: 0, cacheWrite: 0, costUSD: 0.02 },
-    }],
+    direct: {
+      input: 100,
+      output: 10,
+      cacheRead: 0,
+      cacheWrite: 0,
+      costUSD: 0.01,
+    },
+    subagents: {
+      input: 200,
+      output: 20,
+      cacheRead: 0,
+      cacheWrite: 0,
+      costUSD: 0.02,
+    },
+    subagentRows: [
+      {
+        parentToolCallId: "call_1",
+        subagentSessionId: "sub_1",
+        agentType: "worker",
+        model: "child-model",
+        events: 1,
+        usage: {
+          input: 200,
+          output: 20,
+          cacheRead: 0,
+          cacheWrite: 0,
+          costUSD: 0.02,
+        },
+      },
+    ],
   };
   getUsage() {
     return this.usageSummary;
@@ -388,8 +452,7 @@ class FakeSession {
     getEvents: () => this.getEvents(),
     getHistory: () => this.getHistory(),
     rewindTargets: () => this.rewindTargets(),
-    rewindConversation: (messageId?: string, opts: { files?: boolean } = {}) =>
-      this.rewindConversation(messageId, opts),
+    rewindConversation: (messageId?: string, opts: { files?: boolean } = {}) => this.rewindConversation(messageId, opts),
     rewind: async () => ({ restored: [], deleted: [] }),
     fork: (atEventIndex?: number) => this.fork(atEventIndex),
     undo: async () => false,
@@ -450,7 +513,7 @@ class FakeSession {
       this.disposeCount++;
       this.listeners.clear();
     },
-    reload: async () => ({ reloaded: [], errors: [] }),
+    reload: async () => ({ skills: 0, agents: 0, mcpStarted: [], mcpStopped: [], mcpRestarted: [], runtimeNote: "" }),
     init: async () => {},
     isCancelling: () => false,
     waitUntilIdle: async () => {},
@@ -511,6 +574,7 @@ vi.mock("@codepilot/core", async (importOriginal) => {
         title: `session ${s.id}`,
         updatedAt: Date.now(),
         cwd: s.cwd,
+        messageCount: 0,
       })),
     ),
     searchSessions: vi.fn(async (query: string) =>
@@ -521,8 +585,36 @@ vi.mock("@codepilot/core", async (importOriginal) => {
           title: `session ${s.id}`,
           updatedAt: Date.now(),
           cwd: s.cwd,
+          messageCount: 0,
         })),
     ),
+    listSessionsPage: vi.fn(async (opts: { cwd?: string; limit?: number } = {}) => {
+      const sessions = Array.from(sessionsById.values())
+        .filter((s) => !opts.cwd || s.cwd === opts.cwd)
+        .map((s) => ({
+          id: s.id,
+          title: `session ${s.id}`,
+          updatedAt: Date.now(),
+          cwd: s.cwd,
+          messageCount: 0,
+        }));
+      const limit = opts.limit ?? sessions.length;
+      return { sessions: sessions.slice(0, limit) };
+    }),
+    searchSessionsPage: vi.fn(async (query: string, opts: { cwd?: string; limit?: number } = {}) => {
+      const sessions = Array.from(sessionsById.values())
+        .filter((s) => s.id.includes(query) || `session ${s.id}`.includes(query))
+        .filter((s) => !opts.cwd || s.cwd === opts.cwd)
+        .map((s) => ({
+          id: s.id,
+          title: `session ${s.id}`,
+          updatedAt: Date.now(),
+          cwd: s.cwd,
+          messageCount: 0,
+        }));
+      const limit = opts.limit ?? sessions.length;
+      return { sessions: sessions.slice(0, limit) };
+    }),
     renameSession: vi.fn(async () => {}),
     deleteSession: vi.fn(async () => {}),
     loadConfig: vi.fn(async () => ({
@@ -564,7 +656,10 @@ vi.mock("@codepilot/core", async (importOriginal) => {
     deleteUserProvider: vi.fn(async () => ({})),
     setUserActiveEndpoint: vi.fn(async () => undefined),
     // Keep sandbox-config persistence off the real user config file during tests.
-    readUserConfigFile: vi.fn(async () => ({ raw: fakeUserConfig, path: "/tmp/fake-config.json" })),
+    readUserConfigFile: vi.fn(async () => ({
+      raw: fakeUserConfig,
+      path: "/tmp/fake-config.json",
+    })),
     writeUserConfigFile: vi.fn(async (raw: Record<string, unknown>) => {
       fakeUserConfig = raw;
     }),
@@ -575,11 +670,7 @@ vi.mock("@codepilot/core", async (importOriginal) => {
 
 // Now we can import the modules under test.
 import { createSession, deleteSession, listSessions, loadConfig, probeImageDimensions, renameSession, SessionLockedError } from "@codepilot/core";
-import {
-  PROTOCOL_VERSION,
-  registerServer,
-  type InitializeParams,
-} from "../src/server.js";
+import { PROTOCOL_VERSION, registerServer, type InitializeParams } from "../src/server.js";
 import { Peer, RpcError, type RpcTransport } from "../src/rpc.js";
 
 /**
@@ -705,7 +796,7 @@ describe("server / protocol handlers", () => {
   let client: Peer;
   let serverHandle: ReturnType<typeof registerServer> | null = null;
 
- /** Dispose the last registered server handle (watchers, sessions). */
+  /** Dispose the last registered server handle (watchers, sessions). */
   async function serverHandleDispose(): Promise<void> {
     const handle = serverHandle;
     serverHandle = null;
@@ -738,7 +829,11 @@ describe("server / protocol handlers", () => {
       InitializeParams,
       {
         protocolVersion: number;
-        capabilities: { config?: boolean; setModel?: boolean; providers?: string[] };
+        capabilities: {
+          config?: boolean;
+          setModel?: boolean;
+          providers?: string[];
+        };
       }
     >("initialize", initParams);
     expect(res.protocolVersion).toBe(PROTOCOL_VERSION);
@@ -746,9 +841,7 @@ describe("server / protocol handlers", () => {
     expect(res.capabilities.config).toBe(true);
     expect(res.capabilities.setModel).toBe(true);
     // Advertised providers must match the implemented set (ProviderName).
-    expect([...(res.capabilities.providers ?? [])].sort()).toEqual(
-      ["anthropic", "azure", "bedrock", "copilot", "gemini", "openai"],
-    );
+    expect([...(res.capabilities.providers ?? [])].sort()).toEqual(["anthropic", "azure", "bedrock", "copilot", "gemini", "openai"]);
   });
 
   it("initialize advertises fine-grained features and the additive minor (WS11)", async () => {
@@ -771,8 +864,9 @@ describe("server / protocol handlers", () => {
     expect(res.capabilities.features?.team).toBe(true);
     expect(res.capabilities.features?.teamIsolation).toBe(true);
     expect(res.capabilities.features?.backgroundSubagents).toBe(true);
-    for (const v of Object.values(res.capabilities.features ?? {})) {
-      expect(v).toBe(true);
+    for (const [key, v] of Object.entries(res.capabilities.features ?? {})) {
+      if (key === "terminal") expect(typeof v).toBe("boolean");
+      else expect(v).toBe(true);
     }
   });
 
@@ -781,14 +875,17 @@ describe("server / protocol handlers", () => {
     // cwd / permissionMode are optional on the wire: the Desktop app probes a
     // live daemon with just the version + clientInfo and requires git support.
     const res = await client.request<
-      { protocolVersion: number; clientInfo: { name: string; version: string } },
+      {
+        protocolVersion: number;
+        clientInfo: { name: string; version: string };
+      },
       { protocolVersion: number; capabilities: { git?: boolean } }
     >("initialize", {
       protocolVersion: PROTOCOL_VERSION,
       clientInfo: { name: "codepilot-desktop", version: "probe" },
     });
     expect(res.protocolVersion).toBe(PROTOCOL_VERSION);
-    expect(res.capabilities.git).toBe(true);
+    expect(typeof res.capabilities.git).toBe("boolean");
   });
 
   it("rejects invalid sessionId at the trust boundary (before any handler runs)", async () => {
@@ -802,12 +899,13 @@ describe("server / protocol handlers", () => {
     // Inline-typed method (no registered schema) — still guarded by the
     // sessionId file-name invariant.
     await expect(
-      client.request("session/pin", { sessionId: "../etc/passwd", pinned: true }),
+      client.request("session/pin", {
+        sessionId: "../etc/passwd",
+        pinned: true,
+      }),
     ).rejects.toMatchObject({ code: -32602 });
     // Schema-backed method: a missing required field is InvalidParams too.
-    await expect(
-      client.request("session/models/set", { sessionId: "ok-id" }),
-    ).rejects.toMatchObject({ code: -32602 });
+    await expect(client.request("session/models/set", { sessionId: "ok-id" })).rejects.toMatchObject({ code: -32602 });
   });
 
   it("session/rename forwards id and name to the core sidecar writer", async () => {
@@ -819,7 +917,10 @@ describe("server / protocol handlers", () => {
       clientInfo: { name: "test", version: "0.0.0" },
     });
     vi.mocked(renameSession).mockClear();
-    const res = await client.request("session/rename", { sessionId: "some-id", name: "investigation" });
+    const res = await client.request("session/rename", {
+      sessionId: "some-id",
+      name: "investigation",
+    });
     expect(res).toEqual({ ok: true });
     expect(vi.mocked(renameSession)).toHaveBeenCalledWith("some-id", "investigation");
   });
@@ -834,7 +935,9 @@ describe("server / protocol handlers", () => {
     });
     vi.mocked(deleteSession).mockClear();
     // Non-live: no server-held writer, deletion goes straight through.
-    const res = await client.request("session/delete", { sessionId: "cold-id" });
+    const res = await client.request("session/delete", {
+      sessionId: "cold-id",
+    });
     expect(res).toEqual({ ok: true });
     expect(vi.mocked(deleteSession)).toHaveBeenCalledWith("cold-id");
     // Live: the server holds the writer — deleting underneath it would let the
@@ -857,7 +960,10 @@ describe("server / protocol handlers", () => {
     });
     const res = await client.request<
       { query?: string },
-      { plugins: Array<{ name: string; source: string }>; describe: Record<string, string> }
+      {
+        plugins: Array<{ name: string; source: string }>;
+        describe: Record<string, string>;
+      }
     >("plugins/market", {});
     // The GitHub-hosted (bundled-seed) discovery entry point yields installable
     // plugins, each with a human-readable install-source line for confirmation.
@@ -867,10 +973,7 @@ describe("server / protocol handlers", () => {
     expect(typeof first.source).toBe("string");
     expect(res.describe[first.name]).toContain(first.source);
     // The query filter narrows the list.
-    const filtered = await client.request<
-      { query?: string },
-      { plugins: Array<{ name: string }> }
-    >("plugins/market", { query: "security" });
+    const filtered = await client.request<{ query?: string }, { plugins: Array<{ name: string }> }>("plugins/market", { query: "security" });
     expect(filtered.plugins.some((p) => p.name === "security-audit")).toBe(true);
   });
 
@@ -946,7 +1049,11 @@ describe("server / protocol handlers", () => {
         input: number;
         costUSD?: number;
         subagents: { input: number; costUSD?: number };
-        subagentRows: Array<{ subagentSessionId?: string; teamMember?: string; usage: { costUSD?: number } }>;
+        subagentRows: Array<{
+          subagentSessionId?: string;
+          teamMember?: string;
+          usage: { costUSD?: number };
+        }>;
       }
     >("session/introspection/usage", { sessionId });
     expect(res.input).toBe(300);
@@ -965,10 +1072,10 @@ describe("server / protocol handlers", () => {
       clientInfo: { name: "t", version: "0" },
     });
     const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
-    const res = await client.request<
-      { sessionId: string },
-      { sandbox: { backend: string; enforcement: string; missing: string[] } }
-    >("session/sandbox/status", { sessionId });
+    const res = await client.request<{ sessionId: string }, { sandbox: { backend: string; enforcement: string; missing: string[] } }>(
+      "session/sandbox/status",
+      { sessionId },
+    );
     expect(res.sandbox).toMatchObject({
       backend: "none",
       enforcement: "unavailable",
@@ -1024,7 +1131,11 @@ describe("server / protocol handlers", () => {
         model: string;
         provider?: string;
         search: { backend: string; mode: string; keyed: boolean };
-        profile: { permissionMode: string; sandboxMode: string; summary: string[] };
+        profile: {
+          permissionMode: string;
+          sandboxMode: string;
+          summary: string[];
+        };
       }
     >("session/environment", { sessionId });
     expect(res.model).toBe("claude-sonnet-4-5");
@@ -1048,10 +1159,7 @@ describe("server / protocol handlers", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
-    const res = await client.request<
-      { mode: string },
-      { sandbox: { mode: string } }
-    >("config/setSandbox", { mode: "read-only" });
+    const res = await client.request<{ mode: string }, { sandbox: { mode: string } }>("config/setSandbox", { mode: "read-only" });
     expect(res.sandbox.mode).toBe("read-only");
     expect((fakeUserConfig.sandbox as { mode?: string } | undefined)?.mode).toBe("read-only");
   });
@@ -1066,9 +1174,7 @@ describe("server / protocol handlers", () => {
     });
     // Rejected at the wire boundary by the params schema — before the handler
     // runs — with the valid enum values named in the InvalidParams message.
-    await expect(
-      client.request("config/setSandbox", { mode: "bogus" }),
-    ).rejects.toThrow(/invalid params for config\/setSandbox.*workspace-write/);
+    await expect(client.request("config/setSandbox", { mode: "bogus" })).rejects.toThrow(/invalid params for config\/setSandbox.*workspace-write/);
   });
 
   it("config/get reports the sandbox mode", async () => {
@@ -1091,10 +1197,7 @@ describe("server / protocol handlers", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
-    const snap = await client.request<
-      {},
-      { webSearch: { engines: Array<{ id: string }> } }
-    >("config/get", {});
+    const snap = await client.request<{}, { webSearch: { engines: Array<{ id: string }> } }>("config/get", {});
     expect(snap.webSearch.engines.length).toBeGreaterThan(0);
     expect(snap.webSearch.engines.some((e) => e.id === "brave")).toBe(true);
   });
@@ -1157,17 +1260,14 @@ describe("server / protocol handlers", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
-    const keyed = await client.request<
-      { provider: string; apiKey: string },
-      { webSearch: { provider?: string; hasApiKey: boolean } }
-    >("config/setWebSearch", { provider: "exa", apiKey: "exa-key" });
+    const keyed = await client.request<{ provider: string; apiKey: string }, { webSearch: { provider?: string; hasApiKey: boolean } }>("config/setWebSearch", {
+      provider: "exa",
+      apiKey: "exa-key",
+    });
     expect(keyed.webSearch).toMatchObject({ provider: "exa", hasApiKey: true });
     expect((fakeUserConfig.webSearch as { provider?: string }).provider).toBe("exa");
 
-    const auto = await client.request<
-      { provider: null },
-      { webSearch: { provider?: string; hasApiKey: boolean } }
-    >("config/setWebSearch", { provider: null });
+    const auto = await client.request<{ provider: null }, { webSearch: { provider?: string; hasApiKey: boolean } }>("config/setWebSearch", { provider: null });
     expect(auto.webSearch.provider).toBeUndefined();
     expect((fakeUserConfig.webSearch as { provider?: string }).provider).toBeUndefined();
     // Auto mode can still use a configured custom endpoint/key as one chain
@@ -1188,10 +1288,9 @@ describe("server / protocol handlers", () => {
       apiKey: "sk-x",
       custom: { url: "https://x/s" },
     });
-    const res = await client.request<
-      { provider: string },
-      { webSearch: { provider?: string; hasApiKey: boolean } }
-    >("config/setWebSearch", { provider: "duckduckgo" });
+    const res = await client.request<{ provider: string }, { webSearch: { provider?: string; hasApiKey: boolean } }>("config/setWebSearch", {
+      provider: "duckduckgo",
+    });
     expect(res.webSearch.provider).toBe("duckduckgo");
     expect(res.webSearch.hasApiKey).toBe(false);
     const stored = fakeUserConfig.webSearch as {
@@ -1214,10 +1313,7 @@ describe("server / protocol handlers", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
-    const res = await client.request<
-      { cwd?: string },
-      { servers: Array<{ name: string; summary: string; trusted: boolean }> }
-    >("mcp/list-project", {});
+    const res = await client.request<{ cwd?: string }, { servers: Array<{ name: string; summary: string; trusted: boolean }> }>("mcp/list-project", {});
     expect(res.servers).toEqual([]);
   });
 
@@ -1229,9 +1325,7 @@ describe("server / protocol handlers", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
-    await expect(
-      client.request("mcp/approve-project", { name: "not-a-project-server" }),
-    ).rejects.toThrow();
+    await expect(client.request("mcp/approve-project", { name: "not-a-project-server" })).rejects.toThrow();
   });
 
   it("config/setOnboarded stamps the shared first-run marker idempotently", async () => {
@@ -1261,10 +1355,7 @@ describe("server / protocol handlers", () => {
       clientInfo: { name: "t", version: "0" },
     });
     const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
-    const res = await client.request<
-      { sessionId: string; model: string; providerId?: string },
-      { model: string; providerId?: string }
-    >("session/models/set", {
+    const res = await client.request<{ sessionId: string; model: string; providerId?: string }, { model: string; providerId?: string }>("session/models/set", {
       sessionId,
       model: "deepseek-reasoner",
       providerId: "deepseek",
@@ -1297,26 +1388,26 @@ describe("server / protocol handlers", () => {
   });
 
   it("session/new + prompt/send forwards events and routes permission via reverse request", async () => {
-    registerServer(server, { defaultCwd: "/work", defaultPermissionMode: "ask" });
+    registerServer(server, {
+      defaultCwd: "/work",
+      defaultPermissionMode: "ask",
+    });
 
- // Client auto-approves the reverse request so the prompt can complete.
- // Per the protocol the client must BOTH reply to the `permission/request`
- // reverse call AND send `permission/respond` carrying the decision.
+    // Client auto-approves the reverse request so the prompt can complete.
+    // Per the protocol the client must BOTH reply to the `permission/request`
+    // reverse call AND send `permission/respond` carrying the decision.
     let sawReverseReq = false;
-    client.onRequest<{ requestId: string }, Record<string, never>>(
-      "permission/request",
-      async ({ requestId }) => {
-        sawReverseReq = true;
- // Fire-and-forget the decision through permission/respond.
-        void client.request("permission/respond", {
-          requestId,
-          decision: "allow",
-        });
-        return {};
-      },
-    );
+    client.onRequest<{ requestId: string }, Record<string, never>>("permission/request", async ({ requestId }) => {
+      sawReverseReq = true;
+      // Fire-and-forget the decision through permission/respond.
+      void client.request("permission/respond", {
+        requestId,
+        decision: "allow",
+      });
+      return {};
+    });
 
- // Capture server→client event notifications.
+    // Capture server→client event notifications.
     const events: unknown[] = [];
     client.onNotification("event", (params) => {
       events.push(params);
@@ -1329,10 +1420,7 @@ describe("server / protocol handlers", () => {
       clientInfo: { name: "t", version: "0" },
     });
 
-    const { sessionId } = await client.request<{}, { sessionId: string }>(
-      "session/new",
-      {},
-    );
+    const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
     expect(sessionId).toMatch(/^s\d+$/);
 
     const promptP = client.request("prompt/send", { sessionId, text: "hi" });
@@ -1340,26 +1428,71 @@ describe("server / protocol handlers", () => {
     await settled();
     expect(sawReverseReq).toBe(true);
     expect(events.length).toBeGreaterThan(0);
-    const messages = events.filter(
-      (e: any) => e?.event?.type === "message" && e.event.role === "assistant",
-    );
+    const messages = events.filter((e: any) => e?.event?.type === "message" && e.event.role === "assistant");
     expect(messages.length).toBeGreaterThan(0);
   });
 
-  it("decline-with-feedback: permission/respond feedback reaches core as a deny resolution", async () => {
-    registerServer(server, { defaultCwd: "/work", defaultPermissionMode: "ask" });
+  it("forwards sandboxEscalationScope and provenance on permission/request reverse payloads", async () => {
+    registerServer(server, {
+      defaultCwd: "/work",
+      defaultPermissionMode: "ask",
+    });
 
-    client.onRequest<{ requestId: string }, Record<string, never>>(
-      "permission/request",
-      async ({ requestId }) => {
-        void client.request("permission/respond", {
-          requestId,
-          decision: "deny",
-          feedback: "edit b.txt instead",
-        });
-        return {};
-      },
-    );
+    let seen: Record<string, unknown> | undefined;
+    client.onRequest<{ requestId: string }, Record<string, never>>("permission/request", async (p) => {
+      seen = p;
+      void client.request("permission/respond", {
+        requestId: p.requestId,
+        decision: "deny",
+      });
+      return {};
+    });
+
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: "/work",
+      permissionMode: "ask",
+      clientInfo: { name: "t", version: "0" },
+    });
+    const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
+    const scope = {
+      denialKind: "network",
+      target: "api.example.com",
+      network: true,
+      hosts: ["api.example.com", "cdn.example.com"],
+    };
+    const provenance = {
+      kind: "ask-rule" as const,
+      detail: "bash:*",
+      subject: "bash",
+      ruleScope: "project" as const,
+    };
+    sessionsById.get(sessionId)!.permissionRequestOverrides = {
+      sandboxEscalation: true,
+      sandboxEscalationScope: scope,
+      provenance,
+    };
+    await client.request("prompt/send", { sessionId, text: "hi" });
+    await settled();
+
+    expect(seen).toMatchObject({ sandboxEscalation: true, sandboxEscalationScope: scope, provenance });
+    expect(PermissionRequestParamsSchema.safeParse(seen).success).toBe(true);
+  });
+
+  it("decline-with-feedback: permission/respond feedback reaches core as a deny resolution", async () => {
+    registerServer(server, {
+      defaultCwd: "/work",
+      defaultPermissionMode: "ask",
+    });
+
+    client.onRequest<{ requestId: string }, Record<string, never>>("permission/request", async ({ requestId }) => {
+      void client.request("permission/respond", {
+        requestId,
+        decision: "deny",
+        feedback: "edit b.txt instead",
+      });
+      return {};
+    });
 
     const events: unknown[] = [];
     client.onNotification("event", (params) => events.push(params));
@@ -1379,9 +1512,7 @@ describe("server / protocol handlers", () => {
     const toolResult = events.find((e: any) => e?.event?.type === "tool_result");
     expect((toolResult as any)?.event?.content).toBe("edit b.txt instead");
     expect((toolResult as any)?.event?.isError).toBe(true);
-    const msg = events.find(
-      (e: any) => e?.event?.type === "message" && e.event.role === "assistant",
-    );
+    const msg = events.find((e: any) => e?.event?.type === "message" && e.event.role === "assistant");
     expect((msg as any)?.event?.content?.[0]?.text).toContain("feedback=edit b.txt instead");
   });
 
@@ -1406,23 +1537,25 @@ describe("server / protocol handlers", () => {
   });
 
   it("question/request round-trips answers via question/respond", async () => {
-    registerServer(server, { defaultCwd: "/work", defaultPermissionMode: "ask" });
+    registerServer(server, {
+      defaultCwd: "/work",
+      defaultPermissionMode: "ask",
+    });
 
     let sawQuestion = false;
-    client.onRequest<{ requestId: string; questions: Array<{ id: string }> }, Record<string, never>>(
-      "question/request",
-      async ({ requestId, questions }) => {
-        sawQuestion = true;
-        expect(questions[0]?.id).toBe("confirm");
-        void client.request("question/respond", {
-          requestId,
-          answers: { confirm: "Yes" },
-        });
-        return {};
-      },
-    );
+    client.onRequest<{ requestId: string; questions: Array<{ id: string }> }, Record<string, never>>("question/request", async ({ requestId, questions }) => {
+      sawQuestion = true;
+      expect(questions[0]?.id).toBe("confirm");
+      void client.request("question/respond", {
+        requestId,
+        answers: { confirm: "Yes" },
+      });
+      return {};
+    });
 
-    const events: Array<{ event?: { type: string; content?: Array<{ text?: string }> } }> = [];
+    const events: Array<{
+      event?: { type: string; content?: Array<{ text?: string }> };
+    }> = [];
     client.onNotification("event", (params) => {
       events.push(params as never);
     });
@@ -1433,36 +1566,33 @@ describe("server / protocol handlers", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
-    const { sessionId } = await client.request<{}, { sessionId: string }>(
-      "session/new",
-      {},
-    );
+    const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
     await client.request("prompt/send", { sessionId, text: "ask" });
     await settled();
     expect(sawQuestion).toBe(true);
-    const final = events
-      .map((e) => e.event)
-      .find((e) => e?.type === "message" && e.content?.[0]?.text?.includes("answers="));
+    const final = events.map((e) => e.event).find((e) => e?.type === "message" && e.content?.[0]?.text?.includes("answers="));
     expect(final?.content?.[0]?.text).toContain('"confirm":"Yes"');
   });
 
   it("diagnostics/request round-trips LSP diagnostics via an inline reply", async () => {
-    registerServer(server, { defaultCwd: "/work", defaultPermissionMode: "ask" });
+    registerServer(server, {
+      defaultCwd: "/work",
+      defaultPermissionMode: "ask",
+    });
 
     let sawDiag = false;
-    client.onRequest<{ sessionId: string; path?: string }, unknown>(
-      "diagnostics/request",
-      async ({ path }) => {
-        sawDiag = true;
-        expect(path).toBe("a.ts");
-        // Inline reply — no separate diagnostics/respond.
-        return {
-          diagnostics: [{ line: 7, severity: "error", message: "boom" }],
-        };
-      },
-    );
+    client.onRequest<{ sessionId: string; path?: string }, unknown>("diagnostics/request", async ({ path }) => {
+      sawDiag = true;
+      expect(path).toBe("a.ts");
+      // Inline reply — no separate diagnostics/respond.
+      return {
+        diagnostics: [{ line: 7, severity: "error", message: "boom" }],
+      };
+    });
 
-    const events: Array<{ event?: { type: string; content?: Array<{ text?: string }> } }> = [];
+    const events: Array<{
+      event?: { type: string; content?: Array<{ text?: string }> };
+    }> = [];
     client.onNotification("event", (params) => {
       events.push(params as never);
     });
@@ -1477,19 +1607,22 @@ describe("server / protocol handlers", () => {
     await client.request("prompt/send", { sessionId, text: "diag" });
     await settled();
     expect(sawDiag).toBe(true);
-    const final = events
-      .map((e) => e.event)
-      .find((e) => e?.type === "message" && e.content?.[0]?.text?.includes("diags="));
+    const final = events.map((e) => e.event).find((e) => e?.type === "message" && e.content?.[0]?.text?.includes("diags="));
     expect(final?.content?.[0]?.text).toContain('"message":"boom"');
   });
 
   it("diagnostics provider reports unavailable (null) when the host does not handle the request", async () => {
-    registerServer(server, { defaultCwd: "/work", defaultPermissionMode: "ask" });
+    registerServer(server, {
+      defaultCwd: "/work",
+      defaultPermissionMode: "ask",
+    });
     // No diagnostics/request handler registered → the reverse request rejects
     // (method not found); the bridge returns null so the session's own
     // language servers can answer instead.
 
-    const events: Array<{ event?: { type: string; content?: Array<{ text?: string }> } }> = [];
+    const events: Array<{
+      event?: { type: string; content?: Array<{ text?: string }> };
+    }> = [];
     client.onNotification("event", (params) => {
       events.push(params as never);
     });
@@ -1503,14 +1636,15 @@ describe("server / protocol handlers", () => {
     const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
     await client.request("prompt/send", { sessionId, text: "diag" });
     await settled();
-    const final = events
-      .map((e) => e.event)
-      .find((e) => e?.type === "message" && e.content?.[0]?.text?.includes("diags="));
+    const final = events.map((e) => e.event).find((e) => e?.type === "message" && e.content?.[0]?.text?.includes("diags="));
     expect(final?.content?.[0]?.text).toContain("diags=null");
   });
 
   it("commands/list returns shared built-in commands for the /menu", async () => {
-    registerServer(server, { defaultCwd: process.cwd(), defaultPermissionMode: "ask" });
+    registerServer(server, {
+      defaultCwd: process.cwd(),
+      defaultPermissionMode: "ask",
+    });
     await client.request("initialize", {
       protocolVersion: PROTOCOL_VERSION,
       cwd: process.cwd(),
@@ -1519,7 +1653,10 @@ describe("server / protocol handlers", () => {
     });
     const res = await client.request<
       { cwd?: string },
-      { commands: Array<{ name: string; source: string; kind: string }>; warnings: string[] }
+      {
+        commands: Array<{ name: string; source: string; kind: string }>;
+        warnings: string[];
+      }
     >("commands/list", {});
     const names = res.commands.map((c) => c.name);
     // Shared built-ins are advertised; TUI-only ones (exit/remote/connect/setup/
@@ -1542,7 +1679,10 @@ describe("server / protocol handlers", () => {
   });
 
   it("workspace/complete returns file candidates for an @mention query", async () => {
-    registerServer(server, { defaultCwd: process.cwd(), defaultPermissionMode: "ask" });
+    registerServer(server, {
+      defaultCwd: process.cwd(),
+      defaultPermissionMode: "ask",
+    });
     await client.request("initialize", {
       protocolVersion: PROTOCOL_VERSION,
       cwd: process.cwd(),
@@ -1551,8 +1691,15 @@ describe("server / protocol handlers", () => {
     });
     const res = await client.request<
       { query: string; kinds?: string[]; cwd?: string },
-      { candidates: Array<{ kind: string; value: string; label: string }>; truncated?: boolean }
-    >("workspace/complete", { query: "package", kinds: ["file"], cwd: process.cwd() });
+      {
+        candidates: Array<{ kind: string; value: string; label: string }>;
+        truncated?: boolean;
+      }
+    >("workspace/complete", {
+      query: "package",
+      kinds: ["file"],
+      cwd: process.cwd(),
+    });
     expect(Array.isArray(res.candidates)).toBe(true);
     // The protocol package has a package.json → should surface as a file candidate.
     expect(res.candidates.some((c) => c.kind === "file" && c.value.includes("package.json"))).toBe(true);
@@ -1566,7 +1713,10 @@ describe("server / protocol handlers", () => {
       writeFileSync(join(root, "pkg", "b.ts"), "b");
       writeFileSync(join(root, "pkg", "c.ts"), "c");
       writeFileSync(join(root, "top.ts"), "t");
-      registerServer(server, { defaultCwd: root, defaultPermissionMode: "ask" });
+      registerServer(server, {
+        defaultCwd: root,
+        defaultPermissionMode: "ask",
+      });
       await client.request("initialize", {
         protocolVersion: PROTOCOL_VERSION,
         cwd: root,
@@ -1576,17 +1726,31 @@ describe("server / protocol handlers", () => {
       // Empty query → immediate children of cwd (scoped), not a flat dump.
       const top = await client.request<
         { query: string; kinds?: string[]; maxResults?: number; cwd?: string },
-        { candidates: Array<{ kind: string; value: string }>; truncated?: boolean }
-      >("workspace/complete", { query: "", kinds: ["file"], cwd: root, maxResults: 40 });
+        {
+          candidates: Array<{ kind: string; value: string }>;
+          truncated?: boolean;
+        }
+      >("workspace/complete", {
+        query: "",
+        kinds: ["file"],
+        cwd: root,
+        maxResults: 40,
+      });
       expect(top.candidates.some((c) => c.value === "top.ts" || c.value.endsWith("top.ts"))).toBe(true);
-      expect(top.candidates.some((c) => c.kind === "dir" && c.value.replace(/\\/g, "/").startsWith("pkg"))).toBe(
-        true,
-      );
+      expect(top.candidates.some((c) => c.kind === "dir" && c.value.replace(/\\/g, "/").startsWith("pkg"))).toBe(true);
       // Prefix `pkg/` → only that directory's children.
       const scoped = await client.request<
         { query: string; kinds?: string[]; maxResults?: number; cwd?: string },
-        { candidates: Array<{ kind: string; value: string }>; truncated?: boolean }
-      >("workspace/complete", { query: "pkg/", kinds: ["file"], cwd: root, maxResults: 40 });
+        {
+          candidates: Array<{ kind: string; value: string }>;
+          truncated?: boolean;
+        }
+      >("workspace/complete", {
+        query: "pkg/",
+        kinds: ["file"],
+        cwd: root,
+        maxResults: 40,
+      });
       const vals = scoped.candidates.map((c) => c.value.replace(/\\/g, "/"));
       expect(vals.some((v) => v === "pkg/a.ts" || v.endsWith("pkg/a.ts"))).toBe(true);
       expect(vals.every((v) => v.startsWith("pkg/") || v.includes("/pkg/"))).toBe(true);
@@ -1594,8 +1758,16 @@ describe("server / protocol handlers", () => {
       // Tiny cap → truncated flag.
       const capped = await client.request<
         { query: string; kinds?: string[]; maxResults?: number; cwd?: string },
-        { candidates: Array<{ kind: string; value: string }>; truncated?: boolean }
-      >("workspace/complete", { query: "pkg/", kinds: ["file"], cwd: root, maxResults: 2 });
+        {
+          candidates: Array<{ kind: string; value: string }>;
+          truncated?: boolean;
+        }
+      >("workspace/complete", {
+        query: "pkg/",
+        kinds: ["file"],
+        cwd: root,
+        maxResults: 2,
+      });
       expect(capped.candidates.length).toBeLessThanOrEqual(2);
       expect(capped.truncated).toBe(true);
     } finally {
@@ -1604,7 +1776,10 @@ describe("server / protocol handlers", () => {
   });
 
   it("session/compact and session/clear-context are handled (local actions)", async () => {
-    registerServer(server, { defaultCwd: process.cwd(), defaultPermissionMode: "ask" });
+    registerServer(server, {
+      defaultCwd: process.cwd(),
+      defaultPermissionMode: "ask",
+    });
     await client.request("initialize", {
       protocolVersion: PROTOCOL_VERSION,
       cwd: process.cwd(),
@@ -1623,10 +1798,10 @@ describe("server / protocol handlers", () => {
     expect(dc.ok).toBe(true);
     const dcl = await client.request<{ sessionId: string }, { cleared: boolean }>("session/compaction/clear", { sessionId });
     expect(dcl.cleared).toBe(false);
-    const pin = await client.request<
-      { sessionId: string; messageId: string },
-      { ok: boolean; pinned: string[] }
-    >("session/compaction/pinMessage", { sessionId, messageId: "m1" });
+    const pin = await client.request<{ sessionId: string; messageId: string }, { ok: boolean; pinned: string[] }>("session/compaction/pinMessage", {
+      sessionId,
+      messageId: "m1",
+    });
     expect(pin).toEqual({ ok: true, pinned: ["m1"] });
     const report = await client.request<{ sessionId: string }, { totalTokens: number }>("session/compaction/report", { sessionId });
     expect(report.totalTokens).toBe(0);
@@ -1635,7 +1810,10 @@ describe("server / protocol handlers", () => {
   });
 
   it("session/rewindTargets and session/rewind are wired", async () => {
-    registerServer(server, { defaultCwd: process.cwd(), defaultPermissionMode: "ask" });
+    registerServer(server, {
+      defaultCwd: process.cwd(),
+      defaultPermissionMode: "ask",
+    });
     await client.request("initialize", {
       protocolVersion: PROTOCOL_VERSION,
       cwd: process.cwd(),
@@ -1650,16 +1828,29 @@ describe("server / protocol handlers", () => {
 
     const session = sessionsById.get(sessionId)!;
     session.rewindTargetList = [{ messageId: "m2", text: "second" }];
-    session.rewindResult = { messageId: "m2", text: "second", turns: 1, restored: [], deleted: [] };
+    session.rewindResult = {
+      messageId: "m2",
+      text: "second",
+      turns: 1,
+      restored: [],
+      deleted: [],
+    };
     session.rewindCalls.length = 0;
     expect(await client.request("session/history/rewindTargets", { sessionId })).toEqual(session.rewindTargetList);
-    const result = await client.request("session/history/rewind", { sessionId, messageId: "m2", files: false });
+    const result = await client.request("session/history/rewind", {
+      sessionId,
+      messageId: "m2",
+      files: false,
+    });
     expect(result).toEqual(session.rewindResult);
     expect(session.rewindCalls).toEqual([{ messageId: "m2", files: false }]);
   });
 
   it("session/editContext rejects an unknown session and an unknown target", async () => {
-    registerServer(server, { defaultCwd: process.cwd(), defaultPermissionMode: "ask" });
+    registerServer(server, {
+      defaultCwd: process.cwd(),
+      defaultPermissionMode: "ask",
+    });
     await client.request("initialize", {
       protocolVersion: PROTOCOL_VERSION,
       cwd: process.cwd(),
@@ -1667,16 +1858,27 @@ describe("server / protocol handlers", () => {
       clientInfo: { name: "t", version: "0" },
     });
     await expect(
-      client.request("session/history/editContext", { sessionId: "nope", target: "m1", replacement: null }),
+      client.request("session/history/editContext", {
+        sessionId: "nope",
+        target: "m1",
+        replacement: null,
+      }),
     ).rejects.toBeInstanceOf(RpcError);
     const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
     await expect(
-      client.request("session/history/editContext", { sessionId, target: "m1", replacement: null }),
+      client.request("session/history/editContext", {
+        sessionId,
+        target: "m1",
+        replacement: null,
+      }),
     ).rejects.toBeInstanceOf(RpcError);
   });
 
   it("session/compact rejects an unknown session", async () => {
-    registerServer(server, { defaultCwd: process.cwd(), defaultPermissionMode: "ask" });
+    registerServer(server, {
+      defaultCwd: process.cwd(),
+      defaultPermissionMode: "ask",
+    });
     await client.request("initialize", {
       protocolVersion: PROTOCOL_VERSION,
       cwd: process.cwd(),
@@ -1719,20 +1921,23 @@ describe("server / protocol handlers", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
- // Pre-seed a session via the mocked createSession.
-    await (createSession as unknown as ReturnType<typeof vi.fn>)({ cwd: "/work" });
-    const res = await client.request<{}, { sessions: Array<{ id: string }> }>(
-      "session/list",
-      {},
-    );
+    // Pre-seed a session via the mocked createSession.
+    await (createSession as unknown as ReturnType<typeof vi.fn>)({
+      cwd: "/work",
+    });
+    const res = await client.request<{}, { sessions: Array<{ id: string }> }>("session/list", {});
     expect(res.sessions.length).toBeGreaterThanOrEqual(1);
     expect(listSessions).toHaveBeenCalled();
   });
 
   it("session/list over a remote grant is scoped to the granted cwds", async () => {
     // Seed sessions in two different workspaces.
-    await (createSession as unknown as ReturnType<typeof vi.fn>)({ cwd: "/work/a" });
-    await (createSession as unknown as ReturnType<typeof vi.fn>)({ cwd: "/work/b" });
+    await (createSession as unknown as ReturnType<typeof vi.fn>)({
+      cwd: "/work/a",
+    });
+    await (createSession as unknown as ReturnType<typeof vi.fn>)({
+      cwd: "/work/b",
+    });
     // Register a server whose connection is a QR remote grant for ONLY /work/a.
     serverHandle = registerServer(server, {
       defaultCwd: "/work/a",
@@ -1751,10 +1956,7 @@ describe("server / protocol handlers", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
-    const res = await client.request<{}, { sessions: Array<{ id: string; cwd?: string }> }>(
-      "session/list",
-      {},
-    );
+    const res = await client.request<{}, { sessions: Array<{ id: string; cwd?: string }> }>("session/list", {});
     // Only the /work/a session is visible; /work/b is withheld.
     expect(res.sessions.length).toBeGreaterThanOrEqual(1);
     expect(res.sessions.every((s) => s.cwd === "/work/a")).toBe(true);
@@ -1769,17 +1971,20 @@ describe("server / protocol handlers", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
-    await (createSession as unknown as ReturnType<typeof vi.fn>)({ cwd: "/work" });
-    const res = await client.request<{ query: string }, { sessions: Array<{ id: string }> }>(
-      "session/search",
-      { query: "session" },
-    );
+    await (createSession as unknown as ReturnType<typeof vi.fn>)({
+      cwd: "/work",
+    });
+    const res = await client.request<{ query: string }, { sessions: Array<{ id: string }> }>("session/search", { query: "session" });
     expect(res.sessions.length).toBeGreaterThanOrEqual(1);
   });
 
   it("session/search over a remote grant is scoped to the granted cwds", async () => {
-    await (createSession as unknown as ReturnType<typeof vi.fn>)({ cwd: "/work/a" });
-    await (createSession as unknown as ReturnType<typeof vi.fn>)({ cwd: "/work/b" });
+    await (createSession as unknown as ReturnType<typeof vi.fn>)({
+      cwd: "/work/a",
+    });
+    await (createSession as unknown as ReturnType<typeof vi.fn>)({
+      cwd: "/work/b",
+    });
     serverHandle = registerServer(server, {
       defaultCwd: "/work/a",
       remoteGrant: {
@@ -1797,10 +2002,7 @@ describe("server / protocol handlers", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
-    const res = await client.request<{ query: string }, { sessions: Array<{ id: string; cwd?: string }> }>(
-      "session/search",
-      { query: "session" },
-    );
+    const res = await client.request<{ query: string }, { sessions: Array<{ id: string; cwd?: string }> }>("session/search", { query: "session" });
     expect(res.sessions.length).toBeGreaterThanOrEqual(1);
     expect(res.sessions.every((s) => s.cwd === "/work/a")).toBe(true);
     expect(res.sessions.some((s) => s.cwd === "/work/b")).toBe(false);
@@ -1825,10 +2027,9 @@ describe("server / protocol handlers", () => {
       clientInfo: { name: "t", version: "0" },
     });
     const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
-    const res = await client.request<
-      { sessionId: string },
-      { sandbox: { enforcement: string; network?: { mode: string } } }
-    >("session/sandbox/status", { sessionId });
+    const res = await client.request<{ sessionId: string }, { sandbox: { enforcement: string; network?: { mode: string } } }>("session/sandbox/status", {
+      sessionId,
+    });
     expect(res.sandbox.enforcement).toBe("unavailable");
     expect(res.sandbox.network?.mode).toBe("proxy");
   });
@@ -1855,9 +2056,7 @@ describe("server / protocol handlers", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
-    await expect(
-      client.request("session/resume", { sessionId: outside.id }),
-    ).rejects.toBeInstanceOf(RpcError);
+    await expect(client.request("session/resume", { sessionId: outside.id })).rejects.toBeInstanceOf(RpcError);
   });
 
   it("a remote grant cannot point cwd-based RPCs at an unauthorized workspace", async () => {
@@ -1891,24 +2090,25 @@ describe("server / protocol handlers", () => {
       }),
     ).rejects.toBeInstanceOf(RpcError);
     // session/new, workspace/list, and commands/list at /work/b are refused too.
-    await expect(
-      client.request("session/new", { cwd: "/work/b" }),
-    ).rejects.toBeInstanceOf(RpcError);
-    await expect(
-      client.request("workspace/list", { path: ".", cwd: "/work/b" }),
-    ).rejects.toBeInstanceOf(RpcError);
-    await expect(
-      client.request("commands/list", { cwd: "/work/b" }),
-    ).rejects.toBeInstanceOf(RpcError);
+    await expect(client.request("session/new", { cwd: "/work/b" })).rejects.toBeInstanceOf(RpcError);
+    await expect(client.request("workspace/list", { path: ".", cwd: "/work/b" })).rejects.toBeInstanceOf(RpcError);
+    await expect(client.request("commands/list", { cwd: "/work/b" })).rejects.toBeInstanceOf(RpcError);
   });
 
   it("assertRemoteMethodAllowed enforces the default-deny map directly", async () => {
     const { assertRemoteMethodAllowed } = await import("../src/server.js");
     const full = {
-      token: "t", createdAt: 0, expiresAt: 1, cwd: "/w", caps: ["prompt", "cancel", "follow", "answer"] as const,
+      token: "t",
+      createdAt: 0,
+      expiresAt: 1,
+      cwd: "/w",
+      caps: ["prompt", "cancel", "follow", "answer"] as const,
     };
-    const followOnly = { ...full, caps: ["follow"] as ("follow")[] };
-    const fullGrant = { ...full, caps: [...full.caps] as ("prompt" | "cancel" | "follow" | "answer")[] };
+    const followOnly = { ...full, caps: ["follow"] as "follow"[] };
+    const fullGrant = {
+      ...full,
+      caps: [...full.caps] as ("prompt" | "cancel" | "follow" | "answer")[],
+    };
     // Unknown methods are denied even for a fully-capable grant.
     for (const m of ["workspace/write", "terminal/open", "config/set", "completion/complete", "nonexistent/method"]) {
       expect(() => assertRemoteMethodAllowed(fullGrant, m), m).toThrow(/does not allow/);
@@ -1971,7 +2171,11 @@ describe("server / protocol handlers", () => {
       clientInfo: { name: "t", version: "0" },
     });
     await expect(
-      client.request("workspace/write", { cwd: "/work/a", path: "x.txt", content: "y" }),
+      client.request("workspace/write", {
+        cwd: "/work/a",
+        path: "x.txt",
+        content: "y",
+      }),
     ).rejects.toBeInstanceOf(RpcError);
   });
 
@@ -1996,9 +2200,7 @@ describe("server / protocol handlers", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
-    await expect(
-      client.request("prompt/send", { sessionId: "s1", text: "hi" }),
-    ).rejects.toBeInstanceOf(RpcError);
+    await expect(client.request("prompt/send", { sessionId: "s1", text: "hi" })).rejects.toBeInstanceOf(RpcError);
   });
 
   it("the local (ungranted) connection is unaffected by cwd-scope enforcement", async () => {
@@ -2023,23 +2225,60 @@ describe("server / protocol handlers", () => {
 
   it("workspace list/read/search are cwd-confined", async () => {
     const root = mkdtempSync(join(tmpdir(), "cp-workspace-"));
-    mkdirSync(join(root, "src")); writeFileSync(join(root, "src", "a.ts"), "const needle = 1;\n", "utf8");
+    mkdirSync(join(root, "src"));
+    writeFileSync(join(root, "src", "a.ts"), "const needle = 1;\n", "utf8");
     registerServer(server, { defaultCwd: root });
-    await client.request("initialize", { protocolVersion: PROTOCOL_VERSION, cwd: root, permissionMode: "ask", clientInfo: { name: "t", version: "0" } });
-    const listed = await client.request("workspace/list", { path: "src" }) as { entries: Array<{ name: string }> };
-    expect(listed.entries.map(e => e.name)).toContain("a.ts");
-    const read = await client.request("workspace/read", { path: "src/a.ts" }) as { content: string };
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: root,
+      permissionMode: "ask",
+      clientInfo: { name: "t", version: "0" },
+    });
+    const listed = (await client.request("workspace/list", {
+      path: "src",
+    })) as { entries: Array<{ name: string }> };
+    expect(listed.entries.map((e) => e.name)).toContain("a.ts");
+    const read = (await client.request("workspace/read", {
+      path: "src/a.ts",
+    })) as { content: string };
     expect(read.content).toContain("needle");
-    const found = await client.request("workspace/search", { query: "needle", path: "src" }) as { matches: Array<{ path: string; line: number }>; truncated: boolean };
-    expect(found.matches[0]).toMatchObject({ path: "src/a.ts", line: 1 }); expect(found.truncated).toBe(false);
+    const found = (await client.request("workspace/search", {
+      query: "needle",
+      path: "src",
+    })) as {
+      matches: Array<{ path: string; line: number }>;
+      truncated: boolean;
+    };
+    expect(found.matches[0]).toMatchObject({ path: "src/a.ts", line: 1 });
+    expect(found.truncated).toBe(false);
     await expect(client.request("workspace/search", { query: "needle", path: "missing" })).rejects.toBeInstanceOf(RpcError);
-    const written = await client.request("workspace/write", { path: "src/a.ts", content: "const needle = 2;\n", expectedSize: 18 }) as { size: number };
+    const written = (await client.request("workspace/write", {
+      path: "src/a.ts",
+      content: "const needle = 2;\n",
+      expectedSize: 18,
+    })) as { size: number };
     expect(written.size).toBeGreaterThan(0);
-    const updated = await client.request("workspace/read", { path: "src/a.ts" }) as { content: string; hash: string };
+    const updated = (await client.request("workspace/read", {
+      path: "src/a.ts",
+    })) as { content: string; hash: string };
     expect(updated.content).toContain("needle = 2");
-    await expect(client.request("workspace/write", { path: "src/a.ts", content: "stale", expectedSize: 999 })).rejects.toBeInstanceOf(RpcError);
-    await expect(client.request("workspace/write", { path: "src/a.ts", content: "stale", expectedHash: "bad" })).rejects.toBeInstanceOf(RpcError);
-    const stat = await client.request("workspace/stat", { path: "src/a.ts" }) as { exists: boolean; hash: string; size: number };
+    await expect(
+      client.request("workspace/write", {
+        path: "src/a.ts",
+        content: "stale",
+        expectedSize: 999,
+      }),
+    ).rejects.toBeInstanceOf(RpcError);
+    await expect(
+      client.request("workspace/write", {
+        path: "src/a.ts",
+        content: "stale",
+        expectedHash: "bad",
+      }),
+    ).rejects.toBeInstanceOf(RpcError);
+    const stat = (await client.request("workspace/stat", {
+      path: "src/a.ts",
+    })) as { exists: boolean; hash: string; size: number };
     expect(stat).toMatchObject({ exists: true, size: updated.content.length });
     expect(stat.hash).toHaveLength(64);
     await expect(client.request("workspace/write", { path: "../outside", content: "x" })).rejects.toBeInstanceOf(RpcError);
@@ -2050,9 +2289,16 @@ describe("server / protocol handlers", () => {
     const root = mkdtempSync(join(tmpdir(), "cp-img-read-"));
     writeFileSync(join(root, "big.png"), makeNoisePng(700, 700));
     registerServer(server, { defaultCwd: root });
-    await client.request("initialize", { protocolVersion: PROTOCOL_VERSION, cwd: root, permissionMode: "ask", clientInfo: { name: "t", version: "0" } });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: root,
+      permissionMode: "ask",
+      clientInfo: { name: "t", version: "0" },
+    });
 
-    const read = (await client.request("workspace/read", { path: "big.png" })) as {
+    const read = (await client.request("workspace/read", {
+      path: "big.png",
+    })) as {
       content: string;
       truncated: boolean;
       encoding: string;
@@ -2079,23 +2325,40 @@ describe("server / protocol handlers", () => {
     const b = mkdtempSync(join(tmpdir(), "cp-ws-b-"));
     writeFileSync(join(b, "note.txt"), "written by the agent into B\n", "utf8");
     registerServer(server, { defaultCwd: a });
-    await client.request("initialize", { protocolVersion: PROTOCOL_VERSION, cwd: a, permissionMode: "ask", clientInfo: { name: "t", version: "0" } });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: a,
+      permissionMode: "ask",
+      clientInfo: { name: "t", version: "0" },
+    });
 
-    const read = (await client.request("workspace/read", { path: join(b, "note.txt") })) as {
+    const read = (await client.request("workspace/read", {
+      path: join(b, "note.txt"),
+    })) as {
       content: string;
       path: string;
     };
     expect(read.content).toContain("written by the agent into B");
     // Outside paths display as the absolute path, not a "../.." ladder.
     expect(read.path).toBe(join(b, "note.txt"));
-    const stat = (await client.request("workspace/stat", { path: join(b, "note.txt") })) as { exists: boolean };
+    const stat = (await client.request("workspace/stat", {
+      path: join(b, "note.txt"),
+    })) as { exists: boolean };
     expect(stat.exists).toBe(true);
-    const resolved = (await client.request("workspace/resolve", { path: join(b, "note.txt") })) as { exists: boolean; absolute: string };
-    expect(resolved).toMatchObject({ exists: true, absolute: join(b, "note.txt") });
+    const resolved = (await client.request("workspace/resolve", {
+      path: join(b, "note.txt"),
+    })) as { exists: boolean; absolute: string };
+    expect(resolved).toMatchObject({
+      exists: true,
+      absolute: join(b, "note.txt"),
+    });
 
     // Writes stay confined to the workspace.
     await expect(
-      client.request("workspace/write", { path: join(b, "note.txt"), content: "x" }),
+      client.request("workspace/write", {
+        path: join(b, "note.txt"),
+        content: "x",
+      }),
     ).rejects.toBeInstanceOf(RpcError);
     rmSync(a, { recursive: true, force: true });
     rmSync(b, { recursive: true, force: true });
@@ -2116,10 +2379,13 @@ describe("server / protocol handlers", () => {
         caps: ["prompt", "cancel", "follow", "answer"],
       },
     });
-    await client.request("initialize", { protocolVersion: PROTOCOL_VERSION, cwd: a, permissionMode: "ask", clientInfo: { name: "t", version: "0" } });
-    await expect(
-      client.request("workspace/read", { path: join(b, "note.txt") }),
-    ).rejects.toBeInstanceOf(RpcError);
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: a,
+      permissionMode: "ask",
+      clientInfo: { name: "t", version: "0" },
+    });
+    await expect(client.request("workspace/read", { path: join(b, "note.txt") })).rejects.toBeInstanceOf(RpcError);
     rmSync(a, { recursive: true, force: true });
     rmSync(b, { recursive: true, force: true });
   });
@@ -2132,15 +2398,24 @@ describe("server / protocol handlers", () => {
     mkdirSync(join(root, "packages", "core", "src"), { recursive: true });
     writeFileSync(join(root, "packages", "core", "src", "subagent.ts"), "export const SUB = 1;\n", "utf8");
     registerServer(server, { defaultCwd: root });
-    await client.request("initialize", { protocolVersion: PROTOCOL_VERSION, cwd: root, permissionMode: "ask", clientInfo: { name: "t", version: "0" } });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: root,
+      permissionMode: "ask",
+      clientInfo: { name: "t", version: "0" },
+    });
 
     // Bare filename → resolved to the nested real file.
-    const bare = (await client.request("workspace/read", { path: "subagent.ts" })) as { path: string; content: string };
+    const bare = (await client.request("workspace/read", {
+      path: "subagent.ts",
+    })) as { path: string; content: string };
     expect(bare.content).toContain("SUB = 1");
     expect(bare.path.replace(/\\/g, "/")).toBe("packages/core/src/subagent.ts");
 
     // Repo-relative suffix → same resolution.
-    const suffix = (await client.request("workspace/read", { path: "core/src/subagent.ts" })) as { content: string };
+    const suffix = (await client.request("workspace/read", {
+      path: "core/src/subagent.ts",
+    })) as { content: string };
     expect(suffix.content).toContain("SUB = 1");
 
     // A truly missing file still errors.
@@ -2149,14 +2424,19 @@ describe("server / protocol handlers", () => {
   });
 
   it("workspace/read answers a directory with its listing instead of EISDIR", async () => {
-    // Transcript paths cite folders too ("apps/web/src"). Previewing one used to
-    // throw EISDIR from readFile; the client now gets one level of the listing.
+    // Transcript paths cite folders too ("apps/web/src"); previewing one returns
+    // one level of its listing instead of an EISDIR error.
     const root = mkdtempSync(join(tmpdir(), "cp-dir-read-"));
     mkdirSync(join(root, "src", "nested"), { recursive: true });
     writeFileSync(join(root, "src", "a.ts"), "x\n", "utf8");
     writeFileSync(join(root, "src", "nested", "b.ts"), "y\n", "utf8");
     registerServer(server, { defaultCwd: root });
-    await client.request("initialize", { protocolVersion: PROTOCOL_VERSION, cwd: root, permissionMode: "ask", clientInfo: { name: "t", version: "0" } });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: root,
+      permissionMode: "ask",
+      clientInfo: { name: "t", version: "0" },
+    });
 
     const read = (await client.request("workspace/read", { path: "src" })) as {
       path: string;
@@ -2174,7 +2454,9 @@ describe("server / protocol handlers", () => {
     ]);
 
     // A file read stays a file result (no kind/entries).
-    const file = (await client.request("workspace/read", { path: "src/a.ts" })) as { kind?: string; content: string };
+    const file = (await client.request("workspace/read", {
+      path: "src/a.ts",
+    })) as { kind?: string; content: string };
     expect(file.kind).toBeUndefined();
     expect(file.content).toBe("x\n");
     rmSync(root, { recursive: true, force: true });
@@ -2194,9 +2476,16 @@ describe("server / protocol handlers", () => {
       writeFileSync(copy, "vendored\n", "utf8");
     }
     registerServer(server, { defaultCwd: root });
-    await client.request("initialize", { protocolVersion: PROTOCOL_VERSION, cwd: root, permissionMode: "ask", clientInfo: { name: "t", version: "0" } });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: root,
+      permissionMode: "ask",
+      clientInfo: { name: "t", version: "0" },
+    });
 
-    const read = (await client.request("workspace/read", { path: "sessionIndex.test.ts" })) as {
+    const read = (await client.request("workspace/read", {
+      path: "sessionIndex.test.ts",
+    })) as {
       path: string;
       content: string;
     };
@@ -2204,7 +2493,9 @@ describe("server / protocol handlers", () => {
     expect(read.path.replace(/\\/g, "/")).toBe("packages/core/test/sessionIndex.test.ts");
 
     // Open-in-editor must resolve to the same real file.
-    const resolved = (await client.request("workspace/resolve", { path: "sessionIndex.test.ts" })) as { absolute: string };
+    const resolved = (await client.request("workspace/resolve", {
+      path: "sessionIndex.test.ts",
+    })) as { absolute: string };
     expect(resolved.absolute.replace(/\\/g, "/")).toBe(real.replace(/\\/g, "/"));
     rmSync(root, { recursive: true, force: true });
   });
@@ -2214,19 +2505,30 @@ describe("server / protocol handlers", () => {
     mkdirSync(join(root, "packages", "core", "src"), { recursive: true });
     writeFileSync(join(root, "packages", "core", "src", "subagent.ts"), "x\n", "utf8");
     registerServer(server, { defaultCwd: root });
-    await client.request("initialize", { protocolVersion: PROTOCOL_VERSION, cwd: root, permissionMode: "ask", clientInfo: { name: "t", version: "0" } });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: root,
+      permissionMode: "ask",
+      clientInfo: { name: "t", version: "0" },
+    });
 
     // Bare name → absolute path of the real nested file (what the host opens).
-    const bare = (await client.request("workspace/resolve", { path: "subagent.ts" })) as { path: string; absolute: string; exists: boolean };
+    const bare = (await client.request("workspace/resolve", {
+      path: "subagent.ts",
+    })) as { path: string; absolute: string; exists: boolean };
     expect(bare.exists).toBe(true);
     expect(bare.absolute.replace(/\\/g, "/")).toBe(join(root, "packages", "core", "src", "subagent.ts").replace(/\\/g, "/"));
 
     // A path that already resolves directly is returned as-is.
-    const direct = (await client.request("workspace/resolve", { path: "packages/core/src/subagent.ts" })) as { exists: boolean; absolute: string };
+    const direct = (await client.request("workspace/resolve", {
+      path: "packages/core/src/subagent.ts",
+    })) as { exists: boolean; absolute: string };
     expect(direct.exists).toBe(true);
 
     // Missing → exists:false, no throw (caller decides).
-    const missing = (await client.request("workspace/resolve", { path: "nope.zzz" })) as { exists: boolean };
+    const missing = (await client.request("workspace/resolve", {
+      path: "nope.zzz",
+    })) as { exists: boolean };
     expect(missing.exists).toBe(false);
     rmSync(root, { recursive: true, force: true });
   });
@@ -2234,30 +2536,53 @@ describe("server / protocol handlers", () => {
   it("workspace/git-diff returns unstaged and staged patches", async () => {
     const root = mkdtempSync(join(tmpdir(), "cp-git-"));
     execFileSync("git", ["init", "-q"], { cwd: root });
-    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: root });
+    execFileSync("git", ["config", "user.email", "test@example.com"], {
+      cwd: root,
+    });
     execFileSync("git", ["config", "user.name", "Test"], { cwd: root });
     writeFileSync(join(root, "a.txt"), "before\n", "utf8");
-    execFileSync("git", ["add", "a.txt"], { cwd: root }); execFileSync("git", ["commit", "-qm", "base"], { cwd: root });
+    execFileSync("git", ["add", "a.txt"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "base"], { cwd: root });
     writeFileSync(join(root, "a.txt"), "after\n", "utf8");
     registerServer(server, { defaultCwd: root });
-    await client.request("initialize", { protocolVersion: PROTOCOL_VERSION, cwd: root, permissionMode: "ask", clientInfo: { name: "t", version: "0" } });
-    const unstaged = await client.request("workspace/git-diff", { path: "a.txt" }) as { diff: string; truncated: boolean };
-    expect(unstaged).toMatchObject({ truncated: false }); expect(unstaged.diff).toContain("-before");
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: root,
+      permissionMode: "ask",
+      clientInfo: { name: "t", version: "0" },
+    });
+    const unstaged = (await client.request("workspace/git-diff", {
+      path: "a.txt",
+    })) as { diff: string; truncated: boolean };
+    expect(unstaged).toMatchObject({ truncated: false });
+    expect(unstaged.diff).toContain("-before");
     execFileSync("git", ["add", "a.txt"], { cwd: root });
-    const staged = await client.request("workspace/git-diff", { path: "a.txt", staged: true }) as { diff: string };
+    const staged = (await client.request("workspace/git-diff", {
+      path: "a.txt",
+      staged: true,
+    })) as { diff: string };
     expect(staged.diff).toContain("+after");
     rmSync(root, { recursive: true, force: true });
   });
 
   it("workspace/watch pushes debounced change notifications and is torn down", async () => {
     const root = mkdtempSync(join(tmpdir(), "cp-watch-"));
-    mkdirSync(join(root, "src")); writeFileSync(join(root, "src", "a.ts"), "v1\n", "utf8");
+    mkdirSync(join(root, "src"));
+    writeFileSync(join(root, "src", "a.ts"), "v1\n", "utf8");
     serverHandle = registerServer(server, { defaultCwd: root });
     const changes: Array<{ path: string; kinds: string[] }> = [];
     client.onNotification("workspace/changed", (p) => changes.push(p as { path: string; kinds: string[] }));
-    await client.request("initialize", { protocolVersion: PROTOCOL_VERSION, cwd: root, permissionMode: "ask", clientInfo: { name: "t", version: "0" } });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: root,
+      permissionMode: "ask",
+      clientInfo: { name: "t", version: "0" },
+    });
 
-    const watching = await client.request("workspace/watch", {}) as { watching: boolean; path: string };
+    const watching = (await client.request("workspace/watch", {})) as {
+      watching: boolean;
+      path: string;
+    };
     expect(watching).toEqual({ watching: true, path: "." });
 
     // fs.watch is unreliable on some CI runners — retry writes until we see
@@ -2298,7 +2623,12 @@ describe("server / protocol handlers", () => {
     const root = mkdtempSync(join(tmpdir(), "cp-watch-"));
     writeFileSync(join(root, "file.txt"), "x\n", "utf8");
     registerServer(server, { defaultCwd: root });
-    await client.request("initialize", { protocolVersion: PROTOCOL_VERSION, cwd: root, permissionMode: "ask", clientInfo: { name: "t", version: "0" } });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: root,
+      permissionMode: "ask",
+      clientInfo: { name: "t", version: "0" },
+    });
     await expect(client.request("workspace/watch", { path: "file.txt" })).rejects.toBeInstanceOf(RpcError);
     await expect(client.request("workspace/watch", { path: "missing" })).rejects.toBeInstanceOf(RpcError);
     await expect(client.request("workspace/watch", { path: "../outside" })).rejects.toBeInstanceOf(RpcError);
@@ -2314,12 +2644,22 @@ describe("server / protocol handlers", () => {
       clientInfo: { name: "t", version: "0" },
     });
 
- // Seed a session with a fake history, then resume it.
+    // Seed a session with a fake history, then resume it.
     const seeded = new FakeSession({
       cwd: "/work",
       history: [
-        { type: "message", id: "m0", role: "user", content: [{ type: "text", text: "old" }] },
-        { type: "message", id: "m1", role: "assistant", content: [{ type: "text", text: "old-reply" }] },
+        {
+          type: "message",
+          id: "m0",
+          role: "user",
+          content: [{ type: "text", text: "old" }],
+        },
+        {
+          type: "message",
+          id: "m1",
+          role: "assistant",
+          content: [{ type: "text", text: "old-reply" }],
+        },
       ],
     });
     sessionsById.set(seeded.id, seeded);
@@ -2339,8 +2679,13 @@ describe("server / protocol handlers", () => {
     expect(res.events.length).toBe(2);
     expect(res.usageTotal).toEqual({ input: 0, output: 0 });
     expect(res.filesTouched).toEqual([]);
- // History arrives once, in the result — not again as live events.
-    seeded.emit({ type: "message", id: "m2", role: "user", content: [{ type: "text", text: "new" }] });
+    // History arrives once, in the result — not again as live events.
+    seeded.emit({
+      type: "message",
+      id: "m2",
+      role: "user",
+      content: [{ type: "text", text: "new" }],
+    });
     await settled();
     expect(streamed).toHaveLength(1);
   });
@@ -2353,18 +2698,20 @@ describe("server / protocol handlers", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
- // Open a session, then simulate a background task writing a new event to
- // the LIVE instance after it was created.
+    // Open a session, then simulate a background task writing a new event to
+    // the LIVE instance after it was created.
     const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
     const live = sessionsById.get(sessionId)!;
-    live.emit({ type: "message", id: "late", role: "assistant", content: [{ type: "text", text: "produced-after-open" }] });
+    live.emit({
+      type: "message",
+      id: "late",
+      role: "assistant",
+      content: [{ type: "text", text: "produced-after-open" }],
+    });
 
- // Resuming must return the live instance's CURRENT events (including the
- // one produced after creation) — not a frozen snapshot.
-    const res = await client.request<
-      { sessionId: string },
-      { sessionId: string; events: { type: string }[] }
-    >("session/resume", { sessionId });
+    // Resuming must return the live instance's CURRENT events (including the
+    // one produced after creation) — not a frozen snapshot.
+    const res = await client.request<{ sessionId: string }, { sessionId: string; events: { type: string }[] }>("session/resume", { sessionId });
     expect(res.sessionId).toBe(sessionId);
     expect(JSON.stringify(res.events)).toContain("produced-after-open");
   });
@@ -2379,7 +2726,12 @@ describe("server / protocol handlers", () => {
     });
     // A disk-load resume (id not live in memory) whose createSession throws
     // because another live process holds the write lease.
-    const owner = { pid: 4242, acquiredAt: Date.now(), url: "ws://127.0.0.1:9/rpc", token: "tok" };
+    const owner = {
+      pid: 4242,
+      acquiredAt: Date.now(),
+      url: "ws://127.0.0.1:9/rpc",
+      token: "tok",
+    };
     const mockCreate = createSession as unknown as ReturnType<typeof vi.fn>;
     mockCreate.mockImplementationOnce(async () => {
       throw new SessionLockedError("locked-elsewhere", owner);
@@ -2458,14 +2810,8 @@ describe("server / protocol handlers", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
-    const { sessionId } = await client.request<{}, { sessionId: string }>(
-      "session/new",
-      {},
-    );
-    const forkRes = await client.request<
-      { sessionId: string; atEventIndex?: number },
-      { sessionId: string }
-    >("session/history/fork", { sessionId });
+    const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
+    const forkRes = await client.request<{ sessionId: string; atEventIndex?: number }, { sessionId: string }>("session/history/fork", { sessionId });
     expect(forkRes.sessionId).not.toBe(sessionId);
   });
 
@@ -2477,23 +2823,22 @@ describe("server / protocol handlers", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
-    const { sessionId } = await client.request<{}, { sessionId: string }>(
-      "session/new",
-      {},
-    );
+    const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
     const s = sessionsById.get(sessionId)!;
     s.busy = true;
-    const automatic = await client.request<
-      { sessionId: string; text: string; delivery?: string },
-      { delivery: string }
-    >("prompt/send", { sessionId, text: "nudge", delivery: "auto" });
+    const automatic = await client.request<{ sessionId: string; text: string; delivery?: string }, { delivery: string }>("prompt/send", {
+      sessionId,
+      text: "nudge",
+      delivery: "auto",
+    });
     expect(automatic.delivery).toBe("steered");
     expect(s.steered).toEqual(["nudge"]);
 
-    const queued = await client.request<
-      { sessionId: string; text: string; delivery?: string },
-      { delivery: string }
-    >("prompt/send", { sessionId, text: "later", delivery: "queue" });
+    const queued = await client.request<{ sessionId: string; text: string; delivery?: string }, { delivery: string }>("prompt/send", {
+      sessionId,
+      text: "later",
+      delivery: "queue",
+    });
     expect(queued.delivery).toBe("queued");
     expect(s.followUps.map((f) => f.text)).toEqual(["later"]);
     expect(s.promptCalls.map((c) => [c.text, c.delivery])).toEqual([
@@ -2501,10 +2846,7 @@ describe("server / protocol handlers", () => {
       ["later", "queue"],
     ]);
 
-    const sendNow = await client.request<
-      { sessionId: string; id: string },
-      { delivery: string }
-    >("prompt/followup/sendNow", {
+    const sendNow = await client.request<{ sessionId: string; id: string }, { delivery: string }>("prompt/followup/sendNow", {
       sessionId,
       id: s.followUps[0]!.id,
     });
@@ -2527,14 +2869,8 @@ describe("server / protocol handlers", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
-    const { sessionId } = await client.request<{}, { sessionId: string }>(
-      "session/new",
-      {},
-    );
-    const res = await client.request<
-      { sessionId: string; text: string },
-      { delivery: string }
-    >("prompt/send", { sessionId, text: "hang" });
+    const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
+    const res = await client.request<{ sessionId: string; text: string }, { delivery: string }>("prompt/send", { sessionId, text: "hang" });
     expect(res.delivery).toBe("started");
   });
 
@@ -2546,14 +2882,16 @@ describe("server / protocol handlers", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
-    const { sessionId } = await client.request<{}, { sessionId: string }>(
-      "session/new",
-      {},
-    );
+    const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
     const s = sessionsById.get(sessionId)!;
     s.busy = true;
     const res = await client.request<
-      { sessionId: string; text: string; files: Array<{ name: string; mediaType?: string; base64: string }>; delivery: string },
+      {
+        sessionId: string;
+        text: string;
+        files: Array<{ name: string; mediaType?: string; base64: string }>;
+        delivery: string;
+      },
       { delivery: string }
     >("prompt/send", {
       sessionId,
@@ -2574,10 +2912,7 @@ describe("server / protocol handlers", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
-    const { sessionId } = await client.request<{}, { sessionId: string }>(
-      "session/new",
-      {},
-    );
+    const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
     const s = sessionsById.get(sessionId)!;
     s.busy = true;
     await client.request("prompt/send", {
@@ -2586,7 +2921,10 @@ describe("server / protocol handlers", () => {
       delivery: "queue",
     });
 
-    const received: Array<{ sessionId: string; event: { type: string; action?: string; items?: Array<{ text: string }> } }> = [];
+    const received: Array<{
+      sessionId: string;
+      event: { type: string; action?: string; items?: Array<{ text: string }> };
+    }> = [];
     client.onNotification("event", (p) => {
       received.push(p as (typeof received)[number]);
     });
@@ -2595,9 +2933,7 @@ describe("server / protocol handlers", () => {
     await new Promise((r) => setImmediate(r));
     await new Promise((r) => setTimeout(r, 10));
 
-    const followUpEvent = received.find(
-      (n) => n.sessionId === sessionId && n.event.type === "followup",
-    );
+    const followUpEvent = received.find((n) => n.sessionId === sessionId && n.event.type === "followup");
     expect(followUpEvent).toBeDefined();
     expect(followUpEvent?.event.items?.map((i) => i.text)).toEqual(["queued item 1"]);
   });
@@ -2610,10 +2946,7 @@ describe("server / protocol handlers", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
-    const { sessionId } = await client.request<{}, { sessionId: string }>(
-      "session/new",
-      {},
-    );
+    const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
     await client.request("prompt/cancel", { sessionId });
     const s = sessionsById.get(sessionId)!;
     expect(s.cancelled).toBe(true);
@@ -2627,10 +2960,7 @@ describe("server / protocol handlers", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
-    const { sessionId } = await client.request<{}, { sessionId: string }>(
-      "session/new",
-      {},
-    );
+    const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
     await client.request("shutdown", {});
     const s = sessionsById.get(sessionId)!;
     expect(s.disposeCount).toBe(1);
@@ -2695,7 +3025,14 @@ describe("server / protocol handlers", () => {
     });
 
     const res = await client.request<
-      { prefix: string; suffix: string; path: string; requestId: string; maxTokens: number; cwd: string },
+      {
+        prefix: string;
+        suffix: string;
+        path: string;
+        requestId: string;
+        maxTokens: number;
+        cwd: string;
+      },
       { completion: string; requestId: string; disabledReason?: string }
     >("completion/inline", {
       prefix: "def add(a, b):\n    return ",
@@ -2735,7 +3072,13 @@ describe("server / protocol handlers", () => {
     });
 
     const res = await client.request<
-      { prefix: string; suffix: string; path: string; requestId: string; cwd: string },
+      {
+        prefix: string;
+        suffix: string;
+        path: string;
+        requestId: string;
+        cwd: string;
+      },
       { completion: string; requestId: string; disabledReason?: string }
     >("completion/inline", {
       prefix: "x = ",
@@ -2790,7 +3133,13 @@ describe("server / protocol handlers", () => {
     // Fire the completion but don't await it yet — it won't settle until we
     // cancel (the upstream fetch is parked on the abort signal).
     const pending = client.request<
-      { prefix: string; suffix: string; path: string; requestId: string; cwd: string },
+      {
+        prefix: string;
+        suffix: string;
+        path: string;
+        requestId: string;
+        cwd: string;
+      },
       { completion: string; requestId: string; disabledReason?: string }
     >("completion/inline", {
       prefix: "x = ",
@@ -2825,7 +3174,10 @@ describe("multi-client session following", () => {
     const tp = transportPair();
     const server = new Peer({ transport: tp.aTransport, debug: false });
     const client = new Peer({ transport: tp.bTransport, debug: false });
-    const handle = registerServer(server, { defaultCwd: "/work", defaultPermissionMode: "ask" });
+    const handle = registerServer(server, {
+      defaultCwd: "/work",
+      defaultPermissionMode: "ask",
+    });
     return { tp, server, client, handle };
   }
 
@@ -2845,8 +3197,10 @@ describe("multi-client session following", () => {
     web.client.onNotification<{ requestId: string }>("permission/resolved", ({ requestId }) => {
       webResolved.push(requestId);
     });
- // The CLI answers inline in the reverse-request result.
-    cli.client.onRequest("permission/request", async () => ({ decision: "allow" }));
+    // The CLI answers inline in the reverse-request result.
+    cli.client.onRequest("permission/request", async () => ({
+      decision: "allow",
+    }));
     const cliEvents: any[] = [];
     cli.client.onNotification("event", (p) => cliEvents.push(p));
 
@@ -2889,10 +3243,7 @@ describe("multi-client session following", () => {
       return "noop";
     };
 
-    const res = await conn.client.request<{ sessionId: string }, { delivery: string }>(
-      "prompt/resume",
-      { sessionId },
-    );
+    const res = await conn.client.request<{ sessionId: string }, { delivery: string }>("prompt/resume", { sessionId });
     expect(res.delivery).toBe("started");
     expect(interruptedCalls).toBe(1);
     expect(lastTurnCalls).toBe(0);

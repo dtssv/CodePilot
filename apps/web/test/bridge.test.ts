@@ -81,10 +81,18 @@ describe("BridgeTransport", () => {
     });
 
     transport.write('{"jsonrpc":"2.0","id":1,"method":"initialize"}\n');
-    expect(JSON.parse(sent[0]!)).toEqual({ type: "rpc", line: '{"jsonrpc":"2.0","id":1,"method":"initialize"}' });
+    expect(JSON.parse(sent[0]!)).toEqual({
+      type: "rpc",
+      line: '{"jsonrpc":"2.0","id":1,"method":"initialize"}',
+    });
 
     const pending = transport.readLine();
-    win.__codepilotReceive?.(JSON.stringify({ type: "rpc", line: '{"id":1,"result":{}}\n{"id":2,"result":{}}' }));
+    win.__codepilotReceive?.(
+      JSON.stringify({
+        type: "rpc",
+        line: '{"id":1,"result":{}}\n{"id":2,"result":{}}',
+      }),
+    );
     expect(await pending).toBe('{"id":1,"result":{}}');
     expect(await transport.readLine()).toBe('{"id":2,"result":{}}');
 

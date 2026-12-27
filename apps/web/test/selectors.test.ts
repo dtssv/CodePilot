@@ -44,7 +44,12 @@ const carrier = (id: string, reasoning: string): Event => ({
   role: "assistant",
   content: [{ type: "reasoning", text: reasoning } as never],
 });
-const call = (id: string, name: string, input: unknown): Event => ({ type: "tool_call", id, name, input });
+const call = (id: string, name: string, input: unknown): Event => ({
+  type: "tool_call",
+  id,
+  name,
+  input,
+});
 const result = (id: string, name: string, content: string, isError = false): Event => ({
   type: "tool_result",
   toolCallId: id,
@@ -71,7 +76,7 @@ describe("groupRows", () => {
     if (turn?.kind !== "assistant_turn") return;
     expect(turn.parts.map((p) => p.kind)).toEqual(["steps", "message"]);
     const steps = turn.parts[0];
-    expect(steps?.kind === "steps" && steps.items.map((it) => it.type === "tool" ? it.tool.id : "?")).toEqual(["t1", "t2"]);
+    expect(steps?.kind === "steps" && steps.items.map((it) => (it.type === "tool" ? it.tool.id : "?"))).toEqual(["t1", "t2"]);
   });
 
   it("keeps reasoning-only carrier messages as interleaved thinking instead of dropping them", () => {
@@ -105,7 +110,12 @@ describe("groupRows", () => {
       role: "assistant",
       content: [
         { type: "reasoning", text: reasoning },
-        { type: "tool_use", id: toolId, name: "read_file", input: { path: "a.ts" } },
+        {
+          type: "tool_use",
+          id: toolId,
+          name: "read_file",
+          input: { path: "a.ts" },
+        },
       ],
     });
     const s = play([
@@ -227,18 +237,35 @@ describe("groupRows", () => {
   });
 });
 
-
 describe("retry events", () => {
   it("drop the discarded partial message and tool calls, keeping one notice", () => {
     let s = play([
       user("u1", "go"),
-      { type: "message_delta", messageId: "m1", delta: { type: "text", text: "partial" } },
+      {
+        type: "message_delta",
+        messageId: "m1",
+        delta: { type: "text", text: "partial" },
+      },
       call("t1", "ls", { path: "." }),
     ]);
     s = play(
       [
-        { type: "retry", attempt: 1, maxAttempts: 2, delayMs: 1500, reason: "ECONNRESET", discardMessageId: "m1", discardToolCallIds: ["t1"] },
-        { type: "retry", attempt: 2, maxAttempts: 2, delayMs: 3000, reason: "ECONNRESET" },
+        {
+          type: "retry",
+          attempt: 1,
+          maxAttempts: 2,
+          delayMs: 1500,
+          reason: "ECONNRESET",
+          discardMessageId: "m1",
+          discardToolCallIds: ["t1"],
+        },
+        {
+          type: "retry",
+          attempt: 2,
+          maxAttempts: 2,
+          delayMs: 3000,
+          reason: "ECONNRESET",
+        },
       ],
       s,
     );
@@ -251,11 +278,23 @@ describe("retry events", () => {
   it("clears 429 retry banners once the stream resumes", () => {
     let s = play([
       user("u1", "go"),
-      { type: "retry", attempt: 1, maxAttempts: 8, delayMs: 2000, reason: "HTTP 429" },
+      {
+        type: "retry",
+        attempt: 1,
+        maxAttempts: 8,
+        delayMs: 2000,
+        reason: "HTTP 429",
+      },
     ]);
     expect(s.rows.some((r) => r.kind === "retry")).toBe(true);
     s = play(
-      [{ type: "message_delta", messageId: "m2", delta: { type: "text", text: "ok" } }],
+      [
+        {
+          type: "message_delta",
+          messageId: "m2",
+          delta: { type: "text", text: "ok" },
+        },
+      ],
       s,
     );
     expect(s.rows.some((r) => r.kind === "retry")).toBe(false);
@@ -265,12 +304,24 @@ describe("retry events", () => {
   it("clears 429 banners even when a usage row sits after the retry", () => {
     let s = play([
       user("u1", "go"),
-      { type: "retry", attempt: 1, maxAttempts: 8, delayMs: 2000, reason: "HTTP 429: 访问限制" },
+      {
+        type: "retry",
+        attempt: 1,
+        maxAttempts: 8,
+        delayMs: 2000,
+        reason: "HTTP 429: 访问限制",
+      },
       { type: "usage", usage: { input: 100, output: 1 } },
     ]);
     expect(s.rows.some((r) => r.kind === "retry")).toBe(true);
     s = play(
-      [{ type: "message_delta", messageId: "m2", delta: { type: "text", text: "done" } }],
+      [
+        {
+          type: "message_delta",
+          messageId: "m2",
+          delta: { type: "text", text: "done" },
+        },
+      ],
       s,
     );
     expect(s.rows.some((r) => r.kind === "retry")).toBe(false);
@@ -281,9 +332,7 @@ describe("derived views", () => {
   it("activePlan falls back to the latest plan row when state.plan is empty", () => {
     const steps = [{ id: "1", title: "a", status: "in_progress" as const }];
     expect(activePlan([], [{ kind: "plan", steps, at: 1 }])).toEqual(steps);
-    expect(activePlan([{ id: "2", title: "b", status: "pending" }], [{ kind: "plan", steps, at: 1 }])).toEqual([
-      { id: "2", title: "b", status: "pending" },
-    ]);
+    expect(activePlan([{ id: "2", title: "b", status: "pending" }], [{ kind: "plan", steps, at: 1 }])).toEqual([{ id: "2", title: "b", status: "pending" }]);
   });
 
   it("planProgress counts completed steps and finds the current one", () => {
@@ -312,8 +361,7 @@ describe("derived views", () => {
   it("touchedFiles does not re-add a full write when a later edit touches lines", () => {
     // New file: 10 lines written, then an edit that drops 3 and writes 10 back.
     // The file now holds 17 lines — not the 20 the per-call blocks sum to.
-    const lines = (n: number, tag: string): string =>
-      Array.from({ length: n }, (_, i) => `${tag}${i}`).join("\n");
+    const lines = (n: number, tag: string): string => Array.from({ length: n }, (_, i) => `${tag}${i}`).join("\n");
     const s = play([
       call("w1", "write_file", { path: "new.ts", content: lines(10, "l") }),
       result("w1", "write_file", "wrote new.ts"),
@@ -344,12 +392,17 @@ describe("derived views", () => {
         stderr: [],
         filesWritten: [
           { tool: "write_file", input: { path: "docs/a.md", content: "x\ny" } },
-          { tool: "edit_file", input: { path: "src/b.ts", search: "o", replace: "p\nq" } },
+          {
+            tool: "edit_file",
+            input: { path: "src/b.ts", search: "o", replace: "p\nq" },
+          },
         ],
       },
     } as unknown as Event;
     const s = play([
-      call("cm1", "code_mode", { code: "await writeFile(); await editFile();" }),
+      call("cm1", "code_mode", {
+        code: "await writeFile(); await editFile();",
+      }),
       manifestResult,
     ]);
     const files = touchedFiles(s.rows);
@@ -362,23 +415,23 @@ describe("derived views", () => {
   });
 
   it("sessionTouchedFiles prefers the authoritative ledger over loaded rows", () => {
-    const s = play([
-      call("w1", "write_file", { path: "tail.md", content: "a\n" }),
-      result("w1", "write_file", "ok"),
-    ]);
+    const s = play([call("w1", "write_file", { path: "tail.md", content: "a\n" }), result("w1", "write_file", "ok")]);
     const ledger = [
-      { path: "old.md", kind: "written" as const, edits: 1, added: 1, removed: 0, lastAt: 1 },
+      {
+        path: "old.md",
+        kind: "written" as const,
+        edits: 1,
+        added: 1,
+        removed: 0,
+        lastAt: 1,
+      },
     ];
     expect(sessionTouchedFiles(ledger, s.rows).map((f) => f.path)).toEqual(["old.md"]);
     expect(sessionTouchedFiles(undefined, s.rows).map((f) => f.path)).toEqual(["tail.md"]);
   });
 
   it("lastUserPrompt, currentActivity and endsInError read the tail", () => {
-    const s = play([
-      user("u1", "first"),
-      user("u2", "second"),
-      call("t1", "bash", { command: "npm test" }),
-    ]);
+    const s = play([user("u1", "first"), user("u2", "second"), call("t1", "bash", { command: "npm test" })]);
     expect(lastUserPrompt(s.rows)).toBe("second");
     expect(currentActivity(s.rows)?.id).toBe("t1");
     const failed = play([{ type: "error", message: "boom", recoverable: false }], s);
@@ -395,21 +448,9 @@ describe("derived views", () => {
     expect(toolTarget({ path: "src/a.ts" })).toBe("src/a.ts");
     expect(toolTarget({ x: 1 })).toBe("");
     // grep: prefer the pattern over a search-root path so failures are readable.
-    expect(
-      toolTarget(
-        { pattern: "(?i)needle", path: "/Users/me/CodePilot" },
-        "grep",
-      ),
-    ).toBe("(?i)needle");
-    expect(toolTarget({ pattern: "(?i)needle", path: "/Users/me/CodePilot" })).toBe(
-      "/Users/me/CodePilot",
-    );
-    const patch = [
-      "*** Begin Patch",
-      "*** Update File: src/a.ts",
-      "*** Add File: src/b.ts",
-      "*** End Patch",
-    ].join("\n");
+    expect(toolTarget({ pattern: "(?i)needle", path: "/Users/me/CodePilot" }, "grep")).toBe("(?i)needle");
+    expect(toolTarget({ pattern: "(?i)needle", path: "/Users/me/CodePilot" })).toBe("/Users/me/CodePilot");
+    const patch = ["*** Begin Patch", "*** Update File: src/a.ts", "*** Add File: src/b.ts", "*** End Patch"].join("\n");
     expect(toolTarget({ patch })).toBe("src/a.ts · + src/b.ts");
     expect(toolFilePaths({ patch })).toEqual(["src/a.ts", "src/b.ts"]);
     expect(toolVerb("apply_patch", { patch })).toBe("Edited");
@@ -419,12 +460,8 @@ describe("derived views", () => {
       }),
     ).toBe("Wrote");
     // task control actions are not "Delegated".
-    expect(toolVerb("task", { action: "wait", session_id: "sub_abc" })).toBe(
-      "Waited for subtask",
-    );
-    expect(toolVerb("task", { action: "interrupt", session_id: "sub_abc" })).toBe(
-      "Interrupted subtask",
-    );
+    expect(toolVerb("task", { action: "wait", session_id: "sub_abc" })).toBe("Waited for subtask");
+    expect(toolVerb("task", { action: "interrupt", session_id: "sub_abc" })).toBe("Interrupted subtask");
     expect(toolVerb("task", { action: "list" })).toBe("Listed subtasks");
     expect(toolVerb("task", { objective: "do stuff" })).toBe("Delegated");
     expect(toolTarget({ action: "wait", session_id: "sub_abc" }, "task")).toBe("sub_abc");
@@ -445,9 +482,7 @@ describe("derived views", () => {
     // Subjects differ too: goal shows the objective/reason, board the task.
     expect(toolTarget({ action: "start", objective: "ship it" }, "goal")).toBe("ship it");
     expect(toolTarget({ action: "status", reason: "tests pass" }, "goal")).toBe("tests pass");
-    expect(toolTarget({ action: "claim", id: "t1", title: "Board item" }, "task_board")).toBe(
-      "Board item",
-    );
+    expect(toolTarget({ action: "claim", id: "t1", title: "Board item" }, "task_board")).toBe("Board item");
     expect(toolTarget({ action: "list" }, "task_board")).toBe("");
   });
 
@@ -463,7 +498,11 @@ describe("derived views", () => {
 
   it("derives total / cache / ratio (OpenAI inclusive vs Anthropic additive)", () => {
     // OpenAI: cached ⊆ prompt_tokens.
-    const openai = deriveUsageMetrics({ input: 1000, output: 50, cacheRead: 800 });
+    const openai = deriveUsageMetrics({
+      input: 1000,
+      output: 50,
+      cacheRead: 800,
+    });
     expect(openai.total).toBe(1050);
     expect(openai.cache).toBe(800);
     expect(openai.cacheRatio).toBeCloseTo(0.8);
@@ -518,7 +557,12 @@ describe("assistantTtftMs", () => {
     // Replayed history has no deltas and no request event: better to show
     // nothing than a number that is really the turn duration.
     expect(
-      assistantTtftMs({ id: "a3", role: "assistant", text: "done", streaming: false }),
+      assistantTtftMs({
+        id: "a3",
+        role: "assistant",
+        text: "done",
+        streaming: false,
+      }),
     ).toBeUndefined();
   });
 });

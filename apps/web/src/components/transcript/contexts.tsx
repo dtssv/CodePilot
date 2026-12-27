@@ -27,7 +27,9 @@ export const UndoUserMessageContext = createContext<{ messageId: string; undo: (
 /** Fetch a workspace image's bytes for inline transcript previews.
  * Undefined when the host cannot read workspace files — cards then fall
  * back to their text form. */
-export const MediaImageFetchContext = createContext<((path: string) => Promise<{ mediaType: string; base64: string } | null>) | undefined>(undefined);/** Prove a referenced path resolves to an existing workspace file. Undefined
+export const MediaImageFetchContext = createContext<((path: string) => Promise<{ mediaType: string; base64: string } | null>) | undefined>(
+  undefined,
+); /** Prove a referenced path resolves to an existing workspace file. Undefined
  * when the host cannot resolve — path references then render as plain code
  * rather than as links that may lead nowhere. */
 export const ResolvePathContext = createContext<((path: string) => Promise<{ exists: boolean; path: string; absolute: string } | null>) | undefined>(undefined);

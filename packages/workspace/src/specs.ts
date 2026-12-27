@@ -22,7 +22,7 @@ interface SpecTask {
   title: string;
   done: boolean;
   /** The verify command (text after `verify:` and before `→`), if any. */
-  verifyCommand?: string;
+  verifyCommand?: string | undefined;
   /** Acceptance-criteria ids this task closes (after the `→`). */
   closesAcceptanceCriteria: string[];
 }
@@ -87,7 +87,7 @@ export function parseTasks(text: string): SpecTask[] {
       const idMatch = label.match(/^((?:T|t)\d+)\b\s*[—-]?\s*(.*)$/);
       current = {
         id: idMatch ? idMatch[1]! : label,
-        title: idMatch ? (idMatch[2] || label) : label,
+        title: idMatch ? idMatch[2] || label : label,
         done: mark === "x",
         closesAcceptanceCriteria: [],
       };
@@ -125,11 +125,7 @@ async function newestMtime(paths: string[]): Promise<number> {
 }
 
 /** Read and parse one feature spec folder. Returns undefined when empty. */
-export async function readSpecFeature(
-  cwd: string,
-  slug: string,
-  opts: { specDirectory?: string } = {},
-): Promise<SpecFeature | undefined> {
+export async function readSpecFeature(cwd: string, slug: string, opts: { specDirectory?: string | undefined } = {}): Promise<SpecFeature | undefined> {
   const dir = join(specsDir(cwd, opts.specDirectory), slug);
   const reqPath = join(dir, "requirements.md");
   const designPath = join(dir, "design.md");
@@ -151,10 +147,7 @@ export async function readSpecFeature(
 }
 
 /** List all feature specs in the project, newest first. */
-export async function listSpecFeatures(
-  cwd: string,
-  opts: { specDirectory?: string } = {},
-): Promise<SpecFeature[]> {
+export async function listSpecFeatures(cwd: string, opts: { specDirectory?: string | undefined } = {}): Promise<SpecFeature[]> {
   const root = specsDir(cwd, opts.specDirectory);
   let entries: import("node:fs").Dirent[];
   try {

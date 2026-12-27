@@ -7,7 +7,7 @@ import { z } from "zod";
 import { runAgent, type AgentDeps } from "@codepilot/agentloop/agent.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import type { Event } from "../src/types.js";
 import { ScriptedChatProvider, textTurn, toolCallTurn } from "./helpers/sessionTestkit.js";
 import { redactSecrets } from "@codepilot/trust/redact.js";
@@ -27,7 +27,12 @@ describe("structured tool errors", () => {
         },
       } as never);
       const provider = new ScriptedChatProvider([
-        toolCallTurn({ type: "tool_use", id: "call_bad", name: "needs_text", input: { x: 1 } }),
+        toolCallTurn({
+          type: "tool_use",
+          id: "call_bad",
+          name: "needs_text",
+          input: { x: 1 },
+        }),
         textTurn("corrected"),
       ]);
       const events: Event[] = [];
@@ -47,7 +52,11 @@ describe("structured tool errors", () => {
       const result = events.find((e) => e.type === "tool_result" && e.toolCallId === "call_bad");
       expect(result).toMatchObject({
         isError: true,
-        error: { code: "validation_failed", retryable: true, origin: "runtime" },
+        error: {
+          code: "validation_failed",
+          retryable: true,
+          origin: "runtime",
+        },
       });
     } finally {
       rmSync(dir, { recursive: true, force: true });

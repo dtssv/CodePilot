@@ -3,20 +3,6 @@
  * stateCore.ts, the reducer in stateReducer.ts; exact original export surface.
  */
 
-export {
-  reducer,
-} from "./stateReducer.js";
-export {
-  AGENT_MODE_CYCLE,
-  addUsage,
-  batchEndsIdle,
-  initialState,
-  nextAgentMode,
-  reclaimablePrompt,
-  rowKeys,
-  settledCount,
-  summarizeInput,
-} from "./stateCore.js";
 export type {
   MessageRow,
   PendingPermission,
@@ -27,3 +13,17 @@ export type {
   TuiState,
   UiStatus,
 } from "./stateCore.js";
+export {
+  AGENT_MODE_CYCLE,
+  addUsage,
+  batchEndsIdle,
+  initialState,
+  isRowSettled,
+  nextAgentMode,
+  reclaimablePrompt,
+  rowKeyBase,
+  rowKeys,
+  settledCount,
+  summarizeInput,
+} from "./stateCore.js";
+export { reducer } from "./stateReducer.js";

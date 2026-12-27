@@ -3,8 +3,8 @@
 // pure stateful units: beforeSend reads snapshots, afterStep mutates the
 // run-owned progress bag. Tests pin the exact accounting matrices.
 import { describe, expect, test } from "vitest";
-import { questionSimilarity, QUESTION_SIMILARITY_THRESHOLD } from "@codepilot/agentkernel/doomLoop.js";
-import { planStallPolicy, rewordedSpinPolicy, noProgressPolicy, noExplorationPolicy } from "../src/stepPolicies.js";
+import { questionSimilarity, QUESTION_SIMILARITY_THRESHOLD } from "@codepilot/kernel/doomLoop.js";
+import { planStallPolicy, rewordedSpinPolicy, noProgressPolicy, noExplorationPolicy, windDownPolicy } from "../src/stepPolicies.js";
 
 function progress(overrides: Record<string, unknown> = {}): never {
   return {
@@ -42,7 +42,12 @@ function outcome(overrides: Record<string, unknown> = {}): never {
 }
 
 function ctxFor(p: unknown, config: Record<string, unknown> = {}): never {
-  return { turn: 1, progress: p, carry: {}, config: { planStallTurns: 3, ...config } } as never;
+  return {
+    turn: 1,
+    progress: p,
+    carry: {},
+    config: { planStallTurns: 3, ...config },
+  } as never;
 }
 
 describe("questionSimilarity — Jaccard bigram semantics", () => {
@@ -66,17 +71,28 @@ describe("questionSimilarity — Jaccard bigram semantics", () => {
 
 describe("rewordedSpinPolicy — near-verbatim restatement vetoes exploration reset", () => {
   test("a restated intention sets rewordedSpin and tracks the new intent", () => {
-    const p = progress({ priorIntentText: "I will now update the config file with the new settings" });
+    const p = progress({
+      priorIntentText: "I will now update the config file with the new settings",
+    });
     rewordedSpinPolicy.afterStep!(
       ctxFor(p),
-      outcome({ assistantText: "I will now update the config file with the new setting" }),
+      outcome({
+        assistantText: "I will now update the config file with the new setting",
+      }),
     );
     expect((p as { rewordedSpin: boolean }).rewordedSpin).toBe(true);
     expect((p as { priorIntentText: string }).priorIntentText).toBe("I will now update the config file with the new setting");
   });
   test("genuinely different text clears the flag", () => {
-    const p = progress({ priorIntentText: "I will now update the config file with the new settings" });
-    rewordedSpinPolicy.afterStep!(ctxFor(p), outcome({ assistantText: "the build failure comes from a missing type export" }));
+    const p = progress({
+      priorIntentText: "I will now update the config file with the new settings",
+    });
+    rewordedSpinPolicy.afterStep!(
+      ctxFor(p),
+      outcome({
+        assistantText: "the build failure comes from a missing type export",
+      }),
+    );
     expect((p as { rewordedSpin: boolean }).rewordedSpin).toBe(false);
   });
   test("an undispatched step never mutates anything", () => {
@@ -133,10 +149,70 @@ describe("planStallPolicy — stall streak and notice", () => {
   });
   test("the notice fires once the stall threshold is reached", () => {
     const p = progress({ planProgressSig: "sig", turnsSincePlanProgress: 3 });
-    const verdicts = planStallPolicy.beforeSend!(ctxFor(p, { planStallTurns: 3 }));
+    const verdicts = windDownPolicy.beforeSend!(
+      ctxFor(p, {
+        planStallTurns: 3,
+        windDownAt: Number.POSITIVE_INFINITY,
+        remainingNudgeAt: 2,
+        isSubagent: false,
+        subagentSynthesisBonus: false,
+        noProgress: { soft: 5, strong: 8, lock: 0 },
+        noExploration: { soft: 5, strong: 8, lock: 0 },
+      }),
+    );
     expect(verdicts.length).toBe(1);
     expect(verdicts[0]?.kind).toBe("notice");
     const p2 = progress({ planProgressSig: "sig", turnsSincePlanProgress: 1 });
-    expect(planStallPolicy.beforeSend!(ctxFor(p2, { planStallTurns: 3 }))).toEqual([]);
+    expect(
+      windDownPolicy.beforeSend!(
+        ctxFor(p2, {
+          planStallTurns: 3,
+          windDownAt: Number.POSITIVE_INFINITY,
+          remainingNudgeAt: 2,
+          isSubagent: false,
+          subagentSynthesisBonus: false,
+          noProgress: { soft: 5, strong: 8, lock: 0 },
+          noExploration: { soft: 5, strong: 8, lock: 0 },
+        }),
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("doom-loop detector warning becomes one arbiter notice", () => {
+  test("a pending detector warning is emitted once and then cleared", () => {
+    const cfg = {
+      planStallTurns: 3,
+      windDownAt: Number.POSITIVE_INFINITY,
+      remainingNudgeAt: 2,
+      isSubagent: false,
+      subagentSynthesisBonus: false,
+      noProgress: { soft: 5, strong: 8, lock: 0 },
+      noExploration: { soft: 5, strong: 8, lock: 0 },
+    };
+    const p = progress({ doomLoopNotice: "doom_loop warning: stop" });
+    const verdicts = windDownPolicy.beforeSend!(ctxFor(p, cfg));
+    expect(verdicts).toEqual([{ kind: "notice", text: "doom_loop warning: stop", budgetWarning: false }]);
+    expect(windDownPolicy.beforeSend!(ctxFor(p, cfg))).toEqual([]);
+  });
+
+  test("a doom-loop warning outranks a concurrent plan-stall notice", () => {
+    const p = progress({
+      doomLoopNotice: "doom_loop warning: stop",
+      planProgressSig: "sig",
+      turnsSincePlanProgress: 3,
+    });
+    const verdicts = windDownPolicy.beforeSend!(
+      ctxFor(p, {
+        planStallTurns: 3,
+        windDownAt: Number.POSITIVE_INFINITY,
+        remainingNudgeAt: 2,
+        isSubagent: false,
+        subagentSynthesisBonus: false,
+        noProgress: { soft: 5, strong: 8, lock: 0 },
+        noExploration: { soft: 5, strong: 8, lock: 0 },
+      }),
+    );
+    expect(verdicts).toEqual([{ kind: "notice", text: "doom_loop warning: stop", budgetWarning: false }]);
   });
 });

@@ -15,11 +15,17 @@ export function createRemoteCompactionDomain(opts: {
   const wire = opts.wire;
   return {
     async compact(focus) {
-      const params = { sessionId: sessionId(), ...(focus !== undefined ? { focus } : {}) };
+      const params = {
+        sessionId: sessionId(),
+        ...(focus !== undefined ? { focus } : {}),
+      };
       await wire.sessionCompactionCompact(params);
     },
     async clearWorkingContext(reason) {
-      const params = { sessionId: sessionId(), ...(reason !== undefined ? { reason } : {}) };
+      const params = {
+        sessionId: sessionId(),
+        ...(reason !== undefined ? { reason } : {}),
+      };
       const res = await wire.sessionCompactionClear(params);
       return res.cleared;
     },
@@ -39,7 +45,9 @@ export function createRemoteCompactionDomain(opts: {
     },
     async preciseContextCount() {
       try {
-        return await wire.sessionCompactionCountPrecise({ sessionId: sessionId() });
+        return await wire.sessionCompactionCountPrecise({
+          sessionId: sessionId(),
+        });
       } catch {
         return null;
       }

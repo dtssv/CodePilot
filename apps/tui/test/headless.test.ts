@@ -1,21 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { faceify } from "./sessionFake.js";
 import type { Event, Session, UsageInfo } from "@codepilot/core";
-import {
-  runHeadless,
-  parseOutputFormat,
-  type HeadlessResult,
-} from "../src/headless.js";
+import { runHeadless, parseOutputFormat, type HeadlessResult } from "../src/headless.js";
 
 /** Build a minimal mock Session that replays a scripted event sequence when
  * `prompt` is called, then resolves. The events are emitted via subscribe
  * + getEvents so headless.ts sees them exactly as a real session would. */
-function makeMockSession(opts: {
-  id?: string;
-  events: Event[];
-  usage?: UsageInfo;
-  promptError?: Error;
-}): Session {
+function makeMockSession(opts: { id?: string; events: Event[]; usage?: UsageInfo; promptError?: Error }): Session {
   const id = opts.id ?? "sess_test";
   const usage: UsageInfo = opts.usage ?? { input: 100, output: 50 };
   const listeners = new Set<(e: Event) => void>();
@@ -65,7 +56,12 @@ function toolCall(id: string, name: string): Event {
   return { type: "tool_call", id, name, input: {} };
 }
 function toolResult(id: string): Event {
-  return { type: "tool_result", toolCallId: id, name: "read_file", content: "ok" };
+  return {
+    type: "tool_result",
+    toolCallId: id,
+    name: "read_file",
+    content: "ok",
+  };
 }
 function errorEvent(message: string): Event {
   return { type: "error", message, recoverable: true };
@@ -113,36 +109,23 @@ describe("parseOutputFormat", () => {
 describe("runHeadless — text format", () => {
   it("writes the final assistant text to stdout", async () => {
     const session = makeMockSession({
-      events: [
-        userMessage("hello"),
-        assistantMessage("Hello! How can I help?"),
-      ],
+      events: [userMessage("hello"), assistantMessage("Hello! How can I help?")],
     });
-    const { output } = await captureStdout(() =>
-      runHeadless({ session, prompt: "hello", format: "text" })
-    );
+    const { output } = await captureStdout(() => runHeadless({ session, prompt: "hello", format: "text" }));
     expect(output.trim()).toBe("Hello! How can I help?");
   });
 
   it("uses the LAST assistant message when there are several", async () => {
     const session = makeMockSession({
-      events: [
-        assistantMessage("first"),
-        assistantMessage("second"),
-        assistantMessage("final answer"),
-      ],
+      events: [assistantMessage("first"), assistantMessage("second"), assistantMessage("final answer")],
     });
-    const { output } = await captureStdout(() =>
-      runHeadless({ session, prompt: "x", format: "text" })
-    );
+    const { output } = await captureStdout(() => runHeadless({ session, prompt: "x", format: "text" }));
     expect(output.trim()).toBe("final answer");
   });
 
   it("outputs empty string when no assistant message was produced", async () => {
     const session = makeMockSession({ events: [userMessage("x")] });
-    const { output } = await captureStdout(() =>
-      runHeadless({ session, prompt: "x", format: "text" })
-    );
+    const { output } = await captureStdout(() => runHeadless({ session, prompt: "x", format: "text" }));
     expect(output.trim()).toBe("");
   });
 });
@@ -151,15 +134,10 @@ describe("runHeadless — json format", () => {
   it("emits a single result JSON object with the final text", async () => {
     const session = makeMockSession({
       id: "sess_abc",
-      events: [
-        userMessage("hi"),
-        assistantMessage("Hello there."),
-      ],
+      events: [userMessage("hi"), assistantMessage("Hello there.")],
       usage: { input: 10, output: 5, costUSD: 0.001 },
     });
-    const { output } = await captureStdout(() =>
-      runHeadless({ session, prompt: "hi", format: "json" })
-    );
+    const { output } = await captureStdout(() => runHeadless({ session, prompt: "hi", format: "json" }));
     const parsed = JSON.parse(output.trim()) as HeadlessResult;
     expect(parsed.type).toBe("result");
     expect(parsed.subtype).toBe("success");
@@ -178,9 +156,7 @@ describe("runHeadless — json format", () => {
       events: [],
       promptError: new Error("API down"),
     });
-    const { output } = await captureStdout(() =>
-      runHeadless({ session, prompt: "x", format: "json" })
-    );
+    const { output } = await captureStdout(() => runHeadless({ session, prompt: "x", format: "json" }));
     const parsed = JSON.parse(output.trim()) as HeadlessResult;
     expect(parsed.subtype).toBe("error");
     expect(parsed.result).toContain("API down");
@@ -189,16 +165,9 @@ describe("runHeadless — json format", () => {
 
   it("counts tool calls in had_tool_calls", async () => {
     const session = makeMockSession({
-      events: [
-        assistantMessage("let me check"),
-        toolCall("tc1", "read_file"),
-        toolResult("tc1"),
-        assistantMessage("done"),
-      ],
+      events: [assistantMessage("let me check"), toolCall("tc1", "read_file"), toolResult("tc1"), assistantMessage("done")],
     });
-    const { output } = await captureStdout(() =>
-      runHeadless({ session, prompt: "x", format: "json" })
-    );
+    const { output } = await captureStdout(() => runHeadless({ session, prompt: "x", format: "json" }));
     const parsed = JSON.parse(output.trim()) as HeadlessResult;
     expect(parsed.had_tool_calls).toBe(true);
     expect(parsed.num_turns).toBe(2);
@@ -206,9 +175,7 @@ describe("runHeadless — json format", () => {
 
   it("emits exactly one JSON object (one line)", async () => {
     const session = makeMockSession({ events: [assistantMessage("ok")] });
-    const { output } = await captureStdout(() =>
-      runHeadless({ session, prompt: "x", format: "json" })
-    );
+    const { output } = await captureStdout(() => runHeadless({ session, prompt: "x", format: "json" }));
     const lines = output.trim().split("\n");
     expect(lines.length).toBe(1);
     expect(() => JSON.parse(lines[0]!)).not.toThrow();
@@ -217,16 +184,11 @@ describe("runHeadless — json format", () => {
 
 describe("runHeadless — stream-json format", () => {
   it("emits one NDJSON line per event plus a final result line", async () => {
-    const events: Event[] = [
-      userMessage("hi"),
-      assistantMessage("Hello!"),
-    ];
+    const events: Event[] = [userMessage("hi"), assistantMessage("Hello!")];
     const session = makeMockSession({ id: "sess_s", events });
-    const { output } = await captureStdout(() =>
-      runHeadless({ session, prompt: "hi", format: "stream-json" })
-    );
+    const { output } = await captureStdout(() => runHeadless({ session, prompt: "hi", format: "stream-json" }));
     const lines = output.trim().split("\n");
- // 2 scripted events + 1 final result envelope
+    // 2 scripted events + 1 final result envelope
     expect(lines.length).toBe(3);
     const first = JSON.parse(lines[0]!) as Event;
     expect(first.type).toBe("message");
@@ -242,17 +204,11 @@ describe("runHeadless — stream-json format", () => {
   });
 
   it("includes tool_call and tool_result events as separate lines", async () => {
-    const events: Event[] = [
-      toolCall("tc1", "read_file"),
-      toolResult("tc1"),
-      assistantMessage("done"),
-    ];
+    const events: Event[] = [toolCall("tc1", "read_file"), toolResult("tc1"), assistantMessage("done")];
     const session = makeMockSession({ events });
-    const { output } = await captureStdout(() =>
-      runHeadless({ session, prompt: "x", format: "stream-json" })
-    );
+    const { output } = await captureStdout(() => runHeadless({ session, prompt: "x", format: "stream-json" }));
     const lines = output.trim().split("\n");
- // 3 events + 1 result = 4 lines
+    // 3 events + 1 result = 4 lines
     expect(lines.length).toBe(4);
     expect(JSON.parse(lines[0]!).type).toBe("tool_call");
     expect(JSON.parse(lines[1]!).type).toBe("tool_result");
@@ -264,9 +220,7 @@ describe("runHeadless — stream-json format", () => {
     const session = makeMockSession({
       events: [assistantMessage('text with "quotes" and \n newlines')],
     });
-    const { output } = await captureStdout(() =>
-      runHeadless({ session, prompt: "x", format: "stream-json" })
-    );
+    const { output } = await captureStdout(() => runHeadless({ session, prompt: "x", format: "stream-json" }));
     const lines = output.split("\n").filter((l) => l.length > 0);
     for (const line of lines) {
       expect(() => JSON.parse(line)).not.toThrow();
@@ -278,9 +232,7 @@ describe("runHeadless — stream-json format", () => {
       events: [],
       promptError: new Error("boom"),
     });
-    const { output } = await captureStdout(() =>
-      runHeadless({ session, prompt: "x", format: "stream-json" })
-    );
+    const { output } = await captureStdout(() => runHeadless({ session, prompt: "x", format: "stream-json" }));
     const lines = output.trim().split("\n");
     const finalLine = JSON.parse(lines[lines.length - 1]!) as HeadlessResult;
     expect(finalLine.subtype).toBe("error");
@@ -291,17 +243,12 @@ describe("runHeadless — stream-json format", () => {
 describe("runHeadless — error events are collected", () => {
   it("json result includes recoverable errors in the errors array", async () => {
     const session = makeMockSession({
-      events: [
-        errorEvent("transient stream error"),
-        assistantMessage("recovered"),
-      ],
+      events: [errorEvent("transient stream error"), assistantMessage("recovered")],
     });
-    const { output } = await captureStdout(() =>
-      runHeadless({ session, prompt: "x", format: "json" })
-    );
+    const { output } = await captureStdout(() => runHeadless({ session, prompt: "x", format: "json" }));
     const parsed = JSON.parse(output.trim()) as HeadlessResult;
     expect(parsed.errors).toContain("transient stream error");
- // recoverable errors don't flip the subtype to error
+    // recoverable errors don't flip the subtype to error
     expect(parsed.subtype).toBe("success");
     expect(parsed.result).toBe("recovered");
   });

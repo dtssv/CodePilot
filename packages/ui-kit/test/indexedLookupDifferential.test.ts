@@ -5,12 +5,7 @@
 // rows or messages merge incorrectly.
 import { describe, expect, it } from "vitest";
 import type { Event } from "@codepilot/contracts";
-import {
-  domTranscriptProjectionPolicy,
-  projectTranscriptEvent,
-  type TranscriptProjectionAdapter,
-  type TranscriptRowSkeleton,
-} from "../src/index.js";
+import { domTranscriptProjectionPolicy, projectTranscriptEvent, type TranscriptProjectionAdapter, type TranscriptRowSkeleton } from "../src/index.js";
 import { findLastMessageIndex, findLastToolIndex } from "../src/transcriptRowOps.js";
 
 type TestRow = { skeleton: TranscriptRowSkeleton; at: number };
@@ -77,13 +72,25 @@ function generateEvents(rand: () => number, count: number): Event[] {
       callSeq++;
       const id = `c${callSeq}`;
       openCalls.push(id);
-      events.push({ type: "tool_call", id, name: "bash", input: { command: "x" }, ts: i } as Event);
+      events.push({
+        type: "tool_call",
+        id,
+        name: "bash",
+        input: { command: "x" },
+        ts: i,
+      } as Event);
     } else if (openCalls.length > 0) {
       // resolve a call — sometimes the most recent, sometimes one far back
       const deep = rand() < 0.4;
       const idx = deep ? Math.floor(rand() * openCalls.length) : openCalls.length - 1;
       const id = openCalls.splice(idx, 1)[0]!;
-      events.push({ type: "tool_result", toolCallId: id, name: "bash", content: "out", ts: i } as Event);
+      events.push({
+        type: "tool_result",
+        toolCallId: id,
+        name: "bash",
+        content: "out",
+        ts: i,
+      } as Event);
     }
   }
   return events;
@@ -107,8 +114,7 @@ function foldAndProbe(replay: boolean, seed: number, eventCount: number): void {
     probes.push(["tool", `c_never_${e}`]);
     for (const [kind, id] of probes) {
       const expected = referenceFindLast(rows, kind, id);
-      const actual =
-        kind === "message" ? findLastMessageIndex(rows, id, adapter) : findLastToolIndex(rows, id, adapter);
+      const actual = kind === "message" ? findLastMessageIndex(rows, id, adapter) : findLastToolIndex(rows, id, adapter);
       if (actual !== expected) {
         mismatch++;
         if (mismatch <= 3) {
@@ -156,7 +162,10 @@ describe("position-indexed lookups — differential parity with backward-scan se
     const victimId = (rows[victim]!.skeleton as Extract<TranscriptRowSkeleton, { kind: "message" }>).message.id;
     findLastMessageIndex(rows, victimId, adapter); // index now built
     const impostor: TestRow = {
-      skeleton: { kind: "message", message: { id: "impostor", role: "user", text: "x", streaming: false } },
+      skeleton: {
+        kind: "message",
+        message: { id: "impostor", role: "user", text: "x", streaming: false },
+      },
       at: 0,
     };
     rows[victim] = impostor; // contract violation: external in-place mutation

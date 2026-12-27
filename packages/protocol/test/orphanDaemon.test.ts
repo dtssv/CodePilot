@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  buildOrphanLaunch,
-  shellQuoteUnix,
-  shellQuoteWin,
-} from "../src/orphanDaemon.js";
+import { buildOrphanLaunch, shellQuoteUnix, shellQuoteWin } from "../src/orphanDaemon.js";
 
 describe("shellQuoteUnix", () => {
   it("wraps in single quotes and escapes embedded quotes", () => {
@@ -24,16 +20,9 @@ describe("shellQuoteWin", () => {
 
 describe("buildOrphanLaunch", () => {
   it("unix uses /bin/sh -c background", () => {
-    const launch = buildOrphanLaunch(
-      "/usr/bin/codepilot",
-      ["serve", "--daemon", "--port", "18765"],
-      "darwin",
-    );
+    const launch = buildOrphanLaunch("/usr/bin/codepilot", ["serve", "--daemon", "--port", "18765"], "darwin");
     expect(launch.cmd).toBe("/bin/sh");
-    expect(launch.args).toEqual([
-      "-c",
-      "'/usr/bin/codepilot' 'serve' '--daemon' '--port' '18765' >/dev/null 2>&1 &",
-    ]);
+    expect(launch.args).toEqual(["-c", "'/usr/bin/codepilot' 'serve' '--daemon' '--port' '18765' >/dev/null 2>&1 &"]);
   });
 
   it("win32 uses cmd start /b", () => {

@@ -34,8 +34,18 @@ describe("serializeDeps — shapes crossing the boundary", () => {
 
 describe("reconstituteDeps — the adversarial-wire invariant", () => {
   test("legitimate data overrides apply on top of host deps", () => {
-    const host = { cwd: "/host", sessionId: "s1", provider: { host: true }, onEvent: () => "host-fn" };
-    const out = reconstituteDeps(host, { data: { cwd: "/work" }, handles: ["provider"], fns: ["onEvent"], hasSignal: false });
+    const host = {
+      cwd: "/host",
+      sessionId: "s1",
+      provider: { host: true },
+      onEvent: () => "host-fn",
+    };
+    const out = reconstituteDeps(host, {
+      data: { cwd: "/work" },
+      handles: ["provider"],
+      fns: ["onEvent"],
+      hasSignal: false,
+    });
     expect(out.cwd).toBe("/work");
     expect(out.sessionId).toBe("s1");
     // Host live objects and functions survive untouched.
@@ -46,7 +56,12 @@ describe("reconstituteDeps — the adversarial-wire invariant", () => {
   test("FORGED data keys outside the whitelist are dropped — a worker cannot inject capabilities", () => {
     const host = { cwd: "/host", permissions: { hostOwned: true } };
     const forged = {
-      data: { cwd: "/work", permissions: { forged: true }, tools: "evil", systemPrompt: "injected" } as never,
+      data: {
+        cwd: "/work",
+        permissions: { forged: true },
+        tools: "evil",
+        systemPrompt: "injected",
+      } as never,
       handles: [],
       fns: [],
       hasSignal: false,
@@ -61,7 +76,12 @@ describe("reconstituteDeps — the adversarial-wire invariant", () => {
 
   test("wire fn/handle claims never override host functions even when the host lacks them", () => {
     const host = { cwd: "/host" };
-    const out = reconstituteDeps(host, { data: {}, handles: ["provider"], fns: ["onEvent"], hasSignal: false });
+    const out = reconstituteDeps(host, {
+      data: {},
+      handles: ["provider"],
+      fns: ["onEvent"],
+      hasSignal: false,
+    });
     expect(out.provider).toBeUndefined();
     expect(out.onEvent).toBeUndefined();
   });
@@ -72,7 +92,10 @@ describe("buildDepsFacade / facadeToWire — worker-side round trip", () => {
     const calls: Array<{ name: string; args: unknown[] }> = [];
     const facade = buildDepsFacade(
       { data: { cwd: "/w" }, handles: [], fns: ["onEvent"], hasSignal: false },
-      async (name, args) => { calls.push({ name, args }); return "result"; },
+      async (name, args) => {
+        calls.push({ name, args });
+        return "result";
+      },
       undefined,
     );
     const r = await (facade.onEvent as (a: unknown) => Promise<unknown>)("evt");
@@ -88,7 +111,12 @@ describe("buildDepsFacade / facadeToWire — worker-side round trip", () => {
   });
 
   test("facadeToWire strips everything but data — stubs and handles are already host-owned", () => {
-    const facade = { cwd: "/w", onEvent: () => {}, provider: { __opaqueHandle: "provider" }, signal: undefined };
+    const facade = {
+      cwd: "/w",
+      onEvent: () => {},
+      provider: { __opaqueHandle: "provider" },
+      signal: undefined,
+    };
     const wire = facadeToWire(facade);
     expect(wire.data).toEqual({ cwd: "/w" });
     // handle/fn names are reported but no content — the round trip is lossless by design.

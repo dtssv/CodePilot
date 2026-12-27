@@ -13,7 +13,10 @@ interface Call {
   token: string;
 }
 
-function fakeDesktop(result = true): { configureBrowserTunnel: (c: Call) => Promise<boolean>; calls: Call[] } {
+function fakeDesktop(result = true): {
+  configureBrowserTunnel: (c: Call) => Promise<boolean>;
+  calls: Call[];
+} {
   const calls: Call[] = [];
   return {
     calls,

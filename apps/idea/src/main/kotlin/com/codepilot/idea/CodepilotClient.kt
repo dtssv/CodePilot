@@ -258,10 +258,11 @@ class CodepilotClient(
         sendNotification("prompt/cancel", args)
     }
 
-    fun respondPermission(requestId: String, decision: String) {
+    fun respondPermission(requestId: String, decision: String, feedback: String? = null) {
         val args = JsonObject().apply {
             addProperty("requestId", requestId)
             addProperty("decision", decision)
+            if (!feedback.isNullOrBlank()) addProperty("feedback", feedback)
         }
  // Must be a request (not notification): the server registers
  // `permission/respond` via onRequest and resolves the pending

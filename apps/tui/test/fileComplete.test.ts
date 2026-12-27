@@ -9,20 +9,20 @@ describe("listFilesForCompletion", () => {
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "fc-"));
- // Build a small fixture:
- // dir/
- // package.json
- // src/
- // index.ts
- // app.tsx
- // utils/
- // helpers.ts
- // node_modules/ (should be ignored)
- // foo/index.js
- // .git/ (should be ignored)
- // HEAD
- // dist/ (should be ignored)
- // bundle.js
+    // Build a small fixture:
+    // dir/
+    // package.json
+    // src/
+    // index.ts
+    // app.tsx
+    // utils/
+    // helpers.ts
+    // node_modules/ (should be ignored)
+    // foo/index.js
+    // .git/ (should be ignored)
+    // HEAD
+    // dist/ (should be ignored)
+    // bundle.js
     writeFileSync(join(dir, "package.json"), "{}");
     mkdirSync(join(dir, "src"));
     writeFileSync(join(dir, "src", "index.ts"), "");
@@ -46,7 +46,7 @@ describe("listFilesForCompletion", () => {
     const out = listFilesForCompletion(dir, "");
     expect(out).toContain("package.json");
     expect(out).toContain("src/");
- // ignored dirs must not appear
+    // ignored dirs must not appear
     expect(out.some((p) => p.startsWith("node_modules"))).toBe(false);
     expect(out.some((p) => p.startsWith(".git"))).toBe(false);
     expect(out.some((p) => p.startsWith("dist"))).toBe(false);
@@ -62,7 +62,7 @@ describe("listFilesForCompletion", () => {
     expect(out).toContain("src/index.ts");
     expect(out).toContain("src/app.tsx");
     expect(out).toContain("src/utils/");
- // No noise from outside the prefix.
+    // No noise from outside the prefix.
     expect(out.some((p) => p.startsWith("package"))).toBe(false);
   });
 

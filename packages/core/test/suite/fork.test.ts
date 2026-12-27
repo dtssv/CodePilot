@@ -8,7 +8,10 @@ import { applyCodeModeStoreWrites, readCodeModeStore } from "@codepilot/tools/co
 
 describe("session fork behavior", () => {
   it("forked child inherits events before the cutoff only", async () => {
-    const h = await bootHarness([{ type: "text", text: "first answer" }, { type: "text", text: "second answer" }]);
+    const h = await bootHarness([
+      { type: "text", text: "first answer" },
+      { type: "text", text: "second answer" },
+    ]);
     try {
       await h.prompt("first question");
       await h.prompt("second question");
@@ -31,12 +34,16 @@ describe("session fork behavior", () => {
       expect(secondUserIdx).toBeGreaterThan(0);
       const forked = await h.session.history.fork(secondUserIdx);
       try {
-        const childUsers = forked.history.getEvents()
+        const childUsers = forked.history
+          .getEvents()
           .filter((e) => e.type === "message" && (e as { role?: string }).role === "user")
           .map((e) => {
             const content = (e as { content?: unknown }).content;
             return Array.isArray(content)
-              ? content.filter((c): c is { type: "text"; text: string } => (c as { type?: string }).type === "text").map((c) => c.text).join("\n")
+              ? content
+                  .filter((c): c is { type: "text"; text: string } => (c as { type?: string }).type === "text")
+                  .map((c) => c.text)
+                  .join("\n")
               : "";
           });
         expect(childUsers).toContain("first question");

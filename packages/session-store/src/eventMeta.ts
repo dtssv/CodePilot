@@ -3,8 +3,7 @@
 
 import { spawnSync } from "node:child_process";
 import { SESSION_FORMAT_VERSION } from "@codepilot/contracts/session.js";
-import type { Event, EventMeta } from "@codepilot/contracts/events.js";
-
+import type { Event } from "@codepilot/contracts/events.js";
 
 const SESSION_SCHEMA_VERSION = SESSION_FORMAT_VERSION;
 
@@ -61,18 +60,18 @@ export function linkIdForEvent(e: Event): string | undefined {
 
 interface StampContext {
   cwd: string;
-  gitBranch?: string;
-  parentId?: string;
-  nodeId?: string;
-  treeParent?: string | null;
-  now?: number;
-  version?: string;
-  schemaVersion?: number;
+  gitBranch?: string | undefined;
+  parentId?: string | undefined;
+  nodeId?: string | undefined;
+  treeParent?: string | null | undefined;
+  now?: number | undefined;
+  version?: string | undefined;
+  schemaVersion?: number | undefined;
 }
 
 /** Attach EventMeta fields without mutating the live in-memory event. */
 export function stampEventMeta(e: Event, ctx: StampContext): Event {
-  const meta: EventMeta = {
+  const meta = {
     ts: e.ts ?? ctx.now ?? Date.now(),
     parentId: e.parentId ?? ctx.parentId,
     nodeId: e.nodeId ?? ctx.nodeId,

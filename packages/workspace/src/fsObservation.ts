@@ -44,9 +44,9 @@ interface FileObservation {
   /** Content hash at observation time (hashFileContent), when the reader
    * supplied it. Used only to rescue a false-positive mtime; absent on older
    * observations, in which case the mtime/size decision stands. */
-  contentHash?: string;
+  contentHash?: string | undefined;
   /** Last `read_file` window for this path (used by the unchanged stub). */
-  readWindow?: ReadWindow;
+  readWindow?: ReadWindow | undefined;
   /** Wall-clock of the observation (for diagnostics only). */
   observedAt: number;
 }
@@ -70,7 +70,7 @@ export interface CheckFreshOptions {
    * Default false — context-match tools (apply_patch / edit_file) validate
    * against live disk instead.
    */
-  requireObserved?: boolean;
+  requireObserved?: boolean | undefined;
 }
 
 export class FileObservationStore {
@@ -80,12 +80,7 @@ export class FileObservationStore {
    * `contentHash` (from hashFileContent on the bytes just read) enables the
    * content-equality fallback in checkFresh. Optional `readWindow` enables
    * the `read_file` unchanged stub for the same path+window. */
-  observe(
-    absPath: string,
-    stat: Pick<Stats, "mtimeMs" | "size">,
-    contentHash?: string,
-    readWindow?: ReadWindow,
-  ): void {
+  observe(absPath: string, stat: Pick<Stats, "mtimeMs" | "size">, contentHash?: string, readWindow?: ReadWindow): void {
     this.observations.set(absPath, {
       path: absPath,
       mtimeMs: stat.mtimeMs,
@@ -100,17 +95,10 @@ export class FileObservationStore {
    * True when this path was read with the same line window and the on-disk
    * mtime/size still match — `read_file` can return a short stub.
    */
-  isUnchangedRead(
-    absPath: string,
-    window: ReadWindow,
-    currentStat: Pick<Stats, "mtimeMs" | "size">,
-  ): boolean {
+  isUnchangedRead(absPath: string, window: ReadWindow, currentStat: Pick<Stats, "mtimeMs" | "size">): boolean {
     const obs = this.observations.get(absPath);
     if (!obs?.readWindow) return false;
-    if (
-      obs.readWindow.startLine !== window.startLine ||
-      obs.readWindow.maxLines !== window.maxLines
-    ) {
+    if (obs.readWindow.startLine !== window.startLine || obs.readWindow.maxLines !== window.maxLines) {
       return false;
     }
     const mtimeOk = Math.abs(currentStat.mtimeMs - obs.mtimeMs) <= 1;
@@ -133,12 +121,7 @@ export class FileObservationStore {
    * (full overwrite paths such as write_file). Observed + mtime/size mismatch
    * → "stale" unless a matching `currentContentHash` proves bytes unchanged.
    */
-  checkFresh(
-    absPath: string,
-    currentStat: Pick<Stats, "mtimeMs" | "size"> | null,
-    currentContentHash?: string,
-    opts?: CheckFreshOptions,
-  ): FreshnessResult {
+  checkFresh(absPath: string, currentStat: Pick<Stats, "mtimeMs" | "size"> | null, currentContentHash?: string, opts?: CheckFreshOptions): FreshnessResult {
     // Creating a brand-new file: nothing to be stale against.
     if (currentStat === null) return { ok: true };
 
@@ -167,11 +150,7 @@ export class FileObservationStore {
       // Content-equality fallback: if we recorded a hash at read time and the
       // current content hashes the same, the mtime moved but the bytes did not
       // (formatter rewrite, touch, FS mtime precision) — allow the edit.
-      if (
-        obs.contentHash !== undefined &&
-        currentContentHash !== undefined &&
-        obs.contentHash === currentContentHash
-      ) {
+      if (obs.contentHash !== undefined && currentContentHash !== undefined && obs.contentHash === currentContentHash) {
         return { ok: true };
       }
       return {
@@ -192,11 +171,7 @@ export class FileObservationStore {
    * Re-observe after a successful write so a subsequent edit sees the
    * just-written state as fresh. Carries an optional content hash.
    */
-  reobserveAfterWrite(
-    absPath: string,
-    stat: Pick<Stats, "mtimeMs" | "size">,
-    contentHash?: string,
-  ): void {
+  reobserveAfterWrite(absPath: string, stat: Pick<Stats, "mtimeMs" | "size">, contentHash?: string): void {
     this.observe(absPath, stat, contentHash);
   }
 }

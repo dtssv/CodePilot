@@ -2,10 +2,10 @@
 // types, reverse permission/question handling, event subscription, and the
 // drift guard — all over a real loopback JSON-RPC pair with a scripted daemon.
 
-import { describe, expect, it } from "vitest";
 import { Peer } from "@codepilot/protocol/rpc";
-import { RpcClient } from "../src/rpc.js";
 import { WireClient } from "@codepilot/protocol/wire-client";
+import { describe, expect, it } from "vitest";
+import { RpcClient } from "../src/rpc.js";
 
 /** Cross-connected in-memory transport pair: what one writes the other reads. */
 function loopbackPair() {
@@ -51,21 +51,24 @@ async function scriptedDaemon(serverT: ReturnType<typeof loopbackPair>["serverT"
   const calls: string[] = [];
   peer.onRequest("initialize", () => {
     calls.push("initialize");
-    return { protocolVersion: 1, capabilities: { features: { task: true } } };
+    return { protocolVersion: 1, capabilities: { tools: [], providers: [], modes: ["agent"], features: { task: true } } };
   });
   peer.onRequest("session/new", () => {
     calls.push("session/new");
-    return { sessionId: "sess-1" };
+    return { sessionId: "sess-1", instanceId: "inst-1", currentSeq: 0 };
   });
   peer.onRequest("prompt/send", () => {
     calls.push("prompt/send");
     // The daemon pushes one event notification back, like a real turn start.
-    void peer.notify("event", { sessionId: "sess-1", event: { type: "status", status: "running" } });
-    return { accepted: true };
+    void peer.notify("event", {
+      sessionId: "sess-1",
+      event: { type: "status", status: "running" },
+    });
+    return { delivery: "started" };
   });
   peer.onRequest("session/eventsSince", () => {
     calls.push("session/eventsSince");
-    return { events: [], cursor: 0 };
+    return { events: [], currentSeq: 0, reset: false, instanceId: "inst-1" };
   });
   return { peer, calls };
 }
@@ -100,9 +103,15 @@ describe("RpcClient typed surface", () => {
     // rename in the schema fails this file's compile, not the test run.
     const id: string = created.sessionId;
     expect(id).toBe("sess-1");
-    const accepted = await client.promptSend({ sessionId: id, text: "go" } as never);
-    expect(accepted).toMatchObject({ accepted: true });
-    const since = await client.sessionEventsSince({ sessionId: id, since: 0 } as never);
+    const accepted = await client.promptSend({
+      sessionId: id,
+      text: "go",
+    } as never);
+    expect(accepted).toMatchObject({ delivery: "started" });
+    const since = await client.sessionEventsSince({
+      sessionId: id,
+      sinceSeq: 0,
+    });
     expect(since.events).toEqual([]);
     expect(daemon.calls).toEqual(["initialize", "session/new", "prompt/send", "session/eventsSince"]);
     client.close();
@@ -122,30 +131,112 @@ describe("RpcClient typed surface", () => {
     client.close();
   });
 
-  it("declines permission reverse-requests by default — unattended never hangs", async () => {
+  it("denies permission reverse-requests by default — unattended never hangs", async () => {
     const { client, daemon } = await connectPair({});
-    // The daemon asks the client for permission; default policy must decline.
+    // The daemon asks the client for permission; default policy must deny.
     const answer = (await daemon.peer.request("permission/request", {
+      sessionId: "sess-1",
       requestId: "r1",
       toolName: "bash",
       input: {},
       reason: "test",
     })) as { decision: string };
-    expect(answer.decision).toBe("decline");
+    expect(answer).toEqual({ decision: "deny" });
     client.close();
   });
 
   it("services reverse permission requests with the registered handler", async () => {
     const { client, daemon } = await connectPair({
-      onPermissionRequest: () => ({ decision: "always" as const }),
+      onPermissionRequest: () => "always",
     });
     const answer = (await daemon.peer.request("permission/request", {
+      sessionId: "sess-1",
       requestId: "r1",
       toolName: "bash",
       input: {},
       reason: "test",
     })) as { decision: string };
-    expect(answer.decision).toBe("always");
+    expect(answer).toEqual({ decision: "always" });
+    client.close();
+  });
+
+  it("normalizes every contract resolution for reverse permission requests", async () => {
+    let next: unknown = "allow";
+    const { client, daemon } = await connectPair({
+      onPermissionRequest: () => next as never,
+    });
+    const ask = () =>
+      daemon.peer.request("permission/request", {
+        sessionId: "sess-1",
+        requestId: "r1",
+        toolName: "bash",
+        input: {},
+        reason: "test",
+      });
+
+    const cases: Array<[unknown, Record<string, unknown>]> = [
+      ["allow", { decision: "allow" }],
+      ["deny", { decision: "deny" }],
+      ["always", { decision: "always" }],
+      ["always-project", { decision: "always-project" }],
+      ["always-user", { decision: "always-user" }],
+      [
+        { decision: "deny", feedback: "use the repo script instead" },
+        { decision: "deny", feedback: "use the repo script instead" },
+      ],
+      [{ decision: "abort" }, { decision: "abort" }],
+      // Values outside the closed resolution contract fail closed.
+      ["once", { decision: "deny" }],
+      ["decline", { decision: "deny" }],
+    ];
+    for (const [resolution, expected] of cases) {
+      next = resolution;
+      expect(await ask()).toEqual(expected);
+    }
+    client.close();
+  });
+});
+
+describe("client wire validation", () => {
+  it("rejects an invalid response instead of trusting its shape", async () => {
+    const { clientT, serverT } = loopbackPair();
+    const peer = new Peer({ transport: serverT });
+    peer.onRequest("initialize", () => ({
+      protocolVersion: 1,
+      capabilities: { tools: [], providers: [], modes: ["agent"] },
+    }));
+    peer.onRequest("session/new", () => ({ sessionId: "sess-1" }));
+    const client = await RpcClient.connect({
+      peerFactory: {
+        createPeer: async () => ({ peer: new Peer({ transport: clientT }), close: () => clientT.close() }),
+      },
+    });
+    await expect(client.sessionNew({ cwd: "/work" })).rejects.toMatchObject({
+      code: -32603,
+      message: expect.stringContaining("invalid result for session/new"),
+    });
+    client.close();
+  });
+
+  it("drops invalid session events while still delivering valid ones", async () => {
+    const { clientT, serverT } = loopbackPair();
+    const peer = new Peer({ transport: serverT });
+    peer.onRequest("initialize", () => ({
+      protocolVersion: 1,
+      capabilities: { tools: [], providers: [], modes: ["agent"] },
+    }));
+    const client = await RpcClient.connect({
+      peerFactory: {
+        createPeer: async () => ({ peer: new Peer({ transport: clientT }), close: () => clientT.close() }),
+      },
+    });
+    const seen: unknown[] = [];
+    client.onSessionEvent("sess-1", (event) => seen.push(event));
+    await peer.notify("event", { sessionId: "sess-1", event: { type: "status" } });
+    await peer.notify("event", { sessionId: "sess-1", event: { type: "not_a_real_event" } });
+    await peer.notify("event", { sessionId: "sess-1", event: { type: "status", status: "running" } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(seen).toEqual([{ type: "status", status: "running" }]);
     client.close();
   });
 });

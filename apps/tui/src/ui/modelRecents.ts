@@ -23,9 +23,7 @@ export function loadRecentModels(): RecentModel[] {
   try {
     const raw = JSON.parse(readFileSync(recentsPath(), "utf8")) as unknown;
     if (!Array.isArray(raw)) return [];
-    return raw
-      .filter((r): r is RecentModel => !!r && typeof (r as RecentModel).model === "string")
-      .slice(0, CAP);
+    return raw.filter((r): r is RecentModel => !!r && typeof (r as RecentModel).model === "string").slice(0, CAP);
   } catch {
     return [];
   }

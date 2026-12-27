@@ -2,7 +2,11 @@
 import type { PlanStep } from "@codepilot/core";
 import type { Row, ToolRow } from "./state.js";
 
-export function planProgress(steps: readonly PlanStep[] | undefined): { done: number; total: number; current?: PlanStep } {
+export function planProgress(steps: readonly PlanStep[] | undefined): {
+  done: number;
+  total: number;
+  current?: PlanStep;
+} {
   if (!steps || steps.length === 0) return { done: 0, total: 0 };
   return {
     done: steps.filter((s) => s.status === "completed").length,

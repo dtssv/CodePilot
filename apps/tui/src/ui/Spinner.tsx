@@ -8,15 +8,15 @@ import { color as palette } from "./theme.js";
 const FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 export interface SpinnerProps {
- /** Label shown after the spinner glyph. */
+  /** Label shown after the spinner glyph. */
   label?: string;
- /** Override the color. */
+  /** Override the color. */
   color?: string;
- /** Epoch ms the current phase started; appends a live elapsed counter. */
+  /** Epoch ms the current phase started; appends a live elapsed counter. */
   since?: number;
- /** When the phase has run longer than this (ms) with no update, the spinner
-  * shifts to the warning colour — a stalled run reads differently from a
-  * healthy one. 0/undefined disables. */
+  /** When the phase has run longer than this (ms) with no update, the spinner
+   * shifts to the warning colour — a stalled run reads differently from a
+   * healthy one. 0/undefined disables. */
   staleAfterMs?: number;
 }
 

@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: literal template placeholders are fixture, seed, or config data
 // Template substitution matrix for markdown commands: positional args,
 // defaults, slices, shell-like quoting of arguments.
 
@@ -26,7 +27,7 @@ describe("splitShellWords", () => {
   });
 
   it("backslash escapes the same quote inside a quoted section", () => {
-    expect(splitShellWords('"the \\\"fast\\\" path"')).toEqual(['the "fast" path']);
+    expect(splitShellWords('"the \\"fast\\" path"')).toEqual(['the "fast" path']);
   });
 
   it("keeps an unmatched quote as literal text", () => {

@@ -10,13 +10,7 @@ import { useEffect, useState } from "react";
 import type { Codepilot } from "../state/useCodepilot.js";
 import { t } from "../i18n.js";
 
-export function OnboardingGuide({
-  cp,
-  onOpenSettings,
-}: {
-  cp: Codepilot;
-  onOpenSettings(): void;
-}): React.ReactElement | null {
+export function OnboardingGuide({ cp, onOpenSettings }: { cp: Codepilot; onOpenSettings(): void }): React.ReactElement | null {
   const { client, state } = cp;
   const [show, setShow] = useState(false);
   const [checked, setChecked] = useState(false);
@@ -69,9 +63,7 @@ export function OnboardingGuide({
       aria-label={t("Welcome to CodePilot")}
     >
       <div className="w-full max-w-md rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] p-5 shadow-xl">
-        <div className="text-[15px] font-semibold text-[var(--color-ink)]">
-          {t("Welcome to CodePilot")}
-        </div>
+        <div className="text-[15px] font-semibold text-[var(--color-ink)]">{t("Welcome to CodePilot")}</div>
         <div className="mt-2 space-y-2 text-[13px] leading-5 text-[var(--color-ink-dim)]">
           <p>{t("Let's get you set up. These are optional and can be changed anytime in Settings:")}</p>
           <ul className="list-disc space-y-1 pl-5 text-[var(--color-ink-faint)]">
@@ -79,9 +71,7 @@ export function OnboardingGuide({
             <li>{t("Web search — automatic keyless pool, or pick a stronger engine")}</li>
             <li>{t("Image generation — off by default, opt in here")}</li>
           </ul>
-          <p className="text-[12px] text-[var(--color-ink-faint)]">
-            {t("Settings are shared across all CodePilot clients on this machine.")}
-          </p>
+          <p className="text-[12px] text-[var(--color-ink-faint)]">{t("Settings are shared across all CodePilot clients on this machine.")}</p>
         </div>
         <div className="mt-4 flex justify-end gap-2">
           <button type="button" className="cp-btn-ghost py-1.5 text-[12px]" onClick={dismiss}>

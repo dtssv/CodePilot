@@ -1,0 +1,328 @@
+[
+  {
+    "type": "format",
+    "version": 1
+  },
+  {
+    "type": "message",
+    "id": "<id0>",
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "write it"
+      }
+    ],
+    "nodeId": "<id1>",
+    "schemaVersion": 1
+  },
+  {
+    "type": "message",
+    "id": "<id2>",
+    "role": "assistant",
+    "content": [
+      {
+        "type": "tool_use",
+        "id": "<id3>",
+        "name": "write_file",
+        "input": {
+          "path": "a.txt",
+          "content": "a"
+        }
+      },
+      {
+        "type": "tool_use",
+        "id": "<id4>",
+        "name": "read_file",
+        "input": {
+          "path": "a.txt"
+        }
+      }
+    ],
+    "nodeId": "<id5>",
+    "treeParent": "n0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_call",
+    "id": "<id3>",
+    "name": "write_file",
+    "input": {
+      "path": "a.txt",
+      "content": "a"
+    },
+    "nodeId": "<id6>",
+    "treeParent": "n1",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_call",
+    "id": "<id4>",
+    "name": "read_file",
+    "input": {
+      "path": "a.txt"
+    },
+    "nodeId": "<id7>",
+    "treeParent": "n2",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_started",
+    "toolCallId": "<id3>",
+    "name": "write_file",
+    "nodeId": "<id8>",
+    "treeParent": "n3",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_result",
+    "toolCallId": "<id3>",
+    "name": "write_file",
+    "content": "[interrupted: the turn was cut off before this tool's result was recorded, so its outcome is UNKNOWN — it may not have run, or may have already taken effect. Do NOT blindly re-issue it. If the call is read-only or idempotent, you may safely retry. If it could have side effects (writing/editing files, running commands, network or data changes), first verify the actual state (e.g. re-read the file or list the resource) or ask the user before re-running.]",
+    "isError": true,
+    "error": {
+      "code": "outcome_unknown",
+      "retryable": false,
+      "origin": "runtime"
+    },
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id9>",
+    "nodeId": "<id10>",
+    "treeParent": "n4",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_result",
+    "toolCallId": "<id4>",
+    "name": "read_file",
+    "content": "[interrupted: the turn was cut off before this tool started running, so it had no effect. It is safe to re-issue the call.]",
+    "isError": true,
+    "error": {
+      "code": "interrupted",
+      "retryable": true,
+      "origin": "runtime"
+    },
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id11>",
+    "nodeId": "<id12>",
+    "treeParent": "n_test_golden_crash-sealed_6",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "context_injection",
+    "channel": "runtime",
+    "hash": "952d552afa889adf",
+    "text": "<runtime>\nsession_id: test_golden_crash-sealed\nscratch_dir: <project-state>/scratch/test_golden_crash-sealed\ntoday: <today>\nmode: agent\npermission: yolo\noutput_style: concise\ndelivery_roots: <cwd>\n</runtime>",
+    "ts": "<ts>",
+    "parentId": "<id13>",
+    "nodeId": "<id14>",
+    "treeParent": "n_test_golden_crash-sealed_7",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "context_injection",
+    "channel": "collaboration-modes",
+    "hash": "b249bef467254835",
+    "text": "## Collaboration Modes\n\n**Mode: `agent` (full autonomy).** Keep calling tools while work remains. **Least surprise:** smallest verifiable change.\n\n### Output Style: `concise` (default)\n- One word when one word suffices. Do not teach unless asked.",
+    "ts": "<ts>",
+    "parentId": "<id13>",
+    "nodeId": "<id15>",
+    "treeParent": "n_test_golden_crash-sealed_8",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "context_injection",
+    "channel": "session_notes",
+    "hash": "34bb738dcdba6353",
+    "text": "<session_notes>\nSandbox: mode=off (no OS confinement).\n</session_notes>",
+    "ts": "<ts>",
+    "parentId": "<id13>",
+    "nodeId": "<id16>",
+    "treeParent": "n_test_golden_crash-sealed_9",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "context_injection",
+    "channel": "skills",
+    "hash": "f50a68713d875b14",
+    "text": "<skills>\nReusable instruction sets, loaded on demand with the `skill` tool (if it is not in your tool list: `code_mode` → `tools.call(\"skill\", { name })`). Load when the user request matches a description — pick the **single best** match (a second only if scopes do not overlap); **no match → do not load**. The tool returns the full body: **append** it to your instructions. Core Safety / Evidence / Git always win over any skill; if two loaded skills conflict, the later load wins for workflow steps only.\n- `commit`: Generate a Conventional Commits message and create a single logical commit for the current staged/unstaged work. — when: The user asks to commit, save, or record the current change.\n- `review`: Read a diff (staged, unstaged, or branch-vs-base) and produce a structured code review with severity-tagged findings. — when: The user asks to review, audit, or critique a change.\n- `skill-creator`: Create, improve, and edit CodePilot skills (SKILL.md). Use whenever the user wants to create a skill, write /skill-creator, turn a workflow into a skill, or edit an existing skill under ~/.codepilot/skills or .codepilot/skills. — when: The user asks to create or improve a skill, mentions skill-creator, or wants to capture a repeatable workflow as a skill.\n- `verify`: Run the project's relevant verification (test, build, lint, or acceptance check) and report the command plus exit outcome before claiming work is done. — when: At a milestone or before claiming the task done (not after every tiny edit); or when the user asks to verify / check / confirm the change.\n</skills>",
+    "ts": "<ts>",
+    "parentId": "<id13>",
+    "nodeId": "<id17>",
+    "treeParent": "n_test_golden_crash-sealed_10",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "message",
+    "id": "<id18>",
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "continue"
+      }
+    ],
+    "ts": "<ts>",
+    "turnStart": true,
+    "inboxItemId": "<id19>",
+    "parentId": "<id13>",
+    "nodeId": "<id20>",
+    "treeParent": "n_test_golden_crash-sealed_11",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "claim": {
+      "executionId": "<id21>",
+      "turn": 2,
+      "model": "mock",
+      "fingerprint": "12:<id18>",
+      "startedAt": "<ts>",
+      "lastSeq": 12,
+      "phase": "sampling"
+    },
+    "ts": "<ts>",
+    "parentId": "<id18>",
+    "nodeId": "<id22>",
+    "treeParent": "n_test_golden_crash-sealed_12",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "ts": "<ts>",
+    "parentId": "<id18>",
+    "nodeId": "<id23>",
+    "treeParent": "n_test_golden_crash-sealed_13",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_surface",
+    "names": [
+      "ask_user_question",
+      "bash",
+      "bash_kill",
+      "bash_output",
+      "code_mode",
+      "edit_file",
+      "glob",
+      "grep",
+      "plan",
+      "read_artifact",
+      "read_file",
+      "task",
+      "write_file"
+    ],
+    "ts": "<ts>",
+    "parentId": "<id18>",
+    "nodeId": "<id24>",
+    "treeParent": "n_test_golden_crash-sealed_14",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "request_input",
+    "inputFingerprint": "e12a42fcf6e8eaf3",
+    "wireMessagesHash": "1a84401e15f6909d",
+    "baseMessagesHash": "f71299073019745c",
+    "systemPromptHash": "e26de0f9a8a57a0d",
+    "toolsHash": "037fed4c2067ff16",
+    "controlsHash": "a05e2a9c875b036a",
+    "systemPromptArtifactRef": "<art0>",
+    "toolsArtifactRef": "<art1>",
+    "controlsArtifactRef": "<art2>",
+    "generatedSuffixArtifactRef": "<art>",
+    "providerConfigArtifactRef": "<art4>",
+    "promptCompositionArtifactRef": "<art5>",
+    "contextTransform": "absent",
+    "transcriptProjection": "live",
+    "runtimeContext": "generated",
+    "trailingUser": "absent",
+    "nativePrefixState": "absent",
+    "providerOnlyTrailingCount": 0,
+    "messageCount": 4,
+    "toolCount": 13,
+    "systemPromptBlockCount": 2,
+    "ts": "<ts>",
+    "parentId": "<id18>",
+    "nodeId": "<id25>",
+    "treeParent": "n_test_golden_crash-sealed_15",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "request",
+    "startedAt": "<ts>",
+    "finishedAt": "<ts>",
+    "durationMs": "<ts>",
+    "ttftMs": "<ts>",
+    "model": "mock",
+    "ok": true,
+    "inputFingerprint": "e12a42fcf6e8eaf3",
+    "ts": "<ts>",
+    "parentId": "<id18>",
+    "nodeId": "<id26>",
+    "treeParent": "n_test_golden_crash-sealed_16",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "message",
+    "id": "<id27>",
+    "role": "assistant",
+    "content": [
+      {
+        "type": "text",
+        "text": "Picked up after the crash."
+      }
+    ],
+    "model": "mock",
+    "provider": "scripted",
+    "ts": "<ts>",
+    "parentId": "<id28>",
+    "nodeId": "<id29>",
+    "treeParent": "n_test_golden_crash-sealed_17",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "idle",
+    "ts": "<ts>",
+    "parentId": "<id27>",
+    "nodeId": "<id30>",
+    "treeParent": "n_test_golden_crash-sealed_18",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  }
+]

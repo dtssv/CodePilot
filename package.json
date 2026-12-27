@@ -18,13 +18,13 @@
     "desktop": "corepack pnpm --filter @codepilot/desktop start",
     "package:vscode": "corepack pnpm --filter @codepilot/web build && corepack pnpm --filter codepilot-vscode build && corepack pnpm --filter codepilot-vscode package",
     "package:idea": "cd apps/idea && ./gradlew buildPlugin",
-    "package:npm": "corepack pnpm -C packages/contracts pack && corepack pnpm -C packages/paths pack && corepack pnpm -C packages/session-store pack && corepack pnpm -C packages/trust pack && corepack pnpm -C packages/sandbox pack && corepack pnpm -C packages/permissions pack && corepack pnpm -C packages/ui-kit pack && corepack pnpm -C packages/core pack && corepack pnpm -C packages/protocol pack && corepack pnpm -C packages/sdk pack && corepack pnpm -C apps/tui pack",
+    "package:npm": "corepack pnpm --filter @codepilot/sdk build && node scripts/package/sdk.mjs",
     "catalog:costs": "node scripts/update-model-costs.mjs",
     "package:cli": "node scripts/package/cli.mjs",
     "package:desktop": "node scripts/package/desktop.mjs",
     "package:all": "node scripts/package/all.mjs",
-    "lint": "biome lint packages/ apps/",
-    "lint:ci": "biome lint --max-diagnostics=0 --diagnostic-level=error packages/ apps/",
+    "lint": "biome lint --error-on-warnings packages/ apps/",
+    "lint:ci": "biome lint --error-on-warnings --max-diagnostics=0 packages/ apps/",
     "lint:fix": "biome lint --write packages/ apps/",
     "format": "biome format --write packages/ apps/",
     "check:gates": "node scripts/check-gates.mjs",
@@ -32,7 +32,8 @@
     "catalog:reasoning": "node scripts/update-model-reasoning.mjs",
     "catalog:check": "node scripts/check-model-catalog.mjs",
     "catalog:sign": "node scripts/catalog-sign.mjs",
-    "check:source-plane": "node scripts/check-source-plane.mjs"
+    "check:source-plane": "node scripts/check-source-plane.mjs",
+    "format:check": "biome format packages/ apps/"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.12",

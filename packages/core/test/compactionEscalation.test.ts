@@ -6,11 +6,18 @@
 import { describe, expect, it } from "vitest";
 import { forcedShrinkTarget, FORCED_SHRINK_RUNG_RATIOS } from "@codepilot/context/geometry.js";
 import { compact } from "@codepilot/context/compaction.js";
-import { eventSequenceHash, precomputeKey, runCompaction } from "../src/session/session-compaction.js";
+import { eventSequenceHash, precomputeKey, runCompaction } from "@codepilot/session/sessionCompaction.js";
+import { CompactionState } from "@codepilot/session/compactionState.js";
+import { UsageState } from "@codepilot/session/usageState.js";
 import type { Event } from "../src/types.js";
 
 function msg(id: string, role: "user" | "assistant", text: string): Event {
-  return { type: "message", id, role, content: [{ type: "text", text }] } as Event;
+  return {
+    type: "message",
+    id,
+    role,
+    content: [{ type: "text", text }],
+  } as Event;
 }
 
 function longTranscript(n: number, size = 400): Event[] {
@@ -73,26 +80,27 @@ describe("compaction escalation", () => {
 });
 
 function fakeHost(events: Event[], linkId: string) {
-    return {
-      events,
-      lastPersistedLinkId: linkId,
-      precompact: null as { fingerprint: string; result: { events: Event[]; summary: string } } | null,
-      config: { model: "mock" },
-      model: "mock",
-      id: "sess",
-      cwd: "/tmp",
-      cancelController: null,
-      systemPromptCache: null,
-      toolRegistry: { all: () => [] },
-      providerOverride: {
-        name: "mock-small",
-        smallModel: "mock-small",
-        async *stream() {
-          yield { kind: "text_delta", messageId: "m", text: "summary" };
-          yield { kind: "done", finishReason: "stop" };
-        },
+  return {
+    events,
+    lastPersistedLinkId: linkId,
+    compactionState: new CompactionState(),
+    usageState: new UsageState(),
+    config: { model: "mock" },
+    model: "mock",
+    id: "sess",
+    cwd: "/tmp",
+    cancelController: null,
+    systemPromptCache: null,
+    toolRegistry: { all: () => [] },
+    providerOverride: {
+      name: "mock-small",
+      smallModel: "mock-small",
+      async *stream() {
+        yield { kind: "text_delta", messageId: "m", text: "summary" };
+        yield { kind: "done", finishReason: "stop" };
       },
-    } as never;
+    },
+  } as never;
 }
 
 describe("precompute generation validation", () => {
@@ -100,10 +108,10 @@ describe("precompute generation validation", () => {
     const events = longTranscript(4, 20);
     const host = fakeHost(events, "link-1");
     const staged = { events: [msg("c", "user", "summary-stub")], summary: "s" };
-    host.precompact = {
+    host.compactionState.setPrecompact({
       fingerprint: precomputeKey(host, undefined),
       result: staged as never,
-    };
+    });
     const out = await runCompaction(host, 100_000, true);
     expect(out).toBe(staged);
   });
@@ -113,16 +121,19 @@ describe("precompute generation validation", () => {
     // prefix proof, so the conservative fallback still applies to them.
     const events = longTranscript(4, 20);
     const host = fakeHost(events, "link-1");
-    host.precompact = {
+    host.compactionState.setPrecompact({
       fingerprint: precomputeKey(host, undefined),
-      result: { events: [msg("c", "user", "stale")], summary: "stale" } as never,
-    };
+      result: {
+        events: [msg("c", "user", "stale")],
+        summary: "stale",
+      } as never,
+    });
     events.push(msg("u-new", "user", "new input"), msg("a-new", "assistant", "new reply"));
     host.lastPersistedLinkId = "link-2";
     const out = await runCompaction(host, 100_000, true);
-    expect(out).not.toBe(host.precompact?.result);
+    expect(out).not.toBe(host.compactionState.precompact()?.result);
     expect(out.summary).not.toBe("stale");
-    expect(host.precompact).toBeNull();
+    expect(host.compactionState.precompact()).toBeNull();
   });
 
   /** Build a properly-staged record the way precomputeCompaction does: cutoff
@@ -130,7 +141,11 @@ describe("precompute generation validation", () => {
   function stagedRecord(host: ReturnType<typeof fakeHost>, cutoff: number) {
     const events = host.events as Event[];
     const preLen = events.length;
-    const ce = { type: "compaction", kind: "summary", summary: "precomputed-summary" } as unknown as Event;
+    const ce = {
+      type: "compaction",
+      kind: "summary",
+      summary: "precomputed-summary",
+    } as unknown as Event;
     const tail = events.slice(cutoff);
     const replacement = [ce];
     return {
@@ -155,9 +170,9 @@ describe("precompute generation validation", () => {
     const events = longTranscript(4, 20); // 8 events
     const host = fakeHost(events, "link-1");
     const { record, ce } = stagedRecord(host, 5);
-    host.precompact = record as never;
-    // The user types the next message and the turn runs — the exact common
-    // case the exact-fingerprint guard used to throw away.
+    host.compactionState.setPrecompact(record as never);
+    // The user types the next message and the turn runs; the staged summary
+    // remains reusable for this append-only tail growth.
     events.push(msg("u-new", "user", "new input"), msg("a-new", "assistant", "new reply"));
     host.lastPersistedLinkId = "link-2";
     const out = await runCompaction(host, 100_000, true);
@@ -176,7 +191,7 @@ describe("precompute generation validation", () => {
     const events = longTranscript(4, 20);
     const host = fakeHost(events, "link-1");
     const { record } = stagedRecord(host, 5);
-    host.precompact = record as never;
+    host.compactionState.setPrecompact(record as never);
     // Simulate another compaction rewriting the prefix: positions 0..4 now
     // hold different events.
     events.splice(0, 5, msg("cx", "user", "other compaction output"));
@@ -188,7 +203,7 @@ describe("precompute generation validation", () => {
     const events = longTranscript(4, 20);
     const host = fakeHost(events, "link-1");
     const { record } = stagedRecord(host, 5);
-    host.precompact = record as never;
+    host.compactionState.setPrecompact(record as never);
     // Tail balloons: reuse would splice a result still over the trigger.
     for (let i = 0; i < 60; i++) {
       // Varied word runs — the heuristic tokenizer counts words, not chars.
@@ -202,10 +217,13 @@ describe("precompute generation validation", () => {
   it("a link-id change at constant length still invalidates (content moved)", async () => {
     const events = longTranscript(4, 20);
     const host = fakeHost(events, "link-1");
-    host.precompact = {
+    host.compactionState.setPrecompact({
       fingerprint: precomputeKey(host, undefined),
-      result: { events: [msg("c", "user", "stale")], summary: "stale" } as never,
-    };
+      result: {
+        events: [msg("c", "user", "stale")],
+        summary: "stale",
+      } as never,
+    });
     host.lastPersistedLinkId = "link-9";
     const out = await runCompaction(host, 100_000, true);
     expect(out.summary).not.toBe("stale");
@@ -214,10 +232,13 @@ describe("precompute generation validation", () => {
   it("changed compact instructions invalidate the staged result", async () => {
     const events = longTranscript(4, 20);
     const host = fakeHost(events, "link-1");
-    host.precompact = {
+    host.compactionState.setPrecompact({
       fingerprint: precomputeKey(host, undefined),
-      result: { events: [msg("c", "user", "stale-instr")], summary: "stale-instr" } as never,
-    };
+      result: {
+        events: [msg("c", "user", "stale-instr")],
+        summary: "stale-instr",
+      } as never,
+    });
     // The staged summary was written WITHOUT instructions; the reuse request
     // carries project/hook instructions — applying it would silently drop
     // mandated content from the handoff.
@@ -228,13 +249,16 @@ describe("precompute generation validation", () => {
   it("a moved fail streak (shrink rung) invalidates the staged result", async () => {
     const events = longTranscript(4, 20);
     const host = fakeHost(events, "link-1");
-    host.compactFailStreak = 0;
-    host.precompact = {
+    host.compactionState.setFailStreak(0);
+    host.compactionState.setPrecompact({
       fingerprint: precomputeKey(host, undefined),
-      result: { events: [msg("c", "user", "stale-rung")], summary: "stale-rung" } as never,
-    };
+      result: {
+        events: [msg("c", "user", "stale-rung")],
+        summary: "stale-rung",
+      } as never,
+    });
     // Escalation since staging: the cache targeted the wrong depth.
-    host.compactFailStreak = 2;
+    host.compactionState.setFailStreak(2);
     const out = await runCompaction(host, 100_000, true);
     expect(out.summary).not.toBe("stale-rung");
   });
@@ -242,10 +266,13 @@ describe("precompute generation validation", () => {
   it("a small-model switch invalidates the staged result", async () => {
     const events = longTranscript(4, 20);
     const host = fakeHost(events, "link-1");
-    host.precompact = {
+    host.compactionState.setPrecompact({
       fingerprint: precomputeKey(host, undefined),
-      result: { events: [msg("c", "user", "stale-model")], summary: "stale-model" } as never,
-    };
+      result: {
+        events: [msg("c", "user", "stale-model")],
+        summary: "stale-model",
+      } as never,
+    });
     host.config = { ...host.config, smallModel: "other-small" } as never;
     const out = await runCompaction(host, 100_000, true);
     expect(out.summary).not.toBe("stale-model");
@@ -254,10 +281,13 @@ describe("precompute generation validation", () => {
   it("focus compactions never reuse the unfocused precompute", async () => {
     const events = longTranscript(4, 20);
     const host = fakeHost(events, "link-1");
-    host.precompact = {
+    host.compactionState.setPrecompact({
       fingerprint: precomputeKey(host, undefined),
-      result: { events: [msg("c", "user", "unfocused")], summary: "unfocused" } as never,
-    };
+      result: {
+        events: [msg("c", "user", "unfocused")],
+        summary: "unfocused",
+      } as never,
+    });
     const out = await runCompaction(host, 100_000, true, "focus on the refactor", true);
     expect(out.summary).not.toBe("unfocused");
   });
@@ -268,7 +298,7 @@ describe("streak-driven escalation end to end", () => {
     const transcript = () => longTranscript(30);
     async function depthFor(streak: number): Promise<number> {
       const host = fakeHost(transcript(), "link-1") as Record<string, unknown>;
-      host.compactFailStreak = streak;
+      host.compactionState.setFailStreak(streak);
       const out = await runCompaction(host as never, 20_000, true);
       return out.events.length;
     }

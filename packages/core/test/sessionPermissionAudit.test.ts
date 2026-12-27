@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { Session } from "../src/session/session.js";
-import { sessionPath } from "../src/session/session-utils.js";
-import { projectStateRoot } from "@codepilot/paths/projectState.js";
+import { Session } from "@codepilot/session/session.js";
+import { sessionPath } from "@codepilot/session/sessionUtils.js";
+import { projectStateRoot } from "@codepilot/platform/projectState.js";
 import { buildToolInvocationLedger } from "@codepilot/session-store/invocationLedger.js";
 import { readPersistedEvents, textTurn, toolCallTurn, ScriptedChatProvider } from "./helpers/sessionTestkit.js";
 
@@ -38,7 +38,11 @@ describe("session permission audit persistence", () => {
       },
       model: "mock",
       provider: new ScriptedChatProvider([
-        toolCallTurn({ id: "tc_perm", name: "bash", input: { command: "npm test" } }),
+        toolCallTurn({
+          id: "tc_perm",
+          name: "bash",
+          input: { command: "npm test" },
+        }),
         textTurn("done"),
       ]),
       pluginRuntimes: false,

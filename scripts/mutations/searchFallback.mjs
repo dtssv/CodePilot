@@ -15,7 +15,7 @@ export default [
     file: "packages/providers/src/copilot.ts",
     find: "typeof data.expires_at === \"number\" ? data.expires_at * 1000 : now + 25 * 60 * 1000,",
     replace: "typeof data.expires_at === \"number\" ? data.expires_at : now + 25 * 60 * 1000,",
-    test: "packages/core/test/copilotToken.test.ts",
+    test: "packages/providers/test/copilotToken.test.ts",
     expectFail: "to be 2000000",
   },
   {
@@ -23,7 +23,7 @@ export default [
     file: "packages/providers/src/copilot.ts",
     find: "    if (this.inflight) {\n      const t = await this.inflight;\n      return t.token;\n    }",
     replace: "",
-    test: "packages/core/test/copilotInflight.test.ts",
+    test: "packages/providers/test/copilotInflight.test.ts",
     expectFail: "to be 1",
   },
   {
@@ -31,7 +31,7 @@ export default [
     file: "packages/mcp/src/mcpRegistry.ts",
     find: "if (!entry || typeof entry !== \"object\" || Array.isArray(entry)) {",
     replace: "if (false) {",
-    test: "packages/core/test/mcpRegistryInstall.test.ts",
+    test: "packages/mcp/test/mcpRegistryInstall.test.ts",
     expectFail: "must be an object",
   },
 ];

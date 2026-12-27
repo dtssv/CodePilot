@@ -6,11 +6,6 @@
 import { resolve } from "node:path";
 import { acquireCrossProcessWriteLock } from "./writeLockCrossProcess.js";
 
-type Waiter = {
-  promise: Promise<void>;
-  resolve: () => void;
-};
-
 const tails = new Map<string, Promise<unknown>>();
 
 function normalizePath(path: string): string {
@@ -48,11 +43,7 @@ export async function withPathLock<T>(path: string, fn: () => Promise<T>): Promi
  * sessions are separate processes against one workspace), then the
  * in-process promise chain for same-process writers. Cross-process can be
  * disabled for bare harnesses, never in production paths. */
-export async function withWriteLocks<T>(
-  paths: readonly string[],
-  fn: () => Promise<T>,
-  opts: { crossProcess?: boolean } = {},
-): Promise<T> {
+export async function withWriteLocks<T>(paths: readonly string[], fn: () => Promise<T>, opts: { crossProcess?: boolean | undefined } = {}): Promise<T> {
   const keys = [...new Set(paths.map(normalizePath))].sort();
   if (keys.length === 0) return fn();
   const useCross = opts.crossProcess !== false;

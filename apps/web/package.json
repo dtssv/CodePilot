@@ -2,7 +2,7 @@
   "name": "@codepilot/web",
   "version": "1.0.0",
   "private": true,
-  "description": "CodePilot web UI — browser client for the headless protocol over WebSocket.",
+  "description": "CodePilot web UI \u2014 browser client for the headless protocol over WebSocket.",
   "type": "module",
   "scripts": {
     "build": "vite build && vite build --config vite.embed.config.ts && node scripts/inline-embed.mjs",
@@ -43,7 +43,9 @@
     "@xterm/xterm": "^6.0.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "shiki": "^4.5.0"
+    "shiki": "^4.5.0",
+    "@codepilot/config": "workspace:*",
+    "@codepilot/session": "workspace:*"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.0",

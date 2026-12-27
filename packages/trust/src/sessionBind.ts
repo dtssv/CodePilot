@@ -1,47 +1,82 @@
-// Session-facing wiring for the project-trust gate: state exposure, decision
-// persistence with config reload, and the startup notice explaining what an
-// untrusted project is not loading.
+// Session-facing side of project trust: reading the state, recording a decision
+// and telling the user what is being held back.
 
-import type { Event } from "@codepilot/contracts/events.js";
-import { openTrustStore, projectTrustStateFor } from "./projectTrust.js";
+import { type ProjectTrust, projectTrust, setProjectTrust } from "./projectTrust.js";
 
 export interface TrustHost {
   cwd: string;
   readOnly: boolean;
-  lifecycle?: { reload?(): Promise<unknown> };
-  emitSystemNotice?(input: { id: string; kind: string; text: string }): void;
+  turns?: { isBusy(): boolean } | undefined;
+  lifecycle?: { reload?(): Promise<unknown>; waitUntilIdle?(): Promise<void> } | undefined;
+  emitSystemNotice?: ((input: { id: string; kind: string; text: string }) => void) | undefined;
 }
 
-/** One-line state for RPC/UI surfaces: what was resolved, what it means. */
-export function projectTrustState(host: TrustHost): {
-  trusted: boolean;
-  undecided: boolean;
-  resourcesPresent: boolean;
-} {
-  return projectTrustStateFor(host.cwd);
+export function projectTrustState(host: TrustHost): ProjectTrust {
+  return projectTrust(host.cwd);
 }
 
-/** Persist a trust decision for this session's project and reload so the
- * newly-trusted resources take effect in the live session. */
+/** Bring the running session in line with the current decision. During a turn
+ * the reload waits for it to end, without holding up the caller. */
+export async function applyProjectTrust(host: Pick<TrustHost, "turns" | "lifecycle" | "emitSystemNotice">): Promise<void> {
+  if (!host.turns?.isBusy()) {
+    await host.lifecycle?.reload?.();
+    return;
+  }
+  void (async () => {
+    // Another turn may start between becoming idle and reloading.
+    while (host.turns?.isBusy()) await host.lifecycle?.waitUntilIdle?.();
+    await host.lifecycle?.reload?.();
+  })().catch((err: unknown) => {
+    host.emitSystemNotice?.({
+      id: "project-trust-reload-failed",
+      kind: "project_trust",
+      text: `The changed project trust could not be applied to this session: ${err instanceof Error ? err.message : String(err)}`,
+    });
+  });
+}
+
+/** Records the decision and applies it to the running session. */
 export async function setProjectTrustImpl(host: TrustHost, trusted: boolean): Promise<void> {
   if (host.readOnly) throw new Error("cannot change trust on a read-only session");
-  openTrustStore().set(host.cwd, trusted);
-  await host.lifecycle?.reload?.();
+  setProjectTrust(host.cwd, trusted);
+  await applyProjectTrust(host);
 }
 
-const NOTICE_ID = "project-trust-untrusted";
+const IGNORED_REASONS: Record<string, string> = {
+  "user-only": "only your own config can set this",
+  untrusted: "applies once the project is trusted",
+  invalid: "invalid value",
+  "env-reference": "project files cannot read environment variables",
+  "name-taken": "you already have a server with this name",
+};
 
-/** Emit the durable startup notice once per session when project resources
- * are gated. Emission is id-keyed; repeat emissions for the same session are
- * dropped by the notice pipeline. */
+/** Tell the user which project settings did not take effect. */
+export function emitIgnoredProjectSettings(
+  host: TrustHost,
+  ignored: readonly {
+    source: string;
+    settings: readonly { path: string; reason: string }[];
+  }[],
+): void {
+  if (ignored.length === 0) return;
+  const parts = ignored.map(({ source, settings }) => `${source}: ${settings.map((s) => `${s.path} (${IGNORED_REASONS[s.reason] ?? s.reason})`).join(", ")}`);
+  const text = `These project settings were not applied: ${parts.join("; ")}`;
+  host.emitSystemNotice?.({
+    id: `project-config-ignored:${text}`,
+    kind: "project_trust",
+    text,
+  });
+}
+
+/** One notice per session while project files are held back. */
 export function emitUntrustedNotice(host: TrustHost): void {
-  const t = projectTrustStateFor(host.cwd);
-  if (t.trusted || !t.resourcesPresent || !host.emitSystemNotice) return;
-  host.emitSystemNotice({
-    id: NOTICE_ID,
+  const { trusted, resourcesPresent } = projectTrust(host.cwd);
+  if (trusted || !resourcesPresent) return;
+  host.emitSystemNotice?.({
+    id: "project-trust-untrusted",
     kind: "project_trust",
     text:
-      `This project is not trusted yet — its config, skills, plugins, and instructions ` +
-      `(AGENTS.md) stay unloaded. Run /trust to enable them.`,
+      "This project is not trusted, so its config, hooks, MCP servers, skills, plugins and instruction files " +
+      "are not loaded. Its deny and ask rules still apply. The user can trust it with /trust.",
   });
 }

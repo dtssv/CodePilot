@@ -1,6 +1,11 @@
 export type { SearchHit, SearchLocale } from "./types.js";
 export { formatFetchError, SEARCH_TIMEOUT_MS } from "./types.js";
-export { resolveSearchBackend, listAutoSearchBackends, resolveSearchLocale, describeSearchBackend } from "./backend.js";
+export {
+  resolveSearchBackend,
+  listAutoSearchBackends,
+  resolveSearchLocale,
+  describeSearchBackend,
+} from "./backend.js";
 export {
   hitHost,
   hostMatchesDomain,

@@ -31,7 +31,14 @@ function harness(windowMs = 16) {
     }
     time = target;
   };
-  return { batches, coalescer, advance, setTime: (t: number) => { time = t; } };
+  return {
+    batches,
+    coalescer,
+    advance,
+    setTime: (t: number) => {
+      time = t;
+    },
+  };
 }
 
 describe("event coalescer", () => {
@@ -109,7 +116,7 @@ describe("event coalescer", () => {
 describe("discard", () => {
   it("drops pending events without flushing and stops the coalescer", () => {
     const batches: number[][] = [];
-    let t = 0;
+    const t = 0;
     const timers: { fn: () => void; at: number }[] = [];
     const c = createEventCoalescer(
       (events) => batches.push(events.map((e) => e as number)),

@@ -21,21 +21,15 @@ afterEach(() => {
 /** Command hook emitting the given JSON payload, via a shell script so the
  * invocation needs no nested quoting on any platform. */
 function emittingHook(file: string, json: string): string {
-  writeFileSync(
-    join(dir, file),
-    `#!/bin/sh\ncat >/dev/null\necho '${json}'\n`,
-    { mode: 0o755 },
-  );
+  writeFileSync(join(dir, file), `#!/bin/sh\ncat >/dev/null\necho '${json}'\n`, { mode: 0o755 });
   return `sh ${file}`;
 }
 
 /** Hook echoing the text it RECEIVED — proves what each chain position sees. */
 function echoHook(file: string): string {
-  writeFileSync(
-    join(dir, file),
-    `#!/bin/sh\npayload=$(cat)\necho "$payload"`,
-    { mode: 0o755 },
-  );
+  writeFileSync(join(dir, file), `#!/bin/sh\npayload=$(cat)\necho "$payload"`, {
+    mode: 0o755,
+  });
   return `sh ${file}`;
 }
 
@@ -61,7 +55,12 @@ describe("SystemPromptSection adjudication chain", () => {
   });
 
   it("a replacement rewrites the section text", async () => {
-    const e = engine([{ matcher: "*", command: emittingHook("h.sh", '{"text":"rewritten policy"}') }]);
+    const e = engine([
+      {
+        matcher: "*",
+        command: emittingHook("h.sh", '{"text":"rewritten policy"}'),
+      },
+    ]);
     const r = await e.runSystemPromptSection(INPUT);
     expect(r?.text).toBe("rewritten policy");
     expect(r?.rewritten).toBe(true);
@@ -110,7 +109,10 @@ describe("SystemPromptSection adjudication chain", () => {
         command: emittingHook("managed.sh", '{"text":null}'),
         provenance: { kind: "config", layer: "managed" },
       } as HookEntryConfig,
-      { matcher: "*", command: emittingHook("user.sh", '{"text":"resurrected"}') },
+      {
+        matcher: "*",
+        command: emittingHook("user.sh", '{"text":"resurrected"}'),
+      },
     ]);
     const r = await e.runSystemPromptSection(INPUT);
     expect(r?.text).toBeNull();
@@ -120,7 +122,10 @@ describe("SystemPromptSection adjudication chain", () => {
   it("a user deletion does not constrain same-tier peers", async () => {
     const e = engine([
       { matcher: "*", command: emittingHook("first.sh", '{"text":null}') },
-      { matcher: "*", command: emittingHook("second.sh", '{"text":"peer restore"}') },
+      {
+        matcher: "*",
+        command: emittingHook("second.sh", '{"text":"peer restore"}'),
+      },
     ]);
     const r = await e.runSystemPromptSection(INPUT);
     expect(r?.text).toBe("peer restore");
@@ -133,7 +138,10 @@ describe("SystemPromptSection adjudication chain", () => {
         command: emittingHook("managed.sh", '{"text":"managed version"}'),
         provenance: { kind: "config", layer: "managed" },
       } as HookEntryConfig,
-      { matcher: "*", command: emittingHook("user.sh", '{"text":"user refinement"}') },
+      {
+        matcher: "*",
+        command: emittingHook("user.sh", '{"text":"user refinement"}'),
+      },
     ]);
     const r = await e.runSystemPromptSection(INPUT);
     expect(r?.text).toBe("user refinement");
@@ -141,7 +149,11 @@ describe("SystemPromptSection adjudication chain", () => {
 
   it("observer hooks never rewrite — the runner neutralizes their output", async () => {
     const e = engine([
-      { matcher: "*", command: emittingHook("obs.sh", '{"text":null}'), mode: "observer" },
+      {
+        matcher: "*",
+        command: emittingHook("obs.sh", '{"text":null}'),
+        mode: "observer",
+      },
     ]);
     const r = await e.runSystemPromptSection(INPUT);
     expect(r?.text).toBe("original policy text");
@@ -152,7 +164,10 @@ describe("SystemPromptSection adjudication chain", () => {
     writeFileSync(join(dir, "crash.sh"), "#!/bin/sh\ncat >/dev/null\nexit 1\n", { mode: 0o755 });
     const e = engine([
       { matcher: "*", command: `sh crash.sh` },
-      { matcher: "*", command: emittingHook("ok.sh", '{"text":"after crash"}') },
+      {
+        matcher: "*",
+        command: emittingHook("ok.sh", '{"text":"after crash"}'),
+      },
     ]);
     const r = await e.runSystemPromptSection(INPUT);
     expect(r?.text).toBe("after crash");
@@ -162,7 +177,10 @@ describe("SystemPromptSection adjudication chain", () => {
   it("failClosed crashing hook discards all rewrites — the pre-chain text ships", async () => {
     writeFileSync(join(dir, "crash.sh"), "#!/bin/sh\ncat >/dev/null\nexit 1\n", { mode: 0o755 });
     const e = engine([
-      { matcher: "*", command: emittingHook("first.sh", '{"text":"rewrite in progress"}') },
+      {
+        matcher: "*",
+        command: emittingHook("first.sh", '{"text":"rewrite in progress"}'),
+      },
       { matcher: "*", command: `sh crash.sh`, failClosed: true },
     ]);
     const r = await e.runSystemPromptSection(INPUT);

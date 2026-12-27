@@ -36,11 +36,18 @@ export class AuditLogger {
   /** Serializes fire-and-forget writes so audit order follows event order. */
   private writeQueue: Promise<void> = Promise.resolve();
   /** Deployment redaction patterns applied on top of the built-in floor. */
-  private readonly redactPatterns?: readonly RedactionPattern[];
- /** Remembers tool names + invocation metadata by call id for result correlation. */
-  private readonly callInfo = new Map<string, { name: string; invocation?: ToolInvocationInfo }>();
+  private readonly redactPatterns?: readonly RedactionPattern[] | undefined;
+  /** Remembers tool names + invocation metadata by call id for result correlation. */
+  private readonly callInfo = new Map<string, { name: string; invocation?: ToolInvocationInfo | undefined }>();
 
-  constructor(sessionId: string, opts: { dir?: string; file?: string; redactPatterns?: readonly RedactionPattern[] } = {}) {
+  constructor(
+    sessionId: string,
+    opts: {
+      dir?: string | undefined;
+      file?: string | undefined;
+      redactPatterns?: readonly RedactionPattern[] | undefined;
+    } = {},
+  ) {
     this.sessionId = sessionId;
     this.redactPatterns = opts.redactPatterns;
     this.file = opts.file ?? (opts.dir ? join(opts.dir, `${new Date().toISOString().slice(0, 10)}.jsonl`) : auditFileFor());
@@ -73,19 +80,22 @@ export class AuditLogger {
     e: Event,
     scope?: {
       subagentSessionId: string;
-      subagentParentSessionId?: string;
-      subagentParentToolCallId?: string;
+      subagentParentSessionId?: string | undefined;
+      subagentParentToolCallId?: string | undefined;
     },
   ): AuditRecord[] {
-    const currentScope = e.type === "subagent" && e.sessionId !== undefined
-      ? {
-          subagentSessionId: e.sessionId,
-          ...(scope?.subagentSessionId ? { subagentParentSessionId: scope.subagentSessionId } : {}),
-          ...(e.parentToolCallId ?? scope?.subagentParentToolCallId
-            ? { subagentParentToolCallId: e.parentToolCallId ?? scope?.subagentParentToolCallId }
-            : {}),
-        }
-      : scope;
+    const currentScope =
+      e.type === "subagent" && e.sessionId !== undefined
+        ? {
+            subagentSessionId: e.sessionId,
+            ...(scope?.subagentSessionId ? { subagentParentSessionId: scope.subagentSessionId } : {}),
+            ...((e.parentToolCallId ?? scope?.subagentParentToolCallId)
+              ? {
+                  subagentParentToolCallId: e.parentToolCallId ?? scope?.subagentParentToolCallId,
+                }
+              : {}),
+          }
+        : scope;
     const rec = this.toRecord(e, currentScope);
     const out = rec ? [rec] : [];
     if (e.type === "subagent" && e.event) {
@@ -96,8 +106,8 @@ export class AuditLogger {
 
   private scopeFields(scope?: {
     subagentSessionId: string;
-    subagentParentSessionId?: string;
-    subagentParentToolCallId?: string;
+    subagentParentSessionId?: string | undefined;
+    subagentParentToolCallId?: string | undefined;
   }): Pick<AuditRecord, "subagentSessionId" | "subagentParentSessionId" | "subagentParentToolCallId"> {
     return scope
       ? {
@@ -112,15 +122,18 @@ export class AuditLogger {
     e: Event,
     scope?: {
       subagentSessionId: string;
-      subagentParentSessionId?: string;
-      subagentParentToolCallId?: string;
+      subagentParentSessionId?: string | undefined;
+      subagentParentToolCallId?: string | undefined;
     },
   ): AuditRecord | null {
     const ts = new Date().toISOString();
     const scopeKey = `${scope?.subagentSessionId ?? "main"}:`;
     switch (e.type) {
       case "tool_call":
-        this.callInfo.set(`${scopeKey}${e.id}`, { name: e.name, ...(e.invocation ? { invocation: e.invocation } : {}) });
+        this.callInfo.set(`${scopeKey}${e.id}`, {
+          name: e.name,
+          ...(e.invocation ? { invocation: e.invocation } : {}),
+        });
         return {
           ts,
           sessionId: this.sessionId,
@@ -141,21 +154,27 @@ export class AuditLogger {
           toolCallId: e.toolCallId,
           isError: e.isError === true,
           resultChars: typeof e.content === "string" ? e.content.length : undefined,
-          ...(e.invocation ?? info?.invocation ? { invocation: e.invocation ?? info?.invocation } : {}),
+          ...((e.invocation ?? info?.invocation) ? { invocation: e.invocation ?? info?.invocation } : {}),
           ...(e.error ? { toolError: e.error } : {}),
           ...this.scopeFields(scope),
         };
       }
       case "tool_invocation": {
         const explicitScope = {
-          ...(e.subagentSessionId ?? scope?.subagentSessionId
-            ? { subagentSessionId: e.subagentSessionId ?? scope?.subagentSessionId }
+          ...((e.subagentSessionId ?? scope?.subagentSessionId)
+            ? {
+                subagentSessionId: e.subagentSessionId ?? scope?.subagentSessionId,
+              }
             : {}),
-          ...(e.subagentParentSessionId ?? scope?.subagentParentSessionId
-            ? { subagentParentSessionId: e.subagentParentSessionId ?? scope?.subagentParentSessionId }
+          ...((e.subagentParentSessionId ?? scope?.subagentParentSessionId)
+            ? {
+                subagentParentSessionId: e.subagentParentSessionId ?? scope?.subagentParentSessionId,
+              }
             : {}),
-          ...(e.subagentParentToolCallId ?? scope?.subagentParentToolCallId
-            ? { subagentParentToolCallId: e.subagentParentToolCallId ?? scope?.subagentParentToolCallId }
+          ...((e.subagentParentToolCallId ?? scope?.subagentParentToolCallId)
+            ? {
+                subagentParentToolCallId: e.subagentParentToolCallId ?? scope?.subagentParentToolCallId,
+              }
             : {}),
         };
         return {
@@ -173,6 +192,21 @@ export class AuditLogger {
           ...(e.durationMs !== undefined ? { durationMs: e.durationMs } : {}),
         };
       }
+      default:
+        return this.toNonToolRecord(e, ts, scope);
+    }
+  }
+
+  private toNonToolRecord(
+    e: Event,
+    ts: string,
+    scope?: {
+      subagentSessionId: string;
+      subagentParentSessionId?: string | undefined;
+      subagentParentToolCallId?: string | undefined;
+    },
+  ): AuditRecord | null {
+    switch (e.type) {
       case "permission_decision":
         return {
           ts,
@@ -299,7 +333,12 @@ export class AuditLogger {
           ...this.scopeFields(scope),
         };
       case "error":
-        return { ts, sessionId: this.sessionId, type: "error", message: this.redact(e.message.slice(0, 500)) };
+        return {
+          ts,
+          sessionId: this.sessionId,
+          type: "error",
+          message: this.redact(e.message.slice(0, 500)),
+        };
       case "compaction":
         return { ts, sessionId: this.sessionId, type: "compaction" };
       default:
@@ -319,4 +358,3 @@ export class AuditLogger {
     }
   }
 }
-

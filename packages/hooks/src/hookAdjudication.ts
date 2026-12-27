@@ -22,14 +22,8 @@
 //   hooks and falls back to the internal decision: the prompt is still a
 //   safe gate, and a hung hook must not hang the session.
 
-import type {
-  HookEntryConfig,
-  HookTier,
-  PermissionCheckHookInput,
-  SystemPromptSectionHookInput,
-  TurnErrorHookInput,
-} from "@codepilot/contracts/hooks.js";
-import { extractJson, type HookRawResult } from "./hooks-handlers.js";
+import type { HookEntryConfig, HookTier, PermissionCheckHookInput, SystemPromptSectionHookInput, TurnErrorHookInput } from "@codepilot/contracts/hooks.js";
+import { extractJson, type HookRawResult } from "./hooksHandlers.js";
 import { hookLabel, type HookEntry } from "./hookEvents.js";
 import type { HookEventContext } from "./hookEventContext.js";
 
@@ -42,13 +36,21 @@ export type PermissionChainDecision = "allow" | "ask" | "deny";
 
 export interface PermissionChainResult {
   decision: PermissionChainDecision;
-  reason?: string;
+  reason?: string | undefined;
   /** Hook label whose output settled the decision, when one did. */
-  decidedBy?: string;
+  decidedBy?: string | undefined;
   warnings: string[];
   /** Audit annotations: tier-crossing rejections and neutralized observer
    * output, in chain order. */
   rewrites: string[];
+}
+
+const TIER_ORDER: HookTier[] = ["managed", "user", "builtin"];
+
+/** Managed hooks first, so no later tier runs before their verdict is known. */
+function inTierOrder<T extends Parameters<typeof effectiveHookTier>[0]>(entries: readonly T[]): T[] {
+  const rank = (entry: T) => TIER_ORDER.indexOf(effectiveHookTier(entry));
+  return [...entries].sort((a, b) => rank(a) - rank(b));
 }
 
 /** Derive the effective tier of one entry. Provenance is authoritative;
@@ -64,7 +66,7 @@ export function effectiveHookTier(entry: HookEntryConfig): HookTier {
   return derived;
 }
 
-function parseChainOutput(r: HookRawResult): { decision: PermissionChainDecision; reason?: string } | null {
+function parseChainOutput(r: HookRawResult): { decision: PermissionChainDecision; reason?: string | undefined } | null {
   const json = extractJson(r.stdout);
   if (!json) return null;
   const d = json.decision;
@@ -88,10 +90,7 @@ export async function runPermissionCheckChain(
     ctx.runner.onWarning?.(message);
   };
   const rewrites: string[] = [];
-  const tierOrder: HookTier[] = ["managed", "user", "builtin"];
-  const sorted = [...entries].sort(
-    (a, b) => tierOrder.indexOf(effectiveHookTier(a)) - tierOrder.indexOf(effectiveHookTier(b)),
-  );
+  const sorted = inTierOrder(entries);
   let running: PermissionChainDecision = "ask";
   let reason: string | undefined;
   let decidedBy: string | undefined;
@@ -112,20 +111,26 @@ export async function runPermissionCheckChain(
     }
     lastTier = tier;
     if (Date.now() > deadline) {
-      warn(
-        `PermissionCheck chain exceeded its ${ADJUDICATION_CHAIN_BUDGET_MS}ms budget; ` +
-          `remaining hooks skipped, falling back to the internal decision`,
-      );
+      warn(`PermissionCheck chain exceeded its ${ADJUDICATION_CHAIN_BUDGET_MS}ms budget; remaining hooks skipped, falling back to the internal decision`);
       return { decision: "ask", warnings, rewrites };
     }
-    const r = await ctx.runner.runHook(h, { ...input, input: input.input as Record<string, unknown> });
+    const r = await ctx.runner.runHook(h, {
+      ...input,
+      input: input.input as Record<string, unknown>,
+    });
     const label = hookLabel(h);
     if (r.timedOut || r.untrusted === true || (r.code !== null && r.code !== 0 && r.code !== 2)) {
       const failure = r.timedOut ? "timed out" : r.untrusted === true ? "not trusted" : `exited ${r.code}`;
       if (h.mode !== "observer" && h.failClosed === true) {
         const why = `PermissionCheck hook "${label}" ${failure} (failClosed)`;
         warn(why);
-        return { decision: "deny", reason: why, decidedBy: label, warnings, rewrites };
+        return {
+          decision: "deny",
+          reason: why,
+          decidedBy: label,
+          warnings,
+          rewrites,
+        };
       }
       warn(`PermissionCheck hook "${label}" ${failure}`);
       continue;
@@ -192,10 +197,7 @@ export async function runSystemPromptSectionChain(
     ctx.runner.onWarning?.(message);
   };
   const rewrites: string[] = [];
-  const tierOrder: HookTier[] = ["managed", "user", "builtin"];
-  const sorted = [...entries].sort(
-    (a, b) => tierOrder.indexOf(effectiveHookTier(a)) - tierOrder.indexOf(effectiveHookTier(b)),
-  );
+  const sorted = inTierOrder(entries);
   // Empty input text is deletion-equivalent from the start — normalized here
   // so the tier floor below only ever compares null against text.
   let current: string | null = input.text.length === 0 ? null : input.text;
@@ -213,10 +215,7 @@ export async function runSystemPromptSectionChain(
     }
     lastTier = tier;
     if (Date.now() > deadline) {
-      warn(
-        `SystemPromptSection chain exceeded its ${ADJUDICATION_CHAIN_BUDGET_MS}ms budget; ` +
-          `remaining hooks skipped, section keeps its pre-chain text`,
-      );
+      warn(`SystemPromptSection chain exceeded its ${ADJUDICATION_CHAIN_BUDGET_MS}ms budget; remaining hooks skipped, section keeps its pre-chain text`);
       return { text: input.text, rewritten: false, warnings, rewrites };
     }
     const r = await ctx.runner.runHook(h, {
@@ -260,9 +259,9 @@ export async function runSystemPromptSectionChain(
 export interface TurnErrorChainResult {
   decision: "end" | "retry";
   delayMs: number;
-  reason?: string;
+  reason?: string | undefined;
   /** Hook label whose output settled the decision, when one did. */
-  decidedBy?: string;
+  decidedBy?: string | undefined;
   /** True when the chain outcome differs from the kernel baseline — the
    * audit discriminator between a chain that merely ran and one that
    * changed whether the turn survives. */
@@ -273,18 +272,21 @@ export interface TurnErrorChainResult {
   rewrites: string[];
 }
 
-function parseTurnErrorOutput(
-  r: HookRawResult,
-): { decision: "end" | "retry"; delayMs?: number; reason?: string } | null | "no-opinion" {
+function parseTurnErrorOutput(r: HookRawResult):
+  | {
+      decision: "end" | "retry";
+      delayMs?: number | undefined;
+      reason?: string | undefined;
+    }
+  | null
+  | "no-opinion" {
   const json = extractJson(r.stdout);
   if (!json) return "no-opinion";
   const d = json.decision;
   if (d !== "end" && d !== "retry") return "no-opinion";
   return {
     decision: d,
-    ...(typeof json.delayMs === "number" && Number.isFinite(json.delayMs) && json.delayMs >= 0
-      ? { delayMs: json.delayMs }
-      : {}),
+    ...(typeof json.delayMs === "number" && Number.isFinite(json.delayMs) && json.delayMs >= 0 ? { delayMs: json.delayMs } : {}),
     ...(typeof json.reason === "string" ? { reason: json.reason } : {}),
   };
 }
@@ -297,21 +299,14 @@ function parseTurnErrorOutput(
  * run; the kernel baseline end does NOT arm the floor (overriding it is the
  * face's purpose), only hook adjudications do. Delays are monotone upward:
  * a hook naming a shorter delay than the running one is clamped. */
-export async function runTurnErrorChain(
-  ctx: HookEventContext,
-  entries: readonly HookEntry[],
-  input: TurnErrorHookInput,
-): Promise<TurnErrorChainResult> {
+export async function runTurnErrorChain(ctx: HookEventContext, entries: readonly HookEntry[], input: TurnErrorHookInput): Promise<TurnErrorChainResult> {
   const warnings: string[] = [];
   const warn = (message: string): void => {
     warnings.push(message);
     ctx.runner.onWarning?.(message);
   };
   const rewrites: string[] = [];
-  const tierOrder: HookTier[] = ["managed", "user", "builtin"];
-  const sorted = [...entries].sort(
-    (a, b) => tierOrder.indexOf(effectiveHookTier(a)) - tierOrder.indexOf(effectiveHookTier(b)),
-  );
+  const sorted = inTierOrder(entries);
   let running: "end" | "retry" = input.kernelDecision;
   let runningDelay = input.kernelDelayMs;
   let reason: string | undefined;
@@ -337,10 +332,7 @@ export async function runTurnErrorChain(
     }
     lastTier = tier;
     if (Date.now() > deadline) {
-      warn(
-        `TurnError chain exceeded its ${ADJUDICATION_CHAIN_BUDGET_MS}ms budget; ` +
-          `remaining hooks skipped, falling back to the kernel decision`,
-      );
+      warn(`TurnError chain exceeded its ${ADJUDICATION_CHAIN_BUDGET_MS}ms budget; remaining hooks skipped, falling back to the kernel decision`);
       return baseline();
     }
     const r = await ctx.runner.runHook(h, {

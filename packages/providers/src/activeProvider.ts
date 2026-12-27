@@ -5,8 +5,8 @@ import type { ProvidersConfig, ModelsConfig } from "./schemaModels.js";
  * validated config type stays in the composition layer, but preset switching
  * only reads the provider/model extension fields. */
 export type ProviderSwitchedConfig = CodepilotConfig & {
-  providers?: ProvidersConfig;
-  models?: ModelsConfig;
+  providers?: ProvidersConfig | undefined;
+  models?: ModelsConfig | undefined;
 };
 
 // Active-provider resolution for flattened runtime configs. Kept separate
@@ -14,50 +14,48 @@ export type ProviderSwitchedConfig = CodepilotConfig & {
 // pulling in catalog/cache/secret persistence modules.
 
 interface ActiveProviderConfigShape {
-  provider?: string;
-  baseURL?: string;
-  model?: string;
-  providers?: Record<
-    string,
-    {
-      provider?: string;
-      baseURL?: string;
-      model?: string;
-      models?: string[];
-    }
-  >;
+  provider?: string | undefined;
+  baseURL?: string | undefined;
+  model?: string | undefined;
+  providers?:
+    | Record<
+        string,
+        {
+          provider?: string | undefined;
+          baseURL?: string | undefined;
+          model?: string | undefined;
+          models?: string[] | undefined;
+        }
+      >
+    | undefined;
 }
 
 export interface CapabilityConfigShape<T> {
-  provider?: string;
-  baseURL?: string;
-  model?: string;
+  provider?: string | undefined;
+  baseURL?: string | undefined;
+  model?: string | undefined;
   providers?: Record<
     string,
     {
-      provider?: string;
-      baseURL?: string;
-      model?: string;
-      models?: string[];
+      provider?: string | undefined;
+      baseURL?: string | undefined;
+      model?: string | undefined;
+      models?: string[] | undefined;
       modelCapabilities?: Record<string, T | undefined>;
     }
   >;
 }
 
 /** Best-effort match of flat config fields to a named providers entry. */
-export function findProviderIdForFlat(
-  config: ActiveProviderConfigShape,
-): string | undefined {
+export function findProviderIdForFlat(config: ActiveProviderConfigShape): string | undefined {
   const providers = config.providers ?? {};
   for (const [id, preset] of Object.entries(providers)) {
     if (
       (preset.provider === undefined || preset.provider === config.provider) &&
       (preset.baseURL === undefined || preset.baseURL === config.baseURL) &&
-      (preset.model === undefined ||
-        preset.model === config.model ||
-        (preset.models ?? []).includes(config.model ?? ""))
+      (preset.model === undefined || preset.model === config.model || (preset.models ?? []).includes(config.model ?? ""))
     ) {
- // Prefer exact baseURL+provider match.
+      // Prefer exact baseURL+provider match.
       if (preset.provider === config.provider && preset.baseURL === config.baseURL) {
         return id;
       }
@@ -77,10 +75,7 @@ export function findProviderIdForFlat(
 /** Resolve per-model capabilities for the currently flattened active provider.
  * `providers` keys are preset ids, not necessarily ProviderName values, so the
  * flat config must first be matched back to its preset. */
-export function resolveConfiguredModelCapabilities<T>(
-  config: CapabilityConfigShape<T>,
-  model: string | undefined,
-): T | undefined {
+export function resolveConfiguredModelCapabilities<T>(config: CapabilityConfigShape<T>, model: string | undefined): T | undefined {
   if (!model) return undefined;
   const providerId = findProviderIdForFlat(config) ?? config.provider;
   if (!providerId) return undefined;
@@ -92,20 +87,18 @@ export function resolveConfiguredModelCapabilities<T>(
  * a copy of the config and returns it. Throws if the named preset
  * doesn't exist.
  */
-export function useProvider(
-  config: CodepilotConfig,
-  name: string
-): CodepilotConfig {
- // `providers` is a v2-only field; reach for it through a narrow
- // view of the config so the legacy `CodepilotConfig` type from
- // types.ts stays untouched.
+export function useProvider(config: CodepilotConfig, name: string): CodepilotConfig {
+  // `providers` is a v2-only field; reach for it through a narrow
+  // view of the config so the legacy `CodepilotConfig` type from
+  // types.ts stays untouched.
   const extended = config as ProviderSwitchedConfig;
   if (!extended.providers || !(name in extended.providers)) {
-    throw new Error(
-      `Unknown provider preset "${name}". Define it under "providers" in your config.`
-    );
+    throw new Error(`Unknown provider preset "${name}". Define it under "providers" in your config.`);
   }
   const preset = extended.providers[name];
+  if (!preset) {
+    throw new Error(`Unknown provider preset "${name}". Define it under "providers" in your config.`);
+  }
   const out: CodepilotConfig = { ...config };
   if (preset.provider !== undefined) out.provider = preset.provider;
   if (preset.baseURL !== undefined) out.baseURL = preset.baseURL;
@@ -125,9 +118,9 @@ export function useProvider(
   if (preset.smallModel !== undefined) {
     out.smallModel = preset.smallModel;
   } else if (config.smallModel) {
- // A smallModel inherited from another endpoint is usually not served by
- // this one (gateway 403 "model is not available"); keep it only when the
- // endpoint is unchanged or the preset lists it.
+    // A smallModel inherited from another endpoint is usually not served by
+    // this one (gateway 403 "model is not available"); keep it only when the
+    // endpoint is unchanged or the preset lists it.
     const sameEndpoint = out.baseURL === config.baseURL && out.provider === config.provider;
     if (!sameEndpoint && !preset.models?.includes(config.smallModel)) delete out.smallModel;
   }

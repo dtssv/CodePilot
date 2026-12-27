@@ -1,19 +1,31 @@
-import { readFile, writeFile, rm, mkdir, mkdtemp, cp, rename } from "node:fs/promises";
-import { existsSync } from "node:fs";
-import { join, isAbsolute, resolve, dirname } from "node:path";
-import { homedir, tmpdir } from "node:os";
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { pluginContentHash, PluginTrustStore } from "./plugins-trust.js";
+import { assertInstallName, installChildPath, removeDirectChild } from "@codepilot/platform/installName.js";
 import { describePluginCapabilities } from "./capabilities.js";
+import { PluginTrustStore, pluginContentHash } from "./pluginsTrust.js";
 import type { InstallOptions, PluginCapabilityReport, PluginManifest } from "./types.js";
 
 const execFileAsync = promisify(execFile);
 
+let installCrashAt: string | undefined;
+
+/** Test hook: throw after the named install step so rollback can be asserted. */
+export function _setInstallCrashForTests(point?: string): void {
+  installCrashAt = point;
+}
+
+function crashIf(point: string): void {
+  if (installCrashAt === point) throw new Error(`install crash at ${point}`);
+}
+
 /** Sidecar written next to plugin.json at install time. */
 interface PluginInstallMeta {
   source: string;
-  commit?: string;
+  commit?: string | undefined;
   installedAt: string;
 }
 
@@ -25,39 +37,65 @@ interface PluginInstallMeta {
  * Requires `opts.consent === true` so hosts cannot silently write a trust hash
  * without an explicit install confirmation.
  */
-export async function installPlugin(
-  source: string,
-  opts: InstallOptions = {}
-): Promise<string> {
+export async function installPlugin(source: string, opts: InstallOptions = {}): Promise<string> {
   if (opts.consent !== true) {
-    throw new Error(
-      "installPlugin requires consent: true (confirm after inspectPluginSource)",
-    );
+    throw new Error("installPlugin requires consent: true (confirm after inspectPluginSource)");
   }
-  const name = derivePluginName(source);
-  const target = opts.installDir ?? join(homedir(), ".codepilot", "plugins", name);
-  if (existsSync(target)) {
-    if (!opts.force) {
-      throw new Error(`plugin ${name} already installed at ${target} (use force: true to overwrite)`);
-    }
-    await rm(target, { recursive: true, force: true });
+  const name = assertInstallName(derivePluginName(source));
+  const pluginsRoot = opts.installDir ? dirname(resolve(opts.installDir)) : join(homedir(), ".codepilot", "plugins");
+  await mkdir(pluginsRoot, { recursive: true });
+  const target = opts.installDir ? await installChildPath(pluginsRoot, basename(opts.installDir)) : await installChildPath(pluginsRoot, name);
+  if (existsSync(target) && !opts.force) {
+    throw new Error(`plugin ${name} already installed at ${target} (use force: true to overwrite)`);
   }
-  await mkdir(join(homedir(), ".codepilot", "plugins"), { recursive: true });
 
+  const staging = `${target}.staging-${process.pid}`;
+  await rm(staging, { recursive: true, force: true }).catch(() => undefined);
   let commit: string | undefined;
   try {
-    commit = await fetchPluginInto(source, target);
+    commit = await fetchPluginInto(source, staging);
   } catch (err) {
-    // Never leave a half-written install directory.
-    await rm(target, { recursive: true, force: true }).catch(() => undefined);
+    await rm(staging, { recursive: true, force: true }).catch(() => undefined);
     throw err;
   }
 
- // Verify the manifest exists.
-  const manifestPath = join(target, "plugin.json");
+  const manifestPath = join(staging, "plugin.json");
   if (!existsSync(manifestPath)) {
-    await rm(target, { recursive: true, force: true });
+    await rm(staging, { recursive: true, force: true });
     throw new Error(`installed source has no plugin.json — not a valid plugin`);
+  }
+  const stagedManifest = JSON.parse(await readFile(manifestPath, "utf-8")) as PluginManifest;
+  const stagedHash = pluginContentHash(stagedManifest, staging);
+  if (opts.expectedHash && opts.expectedHash !== stagedHash) {
+    await rm(staging, { recursive: true, force: true });
+    throw new Error(`plugin content hash ${stagedHash} does not match the approved hash`);
+  }
+  // The approved fingerprint is the staged tree the user inspected. Record
+  // exactly this value after the switch — never recompute from the installed
+  // tree, which could have been modified between rename and record.
+  const approvedHash = stagedHash;
+  const approvedName = stagedManifest.name;
+  // describePluginCapabilities is the consent surface; calling it here makes a
+  // staged tree that cannot describe itself fail before the switch.
+  await describePluginCapabilities(stagedManifest, staging);
+  crashIf("staged");
+
+  const backup = `${target}.bak-${process.pid}`;
+  try {
+    if (existsSync(target)) {
+      await rename(target, backup);
+      crashIf("backed-up");
+    }
+    await rename(staging, target);
+    crashIf("switched");
+    await rm(backup, { recursive: true, force: true }).catch(() => undefined);
+  } catch (err) {
+    if (existsSync(backup)) {
+      await rm(target, { recursive: true, force: true }).catch(() => undefined);
+      await rename(backup, target).catch(() => undefined);
+    }
+    await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+    throw err;
   }
 
   // Install origin metadata (best-effort).
@@ -72,13 +110,12 @@ export async function installPlugin(
     /* non-fatal */
   }
 
- // Record the sensitive-content fingerprint at install-consent time.
+  // Record the user-approved content fingerprint at install-consent time.
   try {
-    const manifest = JSON.parse(await readFile(manifestPath, "utf-8")) as PluginManifest;
     const store = opts.trustStore ?? new PluginTrustStore();
-    await store.record(manifest.name, pluginContentHash(manifest, target));
+    await store.record(approvedName, approvedHash);
   } catch {
- /* non-fatal: content trust is defence-in-depth, not install-critical */
+    /* non-fatal: content trust is defence-in-depth, not install-critical */
   }
   return target;
 }
@@ -162,9 +199,9 @@ export async function inspectPluginSource(source: string): Promise<PluginCapabil
  * and removed.
  */
 export async function uninstallPlugin(name: string): Promise<boolean> {
-  const target = join(homedir(), ".codepilot", "plugins", name);
-  if (!existsSync(target)) return false;
-  await rm(target, { recursive: true, force: true });
+  const root = join(homedir(), ".codepilot", "plugins");
+  const removed = await removeDirectChild(root, name);
+  if (!removed) return false;
   // Drop the recorded content fingerprint so a future re-install re-approves
   // from scratch rather than matching a stale hash. Best-effort.
   try {
@@ -177,17 +214,20 @@ export async function uninstallPlugin(name: string): Promise<boolean> {
 
 /** Derive a plugin name from a source URL or path. */
 export function derivePluginName(source: string): string {
- // For git URLs: use the repo name (last path segment, minus .git).
- // For local paths: use the directory name.
- // A `#subdir` fragment (monorepo sub-path) names the plugin after the
- // sub-directory, not the repo — e.g. `.../plugins.git#code-review` → `code-review`.
+  // For git URLs: use the repo name (last path segment, minus .git).
+  // For local paths: use the directory name.
+  // A `#subdir` fragment (monorepo sub-path) names the plugin after the
+  // sub-directory, not the repo — e.g. `.../plugins.git#code-review` → `code-review`.
   const hash = source.indexOf("#");
   if (hash >= 0) {
     const sub = source.slice(hash + 1).replace(/\/$/, "");
     const segs = sub.split("/").filter(Boolean);
     if (segs.length > 0) return segs[segs.length - 1]!;
   }
-  const clean = source.slice(0, hash >= 0 ? hash : undefined).replace(/\.git$/, "").replace(/\/$/, "");
-  const segments = clean.split(/[\/:]/);
+  const clean = source
+    .slice(0, hash >= 0 ? hash : undefined)
+    .replace(/\.git$/, "")
+    .replace(/\/$/, "");
+  const segments = clean.split(/[/:]/);
   return segments[segments.length - 1] ?? "unknown-plugin";
 }

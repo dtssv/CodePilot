@@ -6,16 +6,14 @@
 
 import { existsSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
-import { atomicWriteFile } from "@codepilot/paths/atomicWrite.js";
+import { atomicWriteFile } from "@codepilot/platform/atomicWrite.js";
 
 type PatchRollbackEntry = { path: string; original: string | null };
 
 /** Snapshot the pre-commit bytes of every file the update/delete phases will
  * touch. Content was already read during planning, so sizes are bounded by the
  * patch's own inputs — in-memory snapshots cost nothing extra. */
-export async function capturePatchRollback(
-  targets: { absPath: string }[],
-): Promise<PatchRollbackEntry[]> {
+export async function capturePatchRollback(targets: { absPath: string }[]): Promise<PatchRollbackEntry[]> {
   const entries: PatchRollbackEntry[] = [];
   for (const t of targets) {
     entries.push({
@@ -29,10 +27,7 @@ export async function capturePatchRollback(
 /** Restore the workspace to pre-patch state: added files are removed,
  * updated/deleted files get their original bytes back. Returns a human note —
  * either confirmation, or the exact list of files whose state is uncertain. */
-export async function runPatchRollback(
-  entries: PatchRollbackEntry[],
-  addedPaths: string[],
-): Promise<string> {
+export async function runPatchRollback(entries: PatchRollbackEntry[], addedPaths: string[]): Promise<string> {
   const uncertain: string[] = [];
   for (const p of addedPaths) {
     try {

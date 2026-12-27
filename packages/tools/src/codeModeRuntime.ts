@@ -1,11 +1,13 @@
-// code_mode execution runtimes: the in-process vm runtime (opt-in) and the
-// default subprocess runtime, plus the staged runner source and its wire
-// protocol.
+// code_mode execution runtimes: in-process QuickJS-WASM (opt-in) and the
+// default subprocess runtime, plus the child entry and its wire protocol.
 
-import vm from "node:vm";
 import { spawn } from "node:child_process";
-import type { ToolContext } from "@codepilot/toolkernel/types.js";
-import { resolveSandbox, refreshGitProtectedSubpaths, wrapCommand, modelShellEnv } from "@codepilot/sandbox/sandbox.js";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import type { ToolContext } from "@codepilot/kernel/types.js";
+import { jobObjectLauncherPath, resolveSandbox, refreshGitProtectedSubpaths, wrapCommand, modelShellEnv } from "@codepilot/sandbox/sandbox.js";
+import { CODE_MODE_API_METHODS, runInQuickJS } from "./codeModeQuickjs.js";
 
 /** Curated helpers + optional deferred `tools` namespace. Helpers and
  * `tools.call` share the permissioned leaf path when the agent loop wires
@@ -19,19 +21,21 @@ export type CodeModeApi = {
   glob(pattern: string): Promise<string>;
   ls(path?: string): Promise<string>;
   readArtifact(ref: string, startLine?: number, maxLines?: number): Promise<string>;
-  tools?: {
-    search(query?: string | { query?: string }): Promise<string>;
-    describe(name: string | { name: string }): Promise<string>;
-    call(name: string | { name: string }, args?: Record<string, unknown>): Promise<string>;
-  };
+  tools?:
+    | {
+        search(query?: string | { query?: string | undefined }): Promise<string>;
+        describe(name: string | { name: string }): Promise<string>;
+        call(name: string | { name: string }, args?: Record<string, unknown>): Promise<string>;
+      }
+    | undefined;
   /** Spawn a one-shot subagent from inside a script: full permissioned child
    * run, resolved when it finishes. Structured returns travel as parsed JSON
    * when `schema` is given. Absent when the session wires no runner — the
    * global simply does not exist in the sandbox then. */
-  agent?: (prompt: string, options?: Record<string, unknown>) => Promise<unknown>;
+  agent?: ((prompt: string, options?: Record<string, unknown>) => Promise<unknown>) | undefined;
   /** One bare model call — no tools, no history. Cheap composition glue for
    * scripts that need a judgment or a rewrite mid-flow. */
-  llm?: (prompt: string, options?: Record<string, unknown>) => Promise<unknown>;
+  llm?: ((prompt: string, options?: Record<string, unknown>) => Promise<unknown>) | undefined;
   /** Multi-turn worker factory — id-based so both runtimes share one shape;
    * the ergonomic object form is rebuilt sandbox-side. */
   agents?: {
@@ -42,23 +46,14 @@ export type CodeModeApi = {
   /** Raw HTTP for API composition — parent-executed, permissioned per host
    * through the network tier. Returns the plain response envelope; ergonomic
    * accessors are rebuilt sandbox-side. */
-  fetch?: (url: string, init?: Record<string, unknown>) => Promise<unknown>;
+  fetch?: ((url: string, init?: Record<string, unknown>) => Promise<unknown>) | undefined;
   /** Internal: abort all live workers. Not exposed to the sandbox — the
    * exposure lists below enumerate exactly what scripts may see. */
-  closeWorkers?: () => Promise<void>;
+  closeWorkers?: (() => Promise<void>) | undefined;
 };
 
-/** Curated helper names — IPC + vm globals. */
-const API_METHODS = [
-  "readFile",
-  "writeFile",
-  "editFile",
-  "bash",
-  "grep",
-  "glob",
-  "ls",
-  "readArtifact",
-] as const satisfies ReadonlyArray<keyof CodeModeApi>;
+/** Curated helper names — IPC + guest globals. */
+const API_METHODS = CODE_MODE_API_METHODS;
 
 /** The common outcome of either runtime: the final expression value (or
  * undefined), captured console output, and an error message if the code threw
@@ -67,15 +62,17 @@ export interface RunOutcome {
   result: unknown;
   stdoutLines: string[];
   stderrLines: string[];
-  error?: string;
+  error?: string | undefined;
   /** Present only on a successful run: the script's store mutations, applied
    * to the backing store by the caller. Failed runs report nothing, so a
    * script that throws never persists half of its writes. */
-  storeWrites?: { set: Record<string, unknown>; delete: string[] };
+  storeWrites?: { set: Record<string, unknown>; delete: string[] } | undefined;
 }
 
+const CODE_MODE_RUNNER_SUBCOMMAND = "__code-mode-runner";
+
 // ---------------------------------------------------------------------------
-// Runtime: in-process vm (opt-in)
+// Runtime: in-process QuickJS-WASM (opt-in)
 // ---------------------------------------------------------------------------
 
 export async function runInVm(
@@ -86,183 +83,20 @@ export async function runInVm(
   storeSnapshot: Record<string, unknown>,
   maxToolCalls?: number,
 ): Promise<RunOutcome> {
-  const stdoutLines: string[] = [];
-  const stderrLines: string[] = [];
-
-  // An in-process run cannot be killed: a CPU-bound loop wedges the event
-  // loop no matter what (that is what the subprocess runtime is for). The
-  // guard + race below cover the realistic hang — awaiting forever: past the
-  // deadline (or an abort) every helper rejects and the run returns.
-  let expired: string | undefined;
-  let toolCallCount = 0;
-  const guard =
-    (fn: (...a: never[]) => Promise<unknown>) =>
-    async (...a: unknown[]): Promise<unknown> => {
-      if (expired) throw new Error(expired);
-      toolCallCount += 1;
-      if (maxToolCalls !== undefined && toolCallCount > maxToolCalls) {
-        throw new Error(`Execution exceeded its tool-call limit of ${maxToolCalls}.`);
-      }
-      return fn(...(a as never[]));
-    };
-
-  const sandbox = Object.create(null) as Record<string, unknown>;
-  for (const name of API_METHODS) sandbox[name] = guard(api[name]);
-  if (api.tools) {
-    sandbox.tools = {
-      search: guard(api.tools.search),
-      describe: guard(api.tools.describe),
-      call: guard(api.tools.call),
-    };
-  }
-  if (api.agent) sandbox.agent = guard(api.agent);
-  if (api.llm) sandbox.llm = guard(api.llm);
-  if (api.fetch) sandbox.fetch = guard(api.fetch);
-  if (api.agents) {
-    const start = api.agents.start.bind(api.agents);
-    const ask = api.agents.ask.bind(api.agents);
-    const close = api.agents.close.bind(api.agents);
-    sandbox.agents = {
-      start: async (options?: Record<string, unknown>) => {
-        const id = await start(options);
-        return {
-          ask: (prompt: string, opts?: Record<string, unknown>) => ask(id, prompt, opts),
-          close: () => close(id),
-        };
-      },
-    };
-  }
-
-  // Script store, same semantics as the subprocess runtime: synchronous local
-  // mutations tracked as writes, reported only when the run succeeds.
-  const STORE_MAX_VALUE_CHARS = 256 * 1024;
-  const STORE_MAX_TOTAL_CHARS = 1024 * 1024;
-  const storeState: Record<string, unknown> = JSON.parse(JSON.stringify(storeSnapshot ?? {})) as Record<string, unknown>;
-  const storeDirty = new Set<string>();
-  const storeDeleted = new Set<string>();
-  const storeTotalChars = (): number => {
-    let n = 0;
-    for (const k of Object.keys(storeState)) n += JSON.stringify(storeState[k]).length;
-    return n;
-  };
-  const exitSentinel = { codemodeExit: true };
-  sandbox.store = (key: string, value: unknown): void => {
-    if (typeof key !== "string" || key.length === 0) throw new Error("store key must be a non-empty string");
-    if (value === undefined) {
-      delete storeState[key];
-      storeDirty.delete(key);
-      storeDeleted.add(key);
-      return;
-    }
-    const json = JSON.stringify(value);
-    if (json === undefined) throw new Error("store value must be JSON-serializable");
-    if (json.length > STORE_MAX_VALUE_CHARS) throw new RangeError("store value exceeds 256 Ki characters of JSON");
-    const had = key in storeState;
-    const prior = storeState[key];
-    storeState[key] = JSON.parse(json);
-    if (storeTotalChars() > STORE_MAX_TOTAL_CHARS) {
-      if (had) storeState[key] = prior;
-      else delete storeState[key];
-      throw new RangeError("store exceeds 1 Mi characters of JSON in total");
-    }
-    storeDeleted.delete(key);
-    storeDirty.add(key);
-  };
-  sandbox.load = (key: string): unknown => {
-    if (!(key in storeState)) return undefined;
-    return JSON.parse(JSON.stringify(storeState[key]));
-  };
-  sandbox.exit = (): never => {
-    throw exitSentinel;
-  };
-  sandbox.console = {
-    log(...args: unknown[]) {
-      stdoutLines.push(args.map(String).join(" "));
-    },
-    error(...args: unknown[]) {
-      stderrLines.push(args.map(String).join(" "));
-    },
-    warn(...args: unknown[]) {
-      stderrLines.push(args.map(String).join(" "));
-    },
-  };
-
-  const vmCtx = vm.createContext(sandbox, {
-    name: "code_mode",
-    codeGeneration: { strings: false, wasm: false },
+  return runInQuickJS(code, timeout, {
+    api,
+    storeSnapshot,
+    maxToolCalls,
+    signal,
   });
-
-  // Wrap user code in an async IIFE so top-level await works.
-  const wrapped = `(async () => {\n${code}\n})()`;
-
-  let result: unknown;
-  let error: string | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let rejectRace: ((err: Error) => void) | undefined;
-  const onAbort = (): void => {
-    expired = "aborted";
-    rejectRace?.(new Error("aborted"));
-  };
-  try {
-    const script = new vm.Script(wrapped, { filename: "code_mode.js" });
-    // The vm `timeout` option bounds only the synchronous portion (which, for
-    // an async IIFE without a sync infinite loop, is just promise creation).
-    // The race below is what bounds async execution.
-    const promise: Promise<unknown> = script.runInContext(vmCtx, {
-      timeout,
-      breakOnSigint: false,
-    });
-    // Silence the loser's late settlement so a post-timeout rejection does not
-    // surface as an unhandled rejection.
-    promise.then(
-      () => undefined,
-      () => undefined,
-    );
-    result = await Promise.race([
-      promise,
-      new Promise<never>((_, reject) => {
-        rejectRace = reject;
-        timer = setTimeout(() => {
-          expired = `code_mode timed out after ${timeout}ms`;
-          reject(new Error(expired));
-        }, timeout);
-        if (signal) {
-          if (signal.aborted) onAbort();
-          else signal.addEventListener("abort", onAbort, { once: true });
-        }
-      }),
-    ]);
-  } catch (err) {
-    if (err !== exitSentinel) {
-      error = err instanceof Error ? err.message : String(err);
-    }
-  } finally {
-    if (timer) clearTimeout(timer);
-    if (signal) signal.removeEventListener("abort", onAbort);
-  }
-  const storeWrites =
-    error === undefined && (storeDirty.size > 0 || storeDeleted.size > 0)
-      ? {
-          set: Object.fromEntries([...storeDirty].map((k) => [k, storeState[k]])),
-          delete: [...storeDeleted],
-        }
-      : undefined;
-  return {
-    result,
-    stdoutLines,
-    stderrLines,
-    ...(error !== undefined ? { error } : {}),
-    ...(storeWrites !== undefined ? { storeWrites } : {}),
-  };
 }
 
 // ---------------------------------------------------------------------------
 // Runtime: subprocess (default, OS-sandboxed)
 // ---------------------------------------------------------------------------
 
-// The runner executed inside the child Node process. It reads the user code
-// from a file (argv[2]), exposes the same API surface as the vm runtime, and
-// talks to the parent over a tiny line-delimited JSON protocol on stdio:
+// The child evaluates user code in QuickJS and talks to the parent over a
+// line-delimited JSON protocol on stdio:
 //   child → parent (stdout):
 //     {"t":"call","id":N,"fn":"readFile","args":[...]}  request a tool call
 //     {"t":"log","stream":"out"|"err","text":"..."}      console output
@@ -271,243 +105,262 @@ export async function runInVm(
 //   parent → child (stdin):
 //     {"t":"reply","id":N,"ok":true,"value":<json>}      tool call result
 //     {"t":"reply","id":N,"ok":false,"error":"..."}      tool call failed
-// Each API method serialises a `call`, parks a promise keyed by id, and
-// resolves when the matching `reply` arrives — reproducing the in-process
-// async contract (string result, thrown Error on isError) over IPC.
-const RUNNER_SOURCE = `
-"use strict";
-const fs = require("node:fs");
-const API = ${JSON.stringify(API_METHODS)};
-const HAS_TOOLS = process.argv[3] === "1";
-const HAS_AGENT = process.argv[5] === "1";
-const HAS_LLM = process.argv[6] === "1";
-const HAS_AGENTS = process.argv[7] === "1";
-const HAS_FETCH = process.argv[8] === "1";
-const userCode = fs.readFileSync(process.argv[2], "utf-8");
 
-// Script store: the snapshot is handed in as a JSON file (argv[4], "-" for
-// none). Mutations stay in-memory; the done frame reports them and the parent
-// applies them only when the run succeeds — a throwing script persists nothing.
-const STORE_MAX_VALUE_CHARS = 256 * 1024;
-const STORE_MAX_TOTAL_CHARS = 1024 * 1024;
-const storeState = {};
-const storePath = process.argv[4];
-if (storePath && storePath !== "-") {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(storePath, "utf-8"));
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) Object.assign(storeState, parsed);
-  } catch { /* missing or corrupt snapshot reads as empty */ }
-}
-const storeDirty = new Set();
-const storeDeleted = new Set();
-function storeTotalChars() {
-  let n = 0;
-  for (const k of Object.keys(storeState)) n += JSON.stringify(storeState[k]).length;
-  return n;
-}
-function storeWritesReport() {
-  const set = {};
-  for (const k of storeDirty) set[k] = storeState[k];
-  return { set, delete: [...storeDeleted] };
-}
-const exitSentinel = { codemodeExit: true };
-
-let seq = 0;
-const pending = new Map();
-function send(obj) { process.stdout.write(JSON.stringify(obj) + "\\n"); }
-function callParent(fn, args) {
-  const id = ++seq;
-  return new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject });
-    send({ t: "call", id, fn, args });
-  });
+function runtimeModuleHref(): string {
+  const here = fileURLToPath(import.meta.url);
+  const dist = here.endsWith(".ts") ? join(dirname(here), "..", "dist", "codeModeRuntime.js") : here;
+  if (!existsSync(dist)) {
+    throw new Error("code_mode subprocess requires a built @codepilot/tools runtime");
+  }
+  return pathToFileURL(dist).href;
 }
 
-// Drain line-delimited replies from stdin.
-let buf = "";
-process.stdin.setEncoding("utf-8");
-process.stdin.on("data", (chunk) => {
-  buf += chunk;
-  let nl;
-  while ((nl = buf.indexOf("\\n")) >= 0) {
-    const line = buf.slice(0, nl);
-    buf = buf.slice(nl + 1);
-    if (!line) continue;
-    let msg;
-    try { msg = JSON.parse(line); } catch { continue; }
-    if (msg.t === "reply") {
-      const p = pending.get(msg.id);
-      if (!p) continue;
-      pending.delete(msg.id);
-      if (msg.ok) p.resolve(msg.value);
-      else p.reject(new Error(msg.error || "tool call failed"));
+/** Child entry used by the Node bootstrap and the compiled-binary subcommand. */
+export async function runCodeModeChild(argv: string[]): Promise<void> {
+  const fs = await import("node:fs");
+  const [codePath, storePath, hasTools, hasAgent, hasLlm, hasAgents, hasFetch, timeoutRaw] = argv;
+  if (!codePath) process.exit(2);
+  const timeout = Number(timeoutRaw);
+  const userCode = fs.readFileSync(codePath, "utf-8");
+  let storeSnapshot: Record<string, unknown> = {};
+  if (storePath && storePath !== "-") {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(storePath, "utf-8")) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        storeSnapshot = parsed as Record<string, unknown>;
+      }
+    } catch {
+      /* missing or corrupt snapshot reads as empty */
     }
   }
-});
 
-const sandbox = { console: {
-  log: (...a) => send({ t: "log", stream: "out", text: a.map(String).join(" ") }),
-  error: (...a) => send({ t: "log", stream: "err", text: a.map(String).join(" ") }),
-  warn: (...a) => send({ t: "log", stream: "err", text: a.map(String).join(" ") }),
-} };
-sandbox.store = (key, value) => {
-  if (typeof key !== "string" || key.length === 0) throw new Error("store key must be a non-empty string");
-  if (value === undefined) {
-    delete storeState[key];
-    storeDirty.delete(key);
-    storeDeleted.add(key);
+  let seq = 0;
+  const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  const send = (obj: unknown): void => {
+    process.stdout.write(`${JSON.stringify(obj)}\n`);
+  };
+  const callParent = (fn: string, args: unknown[]): Promise<unknown> => {
+    const id = ++seq;
+    const packed = [...args];
+    while (packed.length > 0 && packed[packed.length - 1] === undefined) packed.pop();
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      send({ t: "call", id, fn, args: packed });
+    });
+  };
+
+  let buf = "";
+  process.stdin.setEncoding("utf-8");
+  process.stdin.on("data", (chunk: string) => {
+    buf += chunk;
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl);
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      let msg: {
+        t?: string | undefined;
+        id?: number | undefined;
+        ok?: boolean | undefined;
+        value?: unknown | undefined;
+        error?: string | undefined;
+      };
+      try {
+        msg = JSON.parse(line) as typeof msg;
+      } catch {
+        continue;
+      }
+      if (msg.t === "reply" && typeof msg.id === "number") {
+        const p = pending.get(msg.id);
+        if (!p) continue;
+        pending.delete(msg.id);
+        if (msg.ok) p.resolve(msg.value);
+        else p.reject(new Error(msg.error || "tool call failed"));
+      }
+    }
+  });
+
+  const api: CodeModeApi = {
+    readFile: (path) => callParent("readFile", [path]) as Promise<string>,
+    writeFile: (path, content) => callParent("writeFile", [path, content]) as Promise<string>,
+    editFile: (path, oldStr, newStr) => callParent("editFile", [path, oldStr, newStr]) as Promise<string>,
+    bash: (command, bashTimeout) => callParent("bash", [command, bashTimeout]) as Promise<string>,
+    grep: (pattern, path) => callParent("grep", [pattern, path]) as Promise<string>,
+    glob: (pattern) => callParent("glob", [pattern]) as Promise<string>,
+    ls: (path) => callParent("ls", [path]) as Promise<string>,
+    readArtifact: (ref, startLine, maxLines) => callParent("readArtifact", [ref, startLine, maxLines]) as Promise<string>,
+  };
+  if (hasTools === "1") {
+    api.tools = {
+      search: (query) => callParent("tools_search", [query]) as Promise<string>,
+      describe: (name) => callParent("tools_describe", [name]) as Promise<string>,
+      call: (name, args) => callParent("tools_call", [name, args]) as Promise<string>,
+    };
+  }
+  if (hasAgent === "1") api.agent = (prompt, options) => callParent("agent", [prompt, options]);
+  if (hasLlm === "1") api.llm = (prompt, options) => callParent("llm", [prompt, options]);
+  if (hasFetch === "1") api.fetch = (url, init) => callParent("fetch", [url, init]);
+  if (hasAgents === "1") {
+    api.agents = {
+      start: (options) => callParent("agents_start", [options]) as Promise<string>,
+      ask: (id, prompt, options) => callParent("agents_ask", [id, prompt, options]),
+      close: async (id) => {
+        await callParent("agents_close", [id]);
+      },
+    };
+  }
+
+  const outcome = await runInQuickJS(userCode, Number.isFinite(timeout) && timeout > 0 ? timeout : 30_000, {
+    api,
+    storeSnapshot,
+  });
+  for (const line of outcome.stdoutLines) send({ t: "log", stream: "out", text: line });
+  for (const line of outcome.stderrLines) send({ t: "log", stream: "err", text: line });
+  if (outcome.error !== undefined) {
+    send({ t: "done", ok: false, error: outcome.error });
+  } else {
+    let json: unknown;
+    try {
+      json = outcome.result === undefined ? undefined : JSON.parse(JSON.stringify(outcome.result));
+    } catch {
+      json = String(outcome.result);
+    }
+    send({
+      t: "done",
+      ok: true,
+      result: json,
+      storeWrites: outcome.storeWrites,
+    });
+  }
+  process.exit(outcome.error !== undefined ? 1 : 0);
+}
+
+type SubprocessState = {
+  stdoutLines: string[];
+  stderrLines: string[];
+  result: unknown;
+  error: string | undefined;
+  storeWrites: RunOutcome["storeWrites"];
+  toolCallCount: number;
+};
+
+async function invokeSubprocessApi(fn: string, args: unknown[], api: CodeModeApi): Promise<unknown> {
+  if ((API_METHODS as ReadonlyArray<string>).includes(fn)) {
+    return (api[fn as keyof CodeModeApi] as (...a: unknown[]) => Promise<unknown>)(...args);
+  }
+  if (fn === "tools_search" && api.tools) {
+    // Pass the raw argument through — the guest API accepts both a
+    // bare string and the { query } / { name } object form, and
+    // reports anything else as a clear error.
+    return api.tools.search(args[0] as string | { query?: string | undefined } | undefined);
+  }
+  if (fn === "tools_describe" && api.tools) {
+    return api.tools.describe(args[0] as string | { name: string });
+  }
+  if (fn === "tools_call" && api.tools) {
+    return api.tools.call(args[0] as string | { name: string }, args[1] as Record<string, unknown> | undefined);
+  }
+  if (fn === "agent" && api.agent) {
+    return api.agent(args[0] as string, args[1] as Record<string, unknown> | undefined);
+  }
+  if (fn === "llm" && api.llm) {
+    return api.llm(args[0] as string, args[1] as Record<string, unknown> | undefined);
+  }
+  if (fn === "agents_start" && api.agents) {
+    return api.agents.start(args[0] as Record<string, unknown> | undefined);
+  }
+  if (fn === "agents_ask" && api.agents) {
+    return api.agents.ask(args[0] as string, args[1] as string, args[2] as Record<string, unknown> | undefined);
+  }
+  if (fn === "agents_close" && api.agents) {
+    return api.agents.close(args[0] as string);
+  }
+  if (fn === "fetch" && api.fetch) {
+    return api.fetch(args[0] as string, args[1] as Record<string, unknown> | undefined);
+  }
+  throw new Error(`unknown API ${fn}`);
+}
+
+async function handleSubprocessMessage(
+  msg: Record<string, unknown>,
+  state: SubprocessState,
+  api: CodeModeApi,
+  maxToolCalls: number | undefined,
+  reply: (obj: unknown) => void,
+  onDone: () => void,
+): Promise<void> {
+  if (msg.t === "log") {
+    const text = String(msg.text ?? "");
+    if (msg.stream === "err") state.stderrLines.push(text);
+    else state.stdoutLines.push(text);
     return;
   }
-  const json = JSON.stringify(value);
-  if (json === undefined) throw new Error("store value must be JSON-serializable");
-  if (json.length > STORE_MAX_VALUE_CHARS) throw new RangeError("store value exceeds 256 Ki characters of JSON");
-  const had = key in storeState;
-  const prior = storeState[key];
-  storeState[key] = JSON.parse(json);
-  if (storeTotalChars() > STORE_MAX_TOTAL_CHARS) {
-    if (had) storeState[key] = prior; else delete storeState[key];
-    throw new RangeError("store exceeds 1 Mi characters of JSON in total");
-  }
-  storeDeleted.delete(key);
-  storeDirty.add(key);
-};
-sandbox.load = (key) => {
-  if (!(key in storeState)) return undefined;
-  return JSON.parse(JSON.stringify(storeState[key]));
-};
-sandbox.exit = () => { throw exitSentinel; };
-for (const fn of API) sandbox[fn] = (...args) => callParent(fn, args);
-if (HAS_TOOLS) {
-  sandbox.tools = {
-    search: (query) => callParent("tools_search", [query]),
-    describe: (name) => callParent("tools_describe", [name]),
-    call: (name, args) => callParent("tools_call", [name, args]),
-  };
-}
-if (HAS_AGENT) {
-  sandbox.agent = (prompt, options) => callParent("agent", [prompt, options]);
-}
-if (HAS_LLM) {
-  sandbox.llm = (prompt, options) => callParent("llm", [prompt, options]);
-}
-if (HAS_FETCH) {
-  // Pure data both runtimes: the parent computes ok; binary bodies ride the
-  // bodyBase64 field; scripts JSON.parse(bodyText) for the dominant API case.
-  sandbox.fetch = (url, init) => callParent("fetch", [url, init]);
-}
-if (HAS_AGENTS) {
-  sandbox.agents = {
-    start: async (options) => {
-      const id = await callParent("agents_start", [options]);
-      return {
-        ask: (prompt, opts) => callParent("agents_ask", [id, prompt, opts]),
-        close: () => callParent("agents_close", [id]),
-      };
-    },
-  };
-}
-
-(async () => {
-  const vm = require("node:vm");
-  const ctx = vm.createContext(Object.assign(Object.create(null), sandbox), {
-    codeGeneration: { strings: false, wasm: false },
-  });
-  try {
-    const wrapped = "(async () => {\\n" + userCode + "\\n})()";
-    const result = await vm.runInContext(wrapped, ctx, { filename: "code_mode.js" });
-    let json;
-    try { json = result === undefined ? undefined : JSON.parse(JSON.stringify(result)); }
-    catch { json = String(result); }
-    send({ t: "done", ok: true, result: json, storeWrites: storeWritesReport() });
-  } catch (err) {
-    if (err === exitSentinel) {
-      send({ t: "done", ok: true, result: undefined, storeWrites: storeWritesReport() });
-    } else {
-      send({ t: "done", ok: false, error: err && err.message ? err.message : String(err) });
+  if (msg.t === "call") {
+    const id = msg.id;
+    const fn = String(msg.fn);
+    const args = Array.isArray(msg.args) ? msg.args : [];
+    state.toolCallCount += 1;
+    if (maxToolCalls !== undefined && state.toolCallCount > maxToolCalls) {
+      // Every later call rejects the same way, so a script that catches
+      // this still cannot make progress — it must finish or throw.
+      reply({
+        t: "reply",
+        id,
+        ok: false,
+        error: `Execution exceeded its tool-call limit of ${maxToolCalls}.`,
+      });
+      return;
     }
+    try {
+      const value = await invokeSubprocessApi(fn, args, api);
+      reply({ t: "reply", id, ok: true, value });
+    } catch (err) {
+      reply({
+        t: "reply",
+        id,
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
   }
-})();
-`;
+  if (msg.t === "done") {
+    if (msg.ok) {
+      state.result = msg.result;
+      const sw = msg.storeWrites as { set?: unknown | undefined; delete?: unknown | undefined } | undefined;
+      if (sw && typeof sw === "object" && sw.set && typeof sw.set === "object" && Array.isArray(sw.delete)) {
+        state.storeWrites = {
+          set: sw.set as Record<string, unknown>,
+          delete: sw.delete as string[],
+        };
+      }
+    } else {
+      state.error = String(msg.error ?? "code_mode subprocess failed");
+    }
+    onDone();
+  }
+}
 
-/** Hidden CLI subcommand used when running code_mode subprocesses from a compiled binary. */
-const CODE_MODE_RUNNER_SUBCOMMAND = "__code-mode-runner";
+type SubprocessProcessParams = {
+  hostRunner: { command: string; args: string[] };
+  ctx: ToolContext;
+  electronAsNode: boolean;
+  timeout: number;
+  api: CodeModeApi;
+  maxToolCalls: number | undefined;
+  state: SubprocessState;
+};
 
-export async function runInSubprocess(
-  code: string,
-  timeout: number,
-  api: CodeModeApi,
-  ctx: ToolContext,
-  storeSnapshot: Record<string, unknown>,
-  maxToolCalls?: number,
-): Promise<RunOutcome> {
-  const fs = await import("node:fs/promises");
-  const os = await import("node:os");
-  const path = await import("node:path");
-
-  const stdoutLines: string[] = [];
-  const stderrLines: string[] = [];
-
-  const policy = refreshGitProtectedSubpaths(ctx.sandbox ?? resolveSandbox(undefined, ctx.cwd));
-  // Private tmp bind-mounts over /tmp inside the jail, so a runner staged in
-  // the host temp directory is invisible to the child (MODULE_NOT_FOUND).
-  // The session scratch dir and the policy scratch root are bind-mounted at
-  // their real paths and stay readable.
-  const base = ctx.scratchDir ?? (policy.tmpWrite === "private" ? policy.scratchDir : os.tmpdir());
-  await fs.mkdir(base, { recursive: true });
-  const dir = await fs.mkdtemp(path.join(base, "codemode-"));
-  const runnerPath = path.join(dir, "runner.cjs");
-  const codePath = path.join(dir, "user.js");
-  const storeSnapshotPath = path.join(dir, "store.json");
-  await fs.writeFile(runnerPath, RUNNER_SOURCE, "utf-8");
-  await fs.writeFile(codePath, code, "utf-8");
-  await fs.writeFile(storeSnapshotPath, JSON.stringify(storeSnapshot), "utf-8");
-
-  const nodeBin = process.execPath;
-  const hasTools = api.tools ? "1" : "0";
-  const hasAgent = api.agent ? "1" : "0";
-  const hasLlm = api.llm ? "1" : "0";
-  const hasAgents = api.agents ? "1" : "0";
-  const hasFetch = api.fetch ? "1" : "0";
-  const execBase = path.basename(nodeBin).toLowerCase();
-  // Compiled binaries point process.execPath at the app itself, so dispatch via the hidden runner subcommand.
-  // Electron-as-node (the desktop-hosted daemon) is NOT such a binary: the hidden
-  // subcommand exists only in the compiled CLI's argument dispatch, while this
-  // process executes JavaScript directly once ELECTRON_RUN_AS_NODE rides along
-  // in the inherited environment — so it takes the plain-runtime path.
-  const electronAsNode = typeof (process.versions as { electron?: string }).electron === "string";
-  const isJsRuntime =
-    execBase === "node" || execBase === "node.exe" || execBase === "bun" || execBase === "bun.exe" || electronAsNode;
-  const inner = isJsRuntime
-    ? `${shellQuoteArg(nodeBin)} ${shellQuoteArg(runnerPath)} ${shellQuoteArg(codePath)} ${hasTools} ${shellQuoteArg(storeSnapshotPath)} ${hasAgent} ${hasLlm} ${hasAgents} ${hasFetch}`
-    : `${shellQuoteArg(nodeBin)} ${CODE_MODE_RUNNER_SUBCOMMAND} ${shellQuoteArg(runnerPath)} ${shellQuoteArg(codePath)} ${hasTools} ${shellQuoteArg(storeSnapshotPath)} ${hasAgent} ${hasLlm} ${hasAgents} ${hasFetch}`;
-  const wrapped = wrapCommand(inner, policy);
-
-  const isWin = process.platform === "win32";
-  const shell =
-    wrapped.shell ?? (isWin ? (process.env.COMSPEC ?? "cmd.exe") : "/bin/sh");
-  const shellArgs = wrapped.shellArgs ?? (isWin ? ["/d", "/s", "/c"] : ["-c"]);
-  // On Windows the runner is this host's Node. wsl-bwrap is a Linux jail and
-  // cannot execute node.exe (the distro often has no Linux node either), and
-  // cmd.exe does not understand the POSIX quotes in the wrapped command line.
-  // The script already runs in a vm context with no require/fs; nested bash()
-  // calls still go through the host sandbox.
-  const runnerArgs = isJsRuntime
-    ? [runnerPath, codePath, hasTools, storeSnapshotPath, hasAgent, hasLlm, hasAgents, hasFetch]
-    : [CODE_MODE_RUNNER_SUBCOMMAND, runnerPath, codePath, hasTools, storeSnapshotPath, hasAgent, hasLlm, hasAgents, hasFetch];
-  const hostRunner = isWin
-    ? { command: nodeBin, args: runnerArgs }
-    : { command: shell, args: [...shellArgs, wrapped.command] };
-
-  let result: unknown;
-  let error: string | undefined;
-  let storeWrites: RunOutcome["storeWrites"];
-  let toolCallCount = 0;
-
+async function runSubprocessProcess(params: SubprocessProcessParams): Promise<void> {
+  const { ctx, state } = params;
   await new Promise<void>((resolve) => {
-    const child = spawn(hostRunner.command, hostRunner.args, {
+    const child = spawn(params.hostRunner.command, params.hostRunner.args, {
       cwd: ctx.cwd,
-      env: electronAsNode
-        ? { ...modelShellEnv(process.env, ctx.config?.shellEnv), ELECTRON_RUN_AS_NODE: "1" }
+      env: params.electronAsNode
+        ? {
+            ...modelShellEnv(process.env, ctx.config?.shellEnv),
+            ELECTRON_RUN_AS_NODE: "1",
+          }
         : modelShellEnv(process.env, ctx.config?.shellEnv),
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
@@ -534,104 +387,17 @@ export async function runInSubprocess(
 
     const reply = (obj: unknown): void => {
       try {
-        child.stdin.write(JSON.stringify(obj) + "\n");
+        child.stdin.write(`${JSON.stringify(obj)}\n`);
       } catch {
         /* child gone */
       }
     };
 
-    const handleMessage = async (msg: Record<string, unknown>): Promise<void> => {
-      if (msg.t === "log") {
-        const text = String(msg.text ?? "");
-        if (msg.stream === "err") stderrLines.push(text);
-        else stdoutLines.push(text);
-        return;
-      }
-      if (msg.t === "call") {
-        const id = msg.id;
-        const fn = String(msg.fn);
-        const args = Array.isArray(msg.args) ? msg.args : [];
-        toolCallCount += 1;
-        if (maxToolCalls !== undefined && toolCallCount > maxToolCalls) {
-          // Every later call rejects the same way, so a script that catches
-          // this still cannot make progress — it must finish or throw.
-          reply({ t: "reply", id, ok: false, error: `Execution exceeded its tool-call limit of ${maxToolCalls}.` });
-          return;
-        }
-        try {
-          let value: unknown;
-          if ((API_METHODS as ReadonlyArray<string>).includes(fn)) {
-            value = await (api[fn as keyof CodeModeApi] as (
-              ...a: unknown[]
-            ) => Promise<unknown>)(...args);
-          } else if (fn === "tools_search" && api.tools) {
-            // Pass the raw argument through — the VM-side API accepts both a
-            // bare string and the { query } / { name } object form, and
-            // reports anything else as a clear error.
-            value = await api.tools.search(
-              args[0] as string | { query?: string } | undefined,
-            );
-          } else if (fn === "tools_describe" && api.tools) {
-            value = await api.tools.describe(args[0] as string | { name: string });
-          } else if (fn === "tools_call" && api.tools) {
-            value = await api.tools.call(
-              args[0] as string | { name: string },
-              args[1] as Record<string, unknown> | undefined,
-            );
-          } else if (fn === "agent" && api.agent) {
-            value = await api.agent(
-              args[0] as string,
-              args[1] as Record<string, unknown> | undefined,
-            );
-          } else if (fn === "llm" && api.llm) {
-            value = await api.llm(
-              args[0] as string,
-              args[1] as Record<string, unknown> | undefined,
-            );
-          } else if (fn === "agents_start" && api.agents) {
-            value = await api.agents.start(args[0] as Record<string, unknown> | undefined);
-          } else if (fn === "agents_ask" && api.agents) {
-            value = await api.agents.ask(
-              args[0] as string,
-              args[1] as string,
-              args[2] as Record<string, unknown> | undefined,
-            );
-          } else if (fn === "agents_close" && api.agents) {
-            value = await api.agents.close(args[0] as string);
-          } else if (fn === "fetch" && api.fetch) {
-            value = await api.fetch(
-              args[0] as string,
-              args[1] as Record<string, unknown> | undefined,
-            );
-          } else {
-            reply({ t: "reply", id, ok: false, error: `unknown API ${fn}` });
-            return;
-          }
-          reply({ t: "reply", id, ok: true, value });
-        } catch (err) {
-          reply({
-            t: "reply",
-            id,
-            ok: false,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-        return;
-      }
-      if (msg.t === "done") {
+    const handleMessage = (msg: Record<string, unknown>): Promise<void> =>
+      handleSubprocessMessage(msg, state, params.api, params.maxToolCalls, reply, () => {
         done = true;
-        if (msg.ok) {
-          result = msg.result;
-          const sw = msg.storeWrites as { set?: unknown; delete?: unknown } | undefined;
-          if (sw && typeof sw === "object" && sw.set && typeof sw.set === "object" && Array.isArray(sw.delete)) {
-            storeWrites = { set: sw.set as Record<string, unknown>, delete: sw.delete as string[] };
-          }
-        } else {
-          error = String(msg.error ?? "code_mode subprocess failed");
-        }
         finish();
-      }
-    };
+      });
 
     const drain = (chunk: string): void => {
       outBuf += chunk;
@@ -645,7 +411,7 @@ export async function runInSubprocess(
           msg = JSON.parse(line);
         } catch {
           // Non-protocol stdout (e.g. a native warning) — surface as output.
-          stdoutLines.push(line);
+          state.stdoutLines.push(line);
           continue;
         }
         void handleMessage(msg);
@@ -660,16 +426,16 @@ export async function runInSubprocess(
     });
 
     child.on("error", (err) => {
-      if (!done) error = err instanceof Error ? err.message : String(err);
+      if (!done) state.error = err instanceof Error ? err.message : String(err);
       finish();
     });
     child.on("close", () => {
       // If the child exited without a `done` frame, surface any stderr as the
       // error (e.g. the sandbox refused to launch the runner).
-      if (!done && error === undefined) {
-        error = errBuf.trim() || "code_mode subprocess exited without a result";
+      if (!done && state.error === undefined) {
+        state.error = errBuf.trim() || "code_mode subprocess exited without a result";
       } else if (errBuf.trim()) {
-        for (const l of errBuf.trimEnd().split("\n")) stderrLines.push(l);
+        for (const l of errBuf.trimEnd().split("\n")) state.stderrLines.push(l);
       }
       finish();
     });
@@ -678,21 +444,105 @@ export async function runInSubprocess(
       try {
         process.kill(-child.pid!, "SIGKILL");
       } catch {
-        try { child.kill("SIGKILL"); } catch { /* already gone */ }
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          /* already gone */
+        }
       }
     };
     const onAbort = (): void => {
-      if (!done) error = "aborted";
+      if (!done) state.error = "aborted";
       terminate();
     };
     const timer = setTimeout(() => {
-      if (!done) error = `code_mode timed out after ${timeout}ms`;
+      if (!done) state.error = `code_mode timed out after ${params.timeout}ms`;
       terminate();
-    }, timeout);
+    }, params.timeout);
     if (ctx.signal) {
       if (ctx.signal.aborted) onAbort();
       else ctx.signal.addEventListener("abort", onAbort);
     }
+  });
+}
+
+export async function runInSubprocess(
+  code: string,
+  timeout: number,
+  api: CodeModeApi,
+  ctx: ToolContext,
+  storeSnapshot: Record<string, unknown>,
+  maxToolCalls?: number,
+): Promise<RunOutcome> {
+  const fs = await import("node:fs/promises");
+  const os = await import("node:os");
+  const path = await import("node:path");
+
+  const state: SubprocessState = {
+    stdoutLines: [],
+    stderrLines: [],
+    result: undefined,
+    error: undefined,
+    storeWrites: undefined,
+    toolCallCount: 0,
+  };
+
+  const policy = refreshGitProtectedSubpaths(ctx.sandbox ?? resolveSandbox(undefined, ctx.cwd));
+  // Private tmp bind-mounts over /tmp inside the jail, so a runner staged in
+  // the host temp directory is invisible to the child (MODULE_NOT_FOUND).
+  // The session scratch dir and the policy scratch root are bind-mounted at
+  // their real paths and stay readable.
+  const base = ctx.scratchDir ?? (policy.tmpWrite === "private" ? policy.scratchDir : os.tmpdir());
+  await fs.mkdir(base, { recursive: true });
+  const dir = await fs.mkdtemp(path.join(base, "codemode-"));
+  const runnerPath = path.join(dir, "runner.mjs");
+  const codePath = path.join(dir, "user.js");
+  const storeSnapshotPath = path.join(dir, "store.json");
+  const moduleHref = runtimeModuleHref();
+  await fs.writeFile(
+    runnerPath,
+    `import { pathToFileURL } from "node:url";\nconst href = process.argv[2];\nconst mod = await import(href);\nawait mod.runCodeModeChild(process.argv.slice(3));\n`,
+    "utf-8",
+  );
+  await fs.writeFile(codePath, code, "utf-8");
+  await fs.writeFile(storeSnapshotPath, JSON.stringify(storeSnapshot), "utf-8");
+
+  const nodeBin = process.execPath;
+  const hasTools = api.tools ? "1" : "0";
+  const hasAgent = api.agent ? "1" : "0";
+  const hasLlm = api.llm ? "1" : "0";
+  const hasAgents = api.agents ? "1" : "0";
+  const hasFetch = api.fetch ? "1" : "0";
+  const execBase = path.basename(nodeBin).toLowerCase();
+  // Compiled binaries point process.execPath at the app itself, so dispatch via the hidden runner subcommand.
+  // Electron-as-node (the desktop-hosted daemon) is NOT such a binary: the hidden
+  // subcommand exists only in the compiled CLI's argument dispatch, while this
+  // process executes JavaScript directly once ELECTRON_RUN_AS_NODE rides along
+  // in the inherited environment — so it takes the plain-runtime path.
+  const electronAsNode = typeof (process.versions as { electron?: string | undefined }).electron === "string";
+  const isJsRuntime = execBase === "node" || execBase === "node.exe" || execBase === "bun" || execBase === "bun.exe" || electronAsNode;
+  const isWin = process.platform === "win32";
+  const quote = isWin ? windowsQuoteArg : shellQuoteArg;
+  const childArgs = `${quote(codePath)} ${quote(storeSnapshotPath)} ${hasTools} ${hasAgent} ${hasLlm} ${hasAgents} ${hasFetch} ${timeout}`;
+  const inner = isJsRuntime
+    ? `${quote(nodeBin)} ${quote(runnerPath)} ${quote(moduleHref)} ${childArgs}`
+    : `${quote(nodeBin)} ${CODE_MODE_RUNNER_SUBCOMMAND} ${childArgs}`;
+  // Host node.exe cannot run inside wsl-bwrap, so Windows code mode enters
+  // the native restricted-token jail rather than the WSL path bash uses.
+  const wrapped = wrapCommand(inner, policy, isWin && jobObjectLauncherPath() ? { backend: "win32-acl" } : undefined);
+
+  const shell = wrapped.shell ?? (isWin ? (process.env.COMSPEC ?? "cmd.exe") : "/bin/sh");
+  const shellArgs = wrapped.shellArgs ?? (isWin ? ["/d", "/s", "/c"] : ["-c"]);
+  const hostRunner = { command: shell, args: [...shellArgs, wrapped.command] };
+
+  await runSubprocessProcess({
+    hostRunner,
+    ctx,
+    electronAsNode,
+    timeout,
+    api,
+    maxToolCalls,
+    state,
   });
 
   // Best-effort cleanup of the staged temp dir.
@@ -703,11 +553,11 @@ export async function runInSubprocess(
   }
 
   return {
-    result,
-    stdoutLines,
-    stderrLines,
-    ...(error !== undefined ? { error } : {}),
-    ...(storeWrites !== undefined ? { storeWrites } : {}),
+    result: state.result,
+    stdoutLines: state.stdoutLines,
+    stderrLines: state.stderrLines,
+    ...(state.error !== undefined ? { error: state.error } : {}),
+    ...(state.storeWrites !== undefined ? { storeWrites: state.storeWrites } : {}),
   };
 }
 
@@ -715,4 +565,9 @@ export async function runInSubprocess(
  * `sh -c` command string the sandbox wrap runs. */
 function shellQuoteArg(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+function windowsQuoteArg(s: string): string {
+  if (s.length > 0 && !/[\s"]/u.test(s)) return s;
+  return `"${s.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/g, "$1$1")}"`;
 }

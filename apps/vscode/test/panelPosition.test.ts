@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  CHAT_VIEW,
-  chatViewIdFor,
-  isPanelPosition,
-} from "../src/panelPosition.js";
+import { CHAT_VIEW, chatViewIdFor, isPanelPosition } from "../src/panelPosition.js";
 
 describe("panelPosition", () => {
   it("accepts the four dock sides", () => {

@@ -58,6 +58,20 @@
       "description": "Local OpenAI-compatible"
     },
     {
+      "id": "lmstudio",
+      "displayName": "LM Studio",
+      "provider": "openai",
+      "baseURL": "http://127.0.0.1:1234/v1",
+      "description": "Local OpenAI-compatible"
+    },
+    {
+      "id": "llamacpp",
+      "displayName": "llama.cpp",
+      "provider": "openai",
+      "baseURL": "http://127.0.0.1:8080/v1",
+      "description": "Local OpenAI-compatible"
+    },
+    {
       "id": "openrouter",
       "displayName": "OpenRouter",
       "provider": "openai",

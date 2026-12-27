@@ -8,10 +8,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 
-import { createSubagentRunner } from "../src/subagent/subagent.js";
+import { createSubagentRunner } from "@codepilot/session/subagent/subagent.js";
 import { HookEngine } from "@codepilot/hooks/hooks.js";
 import { writeHookScript } from "./helpers/hookScript.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
 
 function sse(payload: object): string {
@@ -42,35 +42,41 @@ describe("sub-agent PreToolUse enforcement", () => {
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         if (call === 1) {
           res.end(
-            sse({
+            `${sse({
               id: "tool",
               object: "chat.completion.chunk",
-              choices: [{
-                index: 0,
-                delta: {
-                  role: "assistant",
-                  tool_calls: [{
-                    index: 0,
-                    id: "tc_1",
-                    type: "function",
-                    function: { name: "probe_noop", arguments: "{}" },
-                  }],
+              choices: [
+                {
+                  index: 0,
+                  delta: {
+                    role: "assistant",
+                    tool_calls: [
+                      {
+                        index: 0,
+                        id: "tc_1",
+                        type: "function",
+                        function: { name: "probe_noop", arguments: "{}" },
+                      },
+                    ],
+                  },
+                  finish_reason: "tool_calls",
                 },
-                finish_reason: "tool_calls",
-              }],
-            }) + "data: [DONE]\n\n",
+              ],
+            })}data: [DONE]\n\n`,
           );
         } else {
           res.end(
-            sse({
+            `${sse({
               id: "final",
               object: "chat.completion.chunk",
-              choices: [{
-                index: 0,
-                delta: { role: "assistant", content: "### Findings\ndone" },
-                finish_reason: "stop",
-              }],
-            }) + "data: [DONE]\n\n",
+              choices: [
+                {
+                  index: 0,
+                  delta: { role: "assistant", content: "### Findings\ndone" },
+                  finish_reason: "stop",
+                },
+              ],
+            })}data: [DONE]\n\n`,
           );
         }
       });
@@ -96,14 +102,24 @@ describe("sub-agent PreToolUse enforcement", () => {
     // The fragment is dialect-sensitive (`;` is no separator in cmd), so it
     // runs as a script file through sh.
     const hooks = new HookEngine(
-      { PreToolUse: [{ matcher: "probe_noop", command: writeHookScript(dir, "blocker.sh", `echo fired >> "${marker}"\nexit 2\n`).command }] },
+      {
+        PreToolUse: [
+          {
+            matcher: "probe_noop",
+            command: writeHookScript(dir, "blocker.sh", `echo fired >> "${marker}"\nexit 2\n`).command,
+          },
+        ],
+      },
       dir,
     );
     hooks.setTrustInert();
 
     const runner = createSubagentRunner({
-
-      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
+      buildSystemPrompt: async () => ({
+        staticPrefix: "",
+        dynamicSuffix: "",
+        full: "",
+      }),
       cwd: dir,
       config: {
         provider: "openai",
@@ -118,7 +134,11 @@ describe("sub-agent PreToolUse enforcement", () => {
       buildToolRegistry: () => registry,
       hooks,
     });
-    const result = await runner.run({ objective: "probe once", cwd: dir, ownerId: "sub_hooks" });
+    const result = await runner.run({
+      objective: "probe once",
+      cwd: dir,
+      ownerId: "sub_hooks",
+    });
     expect(result.ok).toBe(true);
     expect(existsSync(marker)).toBe(true);
     // The hook fired — and the tool never executed: enforcement, not just observability.

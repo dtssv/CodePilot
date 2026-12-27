@@ -2,15 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  createSession,
-  listSessions,
-  searchSessions,
-  exportSession,
-  deleteSession,
-  getSessionsDir,
-  resetSessionIndex,
-} from "../src/session/session.js";
+import { createSession, listSessions, searchSessions, exportSession, deleteSession, getSessionsDir, resetSessionIndex } from "@codepilot/session/session.js";
 import { titleSidecarPath } from "@codepilot/session-store/paths.js";
 import type { Event } from "../src/types.js";
 
@@ -20,7 +12,7 @@ describe("session search & export", () => {
   let workDir: string;
   beforeEach(() => {
     workDir = mkdtempSync(join(tempHome, "work-"));
- // Make sure the sessions dir exists before each test.
+    // Make sure the sessions dir exists before each test.
     mkdirSync(getSessionsDir(), { recursive: true });
   });
   afterEach(() => {
@@ -32,11 +24,22 @@ describe("session search & export", () => {
     const path = join(getSessionsDir(), `${id}.jsonl`);
     writeFileSync(
       path,
-      [
-        JSON.stringify({ type: "message", id: "m1", role: "user", content: [{ type: "text", text: "hi" }] }),
-        JSON.stringify({ type: "message", id: "m2", role: "assistant", content: [{ type: "text", text: "hello" }], model: "claude-sonnet-4-5" }),
-      ].join("\n") + "\n",
-      "utf-8"
+      `${[
+        JSON.stringify({
+          type: "message",
+          id: "m1",
+          role: "user",
+          content: [{ type: "text", text: "hi" }],
+        }),
+        JSON.stringify({
+          type: "message",
+          id: "m2",
+          role: "assistant",
+          content: [{ type: "text", text: "hello" }],
+          model: "claude-sonnet-4-5",
+        }),
+      ].join("\n")}\n`,
+      "utf-8",
     );
     const summaries = await listSessions();
     const found = summaries.find((s) => s.id === id);
@@ -48,11 +51,7 @@ describe("session search & export", () => {
   it("searchSessions matches by title", async () => {
     const id = "search-title";
     const path = join(getSessionsDir(), `${id}.jsonl`);
-    writeFileSync(
-      path,
-      JSON.stringify({ type: "message", id: "m1", role: "user", content: [{ type: "text", text: "anything" }] }) + "\n",
-      "utf-8"
-    );
+    writeFileSync(path, `${JSON.stringify({ type: "message", id: "m1", role: "user", content: [{ type: "text", text: "anything" }] })}\n`, "utf-8");
     const out = await searchSessions("anything");
     expect(out.find((s) => s.id === id)).toBeDefined();
   });
@@ -62,11 +61,21 @@ describe("session search & export", () => {
     const path = join(getSessionsDir(), `${id}.jsonl`);
     writeFileSync(
       path,
-      [
-        JSON.stringify({ type: "message", id: "u", role: "user", content: [{ type: "text", text: "Please refactor the typechecker" }] }),
-        JSON.stringify({ type: "message", id: "a", role: "assistant", content: [{ type: "text", text: "Sure" }] }),
-      ].join("\n") + "\n",
-      "utf-8"
+      `${[
+        JSON.stringify({
+          type: "message",
+          id: "u",
+          role: "user",
+          content: [{ type: "text", text: "Please refactor the typechecker" }],
+        }),
+        JSON.stringify({
+          type: "message",
+          id: "a",
+          role: "assistant",
+          content: [{ type: "text", text: "Sure" }],
+        }),
+      ].join("\n")}\n`,
+      "utf-8",
     );
     const out = await searchSessions("typechecker");
     expect(out.find((s) => s.id === id)).toBeDefined();
@@ -82,11 +91,7 @@ describe("session search & export", () => {
     const id2 = "limit-b";
     for (const id of [id1, id2]) {
       const path = join(getSessionsDir(), `${id}.jsonl`);
-      writeFileSync(
-        path,
-        JSON.stringify({ type: "message", id: "m1", role: "user", content: [{ type: "text", text: "common" }] }) + "\n",
-        "utf-8"
-      );
+      writeFileSync(path, `${JSON.stringify({ type: "message", id: "m1", role: "user", content: [{ type: "text", text: "common" }] })}\n`, "utf-8");
     }
     const out = await searchSessions("common", { limit: 1 });
     expect(out.length).toBe(1);
@@ -101,7 +106,7 @@ describe("session search & export", () => {
       role: "user",
       content: [{ type: "text", text: "hi" }],
     };
-    writeFileSync(path, JSON.stringify(event) + "\n", "utf-8");
+    writeFileSync(path, `${JSON.stringify(event)}\n`, "utf-8");
     const out = await exportSession(id, "jsonl");
     expect(out).toContain("user");
     expect(out).toContain("hi");
@@ -114,9 +119,20 @@ describe("session search & export", () => {
     const id = "export-invocations";
     const path = join(getSessionsDir(), `${id}.jsonl`);
     const events: Event[] = [
-      { type: "tool_call", id: "call_read", name: "read_file", input: { path: "secret.txt" } },
+      {
+        type: "tool_call",
+        id: "call_read",
+        name: "read_file",
+        input: { path: "secret.txt" },
+      },
       { type: "tool_started", toolCallId: "call_read", name: "read_file" },
-      { type: "tool_result", toolCallId: "call_read", name: "read_file", content: "ok", isError: false },
+      {
+        type: "tool_result",
+        toolCallId: "call_read",
+        name: "read_file",
+        content: "ok",
+        isError: false,
+      },
       {
         type: "tool_invocation",
         invocationId: "nested_1",
@@ -136,9 +152,13 @@ describe("session search & export", () => {
         durationMs: 12,
       },
     ];
-    writeFileSync(path, events.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf-8");
+    writeFileSync(path, `${events.map((e) => JSON.stringify(e)).join("\n")}\n`, "utf-8");
     const out = await exportSession(id, "invocations");
-    const rows = out.trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
+    const rows = out
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
     expect(rows).toHaveLength(2);
     expect(rows[0]).toMatchObject({
       invocationId: "call_read",
@@ -159,12 +179,22 @@ describe("session search & export", () => {
     const id = "export-md";
     const path = join(getSessionsDir(), `${id}.jsonl`);
     const events: Event[] = [
-      { type: "message", id: "m1", role: "user", content: [{ type: "text", text: "please help" }] },
-      { type: "message", id: "m2", role: "assistant", content: [{ type: "text", text: "sure" }] },
+      {
+        type: "message",
+        id: "m1",
+        role: "user",
+        content: [{ type: "text", text: "please help" }],
+      },
+      {
+        type: "message",
+        id: "m2",
+        role: "assistant",
+        content: [{ type: "text", text: "sure" }],
+      },
     ];
-    writeFileSync(path, events.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf-8");
+    writeFileSync(path, `${events.map((e) => JSON.stringify(e)).join("\n")}\n`, "utf-8");
     const out = await exportSession(id, "markdown");
-    expect(out).toContain("# Session " + id);
+    expect(out).toContain(`# Session ${id}`);
     expect(out).toContain("**User**");
     expect(out).toContain("**Assistant**");
     expect(out).toContain("please help");
@@ -175,22 +205,41 @@ describe("session search & export", () => {
     const path = join(getSessionsDir(), `${id}.jsonl`);
     const events: Event[] = [
       {
-        type: "request", startedAt: 1, finishedAt: 2, durationMs: 1, ok: true,
-        provider: "backup", model: "m2",
+        type: "request",
+        startedAt: 1,
+        finishedAt: 2,
+        durationMs: 1,
+        ok: true,
+        provider: "backup",
+        model: "m2",
       },
       {
-        type: "tool_invocation", invocationId: "n1", parentToolCallId: "outer", name: "read_file",
-        phase: "finished", invocation: { source: "builtin" }, ok: true, durationMs: 3,
+        type: "tool_invocation",
+        invocationId: "n1",
+        parentToolCallId: "outer",
+        name: "read_file",
+        phase: "finished",
+        invocation: { source: "builtin" },
+        ok: true,
+        durationMs: 3,
       },
       {
-        type: "hook_execution", hookEvent: "PreToolUse", handlerType: "command", outcome: "blocked",
-        durationMs: 4, subjectHash: "a".repeat(64),
+        type: "hook_execution",
+        hookEvent: "PreToolUse",
+        handlerType: "command",
+        outcome: "blocked",
+        durationMs: 4,
+        subjectHash: "a".repeat(64),
       },
       {
-        type: "content_replacement", ownerId: "c1", target: "tool_result", artifactRef: "sha256:x", bytes: 99,
+        type: "content_replacement",
+        ownerId: "c1",
+        target: "tool_result",
+        artifactRef: "sha256:x",
+        bytes: 99,
       },
     ];
-    writeFileSync(path, events.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf-8");
+    writeFileSync(path, `${events.map((e) => JSON.stringify(e)).join("\n")}\n`, "utf-8");
     const out = await exportSession(id, "markdown");
     expect(out).toContain("request (backup/m2)");
     expect(out).toContain("invocation `read_file` finished · builtin · parent `outer` · ok · 3ms");
@@ -201,7 +250,7 @@ describe("session search & export", () => {
   it("deleteSession removes the persisted file", async () => {
     const id = "to-delete";
     const path = join(getSessionsDir(), `${id}.jsonl`);
-    writeFileSync(path, JSON.stringify({ type: "message", id: "m", role: "user", content: [{ type: "text", text: "x" }] }) + "\n", "utf-8");
+    writeFileSync(path, `${JSON.stringify({ type: "message", id: "m", role: "user", content: [{ type: "text", text: "x" }] })}\n`, "utf-8");
     expect(existsSync(path)).toBe(true);
     await deleteSession(id);
     expect(existsSync(path)).toBe(false);
@@ -239,10 +288,21 @@ describe("session index ↔ full-scan parity", () => {
     for (const s of specs) {
       writeFileSync(
         join(getSessionsDir(), `${s.id}.jsonl`),
-        [
-          JSON.stringify({ type: "message", id: "u", role: "user", content: [{ type: "text", text: s.user }] }),
-          JSON.stringify({ type: "message", id: "a", role: "assistant", content: [{ type: "text", text: "ok" }], model: s.model }),
-        ].join("\n") + "\n",
+        `${[
+          JSON.stringify({
+            type: "message",
+            id: "u",
+            role: "user",
+            content: [{ type: "text", text: s.user }],
+          }),
+          JSON.stringify({
+            type: "message",
+            id: "a",
+            role: "assistant",
+            content: [{ type: "text", text: "ok" }],
+            model: s.model,
+          }),
+        ].join("\n")}\n`,
         "utf-8",
       );
     }
@@ -256,10 +316,22 @@ describe("session index ↔ full-scan parity", () => {
 
   // Keep only our known ids and the fields both paths populate, so the
   // comparison is stable regardless of other sessions in the shared test dir.
-  const project = (rows: Array<{ id: string; title: string; model?: string; messageCount: number }>) =>
+  const project = (
+    rows: Array<{
+      id: string;
+      title: string;
+      model?: string;
+      messageCount: number;
+    }>,
+  ) =>
     rows
       .filter((r) => ids.includes(r.id))
-      .map((r) => ({ id: r.id, title: r.title, model: r.model, messageCount: r.messageCount }))
+      .map((r) => ({
+        id: r.id,
+        title: r.title,
+        model: r.model,
+        messageCount: r.messageCount,
+      }))
       .sort((a, b) => (a.id < b.id ? -1 : 1));
 
   it("listSessions returns identical summaries with the index on vs off", async () => {

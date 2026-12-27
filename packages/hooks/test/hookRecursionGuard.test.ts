@@ -9,10 +9,7 @@ import { describe, expect, it } from "vitest";
 import { HookEngine } from "../src/hookEngine.js";
 
 function engineWithAgentHook(agentResolver: (objective: string) => Promise<string>): HookEngine {
-  const engine = new HookEngine(
-    { PreToolUse: [{ matcher: "*", agent: "inspect this tool call" }] },
-    process.cwd(),
-  );
+  const engine = new HookEngine({ PreToolUse: [{ matcher: "*", agent: "inspect this tool call" }] }, process.cwd());
   engine.setTrustInert();
   engine.setResolvers({ agent: agentResolver });
   return engine;

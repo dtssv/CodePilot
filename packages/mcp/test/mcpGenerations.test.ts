@@ -119,7 +119,7 @@ function configs(srv: { path: string }) {
 }
 
 function textOf(result: unknown): string {
-  return String((result as { content?: string }).content ?? '');
+  return String((result as { content?: string }).content ?? "");
 }
 
 describe("McpManager generation swap", () => {
@@ -187,7 +187,9 @@ describe("McpManager generation swap", () => {
 
   it("the drain deadline force-stops a retired generation: calls outliving it fail honestly", async () => {
     const srv = writeControllableServer();
-    const mgr = new McpManager(configs(srv), undefined, { drainTimeoutMs: 400 });
+    const mgr = new McpManager(configs(srv), undefined, {
+      drainTimeoutMs: 400,
+    });
     try {
       await mgr.startAll();
       // `hang` never answers — it is still pending when the drain deadline passes.
@@ -267,7 +269,10 @@ describe("McpManager generation swap", () => {
 
       // Slow the replacement's build phase so the removal lands mid-build.
       srv.slowHandshake(700);
-      const replacing = mgr.setServerConfig("mock", { command: process.execPath, args: [srv.path] });
+      const replacing = mgr.setServerConfig("mock", {
+        command: process.execPath,
+        args: [srv.path],
+      });
       await sleep(100);
       // Withdraw the server while its replacement generation is still starting.
       await mgr.setServerConfig("mock", null);

@@ -28,12 +28,7 @@ interface TriageContext {
   memberCwd: string;
   memberWorktreeCwd: (index: number) => string;
   emit: (msg: Omit<TeamMessageEvent, "type" | "timestamp">) => Promise<void>;
-  runSpec: (
-    member: TeamMemberSpec,
-    name: string,
-    memberObjective: string,
-    cwd: string,
-  ) => SubagentRunSpec;
+  runSpec: (member: TeamMemberSpec, name: string, memberObjective: string, cwd: string) => SubagentRunSpec;
   runMember: (deps: TeamRunDeps, spec: SubagentRunSpec) => Promise<SubagentRunResult>;
 }
 
@@ -44,8 +39,13 @@ export async function runLeaderTriage(ctx: TriageContext): Promise<void> {
   if (deps.signal?.aborted) return;
   const failedRows = ctx.results
     .map((r) => ({ r, d: ctx.doers.find((x) => x.name === r.name) }))
-    .filter((x): x is { r: TeamMemberResult; d: { member: TeamMemberSpec; name: string; index: number } } =>
-      x.d !== undefined && !x.r.ok && x.r.failureKind !== "cancelled",
+    .filter(
+      (
+        x,
+      ): x is {
+        r: TeamMemberResult;
+        d: { member: TeamMemberSpec; name: string; index: number };
+      } => x.d !== undefined && !x.r.ok && x.r.failureKind !== "cancelled",
     );
   if (failedRows.length === 0) return;
 
@@ -58,25 +58,22 @@ export async function runLeaderTriage(ctx: TriageContext): Promise<void> {
       kind: "status",
       content: `triaging ${failedRows.length} failed assignment(s)`,
     });
-    const triage = await ctx.runMember(
-      deps,
-      {
-        ...ctx.runSpec(
-          leader,
-          leaderName,
-          triagePrompt(
-            ctx.objective,
-            failedRows.map((x) => ({
-              name: x.d.name,
-              objective: ctx.objectives.get(x.d.index) ?? x.r.objective,
-              conclusion: x.r.conclusion,
-            })),
-          ),
-          ctx.isolation === "shared" ? ctx.memberCwd : ctx.deps.cwd,
+    const triage = await ctx.runMember(deps, {
+      ...ctx.runSpec(
+        leader,
+        leaderName,
+        triagePrompt(
+          ctx.objective,
+          failedRows.map((x) => ({
+            name: x.d.name,
+            objective: ctx.objectives.get(x.d.index) ?? x.r.objective,
+            conclusion: x.r.conclusion,
+          })),
         ),
-        outputSchema: TRIAGE_SCHEMA,
-      },
-    );
+        ctx.isolation === "shared" ? ctx.memberCwd : ctx.deps.cwd,
+      ),
+      outputSchema: TRIAGE_SCHEMA,
+    });
     const validNames = new Set(failedRows.map((x) => x.d.name));
     const decisions = parseTriage(triage.conclusion, validNames);
     for (const decision of decisions) {
@@ -85,9 +82,7 @@ export async function runLeaderTriage(ctx: TriageContext): Promise<void> {
         from: leaderName,
         to: decision.member,
         kind: "status",
-        content:
-          (decision.respawn ? "respawning assignment" : "accepting the loss") +
-          (decision.note ? `: ${decision.note}` : ""),
+        content: (decision.respawn ? "respawning assignment" : "accepting the loss") + (decision.note ? `: ${decision.note}` : ""),
       });
       if (!decision.respawn || deps.signal?.aborted) continue;
       // Recovery run: same member spec, original assignment plus the failure
@@ -121,13 +116,10 @@ export async function runLeaderTriage(ctx: TriageContext): Promise<void> {
           content: `[recovery ${rr.ok ? "ok" : "failed"}] ${rr.conclusion}`,
         });
         ctx.notes.push(
-          `member ${row.d.name} was respawned after ${row.r.failureKind ?? "failure"}; ` +
-            `recovery ${rr.ok ? "succeeded" : "also failed — loss accepted"}`,
+          `member ${row.d.name} was respawned after ${row.r.failureKind ?? "failure"}; ` + `recovery ${rr.ok ? "succeeded" : "also failed — loss accepted"}`,
         );
       } catch (recoveryErr) {
-        ctx.notes.push(
-          `recovery run for ${row.d.name} threw (${(recoveryErr as Error).message}); original failure stands`,
-        );
+        ctx.notes.push(`recovery run for ${row.d.name} threw (${(recoveryErr as Error).message}); original failure stands`);
       }
     }
   } catch (triageErr) {

@@ -1,35 +1,23 @@
 /** Host-state helpers shared by clients using the transcript projection. */
 
-import type {
-  AgentMode,
-  FollowUpItem,
-  PlanStep,
-  UsageInfo,
-} from "@codepilot/contracts";
-import type {
-  ActivitySnapshot,
-  ProjectionNotice,
-  ProjectionStateEffect,
-  TranscriptProjectionPolicy,
-  TurnBudgetSnapshot,
-} from "./transcriptProjectionTypes.js";
+import type { AgentMode, FollowUpItem, PlanStep, UsageInfo } from "@codepilot/contracts";
+import type { ActivitySnapshot, ProjectionNotice, ProjectionStateEffect, TranscriptProjectionPolicy, TurnBudgetSnapshot } from "./transcriptProjectionTypes.js";
 
 export interface ProjectionEffectCarrier {
-  status?: string;
-  activity?: ActivitySnapshot;
-  turnBudget?: TurnBudgetSnapshot;
+  status?: string | undefined;
+  activity?: ActivitySnapshot | undefined;
+  turnBudget?: TurnBudgetSnapshot | undefined;
   usage: UsageInfo;
-  plan?: PlanStep[];
-  followUps?: FollowUpItem[];
-  model?: string;
-  providerId?: string;
-  agentMode?: AgentMode;
-  requestStartedAt?: number;
+  plan?: PlanStep[] | undefined;
+  followUps?: FollowUpItem[] | undefined;
+  model?: string | undefined;
+  providerId?: string | undefined;
+  agentMode?: AgentMode | undefined;
+  requestStartedAt?: number | undefined;
 }
 
 export function addUsageInfo(a: UsageInfo, b: UsageInfo): UsageInfo {
-  const sum = (x?: number, y?: number): number | undefined =>
-    x === undefined && y === undefined ? undefined : (x ?? 0) + (y ?? 0);
+  const sum = (x?: number, y?: number): number | undefined => (x === undefined && y === undefined ? undefined : (x ?? 0) + (y ?? 0));
   return {
     input: a.input + b.input,
     output: a.output + b.output,
@@ -39,15 +27,11 @@ export function addUsageInfo(a: UsageInfo, b: UsageInfo): UsageInfo {
   };
 }
 
-
 /** Apply the state-vector portion of a projection effect to any host state
  * carrying the common transcript fields. Rendering rows are handled by the
  * projection itself; this helper only prevents each client from re-implementing
  * the same scalar bookkeeping. */
-export function applyProjectionStateEffect<S extends ProjectionEffectCarrier>(
-  state: S,
-  effect: ProjectionStateEffect,
-): S {
+export function applyProjectionStateEffect<S extends ProjectionEffectCarrier>(state: S, effect: ProjectionStateEffect): S {
   const updates: Partial<ProjectionEffectCarrier> = {};
   if (effect.status !== undefined) updates.status = effect.status;
   if (effect.activity !== undefined) updates.activity = effect.activity;
@@ -65,7 +49,6 @@ export function applyProjectionStateEffect<S extends ProjectionEffectCarrier>(
   if (effect.requestStartedAt !== undefined) updates.requestStartedAt = effect.requestStartedAt;
   return { ...state, ...updates } as S;
 }
-
 
 /** Terminal scrollback profile: only a live suffix can be withdrawn, plans
  * update in place while active, and durable operational rows carry control-plane
@@ -95,7 +78,7 @@ export const domTranscriptProjectionPolicy: TranscriptProjectionPolicy = {
 /** Platform-local copy for structured projection notices. Templates and
  * truncation semantics stay shared; only user-facing wording is host-local. */
 export interface ProjectionNoticeCopy {
-  transientError?: string;
+  transientError?: string | undefined;
   providerCapabilityDegraded: string;
   switchedProvider: string;
   verifyingContinuing: string;
@@ -104,17 +87,14 @@ export interface ProjectionNoticeCopy {
   systemNotice: string;
   mode: (mode: AgentMode) => string;
   model: (model: string, providerId?: string) => string;
-  goalRequest?: (objective: string) => string;
+  goalRequest?: ((objective: string) => string) | undefined;
   goalPrefix: string;
   editPrefix: string;
   interruptedToolNoun: string;
   stopReasonMax: number;
 }
 
-export function formatProjectionNotice(
-  notice: ProjectionNotice | undefined,
-  copy: ProjectionNoticeCopy,
-): string | undefined {
+export function formatProjectionNotice(notice: ProjectionNotice | undefined, copy: ProjectionNoticeCopy): string | undefined {
   if (!notice) return undefined;
   switch (notice.kind) {
     case "transient_error":
@@ -151,18 +131,12 @@ export function formatProjectionNotice(
       return `${copy.editPrefix} ${name} · ${notice.index + 1}/${notice.total}`;
     }
     case "interrupted_run": {
-      const suffix = notice.names.length > 0
-        ? `: ${notice.names.join(", ")}${notice.totalInvocations > 3 ? ", …" : ""}`
-        : "";
+      const suffix = notice.names.length > 0 ? `: ${notice.names.join(", ")}${notice.totalInvocations > 3 ? ", …" : ""}` : "";
       const noun = copy.interruptedToolNoun;
-      const sealed = notice.sealedToolCalls > 0
-        ? ` (sealed ${notice.sealedToolCalls} ${noun}${notice.sealedToolCalls === 1 ? "" : "s"}${suffix})`
-        : "";
+      const sealed = notice.sealedToolCalls > 0 ? ` (sealed ${notice.sealedToolCalls} ${noun}${notice.sealedToolCalls === 1 ? "" : "s"}${suffix})` : "";
       return `${copy.previousRunInterrupted}${sealed}`;
     }
     case "system_notice":
-      return notice.noticeKind === "background_subagent_completion"
-        ? copy.backgroundSubagentUpdated
-        : copy.systemNotice;
+      return notice.noticeKind === "background_subagent_completion" ? copy.backgroundSubagentUpdated : copy.systemNotice;
   }
 }

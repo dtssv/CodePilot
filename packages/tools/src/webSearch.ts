@@ -1,0 +1,30 @@
+/** Re-export shim — implementation lives in `./web_search/`. */
+export {
+  webSearchTool,
+  parseDuckDuckGoHtml,
+  parseBingHtml,
+  resolveSearchBackend,
+  listAutoSearchBackends,
+  describeSearchBackend,
+  resolveSearchLocale,
+  hitHost,
+  hostMatchesDomain,
+  filterSearchHitsByDomain,
+  formatSearchResultsForModel,
+  formatFetchError,
+  listTemplateEnvVars,
+  interpolateEnv,
+  SEARCH_TIMEOUT_MS,
+  activeSearchCooldowns,
+  classifyBackendSearchError,
+  classifySearchError,
+  recordSearchFailure,
+  recordSearchSuccess,
+  searchBackendKey,
+  SearchProviderError,
+} from "./web_search/index.js";
+export type {
+  SearchErrorKind,
+  SearchHit,
+  SearchLocale,
+} from "./web_search/index.js";

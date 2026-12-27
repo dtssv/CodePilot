@@ -2,19 +2,14 @@
 // collaboration mode to the live session and mirrors the change into reducer
 // state and the notice line.
 
+import type { AgentMode, PermissionMode, PermissionPresetName, SandboxStatus, SessionPublic } from "@codepilot/core";
 import React from "react";
-import type {
-  AgentMode,
-  PermissionMode,
-  PermissionPresetName,
-  SandboxStatus,
-  SessionPublic,
-} from "@codepilot/core";
+import { t } from "../../i18n.js";
+import { type EditorMode, loadEditorMode, saveEditorMode } from "../editorMode.js";
+import type { TuiAction } from "../stateCore.js";
 import { setTheme } from "../theme.js";
 import { saveThemePref, themeLabel } from "../themes.js";
-import { loadEditorMode, saveEditorMode, type EditorMode } from "../editorMode.js";
 import { sandboxStatusNotice } from "./sandboxStatus.js";
-import type { TuiAction } from "../stateCore.js";
 
 export interface ModeAppliersCtx {
   session: SessionPublic;
@@ -45,13 +40,16 @@ export function useModeAppliers(ctx: ModeAppliersCtx) {
         });
       }
     },
-    [session],
+    [session, dispatch],
   );
 
-  const applyPermissionMode = React.useCallback((mode: PermissionMode) => {
-    dispatch({ type: "set-mode", mode });
-    dispatch({ type: "set-notice", text: `Permission mode: ${mode}` });
-  }, []);
+  const applyPermissionMode = React.useCallback(
+    (mode: PermissionMode) => {
+      dispatch({ type: "set-mode", mode });
+      dispatch({ type: "set-notice", text: `Permission mode: ${mode}` });
+    },
+    [dispatch],
+  );
 
   // Apply a named preset: hot-switch BOTH the permission mode and the sandbox
   // mode on the live session via Session.setPreset, then sync the UI's local
@@ -59,7 +57,16 @@ export function useModeAppliers(ctx: ModeAppliersCtx) {
   const applyPreset = React.useCallback(
     async (name: PermissionPresetName) => {
       try {
-        const out = await (session as unknown as { setPreset?: (n: PermissionPresetName) => { permissionMode: PermissionMode; sandbox: SandboxStatus } | Promise<{ permissionMode: PermissionMode; sandbox: SandboxStatus }> }).setPreset?.(name);
+        const out = await (
+          session as unknown as {
+            setPreset?: (n: PermissionPresetName) =>
+              | { permissionMode: PermissionMode; sandbox: SandboxStatus }
+              | Promise<{
+                  permissionMode: PermissionMode;
+                  sandbox: SandboxStatus;
+                }>;
+          }
+        ).setPreset?.(name);
         if (out) {
           dispatch({ type: "set-mode", mode: out.permissionMode });
           dispatch({
@@ -69,22 +76,31 @@ export function useModeAppliers(ctx: ModeAppliersCtx) {
           return;
         }
       } catch (err) {
-        dispatch({ type: "set-notice", text: `Preset failed: ${err instanceof Error ? err.message : String(err)}` });
+        dispatch({
+          type: "set-notice",
+          text: `Preset failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
         return;
       }
-      dispatch({ type: "set-notice", text: `Preset ${name} is not available on this session` });
+      dispatch({
+        type: "set-notice",
+        text: `Preset ${name} is not available on this session`,
+      });
     },
-    [session],
+    [session, dispatch],
   );
 
-  const applyTheme = React.useCallback((name: string) => {
-    // Mutates the shared `color` palette in place; the set-notice dispatch
-    // below forces a reducer state change so every component re-renders and
-    // reads the new colours.
-    const applied = setTheme(name);
-    saveThemePref(applied);
-    dispatch({ type: "set-notice", text: `Theme → ${themeLabel(applied)}` });
-  }, []);
+  const applyTheme = React.useCallback(
+    (name: string) => {
+      // Mutates the shared `color` palette in place; the set-notice dispatch
+      // below forces a reducer state change so every component re-renders and
+      // reads the new colours.
+      const applied = setTheme(name);
+      saveThemePref(applied);
+      dispatch({ type: "set-notice", text: `Theme → ${themeLabel(applied)}` });
+    },
+    [dispatch],
+  );
 
   const [editorMode, setEditorMode] = React.useState<EditorMode>(() => loadEditorMode());
   const applyVim = React.useCallback(
@@ -94,10 +110,10 @@ export function useModeAppliers(ctx: ModeAppliersCtx) {
       saveEditorMode(next);
       dispatch({
         type: "set-notice",
-        text: next === "vim" ? "Vim bindings on — Esc for normal mode, i to insert" : "Vim bindings off",
+        text: next === "vim" ? t("Vim bindings on — Esc for normal mode, i to insert") : t("Vim bindings off"),
       });
     },
-    [editorMode],
+    [editorMode, dispatch],
   );
 
   const applyAgentMode = React.useCallback(
@@ -106,11 +122,7 @@ export function useModeAppliers(ctx: ModeAppliersCtx) {
       dispatch({
         type: "set-notice",
         text: `Collaboration mode → ${mode} (only ${
-          mode === "chat"
-            ? "safe read tools"
-            : mode === "plan"
-              ? "read tools + plan"
-              : "all tools"
+          mode === "chat" ? "safe read tools" : mode === "plan" ? "read tools + plan" : "all tools"
         } are exposed to the model)`,
       });
       try {
@@ -122,7 +134,7 @@ export function useModeAppliers(ctx: ModeAppliersCtx) {
         });
       }
     },
-    [session],
+    [session, dispatch],
   );
   return {
     editorMode,

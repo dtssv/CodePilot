@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noControlCharactersInRegex: matching ANSI/control bytes is intentional
 // Bracketed-paste handling for the input box. Terminals wrap pastes in
 // ESC[200~ … ESC[201~; ink strips only the leading ESC, so the raw input
 // arrives shaped like "[200~<content>ESC[201~" (the trailing marker keeps
@@ -17,7 +18,6 @@ export interface PasteChunk {
   rest: string;
 }
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: bracketed-paste frames are control sequences by definition
 const PASTE_RE = /^\[200~([\s\S]*?)\x1b\[201~/;
 const PASTE_OPEN_ONLY = /^\[200~([\s\S]*)$/;
 

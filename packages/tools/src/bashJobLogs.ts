@@ -15,12 +15,7 @@ const PRUNE_COOLDOWN_MS = 60_000;
  * Delete finished job `.json`/`.log` pairs older than `retentionMs`.
  * Skips jobs still `running` in the live registry. Best-effort; rate-limited.
  */
-export async function pruneOldJobs(
-  cwd: string,
-  retentionMs = JOB_LOG_RETENTION_MS,
-  now = Date.now(),
-  opts?: { force?: boolean },
-): Promise<number> {
+export async function pruneOldJobs(cwd: string, retentionMs = JOB_LOG_RETENTION_MS, now = Date.now(), opts?: { force?: boolean | undefined }): Promise<number> {
   if (!opts?.force && now - lastPruneAt < PRUNE_COOLDOWN_MS) return 0;
   lastPruneAt = now;
   const dir = jobsDir(cwd);
@@ -108,18 +103,18 @@ type JobLogSlice = {
  * (measured in UTF-16 code units of the decoded slice, matching prior
  * JOB_LOG_MAX_CHARS behavior). Does not advance the consumption cursor.
  */
-export async function readJobLogFrom(
-  cwd: string,
-  id: string,
-  fromOffset: number,
-  maxChars = JOB_LOG_MAX_CHARS,
-): Promise<JobLogSlice> {
+export async function readJobLogFrom(cwd: string, id: string, fromOffset: number, maxChars = JOB_LOG_MAX_CHARS): Promise<JobLogSlice> {
   const logPath = join(jobsDir(cwd), `${id}.log`);
   try {
     const totalBytes = (await stat(logPath)).size;
     const start = Math.min(Math.max(0, Math.floor(fromOffset)), totalBytes);
     if (start >= totalBytes) {
-      return { text: "(no new output)", fromOffset: start, nextOffset: start, totalBytes };
+      return {
+        text: "(no new output)",
+        fromOffset: start,
+        nextOffset: start,
+        totalBytes,
+      };
     }
     // Read only a window from `start` — never the whole multi-hundred-MB log.
     // Worst-case UTF-8 is 4 bytes/code unit; +4 KiB covers a torn trailing char.
@@ -142,9 +137,7 @@ export async function readJobLogFrom(
       if (lastNl > maxChars * 0.5) text = text.slice(0, lastNl + 1);
       const kept = Buffer.byteLength(text, "utf-8");
       slice = slice.subarray(0, kept);
-      text =
-        text +
-        `\n[... truncated to ${maxChars.toLocaleString()} chars; pass offset=${start + kept} to continue ...]`;
+      text = `${text}\n[... truncated to ${maxChars.toLocaleString()} chars; pass offset=${start + kept} to continue ...]`;
     }
     return {
       text: text.length > 0 ? text : "(no new output)",
@@ -153,18 +146,18 @@ export async function readJobLogFrom(
       totalBytes,
     };
   } catch {
-    return { text: "(no output yet)", fromOffset: 0, nextOffset: 0, totalBytes: 0 };
+    return {
+      text: "(no output yet)",
+      fromOffset: 0,
+      nextOffset: 0,
+      totalBytes: 0,
+    };
   }
 }
 
 /** Consuming incremental read: from the stored cursor (or `fromOffset` when
  * provided), then advance the cursor to `nextOffset`. */
-export async function consumeJobLog(
-  cwd: string,
-  id: string,
-  fromOffset?: number,
-  maxChars = JOB_LOG_MAX_CHARS,
-): Promise<JobLogSlice> {
+export async function consumeJobLog(cwd: string, id: string, fromOffset?: number, maxChars = JOB_LOG_MAX_CHARS): Promise<JobLogSlice> {
   const key = cursorKey(cwd, id);
   const start = fromOffset !== undefined ? fromOffset : (consumptionCursors.get(key) ?? 0);
   const slice = await readJobLogFrom(cwd, id, start, maxChars);
@@ -174,12 +167,7 @@ export async function consumeJobLog(
 
 /** Read the tail of a job's log (line cap + byte cap). Does not move the
  * consumption cursor — use for completion steers / diagnostic dumps. */
-export async function readJobLog(
-  cwd: string,
-  id: string,
-  tailLines = 100,
-  maxChars = JOB_LOG_MAX_CHARS,
-): Promise<string> {
+export async function readJobLog(cwd: string, id: string, tailLines = 100, maxChars = JOB_LOG_MAX_CHARS): Promise<string> {
   const logPath = join(jobsDir(cwd), `${id}.log`);
   try {
     const totalBytes = (await stat(logPath)).size;
@@ -208,9 +196,7 @@ export async function readJobLog(
     const prefix = omittedGuess ? `[...earlier lines omitted]\n` : "";
     let body = prefix + tail.join("\n");
     if (body.length > maxChars) {
-      body =
-        body.slice(0, maxChars) +
-        `\n[... truncated to ${maxChars.toLocaleString()} chars; use a smaller \`tail\` or read the job log file ...]`;
+      body = `${body.slice(0, maxChars)}\n[... truncated to ${maxChars.toLocaleString()} chars; use a smaller \`tail\` or read the job log file ...]`;
     }
     return body;
   } catch {

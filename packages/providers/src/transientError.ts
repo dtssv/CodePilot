@@ -1,13 +1,7 @@
 // Transient-error classification from error messages: shared by the agent
 // turn loop, the task tool, and stop-verify so retry policy stays consistent.
 
-import {
-  classifyProviderFailure,
-  isInvalidThinkingSignatureError,
-  isTransientError,
-  PROVIDER_STATUS_TOKEN,
-  RETRYABLE_CLIENT_STATUS,
-} from "./failure.js";
+import { classifyProviderFailure, isInvalidThinkingSignatureError, isTransientError } from "./failure.js";
 
 export { classifyProviderFailure, isInvalidThinkingSignatureError, isTransientError };
 export type { ProviderFailureKind } from "./failure.js";
@@ -28,10 +22,7 @@ export type QuotaFailoverPolicy = "next" | "fail";
  * cascades; quota is governed by {@link QuotaFailoverPolicy}; auth, invalid
  * requests, and anything unclassified never cascade — retrying them on a backup
  * only burns the chain with the same deterministic failure. */
-export function shouldCascadeFailover(
-  kind: ProviderFailoverKind,
-  onQuota: QuotaFailoverPolicy = "fail",
-): boolean {
+export function shouldCascadeFailover(kind: ProviderFailoverKind, onQuota: QuotaFailoverPolicy = "fail"): boolean {
   switch (kind) {
     case "rate_limit":
     case "overloaded":

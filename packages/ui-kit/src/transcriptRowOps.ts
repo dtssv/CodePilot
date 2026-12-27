@@ -1,12 +1,7 @@
 /** Row-array mechanics shared by the transcript projection engine. */
 
 import type { ImageAttachment } from "@codepilot/contracts";
-import type {
-  SkeletonRowContext,
-  TranscriptProjectionAdapter,
-  TranscriptRowSkeleton,
-  ToolSkeleton,
-} from "./transcriptProjectionTypes.js";
+import type { SkeletonRowContext, TranscriptProjectionAdapter, TranscriptRowSkeleton, ToolSkeleton } from "./transcriptProjectionTypes.js";
 
 // ---------------------------------------------------------------------------
 // Position index + transient-row counting, keyed by rows-array identity.
@@ -37,10 +32,10 @@ import type {
 interface TranscriptRowMeta {
   msg: Map<string, number>;
   tool: Map<string, number>;
- /** rows.length when the metadata was last built or maintained. */
+  /** rows.length when the metadata was last built or maintained. */
   len: number;
- /** Rows the transient cleanup would remove (retry banners and recoverable
-  * rate-limit errors). Zero means prepareRows can skip its filter scan. */
+  /** Rows the transient cleanup would remove (retry banners and recoverable
+   * rate-limit errors). Zero means prepareRows can skip its filter scan. */
   transients: number;
 }
 
@@ -56,15 +51,16 @@ const SCAN_WINDOW = 64;
  * predicate in clearTransientProjectionRows, or the count lies. */
 function isTransientSkeleton(skeleton: TranscriptRowSkeleton): boolean {
   if (skeleton.kind === "retry") return true;
-  return (
-    skeleton.kind === "error" &&
-    skeleton.recoverable === true &&
-    isTransientRateLimitMessage(skeleton.message)
-  );
+  return skeleton.kind === "error" && skeleton.recoverable === true && isTransientRateLimitMessage(skeleton.message);
 }
 
 function buildMeta<R, P>(rows: R[], adapter: TranscriptProjectionAdapter<R, P>): TranscriptRowMeta {
-  const meta: TranscriptRowMeta = { msg: new Map(), tool: new Map(), len: rows.length, transients: 0 };
+  const meta: TranscriptRowMeta = {
+    msg: new Map(),
+    tool: new Map(),
+    len: rows.length,
+    transients: 0,
+  };
   for (let i = 0; i < rows.length; i++) {
     const skeleton = adapter.toSkeleton(rows[i]!);
     if (!skeleton) continue;
@@ -111,12 +107,7 @@ function indexAppendedSkeleton<R>(rows: R[], skeleton: TranscriptRowSkeleton, in
  * write involving a transient-kind row on either side drops the metadata —
  * the next lookup rebuilds it exactly. In the projection's own behavior
  * writes never target transient rows, so this is insurance, not a cost. */
-function indexWrittenSkeleton<R>(
-  rows: R[],
-  skeleton: TranscriptRowSkeleton,
-  index: number,
-  previousSkeleton: TranscriptRowSkeleton | undefined,
-): void {
+function indexWrittenSkeleton<R>(rows: R[], skeleton: TranscriptRowSkeleton, index: number, previousSkeleton: TranscriptRowSkeleton | undefined): void {
   const meta = rowMeta.get(rows as unknown as object);
   if (!meta) return;
   if (isTransientSkeleton(skeleton) || (previousSkeleton !== undefined && isTransientSkeleton(previousSkeleton))) {
@@ -130,12 +121,7 @@ function indexWrittenSkeleton<R>(
 /** Validate an indexed position against the live row; a mismatch means the
  * index drifted (pathological write or external mutation) — rebuild once and
  * answer from the fresh index, which is correct by construction. */
-function lookupIndexedPosition<R, P>(
-  rows: R[],
-  id: string,
-  kind: "message" | "tool",
-  adapter: TranscriptProjectionAdapter<R, P>,
-): number {
+function lookupIndexedPosition<R, P>(rows: R[], id: string, kind: "message" | "tool", adapter: TranscriptProjectionAdapter<R, P>): number {
   const meta = metaFor(rows, adapter);
   const map = kind === "message" ? meta.msg : meta.tool;
   const validate = (p: number): boolean => {
@@ -158,16 +144,11 @@ function lookupIndexedPosition<R, P>(
 }
 
 export function isTransientRateLimitMessage(message: string): boolean {
-  return /\b429\b|\b529\b|rate.?limit|too many requests|overloaded|sustaining heavy rate-limiting|tokens?\s*limit|quota.?exceed|访问限制|tpm/i.test(
-    message,
-  );
+  return /\b429\b|\b529\b|rate.?limit|too many requests|overloaded|sustaining heavy rate-limiting|tokens?\s*limit|quota.?exceed|访问限制|tpm/i.test(message);
 }
 
 /** Remove retry/rate-limit banners using the host's scrollback capability. */
-export function clearTransientProjectionRows<R, P>(
-  rows: R[],
-  adapter: TranscriptProjectionAdapter<R, P>,
-): R[] {
+export function clearTransientProjectionRows<R, P>(rows: R[], adapter: TranscriptProjectionAdapter<R, P>): R[] {
   const transient = (row: R): boolean => {
     const skeleton = adapter.toSkeleton(row);
     return skeleton !== undefined && isTransientSkeleton(skeleton);
@@ -198,7 +179,11 @@ export function appendSkeleton<R, P>(
   context: SkeletonRowContext<P, R>,
   at = context.at,
 ): R[] {
-  const row = adapter.fromSkeleton(skeleton, { ...context, at, previous: undefined });
+  const row = adapter.fromSkeleton(skeleton, {
+    ...context,
+    at,
+    previous: undefined,
+  });
   if (row === undefined) return rows;
   const next = appendRow(rows, row, context.replay);
   // Maintenance targets the returned array: in-place (replay) and carried
@@ -218,7 +203,11 @@ export function insertSkeleton<R, P>(
   at = context.at,
 ): R[] {
   if (index < 0 || index > rows.length) return rows;
-  const row = adapter.fromSkeleton(skeleton, { ...context, at, previous: undefined });
+  const row = adapter.fromSkeleton(skeleton, {
+    ...context,
+    at,
+    previous: undefined,
+  });
   if (row === undefined) return rows;
   let next: R[];
   if (context.replay) {
@@ -258,11 +247,7 @@ export function writeSkeleton<R, P>(
   return next;
 }
 
-export function prepareRows<R, P>(
-  rows: R[],
-  adapter: TranscriptProjectionAdapter<R, P>,
-  replay: boolean,
-): R[] {
+export function prepareRows<R, P>(rows: R[], adapter: TranscriptProjectionAdapter<R, P>, replay: boolean): R[] {
   if (replay) return rows;
   // Fast path: exact transient bookkeeping says there is nothing to clean,
   // so the filter scan would re-discover emptiness at full-array cost once
@@ -273,11 +258,7 @@ export function prepareRows<R, P>(
   return clearTransientProjectionRows(rows, adapter);
 }
 
-export function skeletonAt<R, P>(
-  rows: R[],
-  index: number,
-  adapter: TranscriptProjectionAdapter<R, P>,
-): TranscriptRowSkeleton | undefined {
+export function skeletonAt<R, P>(rows: R[], index: number, adapter: TranscriptProjectionAdapter<R, P>): TranscriptRowSkeleton | undefined {
   const row = rows[index];
   return row === undefined ? undefined : adapter.toSkeleton(row);
 }
@@ -294,19 +275,11 @@ export function findLastSkeletonIndex<R, P>(
   return -1;
 }
 
-export function findLastToolIndex<R, P>(
-  rows: R[],
-  id: string,
-  adapter: TranscriptProjectionAdapter<R, P>,
-): number {
+export function findLastToolIndex<R, P>(rows: R[], id: string, adapter: TranscriptProjectionAdapter<R, P>): number {
   return findLastByIdWithIndex(rows, id, "tool", adapter);
 }
 
-export function findLastMessageIndex<R, P>(
-  rows: R[],
-  id: string,
-  adapter: TranscriptProjectionAdapter<R, P>,
-): number {
+export function findLastMessageIndex<R, P>(rows: R[], id: string, adapter: TranscriptProjectionAdapter<R, P>): number {
   return findLastByIdWithIndex(rows, id, "message", adapter);
 }
 
@@ -317,12 +290,7 @@ export function findLastMessageIndex<R, P>(
  * and a window miss followed by an indexed hit is correct because the index
  * covers the whole array. Metadata travels with the copy chain, so arrays
  * produced by live folds are indexed exactly like replay arrays. */
-function findLastByIdWithIndex<R, P>(
-  rows: R[],
-  id: string,
-  kind: "message" | "tool",
-  adapter: TranscriptProjectionAdapter<R, P>,
-): number {
+function findLastByIdWithIndex<R, P>(rows: R[], id: string, kind: "message" | "tool", adapter: TranscriptProjectionAdapter<R, P>): number {
   const matches = (skeleton: TranscriptRowSkeleton | undefined): boolean =>
     skeleton?.kind === kind &&
     (kind === "message"
@@ -340,9 +308,9 @@ export function finishToolSkeleton(
   tool: ToolSkeleton,
   result: {
     content: string;
-    isError?: boolean;
-    artifactRef?: string;
-    images?: ImageAttachment[];
+    isError?: boolean | undefined;
+    artifactRef?: string | undefined;
+    images?: ImageAttachment[] | undefined;
   },
   at: number,
 ): ToolSkeleton {

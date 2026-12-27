@@ -27,9 +27,7 @@ function capsWithFeatures(features: Record<string, boolean> | undefined) {
 }
 
 function capabilityNotices(remote: RemoteSession) {
-  return remote
-    .getEvents()
-    .filter((e) => e.type === "system_notice" && (e as { kind?: string }).kind === "capability_mismatch");
+  return remote.getEvents().filter((e) => e.type === "system_notice" && (e as { kind?: string }).kind === "capability_mismatch");
 }
 
 describe("WS11 capability consumption", () => {
@@ -53,9 +51,19 @@ describe("WS11 capability consumption", () => {
 
   it("full-feature server: no mismatch notice, hasFeature true", async () => {
     await startWith(
-      capsWithFeatures({ task: true, team: true, backgroundSubagents: true, mcp: true, hooks: true }),
+      capsWithFeatures({
+        task: true,
+        team: true,
+        backgroundSubagents: true,
+        mcp: true,
+        hooks: true,
+      }),
     );
-    const remote = await RemoteSession.connect({ url: server!.url, cwd: process.cwd(), ...noopBridges });
+    const remote = await RemoteSession.connect({
+      url: server!.url,
+      cwd: process.cwd(),
+      ...noopBridges,
+    });
 
     expect(remote.hasFeature("team")).toBe(true);
     expect(remote.missingFeatures(["team", "hooks"])).toEqual([]);
@@ -65,8 +73,19 @@ describe("WS11 capability consumption", () => {
 
   it("degraded server: notice names exactly the missing features", async () => {
     // team present-but-false and hooks absent entirely — both mean unsupported.
-    await startWith(capsWithFeatures({ task: true, team: false, backgroundSubagents: true, mcp: true }));
-    const remote = await RemoteSession.connect({ url: server!.url, cwd: process.cwd(), ...noopBridges });
+    await startWith(
+      capsWithFeatures({
+        task: true,
+        team: false,
+        backgroundSubagents: true,
+        mcp: true,
+      }),
+    );
+    const remote = await RemoteSession.connect({
+      url: server!.url,
+      cwd: process.cwd(),
+      ...noopBridges,
+    });
 
     expect(remote.hasFeature("team")).toBe(false);
     expect(remote.hasFeature("task")).toBe(true);
@@ -84,7 +103,11 @@ describe("WS11 capability consumption", () => {
   it("pre-features server: every exercised feature reported missing", async () => {
     // A server build old enough to have no features map at all.
     await startWith(capsWithFeatures(undefined));
-    const remote = await RemoteSession.connect({ url: server!.url, cwd: process.cwd(), ...noopBridges });
+    const remote = await RemoteSession.connect({
+      url: server!.url,
+      cwd: process.cwd(),
+      ...noopBridges,
+    });
 
     expect(remote.hasFeature("task")).toBe(false);
     const notices = capabilityNotices(remote);

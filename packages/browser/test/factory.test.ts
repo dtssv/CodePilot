@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { createDefaultBackendFactory } from "../src/factory.js";
-import type { DesktopBackendChannel } from "../src/backend-desktop.js";
-import { resolveBrowserExecutable } from "../src/backend-playwright.js";
+import type { DesktopBackendChannel } from "../src/backendDesktop.js";
+import { resolveBrowserExecutable } from "../src/backendPlaywright.js";
 
 function fakeChannel(): DesktopBackendChannel {
   return {
@@ -33,10 +33,7 @@ describe("createDefaultBackendFactory backend selection", () => {
 
   test("playwright-only ignores an attached desktop channel", async () => {
     if (!resolveBrowserExecutable({})) return;
-    const factory = createDefaultBackendFactory(
-      { enabled: true, backend: "playwright" },
-      { desktopChannel: () => fakeChannel() },
-    );
+    const factory = createDefaultBackendFactory({ enabled: true, backend: "playwright" }, { desktopChannel: () => fakeChannel() });
     const backend = await factory();
     expect(backend.kind).toBe("playwright");
     await backend.close();

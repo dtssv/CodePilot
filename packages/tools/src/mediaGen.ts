@@ -7,16 +7,13 @@
 
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { toPosixPath } from "@codepilot/paths/posixPath.js";
+import { toPosixPath } from "@codepilot/platform/posixPath.js";
 import type { ImageGenConfig } from "@codepilot/contracts/config.js";
-import type { ToolContext, ToolResult } from "@codepilot/toolkernel/types.js";
-import { guardDeliveryWrite, guardPath } from "./_shared.js";
+import type { ToolContext, ToolResult } from "@codepilot/kernel/types.js";
+import { guardDeliveryWrite, guardPath } from "./shared.js";
 
 /** Build the resolved endpoint from config, or null when not usable. */
-export function resolveMediaEndpoint(
-  cfg: ImageGenConfig | undefined,
-  defaultModel: string,
-): { baseURL: string; apiKey: string; model: string } | null {
+export function resolveMediaEndpoint(cfg: ImageGenConfig | undefined, defaultModel: string): { baseURL: string; apiKey: string; model: string } | null {
   if (!cfg || cfg.enabled === false) return null;
   const baseURL = cfg.baseURL?.trim();
   const apiKey = cfg.apiKey?.trim();

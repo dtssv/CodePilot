@@ -5,15 +5,7 @@
 // Single-client: each ACP session maps to one core Session + one peer.
 
 import { Peer, StdioTransport, RpcError, ErrorCode, type RpcTransport } from "./rpc.js";
-import type {
-  Session,
-  Event,
-  PermissionRequest,
-  PermissionResolution,
-  QuestionRequest,
-  QuestionAnswers,
-  ImageAttachment,
-} from "@codepilot/core";
+import type { Session, Event, PermissionRequest, PermissionResolution, QuestionRequest, QuestionAnswers, ImageAttachment } from "@codepilot/core";
 
 /** ACP protocol version this adapter implements. */
 export const ACP_PROTOCOL_VERSION = 1;
@@ -21,51 +13,51 @@ export const ACP_PROTOCOL_VERSION = 1;
 /** A minimal ACP content block (text / resource_link are the baseline). */
 interface AcpContentBlock {
   type: string;
-  text?: string;
+  text?: string | undefined;
   [k: string]: unknown;
 }
 
 interface AcpInitializeParams {
-  protocolVersion?: number;
-  clientCapabilities?: Record<string, unknown>;
-  clientInfo?: { name?: string; version?: string };
+  protocolVersion?: number | undefined;
+  clientCapabilities?: Record<string, unknown> | undefined;
+  clientInfo?: { name?: string | undefined; version?: string | undefined } | undefined;
 }
 
 interface AcpNewSessionParams {
-  cwd?: string;
-  mcpServers?: unknown[];
+  cwd?: string | undefined;
+  mcpServers?: unknown[] | undefined;
 }
 
 interface AcpPromptParams {
-  sessionId?: string;
-  prompt?: AcpContentBlock[];
+  sessionId?: string | undefined;
+  prompt?: AcpContentBlock[] | undefined;
 }
 
 interface AcpCancelParams {
-  sessionId?: string;
+  sessionId?: string | undefined;
 }
 
 interface AcpLoadSessionParams {
-  sessionId?: string;
-  cwd?: string;
+  sessionId?: string | undefined;
+  cwd?: string | undefined;
 }
 
 /** The core factory the adapter depends on — injectable so tests can supply a
  * fake Session without a real model/provider. Mirrors `createSession`. */
 export type AcpSessionFactory = (opts: {
   cwd: string;
-  sessionId?: string;
-  onPermissionRequest?: (req: PermissionRequest) => Promise<PermissionResolution>;
-  onAskUser?: (req: QuestionRequest) => Promise<QuestionAnswers>;
+  sessionId?: string | undefined;
+  onPermissionRequest?: ((req: PermissionRequest) => Promise<PermissionResolution>) | undefined;
+  onAskUser?: ((req: QuestionRequest) => Promise<QuestionAnswers>) | undefined;
 }) => Promise<Session>;
 
 export interface AcpServerOptions {
   /** Working directory used when a client omits `cwd` on session/new. */
-  defaultCwd?: string;
+  defaultCwd?: string | undefined;
   /** Factory for core sessions; defaults to `@codepilot/core`'s createSession. */
-  createSession?: AcpSessionFactory;
+  createSession?: AcpSessionFactory | undefined;
   /** Transport to run over; defaults to a stdio transport. */
-  transport?: RpcTransport;
+  transport?: RpcTransport | undefined;
 }
 
 export interface AcpServerHandle {
@@ -82,19 +74,20 @@ interface AcpSession {
 /** Flatten ACP prompt content blocks into the plain text + images the core
  * `session.prompt` accepts. Text/resource_link blocks fold into one string;
  * image blocks (base64) map to core ImageAttachments. */
-function decodePrompt(
-  blocks: AcpContentBlock[] | undefined,
-): { text: string; images: ImageAttachment[] } {
+function decodePrompt(blocks: AcpContentBlock[] | undefined): {
+  text: string;
+  images: ImageAttachment[];
+} {
   const parts: string[] = [];
   const images: ImageAttachment[] = [];
   for (const b of blocks ?? []) {
     if (b.type === "text" && typeof b.text === "string") {
       parts.push(b.text);
-    } else if (b.type === "resource_link" && typeof b["uri"] === "string") {
-      parts.push(String(b["uri"]));
+    } else if (b.type === "resource_link" && typeof b.uri === "string") {
+      parts.push(String(b.uri));
     } else if (b.type === "image") {
-      const data = b["data"];
-      const mimeType = b["mimeType"];
+      const data = b.data;
+      const mimeType = b.mimeType;
       if (typeof data === "string" && typeof mimeType === "string") {
         images.push({ mediaType: mimeType, base64: data });
       }
@@ -109,10 +102,16 @@ function toSessionUpdate(e: Event): Record<string, unknown> | null {
   switch (e.type) {
     case "message_delta": {
       if (e.delta.type === "text") {
-        return { sessionUpdate: "agent_message_chunk", content: { type: "text", text: e.delta.text } };
+        return {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: e.delta.text },
+        };
       }
       if (e.delta.type === "reasoning") {
-        return { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: e.delta.text } };
+        return {
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: e.delta.text },
+        };
       }
       return null;
     }
@@ -126,7 +125,10 @@ function toSessionUpdate(e: Event): Record<string, unknown> | null {
         .map((b) => b.text)
         .join("");
       if (!text) return null;
-      return { sessionUpdate: "agent_message_chunk", content: { type: "text", text } };
+      return {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text },
+      };
     }
     case "tool_call":
       return {
@@ -161,24 +163,30 @@ function toSessionUpdate(e: Event): Record<string, unknown> | null {
 
 /** Map a core permission request to an ACP `session/request_permission` reverse
  * request and translate the chosen option back to a core resolution. */
-async function askPermissionViaAcp(
-  peer: Peer,
-  sessionId: string,
-  req: PermissionRequest,
-): Promise<PermissionResolution> {
+async function askPermissionViaAcp(peer: Peer, sessionId: string, req: PermissionRequest): Promise<PermissionResolution> {
   try {
-    const res = await peer.request<unknown, { outcome?: { outcome?: string; optionId?: string } }>(
-      "session/request_permission",
+    const res = await peer.request<
+      unknown,
       {
-        sessionId,
-        toolCall: { toolCallId: req.requestId, title: req.toolName, rawInput: req.input },
-        options: [
-          { optionId: "allow_once", name: "Allow", kind: "allow_once" },
-          { optionId: "allow_always", name: "Always allow", kind: "allow_always" },
-          { optionId: "reject_once", name: "Reject", kind: "reject_once" },
-        ],
+        outcome?: { outcome?: string | undefined; optionId?: string | undefined } | undefined;
+      }
+    >("session/request_permission", {
+      sessionId,
+      toolCall: {
+        toolCallId: req.requestId,
+        title: req.toolName,
+        rawInput: req.input,
       },
-    );
+      options: [
+        { optionId: "allow_once", name: "Allow", kind: "allow_once" },
+        {
+          optionId: "allow_always",
+          name: "Always allow",
+          kind: "allow_always",
+        },
+        { optionId: "reject_once", name: "Reject", kind: "reject_once" },
+      ],
+    });
     const chosen = res?.outcome?.optionId;
     if (res?.outcome?.outcome === "cancelled") return { decision: "abort" };
     if (chosen === "allow_always") return "always";
@@ -193,16 +201,13 @@ async function askPermissionViaAcp(
 /** Map a core ask-user request to an ACP reverse request. ACP has no first-class
  * multi-question form, so we send the structured request and accept a
  * `{ answers: Record<id, string|string[]> }` reply; unanswered → empty. */
-async function askUserViaAcp(
-  peer: Peer,
-  sessionId: string,
-  req: QuestionRequest,
-): Promise<QuestionAnswers> {
+async function askUserViaAcp(peer: Peer, sessionId: string, req: QuestionRequest): Promise<QuestionAnswers> {
   try {
-    const res = await peer.request<unknown, { answers?: QuestionAnswers }>("session/ask_user", {
+    const res = await peer.request<unknown, { answers?: QuestionAnswers | undefined }>("session/ask_user", {
       sessionId,
       requestId: req.requestId,
       questions: req.questions,
+      ...(req.source ? { source: req.source } : {}),
     });
     return res?.answers ?? {};
   } catch {
@@ -217,7 +222,7 @@ async function askUserViaAcp(
  */
 export function registerAcpServer(peer: Peer, opts: AcpServerOptions = {}): AcpServerHandle {
   const sessions = new Map<string, AcpSession>();
-  let nextSessionSeq = 0;
+  let _nextSessionSeq = 0;
   const makeSession: AcpSessionFactory =
     opts.createSession ??
     (async (o) => {
@@ -260,7 +265,7 @@ export function registerAcpServer(peer: Peer, opts: AcpServerOptions = {}): AcpS
     });
     const unsubscribe = attach(session.id, session);
     sessions.set(session.id, { session, unsubscribe });
-    nextSessionSeq++;
+    _nextSessionSeq++;
     return { sessionId: session.id };
   });
 
@@ -323,11 +328,7 @@ export function registerAcpServer(peer: Peer, opts: AcpServerOptions = {}): AcpS
  * ACP stop reason. The core session streams via subscribe; we watch the status
  * stream for the terminal idle after a running/compacting phase.
  */
-function runPromptToIdle(
-  session: Session,
-  text: string,
-  images: ImageAttachment[],
-): Promise<string> {
+function runPromptToIdle(session: Session, text: string, images: ImageAttachment[]): Promise<string> {
   return new Promise<string>((resolve) => {
     let sawRunning = false;
     let settled = false;
@@ -346,7 +347,9 @@ function runPromptToIdle(
       }
     });
     void session.turns
-      .prompt(text, images.length ? images : undefined, undefined, { delivery: "queue" })
+      .prompt(text, images.length ? images : undefined, undefined, {
+        delivery: "queue",
+      })
       .then((r) => {
         // Queued behind a busy turn: nothing to await here — the status stream
         // still resolves when the session next idles. A no-op start with no

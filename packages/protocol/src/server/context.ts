@@ -1,10 +1,9 @@
-import type { GoalLoopDriver } from "@codepilot/core";
-import { relative, resolve, sep } from "node:path";
 import type { FSWatcher } from "node:fs";
+import { homedir } from "node:os";
+import { relative, resolve, sep } from "node:path";
 import type { AgentMode, PermissionMode, RemoteGrant, Session } from "@codepilot/core";
 import { normalizeCwd } from "@codepilot/core";
 import { normalizeInputPath, parseReference } from "../paths.js";
-import { homedir } from "node:os";
 import { ErrorCode, Peer, RpcError } from "../rpc.js";
 import type { TerminalHost } from "../terminalHost.js";
 
@@ -13,13 +12,13 @@ export type ServerCapabilities = {
   tools: string[];
   providers: string[];
   modes: AgentMode[];
-  config?: boolean;
-  setModel?: boolean;
-  workspacePick?: boolean;
-  remoteControl?: boolean;
-  git?: boolean;
+  config?: boolean | undefined;
+  setModel?: boolean | undefined;
+  workspacePick?: boolean | undefined;
+  remoteControl?: boolean | undefined;
+  git?: boolean | undefined;
   /** Fine-grained feature advertisement: absent key = unsupported. */
-  features?: Record<string, boolean>;
+  features?: Record<string, boolean> | undefined;
 };
 
 export interface ServerContext {
@@ -27,6 +26,8 @@ export interface ServerContext {
   sessions: Map<string, Session>;
   defaultCwd: string;
   defaultPermissionMode: PermissionMode;
+  configProfile?: string | undefined;
+  configPatch?: Record<string, unknown> | undefined;
   capabilities: ServerCapabilities;
   /** Capabilities the client declared in initialize; `{}` before/without
    * declaration. Read through clientAcceptsPrompts()-style helpers — absence
@@ -34,24 +35,29 @@ export interface ServerContext {
   clientCapabilities: Record<string, boolean>;
   initialized: boolean;
   /** At most one workspace watcher per connection (re-watch replaces). */
-  watcher?: {
-    watcher: FSWatcher;
-    debounce?: ReturnType<typeof setTimeout>;
-    kinds: Set<"rename" | "change">;
-    path: string;
-  };
+  watcher?:
+    | {
+        watcher: FSWatcher;
+        debounce?: ReturnType<typeof setTimeout> | undefined;
+        kinds: Set<"rename" | "change">;
+        path: string;
+      }
+    | undefined;
   /** Per-connection event subscriptions, keyed by session id. Each client
    * connection subscribes independently so several clients can follow the
    * same live session at once (and a reconnect re-subscribes cleanly). */
   sessionSubs: Map<string, () => void>;
-  /** Goal-loop trigger supervisor: owns pending objectives and active-loop
-   * bookkeeping; idle events consume pending entries and drive rounds. */
-  goalDriver: GoalLoopDriver;
   /** Present when this connection authenticated via QR remote grant. */
-  remoteGrant?: RemoteGrant;
+  remoteGrant?: RemoteGrant | undefined;
   /** Daemon identity recorded in each session's write-lease lock file so a
    * second opener can be redirected to attach here. */
-  lockIdentity?: { host?: string; url?: string; token?: string };
+  lockIdentity?:
+    | {
+        host?: string | undefined;
+        url?: string | undefined;
+        token?: string | undefined;
+      }
+    | undefined;
   /** Interactive PTYs owned by this connection. */
   terminals: TerminalHost;
   /** In-flight inline completions keyed by the client's opaque requestId, so a
@@ -64,10 +70,7 @@ export const WORKSPACE_MAX_BYTES = 512 * 1024;
 
 export function assertInitialized(ctx: ServerContext): void {
   if (!ctx.initialized) {
-    throw new RpcError(
-      ErrorCode.InvalidRequest,
-      "initialize must be called first",
-    );
+    throw new RpcError(ErrorCode.InvalidRequest, "initialize must be called first");
   }
 }
 
@@ -96,10 +99,7 @@ export function assertCwdInGrantScope(ctx: ServerContext, cwd: string | undefine
   if (!cwd || typeof cwd !== "string" || !cwd.trim()) return;
   const allowed = grantAllowedCwds(grant);
   if (!allowed.has(normalizeCwd(cwd))) {
-    throw new RpcError(
-      ErrorCode.InvalidRequest,
-      "Remote grant does not authorize this workspace",
-    );
+    throw new RpcError(ErrorCode.InvalidRequest, "Remote grant does not authorize this workspace");
   }
 }
 
@@ -107,13 +107,18 @@ export function workspacePath(
   ctx: ServerContext,
   input: string | undefined,
   cwd?: string,
-  opts?: { allowOutside?: boolean },
+  opts?: { allowOutside?: boolean | undefined },
 ): { abs: string; rel: string } {
   // Strip trailing `:line[:col]` (grep / model cites) so open/read never treat
   // `foo.ts:79` as a literal filename, then repair platform forms the OS
   // resolver cannot interpret (git-bash `/d/…` drive paths on Windows, a
   // leading `~`) — both are shapes shell output teaches the model to copy.
-  const rel = input ? normalizeInputPath(parseReference(input).path, { platform: process.platform, homedir: homedir() }) : ".";
+  const rel = input
+    ? normalizeInputPath(parseReference(input).path, {
+        platform: process.platform,
+        homedir: homedir(),
+      })
+    : ".";
   // A remote grant may only read/list against an authorized workspace root.
   assertCwdInGrantScope(ctx, cwd);
   // Prefer an explicit workspace root (the folder the client has open) over

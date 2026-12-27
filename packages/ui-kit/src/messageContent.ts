@@ -17,9 +17,13 @@ export function toolResultBlocks(content: readonly ContentBlock[]): ToolResultBl
 }
 
 export function contentText(content: readonly ContentBlock[]): string {
-  return textBlocks(content).map((b) => b.text).join("");
+  return textBlocks(content)
+    .map((b) => b.text)
+    .join("");
 }
 
 export function contentReasoning(content: readonly ContentBlock[]): string {
-  return reasoningBlocks(content).map((b) => b.text).join("");
+  return reasoningBlocks(content)
+    .map((b) => b.text)
+    .join("");
 }

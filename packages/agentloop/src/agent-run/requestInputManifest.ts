@@ -6,12 +6,9 @@
 import { createHash } from "node:crypto";
 import type { ProviderMessage, StreamChatOptions } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "@codepilot/contracts/events.js";
-import type { AgentDeps } from "@codepilot/agentkernel/types.js";
+import type { AgentDeps } from "@codepilot/kernel/agentTypes.js";
 import { fingerprintExactRequestValue, fingerprintRequestValue } from "@codepilot/providers/requestFingerprint.js";
-import {
-  fingerprintProviderRequestComponents,
-  snapshotProviderRequestControls,
-} from "@codepilot/providers/requestInspection.js";
+import { fingerprintProviderRequestComponents, snapshotProviderRequestControls } from "@codepilot/providers/requestInspection.js";
 import { resolveAnthropicOutputBudget } from "@codepilot/providers/anthropicBudget.js";
 import { resolveGeminiOutputBudget } from "@codepilot/providers/geminiBudget.js";
 import type { WireRequestProvenance } from "../streamOnce.js";
@@ -22,11 +19,7 @@ function artifactRefForJson(value: unknown): { ref: string; text: string } {
   return { ref: `art_${hash}`, text };
 }
 
-async function writeJsonOnce(
-  artifacts: AgentDeps["artifacts"],
-  value: unknown,
-  hint: string,
-): Promise<string> {
+async function writeJsonOnce(artifacts: AgentDeps["artifacts"], value: unknown, hint: string): Promise<string> {
   const { ref, text } = artifactRefForJson(value);
   const exists = artifacts.size ? (await artifacts.size(ref)) !== null : false;
   if (!exists) {
@@ -44,14 +37,9 @@ function systemPromptSnapshot(call: StreamChatOptions): unknown {
   };
 }
 
-function outputBudgetSnapshot(
-  providerName: string,
-  call: StreamChatOptions,
-): Extract<Event, { type: "request_input" }>["outputBudget"] | undefined {
+function outputBudgetSnapshot(providerName: string, call: StreamChatOptions): Extract<Event, { type: "request_input" }>["outputBudget"] | undefined {
   if (providerName !== "anthropic" && providerName !== "gemini") return undefined;
-  const resolved = providerName === "anthropic"
-    ? resolveAnthropicOutputBudget(call)
-    : resolveGeminiOutputBudget(call);
+  const resolved = providerName === "anthropic" ? resolveAnthropicOutputBudget(call) : resolveGeminiOutputBudget(call);
   return {
     provider: providerName,
     ...(call.inputFit?.requestedMaxTokens !== undefined
@@ -117,46 +105,55 @@ export async function persistRequestInputManifest(args: {
   const systemPromptArtifactRef = components.systemPrompt
     ? await writeJsonOnce(deps.artifacts, systemPromptSnapshot(wireRequest), "provider request system prompt")
     : undefined;
-  const toolsArtifactRef = components.tools && wireRequest.tools
-    ? await writeJsonOnce(
-        deps.artifacts,
-        { version: 1, kind: "tool-schemas", tools: wireRequest.tools },
-        "provider request tool schemas",
-      )
-    : undefined;
+  const toolsArtifactRef =
+    components.tools && wireRequest.tools
+      ? await writeJsonOnce(deps.artifacts, { version: 1, kind: "tool-schemas", tools: wireRequest.tools }, "provider request tool schemas")
+      : undefined;
   const controlsArtifactRef = await writeJsonOnce(
     deps.artifacts,
-    { version: 1, kind: "request-controls", controls: snapshotProviderRequestControls(wireRequest) },
+    {
+      version: 1,
+      kind: "request-controls",
+      controls: snapshotProviderRequestControls(wireRequest),
+    },
     "provider request controls",
   );
   const transcriptProjection = deps.transcriptProjection ?? "live";
-  const messagesArtifactRef = contextTransform === "rewritten" || args.providerOnlyTrailingCount > 0 || transcriptProjection !== "live"
-    ? await writeJsonOnce(
-        deps.artifacts,
-        { version: 1, kind: "provider-messages", messages: baseMessages },
-        "provider request base messages",
-      )
-    : undefined;
-  const generatedSuffixArtifactRef = provenance.suffixMessages.length > 0
-    ? await writeJsonOnce(
-        deps.artifacts,
-        { version: 1, kind: "generated-suffixes", messages: provenance.suffixMessages },
-        "provider request generated suffixes",
-      )
-    : undefined;
+  const messagesArtifactRef =
+    contextTransform === "rewritten" || args.providerOnlyTrailingCount > 0 || transcriptProjection !== "live"
+      ? await writeJsonOnce(deps.artifacts, { version: 1, kind: "provider-messages", messages: baseMessages }, "provider request base messages")
+      : undefined;
+  const generatedSuffixArtifactRef =
+    provenance.suffixMessages.length > 0
+      ? await writeJsonOnce(
+          deps.artifacts,
+          {
+            version: 1,
+            kind: "generated-suffixes",
+            messages: provenance.suffixMessages,
+          },
+          "provider request generated suffixes",
+        )
+      : undefined;
   const nativePrefixArtifactRef = wireRequest.nativePrefix
     ? await writeJsonOnce(
         deps.artifacts,
-        { version: 1, kind: "native-prefix", nativePrefix: wireRequest.nativePrefix },
+        {
+          version: 1,
+          kind: "native-prefix",
+          nativePrefix: wireRequest.nativePrefix,
+        },
         "provider native compaction prefix",
       )
     : undefined;
   const providerConfig = providerConfigSnapshot(deps);
-  const providerConfigArtifactRef = providerConfig
-    ? await writeJsonOnce(deps.artifacts, providerConfig, "provider adapter construction config")
-    : undefined;
+  const providerConfigArtifactRef = providerConfig ? await writeJsonOnce(deps.artifacts, providerConfig, "provider adapter construction config") : undefined;
   const promptComposition = deps.systemPrompt?.composition
-    ? { version: 1, kind: "prompt-composition", composition: deps.systemPrompt.composition }
+    ? {
+        version: 1,
+        kind: "prompt-composition",
+        composition: deps.systemPrompt.composition,
+      }
     : undefined;
   const promptCompositionArtifactRef = promptComposition
     ? await writeJsonOnce(deps.artifacts, promptComposition, "provider request prompt composition")

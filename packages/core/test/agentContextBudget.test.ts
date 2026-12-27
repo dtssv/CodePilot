@@ -10,7 +10,7 @@ import { runAgent, type AgentDeps } from "@codepilot/agentloop/agent.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import type { Event } from "../src/types.js";
 import { redactSecrets } from "@codepilot/trust/redact.js";
 
@@ -30,10 +30,7 @@ class ScriptedProvider implements ChatProvider {
   }
 }
 
-function makeDeps(
-  provider: ChatProvider,
-  extra: Partial<AgentDeps> = {},
-): { deps: AgentDeps; dir: string } {
+function makeDeps(provider: ChatProvider, extra: Partial<AgentDeps> = {}): { deps: AgentDeps; dir: string } {
   const dir = mkdtempSync(join(tmpdir(), "agent-ctx-"));
   const tools = new ToolRegistry();
   tools.register({
@@ -57,7 +54,6 @@ function makeDeps(
         provider: "openai",
         model: "gpt-4o",
         contextWindow: 8_000,
-        maxContextTokens: 8_000,
         compactionThreshold: 0.5,
       },
       cwd: dir,
@@ -74,7 +70,12 @@ describe("runAgent context window enforcement", () => {
         {
           kind: "tool_call",
           messageId: "m",
-          toolCall: { type: "tool_use", id: "t1", name: "echo", input: { x: "a" } },
+          toolCall: {
+            type: "tool_use",
+            id: "t1",
+            name: "echo",
+            input: { x: "a" },
+          },
         },
         { kind: "done", finishReason: "tool_use" },
       ],
@@ -84,8 +85,7 @@ describe("runAgent context window enforcement", () => {
         { kind: "done", finishReason: "stop" },
       ],
     ]);
-    const pad = (n: number) =>
-      Array.from({ length: 80 }, (_, j) => `word${n}_${j}`).join(" ");
+    const pad = (n: number) => Array.from({ length: 80 }, (_, j) => `word${n}_${j}`).join(" ");
     const history: Event[] = [];
     for (let i = 0; i < 40; i++) {
       history.push({
@@ -146,7 +146,6 @@ describe("runAgent context window enforcement", () => {
         model: "gpt-4o",
         contextWindow: 4_000,
         maxTokens: 256,
-        maxContextTokens: 50_000, // soft would allow overflow; hard must win
       },
     });
     await runAgent({ history, userText: "go" }, deps);
@@ -168,14 +167,23 @@ describe("runAgent context window enforcement", () => {
     // First stream errors with a context-overflow message; after compaction the
     // second stream succeeds. The turn must recover, not surface the error.
     const provider = new ScriptedProvider([
-      [{ kind: "error", message: "OpenAI 400: This model's maximum context length is 8192 tokens" }],
+      [
+        {
+          kind: "error",
+          message: "OpenAI 400: This model's maximum context length is 8192 tokens",
+        },
+      ],
       [
         { kind: "text_delta", messageId: "m2", text: "recovered" },
         { kind: "done", finishReason: "stop" },
       ],
     ]);
     const compactNow = vi.fn(async () => [
-      { type: "compaction" as const, kind: "summary" as const, summary: "summarised" },
+      {
+        type: "compaction" as const,
+        kind: "summary" as const,
+        summary: "summarised",
+      },
     ]);
     const { deps, dir } = makeDeps(provider, { compactNow });
     const r = await runAgent({ history: [], userText: "go" }, deps);
@@ -195,7 +203,11 @@ describe("runAgent context window enforcement", () => {
       ],
     ]);
     const compactNow = vi.fn(async () => [
-      { type: "compaction" as const, kind: "summary" as const, summary: "summarised" },
+      {
+        type: "compaction" as const,
+        kind: "summary" as const,
+        summary: "summarised",
+      },
     ]);
     const { deps, dir } = makeDeps(provider, { compactNow });
     deps.config = { ...deps.config, autoCompact: false };
@@ -215,10 +227,18 @@ describe("runAgent context window enforcement", () => {
       ],
     ]);
     const compactNow = vi.fn(async () => [
-      { type: "compaction" as const, kind: "summary" as const, summary: "summarised" },
+      {
+        type: "compaction" as const,
+        kind: "summary" as const,
+        summary: "summarised",
+      },
     ]);
     const { deps, dir } = makeDeps(provider, { compactNow });
-    deps.config = { ...deps.config, autoCompact: false, emergencyCompactOnOverflow: false };
+    deps.config = {
+      ...deps.config,
+      autoCompact: false,
+      emergencyCompactOnOverflow: false,
+    };
     const r = await runAgent({ history: [], userText: "go" }, deps);
     expect(compactNow).not.toHaveBeenCalled();
     expect(provider.calls.length).toBe(2);
@@ -239,7 +259,11 @@ describe("runAgent context window enforcement", () => {
       [{ kind: "error", message: "context_length_exceeded" }],
     ]);
     const compactNow = vi.fn(async () => [
-      { type: "compaction" as const, kind: "summary" as const, summary: "summarised" },
+      {
+        type: "compaction" as const,
+        kind: "summary" as const,
+        summary: "summarised",
+      },
     ]);
     const { deps, dir } = makeDeps(provider, { compactNow });
     const r = await runAgent({ history: [], userText: "go" }, deps);
@@ -263,7 +287,11 @@ describe("runAgent context window enforcement", () => {
       ],
     ]);
     const compactNow = vi.fn(async () => [
-      { type: "compaction" as const, kind: "summary" as const, summary: "summarised" },
+      {
+        type: "compaction" as const,
+        kind: "summary" as const,
+        summary: "summarised",
+      },
     ]);
     const { deps, dir } = makeDeps(provider, { compactNow });
     const r = await runAgent(
@@ -281,10 +309,7 @@ describe("runAgent context window enforcement", () => {
     expect(r.events.some((e) => e.type === "error")).toBe(false);
     // The retried request dropped the inline image from the send view.
     const retriedMsgs = provider.calls[1]!.messages;
-    const hasImage = retriedMsgs.some((m) =>
-      Array.isArray(m.content) &&
-      m.content.some((b) => (b as { type?: string }).type === "image"),
-    );
+    const hasImage = retriedMsgs.some((m) => Array.isArray(m.content) && m.content.some((b) => (b as { type?: string }).type === "image"));
     expect(hasImage).toBe(false);
     rmSync(dir, { recursive: true, force: true });
   });

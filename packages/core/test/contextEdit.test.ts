@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
-import {
-  projectContextEdits
-} from "@codepilot/context/contextTransform.js";
-import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agent-messages.js";
+import { projectContextEdits } from "@codepilot/context/contextTransform.js";
+import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agentMessages.js";
 import type { Event } from "../src/types.js";
 
 function msg(id: string, role: "user" | "assistant", text: string): Event {
-  return { type: "message", id, role, content: [{ type: "text", text }] } as Event;
+  return {
+    type: "message",
+    id,
+    role,
+    content: [{ type: "text", text }],
+  } as Event;
 }
 function toolResult(callId: string, content: string): Event {
   return { type: "tool_result", toolCallId: callId, content } as Event;
@@ -25,9 +28,7 @@ describe("projectContextEdits", () => {
     const events = [msg("m1", "user", "secret typo"), edit("m1", "corrected")];
     const projected = projectContextEdits(events);
     const m = projected.find((e) => e.type === "message" && e.id === "m1");
-    expect(m && m.type === "message" && m.content).toEqual([
-      { type: "text", text: "corrected" },
-    ]);
+    expect(m && m.type === "message" && m.content).toEqual([{ type: "text", text: "corrected" }]);
   });
 
   it("hides a message when the replacement is null", () => {
@@ -53,7 +54,10 @@ describe("projectContextEdits", () => {
   it("last edit per target wins", () => {
     const events = [msg("m1", "user", "a"), edit("m1", "first"), edit("m1", "second")];
     const m = projectContextEdits(events).find((e) => e.type === "message");
-    expect(m && m.type === "message" && m.content[0]).toEqual({ type: "text", text: "second" });
+    expect(m && m.type === "message" && m.content[0]).toEqual({
+      type: "text",
+      text: "second",
+    });
   });
 
   it("does not mutate the input events", () => {
@@ -76,11 +80,7 @@ describe("projectContextEdits", () => {
   });
 
   it("provider rendering reflects edits end-to-end", () => {
-    const events = [
-      msg("m1", "user", "deploy to prod"),
-      edit("m1", null),
-      msg("m2", "user", "never mind, just lint"),
-    ];
+    const events = [msg("m1", "user", "deploy to prod"), edit("m1", null), msg("m2", "user", "never mind, just lint")];
     const out = compactTranscriptToProviderMessages(events, "");
     const text = JSON.stringify(out);
     expect(text).not.toContain("deploy to prod");

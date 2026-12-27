@@ -10,11 +10,14 @@
  * When the last question is answered, onDone(answers) fires with a map keyed
  * by question id (option label, list of labels, or free text).
  */
-import React from "react";
+
+import type { QuestionAnswers, QuestionRequest, QuestionSpec } from "@codepilot/core";
+import { questionSourceCopy } from "@codepilot/ui-kit";
 import { Box, useInput } from "ink";
+import React from "react";
+import { t } from "../i18n.js";
 import { Text } from "./safeText.js";
 import { color as palette } from "./theme.js";
-import type { QuestionAnswers, QuestionRequest, QuestionSpec } from "@codepilot/core";
 
 export interface QuestionPromptProps {
   request: QuestionRequest;
@@ -45,8 +48,8 @@ export function QuestionPrompt(props: QuestionPromptProps): React.ReactElement {
   );
 
   if (question === undefined) {
- // Shouldn't happen (parent unmounts us on done), but stay safe.
-    return <Text dimColor>(no question)</Text>;
+    // Shouldn't happen (parent unmounts us on done), but stay safe.
+    return <Text dimColor>{t("(no question)")}</Text>;
   }
 
   const hasOptions = question.options !== undefined && question.options.length > 0;
@@ -58,11 +61,12 @@ export function QuestionPrompt(props: QuestionPromptProps): React.ReactElement {
   return (
     <Box flexDirection="column" borderStyle="round" borderColor={palette.accent} paddingX={1}>
       <Text bold color={palette.accent}>
-        ? {question.header ?? "Question"}{" "}
+        ? {question.header ?? t("Question")}{" "}
         <Text dimColor>
           ({qIdx + 1}/{request.questions.length})
         </Text>
       </Text>
+      {qIdx === 0 ? <Text dimColor>{questionSourceCopy(request.source)}</Text> : null}
       <Text>{question.question}</Text>
       {question.warning ? (
         <Box marginTop={1}>
@@ -73,10 +77,7 @@ export function QuestionPrompt(props: QuestionPromptProps): React.ReactElement {
       ) : null}
       <Box marginTop={1}>
         {showFreeText ? (
-          <FreeTextInput
-            key={`${question.id}-text`}
-            onSubmit={(text) => advance(question.id, text)}
-          />
+          <FreeTextInput key={`${question.id}-text`} onSubmit={(text) => advance(question.id, text)} />
         ) : (
           <OptionPicker
             key={question.id}
@@ -115,8 +116,8 @@ function OptionPicker(props: OptionPickerProps): React.ReactElement {
         setCursor((i) => (i + 1) % options.length);
         return;
       }
- // Number keys 1–9 jump directly to an option (single-select picks it,
- // multi-select toggles it).
+      // Number keys 1–9 jump directly to an option (single-select picks it,
+      // multi-select toggles it).
       const n = Number.parseInt(input, 10);
       if (!Number.isNaN(n) && n >= 1 && n <= options.length && String(n) === input) {
         if (multiSelect) {
@@ -126,8 +127,8 @@ function OptionPicker(props: OptionPickerProps): React.ReactElement {
         }
         return;
       }
- // `t` escapes to a free-text answer (single-select only), so the user can
- // type a correction when none of the offered options fit.
+      // `t` escapes to a free-text answer (single-select only), so the user can
+      // type a correction when none of the offered options fit.
       if (onType && (input === "t" || input === "T")) {
         onType();
         return;
@@ -135,8 +136,8 @@ function OptionPicker(props: OptionPickerProps): React.ReactElement {
       if (key.return) {
         if (multiSelect) {
           if (checked.size === 0) {
- // Nothing checked → treat Enter as toggling the cursor row so the
- // user can't submit an empty selection by accident.
+            // Nothing checked → treat Enter as toggling the cursor row so the
+            // user can't submit an empty selection by accident.
             toggle(cursor);
             return;
           }
@@ -179,18 +180,16 @@ function OptionPicker(props: OptionPickerProps): React.ReactElement {
             {selected ? "▶ " : "  "}
             {mark}
             {i + 1}. {opt.label}
-            {opt.description !== undefined ? (
-              <Text dimColor> — {opt.description}</Text>
-            ) : null}
+            {opt.description !== undefined ? <Text dimColor> — {opt.description}</Text> : null}
           </Text>
         );
       })}
       <Text dimColor>
         {multiSelect
-          ? "↑/↓ move · Space toggle · 1-9 toggle · Enter confirm"
+          ? t("↑/↓ move · Space toggle · 1-9 toggle · Enter confirm")
           : onType
-            ? "↑/↓ select · 1-9 jump · t type · Enter confirm"
-            : "↑/↓ select · 1-9 jump · Enter confirm"}
+            ? t("↑/↓ select · 1-9 jump · t type · Enter confirm")
+            : t("↑/↓ select · 1-9 jump · Enter confirm")}
       </Text>
     </Box>
   );
@@ -203,21 +202,26 @@ interface FreeTextInputProps {
 function FreeTextInput(props: FreeTextInputProps): React.ReactElement {
   const { onSubmit } = props;
   const [value, setValue] = React.useState("");
+  const valueRef = React.useRef("");
+  const updateValue = React.useCallback((next: (prev: string) => string) => {
+    valueRef.current = next(valueRef.current);
+    setValue(valueRef.current);
+  }, []);
 
   useInput(
     (input, key) => {
       if (key.return) {
-        const text = value.trim();
+        const text = valueRef.current.trim();
         if (text.length === 0) return;
         onSubmit(text);
         return;
       }
       if (key.backspace || key.delete) {
-        if (value.length > 0) setValue(value.slice(0, -1));
+        updateValue((s) => s.slice(0, -1));
         return;
       }
       if (input.length > 0 && !key.ctrl && !key.meta) {
-        setValue(value + input);
+        updateValue((s) => s + input);
       }
     },
     { isActive: true },
@@ -225,10 +229,8 @@ function FreeTextInput(props: FreeTextInputProps): React.ReactElement {
 
   return (
     <Box flexDirection="column">
-      <Text>
-        › {value.length === 0 ? <Text dimColor>(type your answer)</Text> : value}
-      </Text>
-      <Text dimColor>Enter submit</Text>
+      <Text>› {value.length === 0 ? <Text dimColor>{t("(type your answer)")}</Text> : value}</Text>
+      <Text dimColor>{t("Enter submit")}</Text>
     </Box>
   );
 }

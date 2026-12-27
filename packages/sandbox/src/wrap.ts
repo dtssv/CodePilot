@@ -3,21 +3,30 @@
 // layer (assertPathAllowed validates paths before I/O). Pure Node;
 // dependency-free; never throws from detection.
 
-import { chmodSync, existsSync, lstatSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, lstatSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
-import { filesystemEnforced } from "./capabilityMatrix.js";
-import { jobObjectLauncherPath,
+import { join, resolve } from "node:path";
+import {
   buildSandboxUnavailable,
   detectSandboxBackend,
+  jobObjectLauncherPath,
   landlockLauncherCapabilities,
   landlockLauncherPath,
   slirp4netnsPath,
+  winAclNetProvisioned,
 } from "./backend.js";
-import { networkDenied, sensitiveReadPathsForJail } from "./policy.js";
-import { winAclNetProvisioned } from "./backend.js";
+import { filesystemEnforced } from "./capabilityMatrix.js";
+import { ensureControlPlaceholders } from "./controlPlaceholders.js";
 import { winPathToWsl } from "./pathUtils.js";
+import { networkDenied, sensitiveReadPathsForJail } from "./policy.js";
+import { linuxSandboxSeccompFilter } from "./seccompFilter.js";
 import { ensureWinAclCarve, ensureWinAclGrant } from "./winAcl.js";
+
+export {
+  ensureControlPlaceholders,
+  releaseControlPlaceholders,
+} from "./controlPlaceholders.js";
 
 /** Path containment for grant pairing: case- and separator-insensitive
  * because win32-acl only ever runs against the Windows filesystem, and the
@@ -39,8 +48,15 @@ function deepestContainingRoot(roots: readonly string[], path: string): string |
   }
   return best;
 }
+
 import { buildSeatbeltProfile, runtimeToolchainRoots, sshAgentForwardTarget } from "./seatbeltProfile.js";
-export { buildSeatbeltProfile, sbplString, sshAgentForwardTarget } from "./seatbeltProfile.js";
+
+export {
+  buildSeatbeltProfile,
+  sbplString,
+  sshAgentForwardTarget,
+} from "./seatbeltProfile.js";
+
 import type { ResolvedSandbox, SandboxBackend, ShellEnvOptions, WrappedCommand } from "@codepilot/contracts/sandbox.js";
 
 // ---------------------------------------------------------------------------
@@ -61,7 +77,44 @@ function bindableRoots(roots: Iterable<string>): string[] {
 }
 
 export function shellQuote(s: string): string {
-  return "'" + s.replace(/'/g, "'\\''") + "'";
+  return `'${s.replace(/'/g, "'\\''")}'`;
+}
+
+/** Write the Linux seccomp filter into the private temp dir and return its
+ * host path. `allowUnixSockets` is set only for an explicitly forwarded local
+ * socket (ssh-agent under full egress); see seccompFilter.ts for why a BPF
+ * filter cannot narrow AF_UNIX to a single path. */
+function writeLinuxSeccompFilter(policy: ResolvedSandbox, allowUnixSockets: boolean, tag: string): string {
+  const filter = linuxSandboxSeccompFilter(process.arch === "arm64" ? "arm64" : "x64", { allowUnixSockets });
+  const hostPath = join(policy.privateTmpDir, `seccomp-${tag}-${process.pid}-${randomBytes(4).toString("hex")}.bpf`);
+  writeFileSync(hostPath, filter, { mode: 0o600 });
+  return hostPath;
+}
+
+/** Return the bwrap `--seccomp` argv plus the shell redirection that feeds it.
+ * A jail that cannot install the filter must not run. */
+function bwrapSeccomp(policy: ResolvedSandbox, wsl: boolean): { args: string[]; redirect: string } {
+  if (process.platform !== "linux" && !wsl) return { args: [], redirect: "" };
+  // bwrap also binds the ssh-agent socket when it is forwarded (full-egress
+  // sessions only); that explicit local socket needs AF_UNIX creation.
+  const agentSock = !wsl ? sshAgentForwardTarget(policy) : null;
+  const hostPath = writeLinuxSeccompFilter(policy, agentSock !== null, "bwrap");
+  const visible = wsl ? winPathToWsl(hostPath) : hostPath;
+  // fd 9: slirp orchestration already owns fd 3 for its ready FIFO, and
+  // bwrap's info/block pair uses 10 and 11.
+  return { args: ["--seccomp", "9"], redirect: ` 9<${shellQuote(visible)}` };
+}
+
+/** Resolve a setpriv binary that can install a raw BPF seccomp filter before
+ * exec (util-linux `--seccomp-filter`). Landlock is Linux-only in production;
+ * a non-Linux host only reaches this through the forced-backend test seam, so
+ * the conventional path keeps structural composition inspectable there. */
+function setprivPath(opts?: WrapCommandOptions): string | null {
+  if (opts?.setprivPath !== undefined) return opts.setprivPath;
+  for (const p of ["/usr/bin/setpriv", "/bin/setpriv", "/usr/local/bin/setpriv"]) {
+    if (existsSync(p)) return p;
+  }
+  return process.platform === "linux" ? null : "/usr/bin/setpriv";
 }
 
 /** Prefix `export`s routing a sandboxed command's HTTP(S) traffic through the
@@ -69,11 +122,7 @@ export function shellQuote(s: string): string {
  * policy.proxyUrl is set; no-op otherwise. `hostOverride` rewrites the proxy
  * host in the exported URLs (enforced bwrap path reaches the host proxy via
  * the slirp gateway address). */
-function withProxyEnv(
-  command: string,
-  policy: ResolvedSandbox,
-  hostOverride?: string,
-): string {
+function withProxyEnv(command: string, policy: ResolvedSandbox, hostOverride?: string): string {
   if (policy.networkPolicy.mode !== "proxy" || !policy.proxyUrl) return command;
   let url = policy.proxyUrl;
   if (hostOverride) {
@@ -127,10 +176,7 @@ const SLIRP_GATEWAY = "10.0.2.2";
 /** Export prefix that points conventional temp variables at the project-private
  * temp directory. Applied inside the sandboxed POSIX shell; a user command can
  * still deliberately override the variables afterwards. */
-function privateTmpExports(
-  policy: ResolvedSandbox,
-  tmpDir: string = policy.privateTmpDir,
-): string | null {
+function privateTmpExports(policy: ResolvedSandbox, tmpDir: string = policy.privateTmpDir): string | null {
   if (policy.tmpWrite !== "private") return null;
   const q = shellQuote(tmpDir);
   return `export TMPDIR=${q} TMP=${q} TEMP=${q}`;
@@ -145,17 +191,14 @@ function privateTmpExports(
 // system limit, keeping the host recoverable; the kill ladder then reaps the
 // process group. Failures to apply a limit are ignored so a restricted host
 // hard limit never blocks the command itself.
-const RESOURCE_LIMIT_PREAMBLE =
-  "ulimit -c 0 2>/dev/null; ulimit -u 2048 2>/dev/null; ulimit -n 4096 2>/dev/null; ";
+const RESOURCE_LIMIT_PREAMBLE = "ulimit -c 0 2>/dev/null; ulimit -u 2048 2>/dev/null; ulimit -n 4096 2>/dev/null; ";
 
-function withPrivateTmpEnv(
-  command: string,
-  policy: ResolvedSandbox,
-  tmpDir: string = policy.privateTmpDir,
-): string {
+function withPrivateTmpEnv(command: string, policy: ResolvedSandbox, tmpDir: string = policy.privateTmpDir): string {
   const exports = privateTmpExports(policy, tmpDir);
+  const denied = networkDenied(policy) ? "unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy NO_PROXY no_proxy" : "";
   const prefixed = `${RESOURCE_LIMIT_PREAMBLE}${command}`;
-  return exports ? `${exports}; ${prefixed}` : prefixed;
+  const body = denied ? `${denied}; ${prefixed}` : prefixed;
+  return exports ? `${exports}; ${body}` : body;
 }
 
 /** Create the private temp root needed by bind-based backends. wrapCommand is
@@ -205,8 +248,7 @@ function buildSlirpOrchestration(bwrapInnerCmd: string, slirp: string): string {
     `wait "$__sb_bwrap"; __sb_status=$?`,
     `exit "$__sb_status"`,
   ].join("\n");
-  // Run the orchestration in its own sh so the traps/FIFOs are self-contained
-  // regardless of the caller's persistent shell state.
+  // Run the orchestration in its own sh so the traps/FIFOs stay self-contained.
   return `/bin/sh -c ${sq(script)}`;
 }
 
@@ -234,7 +276,7 @@ export function shellEnvAllowed(name: string, opts?: ShellEnvOptions): boolean {
   const passthroughHit = (opts?.passthrough ?? []).some((p) => envGlob(p).test(name));
   if (passthroughHit) return true;
   if (PROVIDER_ENV_NAME.test(name)) return false;
-  if (!opts?.excludeSecrets || !SECRET_ENV_NAME.test(name)) return true;
+  if (opts?.excludeSecrets === false || !SECRET_ENV_NAME.test(name)) return true;
   return false;
 }
 
@@ -253,20 +295,21 @@ export function modelShellEnv(base: NodeJS.ProcessEnv = process.env, opts?: Shel
   return out;
 }
 
-export function wrapCommand(
-  command: string,
-  policy: ResolvedSandbox,
-  opts?: {
-    /** Test seam: force the backend instead of probing the host. */
-    backend?: SandboxBackend;
-    /** Test seam: force the slirp4netns path (or null for "absent"). */
-    slirpPath?: string | null;
-    /** Test seam: force the Landlock launcher path (or null for "absent"). */
-    landlockPath?: string | null;
-    /** Test seam: force the jobobject helper path (or null for "absent"). */
-    jobobjectPath?: string | null;
-  },
-): WrappedCommand {
+interface WrapCommandOptions {
+  /** Test seam: force the backend instead of probing the host. */
+  backend?: SandboxBackend | undefined;
+  /** Test seam: force the slirp4netns path (or null for "absent"). */
+  slirpPath?: string | null | undefined;
+  /** Test seam: force the Landlock launcher path (or null for "absent"). */
+  landlockPath?: string | null | undefined;
+  /** Test seam: force the setpriv launcher path used to arm seccomp before
+   * Landlock exec (or null for "absent"). */
+  setprivPath?: string | null | undefined;
+  /** Test seam: force the jobobject helper path (or null for "absent"). */
+  jobobjectPath?: string | null | undefined;
+}
+
+export function wrapCommand(command: string, policy: ResolvedSandbox, opts?: WrapCommandOptions): WrappedCommand {
   if (policy.mode === "off") {
     return { command, sandboxed: false, backend: "none" };
   }
@@ -275,12 +318,7 @@ export function wrapCommand(
   // (slirp4netns) confined to the loopback proxy. Fail closed if slirp4netns
   // is unavailable.
   const proxyMode = policy.networkPolicy.mode === "proxy" && !!policy.proxyUrl;
-  const slirp =
-    proxyMode && backend === "bwrap"
-      ? opts?.slirpPath !== undefined
-        ? opts.slirpPath
-        : slirp4netnsPath()
-      : null;
+  const slirp = proxyMode && backend === "bwrap" ? (opts?.slirpPath !== undefined ? opts.slirpPath : slirp4netnsPath()) : null;
   const enforcedBwrapProxy = proxyMode && backend === "bwrap" && !!slirp;
 
   // Force child tools through the loopback proxy via env vars (cooperative).
@@ -296,16 +334,13 @@ export function wrapCommand(
         command,
         sandboxed: false,
         backend: "none",
-        warning:
-          `[sandbox] WARNING: no OS sandbox available on this host ` +
-          `(${process.platform}); command is running UNSANDBOXED. ${unavailable.hint}`,
+        warning: `[sandbox] WARNING: no OS sandbox available on this host (${process.platform}); command is running UNSANDBOXED. ${unavailable.hint}`,
         unavailable,
       };
     }
     return {
       command: `echo ${shellQuote(
-        `[sandbox] denied: sandbox mode "${policy.mode}" is configured but no ` +
-          `OS sandbox backend is available on this host. ${unavailable.hint}`
+        `[sandbox] denied: sandbox mode "${policy.mode}" is configured but no ` + `OS sandbox backend is available on this host. ${unavailable.hint}`,
       )} >&2; exit 126`,
       sandboxed: false,
       backend: "none",
@@ -334,298 +369,382 @@ export function wrapCommand(
       backend,
     };
   }
-  if (backend === "landlock") {
-    // Landlock is a filesystem jail only — it cannot create a network
-    // namespace. A restricted network policy (proxy/off) fails closed rather
-    // than silently running with full egress. Only "full" is served.
-    if (proxyMode || networkDenied(policy)) {
-      const want = `"${policy.networkPolicy.mode}"`;
+  // Bind mounts and ACL carves name filesystem objects. A control path that
+  // does not exist yet cannot be named, so the jail would let the command
+  // create it. Seatbelt matches path patterns and does not need this.
+  if (backend === "bwrap" || backend === "wsl-bwrap" || backend === "landlock" || backend === "win32-acl") {
+    try {
+      ensureControlPlaceholders(policy.controlPaths ?? []);
+    } catch (err) {
       return {
-        command: `echo ${shellQuote(
-          `[sandbox] denied: network mode ${want} cannot be enforced under the ` +
-            `Landlock backend (a filesystem jail with no network namespace). ` +
-            `Install bubblewrap (+ slirp4netns for proxy egress) to restrict the ` +
-            `network, or set the network mode to "full".`,
-        )} >&2; exit 126`,
+        command: `echo ${shellQuote(`[sandbox] denied: could not prepare control-path placeholders (${(err as Error).message}).`)} >&2; exit 126`,
         sandboxed: false,
         backend,
       };
     }
-    // The launcher grants write access to writable roots; protected metadata
-    // (`.git`) inside a root is re-scoped read-only (same carve as bwrap's
-    // --ro-bind over the rw bind).
-    const launcher =
-      opts?.landlockPath !== undefined ? opts.landlockPath : landlockLauncherPath();
-    if (!launcher) {
-      const unavailable = buildSandboxUnavailable();
-      return {
-        command: `echo ${shellQuote(
-          `[sandbox] denied: the Landlock backend was selected but no launcher ` +
-            `is installed. ${unavailable.hint}`,
-        )} >&2; exit 126`,
-        sandboxed: false,
-        backend: "none",
-        unavailable,
-      };
-    }
-    const args: string[] = [launcher];
-    for (const root of bindableRoots(policy.writableRoots)) {
-      args.push("--rw", root);
-    }
-    // Carve protected metadata back out as read-only, AFTER the rw grants so
-    // the read-only scope wins for those subpaths.
-    for (const p of [...policy.protectedSubpaths, ...(policy.controlPaths ?? [])]) {
-      if (existsSync(p)) args.push("--ro", p);
-    }
-    const launcherReport = landlockLauncherCapabilities(launcher);
-    if (launcherReport?.capabilities.includes("sensitive-read-deny")) {
-      for (const p of sensitiveReadPathsForJail()) args.push("--deny-read", p);
-    }
-    args.push("--", "/bin/sh", "-c", withPrivateTmpEnv(command, policy));
-    return { command: args.map(shellQuote).join(" "), sandboxed: true, backend };
+  }
+  if (backend === "landlock") {
+    return wrapLandlockCommand(command, policy, backend, proxyMode, opts);
   }
   if (!filesystemEnforced(backend)) {
- // Matrix-driven fail-closed: this backend exists but cannot confine writes
- // (win32-jobobject today — process-tree lifecycle only). It must NEVER claim
- // sandboxed: the fallback decision applies exactly as if no backend existed,
- // because for filesystem purposes none does.
-    const unavailable = buildSandboxUnavailable();
-    if (policy.fallback === "allow-unsandboxed") {
- // The operator accepted bare execution — but where the backend still adds
- // real value, use it without claiming confinement. On win32 the jobobject
- // helper binds the process tree's lifetime: worth riding, never worth
- // lying about.
-      if (backend === "win32-jobobject") {
-        const helper = jobObjectLauncherPath();
-        if (helper) {
-          return {
-            command,
-            shell: helper,
-            shellArgs: ["--"],
-            sandboxed: false,
-            backend,
-            warning:
-              `[sandbox] WARNING: backend "${backend}" cannot confine filesystem writes ` +
-              `(process-tree lifecycle only); command is running WITHOUT write isolation. ` +
-              `Treat this host as unsandboxed for write purposes. ${unavailable.hint}`,
-            unavailable,
-          };
-        }
-      }
-      return {
-        command,
-        sandboxed: false,
-        backend,
-        warning:
-          `[sandbox] WARNING: backend "${backend}" cannot enforce filesystem confinement; ` +
-          `command is running UNSANDBOXED for write purposes. ${unavailable.hint}`,
-        unavailable,
-      };
-    }
+    return wrapUnenforcedBackendCommand(command, policy, backend);
+  }
+  if (backend === "win32-acl") {
+    return wrapWin32AclCommand(command, policy, backend, proxyMode, opts);
+  }
+  if (backend === "wsl-bwrap") {
+    return wrapWslBwrapCommand(command, policy, backend);
+  }
+  return wrapBwrapCommand(command, policy, backend, proxyMode, slirp, enforcedBwrapProxy);
+}
+
+function wrapLandlockCommand(command: string, policy: ResolvedSandbox, backend: SandboxBackend, proxyMode: boolean, opts?: WrapCommandOptions): WrappedCommand {
+  // Landlock is a filesystem jail only — it cannot create a network
+  // namespace. A restricted network policy (proxy/off) fails closed rather
+  // than silently running with full egress. Only "full" is served.
+  if (proxyMode || networkDenied(policy)) {
+    const want = `"${policy.networkPolicy.mode}"`;
     return {
       command: `echo ${shellQuote(
-        `[sandbox] denied: sandbox mode "${policy.mode}" requires filesystem confinement the ` +
-          `backend "${backend}" cannot enforce (see capability matrix). Refusing to run ` +
-          `write-capable commands bare. ${unavailable.hint}`
+        `[sandbox] denied: network mode ${want} cannot be enforced under the ` +
+          `Landlock backend (a filesystem jail with no network namespace). ` +
+          `Install bubblewrap (+ slirp4netns for proxy egress) to restrict the ` +
+          `network, or set the network mode to "full".`,
       )} >&2; exit 126`,
       sandboxed: false,
       backend,
+    };
+  }
+  // The launcher grants write access to writable roots; protected metadata
+  // (`.git`) inside a root is re-scoped read-only (same carve as bwrap's
+  // --ro-bind over the rw bind).
+  const launcher = opts?.landlockPath !== undefined ? opts.landlockPath : landlockLauncherPath();
+  if (!launcher) {
+    const unavailable = buildSandboxUnavailable();
+    return {
+      command: `echo ${shellQuote(`[sandbox] denied: the Landlock backend was selected but no launcher is installed. ${unavailable.hint}`)} >&2; exit 126`,
+      sandboxed: false,
+      backend: "none",
       unavailable,
     };
   }
-  if (backend === "win32-acl") {
- // Native Windows path: restricted-token confinement through the jobobject
- // helper. Write capability is carved per target with hash-derived
- // capability SIDs; the confined token carries only those SIDs, so every
- // other object on the host denies writes by DACL. Grants are standing and
- // idempotent — the first wrap per process performs the helper round-trip,
- // later wraps reuse the in-process cache entry.
-    const helper = opts?.jobobjectPath !== undefined ? opts.jobobjectPath : jobObjectLauncherPath();
-    if (helper && ensurePrivateTmpDir(policy)) {
-      const grantTargets = [policy.privateTmpDir, ...policy.writableRoots.filter((r) => existsSync(r))];
-      const sids: string[] = [];
-      const failures: string[] = [];
-      const rootSids = new Map<string, string>();
-      for (const target of grantTargets) {
-        const grant = ensureWinAclGrant(helper, target);
-        if (grant.ok) {
-          if (!sids.includes(grant.sid)) sids.push(grant.sid);
-          rootSids.set(target, grant.sid);
-        } else {
-          failures.push(`${target}: ${grant.error ?? "grant failed"}`);
-        }
-      }
-      // Carve protected metadata back out of the inherited grants — the POSIX
-      // deny/ro-bind parity step. Inside a root every object inherits its
-      // write capability, so without the deny ACE a jail writes `.git/hooks`
-      // as readily as source files. The deny must name the containing root's
-      // capability SID: that is the identity the inherited grant rides. A
-      // carve failure is fail-closed exactly like a grant failure — a granted
-      // root with plantable hooks is a supply-chain execution door, not a
-      // degraded sandbox.
-      for (const protectedPath of policy.protectedSubpaths) {
-        if (!existsSync(protectedPath)) continue;
-        const root = deepestContainingRoot(policy.writableRoots, protectedPath);
-        if (!root) continue;
-        const sid = rootSids.get(root);
-        if (!sid) continue;
-        const carve = ensureWinAclCarve(helper, protectedPath, sid);
-        if (!carve.ok) {
-          failures.push(`${protectedPath}: ${carve.error ?? "carve failed"}`);
-        }
-      }
-      if (failures.length === 0 && sids.length > 0) {
-        // Network confinement rides a different anchor than the filesystem:
-        // WFP filters bind the dedicated sandbox account's SID, so a confined
-        // network posture relaunches the command AS that account (run-net)
-        // instead of as the restricted same-user token (run). Provisioning is
-        // the one-time elevated install of that identity — absent it, the
-        // network policy is unenforceable natively and the command must
-        // fail-closed rather than run with advisory-only egress.
-        const wantsNetConfinement = networkDenied(policy) || proxyMode;
-        if (wantsNetConfinement && !winAclNetProvisioned(helper)) {
-          const unavailable = buildSandboxUnavailable();
-          return {
-            command: `echo ${shellQuote(
-              `[sandbox] denied: network mode "${policy.networkPolicy.mode}" cannot be enforced on native ` +
-              `Windows until the sandbox network identity is provisioned. Run once elevated: ` +
-              `codepilot-jobobject.exe setup-elevated (one UAC consent), or set sandbox network mode to "full". ` +
-              `Refusing to run the command with advisory-only network. ${unavailable.hint}`
-            )} >&2; exit 126`,
-            sandboxed: false,
-            backend,
-            unavailable,
-          };
-        }
-        const shellArgs = [wantsNetConfinement ? "run-net" : "run"];
-        for (const sid of sids) shellArgs.push("--sid", sid);
-        // The confined token cannot write the user's normal TEMP (DACL'd to
-        // the full user), so TEMP/TMP always redirect into the granted
-        // private scratch dir regardless of the tmpWrite policy — the
-        // alternative is every temp-writing tool breaking inside the jail.
-        shellArgs.push("--tempdir", policy.privateTmpDir);
-        // Proxy allowlist posture: route egress at the loopback proxy. The
-        // environment rides the logon-spawn chain into the confined command,
-        // so the injection is enforced-adjacent rather than dialect-dependent
-        // — and the WFP loopback complement is what makes raw-socket bypass
-        // impossible, not the variables themselves.
-        if (wantsNetConfinement && proxyMode && policy.proxyUrl) {
-          const q = policy.proxyUrl.replace(/\/$/, "");
-          for (const name of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]) {
-            shellArgs.push("--setenv", `${name}=${q}`);
-          }
-          shellArgs.push("--setenv", "NO_PROXY=", "--setenv", "no_proxy=");
-        }
-        shellArgs.push("--");
+  // Landlock has no network namespace and cannot install a seccomp filter
+  // itself, so arm the same process-layer seccomp deny list via setpriv before
+  // exec'ing the launcher. The filter survives execve; the launcher's Landlock
+  // setup does not need any denied syscall. Fail closed when the filter cannot
+  // be installed rather than running a Landlock jail without process hardening.
+  const seccompPath = setprivPath(opts);
+  if (!seccompPath) {
+    return {
+      command: `echo ${shellQuote(
+        `[sandbox] denied: the Landlock backend requires setpriv (util-linux with ` +
+          `--seccomp-filter support) to install the seccomp process filter; install util-linux or ` +
+          `use the bwrap backend.`,
+      )} >&2; exit 126`,
+      sandboxed: false,
+      backend,
+    };
+  }
+  let filterPath: string;
+  try {
+    filterPath = writeLinuxSeccompFilter(policy, false, "landlock");
+  } catch (err) {
+    return {
+      command: `echo ${shellQuote(`[sandbox] denied: could not write the seccomp filter (${(err as Error).message}).`)} >&2; exit 126`,
+      sandboxed: false,
+      backend,
+    };
+  }
+  const args: string[] = [seccompPath, "--no-new-privs", "--seccomp-filter", filterPath, "--", launcher];
+  for (const root of bindableRoots(policy.writableRoots)) {
+    args.push("--rw", root);
+  }
+  // Carve protected metadata back out as read-only, AFTER the rw grants so
+  // the read-only scope wins for those subpaths.
+  for (const p of [...policy.protectedSubpaths, ...(policy.controlPaths ?? [])]) {
+    if (existsSync(p)) args.push("--ro", p);
+  }
+  for (const slice of [policy.scratchDir, policy.privateTmpDir]) {
+    if (slice && existsSync(slice)) args.push("--rw", slice);
+  }
+  const launcherReport = landlockLauncherCapabilities(launcher);
+  if (launcherReport?.capabilities.includes("sensitive-read-deny")) {
+    for (const p of sensitiveReadPathsForJail()) args.push("--deny-read", p);
+  }
+  args.push("--", "/bin/sh", "-c", withPrivateTmpEnv(command, policy));
+  return { command: args.map(shellQuote).join(" "), sandboxed: true, backend };
+}
+
+function wrapUnenforcedBackendCommand(command: string, policy: ResolvedSandbox, backend: SandboxBackend): WrappedCommand {
+  // Matrix-driven fail-closed: this backend exists but cannot confine writes
+  // (win32-jobobject today — process-tree lifecycle only). It must NEVER claim
+  // sandboxed: the fallback decision applies exactly as if no backend existed,
+  // because for filesystem purposes none does.
+  const unavailable = buildSandboxUnavailable();
+  if (policy.fallback === "allow-unsandboxed") {
+    // The operator accepted bare execution — but where the backend still adds
+    // real value, use it without claiming confinement. On win32 the jobobject
+    // helper binds the process tree's lifetime: worth riding, never worth
+    // lying about.
+    if (backend === "win32-jobobject") {
+      const helper = jobObjectLauncherPath();
+      if (helper) {
         return {
           command,
           shell: helper,
-          shellArgs,
-          sandboxed: true,
+          shellArgs: ["--"],
+          sandboxed: false,
           backend,
+          warning:
+            `[sandbox] WARNING: backend "${backend}" cannot confine filesystem writes ` +
+            `(process-tree lifecycle only); command is running WITHOUT write isolation. ` +
+            `Treat this host as unsandboxed for write purposes. ${unavailable.hint}`,
+          unavailable,
         };
       }
-      // Fail-closed: a confined process without its workspace grants is
-      // useless (even legitimate writes deny), and running bare would be
-      // the lie the matrix exists to prevent.
-      const unavailable = buildSandboxUnavailable();
+    }
+    return {
+      command,
+      sandboxed: false,
+      backend,
+      warning:
+        `[sandbox] WARNING: backend "${backend}" cannot enforce filesystem confinement; ` +
+        `command is running UNSANDBOXED for write purposes. ${unavailable.hint}`,
+      unavailable,
+    };
+  }
+  return {
+    command: `echo ${shellQuote(
+      `[sandbox] denied: sandbox mode "${policy.mode}" requires filesystem confinement the ` +
+        `backend "${backend}" cannot enforce (see capability matrix). Refusing to run ` +
+        `write-capable commands bare. ${unavailable.hint}`,
+    )} >&2; exit 126`,
+    sandboxed: false,
+    backend,
+    unavailable,
+  };
+}
+
+function wrapWin32AclCommand(command: string, policy: ResolvedSandbox, backend: SandboxBackend, proxyMode: boolean, opts?: WrapCommandOptions): WrappedCommand {
+  // Native Windows path: restricted-token confinement through the jobobject
+  // helper. Write capability is carved per target with hash-derived
+  // capability SIDs; the confined token carries only those SIDs, so every
+  // other object on the host denies writes by DACL. Grants are standing and
+  // idempotent — the first wrap per process performs the helper round-trip,
+  // later wraps reuse the in-process cache entry.
+  const helper = opts?.jobobjectPath !== undefined ? opts.jobobjectPath : jobObjectLauncherPath();
+  if (helper && ensurePrivateTmpDir(policy)) {
+    const grantTargets = [policy.privateTmpDir, ...policy.writableRoots.filter((r) => existsSync(r))];
+    const sids: string[] = [];
+    const failures: string[] = [];
+    const rootSids = new Map<string, string>();
+    for (const target of grantTargets) {
+      const grant = ensureWinAclGrant(helper, target);
+      if (grant.ok) {
+        if (!sids.includes(grant.sid)) sids.push(grant.sid);
+        rootSids.set(target, grant.sid);
+      } else {
+        failures.push(`${target}: ${grant.error ?? "grant failed"}`);
+      }
+    }
+    // Carve protected metadata back out of the inherited grants — the POSIX
+    // deny/ro-bind parity step. Inside a root every object inherits its
+    // write capability, so without the deny ACE a jail writes `.git/hooks`
+    // as readily as source files. The deny must name the containing root's
+    // capability SID: that is the identity the inherited grant rides. A
+    // carve failure is fail-closed exactly like a grant failure — a granted
+    // root with plantable hooks is a supply-chain execution door, not a
+    // degraded sandbox.
+    for (const protectedPath of [...policy.protectedSubpaths, ...(policy.controlPaths ?? [])]) {
+      if (!existsSync(protectedPath)) continue;
+      const root = deepestContainingRoot(policy.writableRoots, protectedPath);
+      if (!root) continue;
+      const sid = rootSids.get(root);
+      if (!sid) continue;
+      const carve = ensureWinAclCarve(helper, protectedPath, sid);
+      if (!carve.ok) {
+        failures.push(`${protectedPath}: ${carve.error ?? "carve failed"}`);
+      }
+    }
+    for (const slice of [policy.scratchDir, policy.privateTmpDir]) {
+      if (!slice || !existsSync(slice)) continue;
+      const grant = ensureWinAclGrant(helper, slice);
+      if (grant.ok) {
+        if (!sids.includes(grant.sid)) sids.push(grant.sid);
+      } else {
+        failures.push(`${slice}: ${grant.error ?? "grant failed"}`);
+      }
+    }
+    if (failures.length === 0 && sids.length > 0) {
+      // Network confinement rides a different anchor than the filesystem:
+      // WFP filters bind the dedicated sandbox account's SID, so a confined
+      // network posture relaunches the command AS that account (run-net)
+      // instead of as the restricted same-user token (run). Provisioning is
+      // the one-time elevated install of that identity — absent it, the
+      // network policy is unenforceable natively and the command must
+      // fail-closed rather than run with advisory-only egress.
+      const wantsNetConfinement = networkDenied(policy) || proxyMode;
+      if (wantsNetConfinement && !winAclNetProvisioned(helper)) {
+        const unavailable = buildSandboxUnavailable();
+        return {
+          command: `echo ${shellQuote(
+            `[sandbox] denied: network mode "${policy.networkPolicy.mode}" cannot be enforced on native ` +
+              `Windows until the sandbox network identity is provisioned. Run once elevated: ` +
+              `codepilot-jobobject.exe setup-elevated (one UAC consent), or set sandbox network mode to "full". ` +
+              `Refusing to run the command with advisory-only network. ${unavailable.hint}`,
+          )} >&2; exit 126`,
+          sandboxed: false,
+          backend,
+          unavailable,
+        };
+      }
+      const shellArgs = [wantsNetConfinement ? "run-net" : "run"];
+      for (const sid of sids) shellArgs.push("--sid", sid);
+      // The confined token cannot write the user's normal TEMP (DACL'd to
+      // the full user), so TEMP/TMP always redirect into the granted
+      // private scratch dir regardless of the tmpWrite policy — the
+      // alternative is every temp-writing tool breaking inside the jail.
+      shellArgs.push("--tempdir", policy.privateTmpDir);
+      // Proxy allowlist posture: route egress at the loopback proxy. The
+      // environment rides the logon-spawn chain into the confined command,
+      // so the injection is enforced-adjacent rather than dialect-dependent
+      // — and the WFP loopback complement is what makes raw-socket bypass
+      // impossible, not the variables themselves.
+      if (wantsNetConfinement && proxyMode && policy.proxyUrl) {
+        const q = policy.proxyUrl.replace(/\/$/, "");
+        for (const name of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]) {
+          shellArgs.push("--setenv", `${name}=${q}`);
+        }
+        shellArgs.push("--setenv", "NO_PROXY=", "--setenv", "no_proxy=");
+      }
+      shellArgs.push("--");
       return {
-        command: `echo ${shellQuote(
-          `[sandbox] denied: win32-acl backend could not establish write grants ` +
-          `(${failures.join("; ") || "no writable targets"}). Refusing to run the command ` +
-          `bare. ${unavailable.hint}`
-        )} >&2; exit 126`,
-        sandboxed: false,
+        command,
+        shell: helper,
+        shellArgs,
+        sandboxed: true,
         backend,
-        unavailable,
       };
     }
-    // Helper absent or private temp unavailable: never fall through into the
-    // POSIX backend construction below — a cmd-dialect command wrapped in
-    // bwrap/seatbelt shape would run nowhere while claiming confinement.
+    // Fail-closed: a confined process without its workspace grants is
+    // useless (even legitimate writes deny), and running bare would be
+    // the lie the matrix exists to prevent.
     const unavailable = buildSandboxUnavailable();
     return {
       command: `echo ${shellQuote(
-        `[sandbox] denied: win32-acl backend selected but the jobobject helper or the ` +
-        `private temp root is unavailable. Refusing to run the command bare. ${unavailable.hint}`
+        `[sandbox] denied: win32-acl backend could not establish write grants ` +
+          `(${failures.join("; ") || "no writable targets"}). Refusing to run the command ` +
+          `bare. ${unavailable.hint}`,
       )} >&2; exit 126`,
       sandboxed: false,
       backend,
       unavailable,
     };
   }
-  if (backend === "wsl-bwrap") {
- // Windows path: re-exec the command inside the default WSL distro under
- // bwrap. The Windows cwd is mapped via /mnt/<drive>/...; writable roots
- // are translated the same way. Network restriction uses --unshare-net.
-    const wslRoots = policy.writableRoots.map(winPathToWsl);
-    const wslCwd = winPathToWsl(policy.writableRoots[0] ?? resolve("/"));
-    const args: string[] = [
-      "bwrap",
-      // Namespace isolation: user+pid+ipc, no capabilities, new session.
-      // `--unshare-user-try` would silently degrade to no userns on restricted
-      // kernels while still reporting sandboxed:true — fail the command instead
-      // so the degradation is visible.
-      "--unshare-user",
-      "--unshare-pid",
-      "--unshare-ipc",
-      "--cap-drop",
-      "ALL",
-      "--new-session",
-      // The inner pid namespace does not die with a host-side SIGKILL of the
-      // bwrap supervisor unless this is set. Timeouts kill that supervisor.
-      "--die-with-parent",
-      "--ro-bind",
-      "/",
-      "/",
-      "--dev",
-      "/dev",
-      "--proc",
-      "/proc",
-    ];
-    if (policy.tmpWrite === "private") {
-      args.push("--bind", winPathToWsl(policy.privateTmpDir), "/tmp");
-    }
-    for (const root of wslRoots) {
-      args.push("--bind", root, root);
-    }
-    // Re-bind protected metadata read-only so hooks/config/objects can't be
-    // rewritten through an approved shell command. The list is a speculative
-    // superset (config.worktree/commondir/gitdir exist only in linked
-    // worktrees); bwrap aborts the whole launch when a bind source is absent.
-    for (const p of policy.protectedSubpaths) {
-      if (existsSync(p)) {
-        const wp = winPathToWsl(p);
-        args.push("--ro-bind", wp, wp);
-      }
-    }
-    for (const p of policy.controlPaths ?? []) {
-      if (existsSync(p)) {
-        const wp = winPathToWsl(p);
-        args.push("--ro-bind", wp, wp);
-      }
-    }
-    args.push(...bwrapSensitiveMasks(sensitiveReadPathsForJail(), winPathToWsl));
-    if (networkDenied(policy)) args.push("--unshare-net");
-    const inner = `cd ${shellQuote(wslCwd)} || exit 127; ${withPrivateTmpEnv(command, policy, winPathToWsl(policy.privateTmpDir))}`;
-    args.push("--", "/bin/sh", "-c", inner);
-    // `wsl.exe -e` executes a program; it does not parse a shell string. One
-    // argv of the quoted bwrap line makes WSL look up an executable by that
-    // whole name (`execvpe(...) failed`) and the command never starts.
-    return {
-      command: args.map(shellQuote).join(" "),
-      shell: "wsl.exe",
-      shellArgs: ["-e", "/bin/sh", "-c"],
-      sandboxed: true,
-      backend,
-    };
+  // Helper absent or private temp unavailable: never fall through into the
+  // POSIX backend construction below — a cmd-dialect command wrapped in
+  // bwrap/seatbelt shape would run nowhere while claiming confinement.
+  const unavailable = buildSandboxUnavailable();
+  return {
+    command: `echo ${shellQuote(
+      `[sandbox] denied: win32-acl backend selected but the jobobject helper or the ` +
+        `private temp root is unavailable. Refusing to run the command bare. ${unavailable.hint}`,
+    )} >&2; exit 126`,
+    sandboxed: false,
+    backend,
+    unavailable,
+  };
+}
+
+function wrapWslBwrapCommand(command: string, policy: ResolvedSandbox, backend: SandboxBackend): WrappedCommand {
+  // Windows path: re-exec the command inside the default WSL distro under
+  // bwrap. The Windows cwd is mapped via /mnt/<drive>/...; writable roots
+  // are translated the same way. Network restriction uses --unshare-net.
+  const wslRoots = policy.writableRoots.map(winPathToWsl);
+  const wslCwd = winPathToWsl(policy.writableRoots[0] ?? resolve("/"));
+  const args: string[] = [
+    "bwrap",
+    // Namespace isolation: user+pid+ipc, no capabilities, new session.
+    // `--unshare-user-try` would silently degrade to no userns on restricted
+    // kernels while still reporting sandboxed:true — fail the command instead
+    // so the degradation is visible.
+    "--unshare-user",
+    "--unshare-pid",
+    "--unshare-ipc",
+    "--cap-drop",
+    "ALL",
+    "--new-session",
+    // The inner pid namespace does not die with a host-side SIGKILL of the
+    // bwrap supervisor unless this is set. Timeouts kill that supervisor.
+    "--die-with-parent",
+    "--ro-bind",
+    "/",
+    "/",
+    "--dev",
+    "/dev",
+    "--proc",
+    "/proc",
+  ];
+  if (policy.tmpWrite === "private") {
+    args.push("--bind", winPathToWsl(policy.privateTmpDir), "/tmp");
   }
- // bwrap: mount / read-only, re-bind writable roots rw, fresh /dev+/proc.
- // Proxy mode without slirp4netns cannot enforce the allowlist — degrade to
- // deny-all egress (--unshare-net) instead of either refusing every command
- // or silently falling back to cooperative env vars. The allowlist is honestly
- // unreachable in this state, so the wrapped command announces the degraded
- // egress on stderr before running.
+  for (const root of wslRoots) {
+    args.push("--bind", root, root);
+  }
+  // Re-bind protected metadata read-only so hooks/config/objects can't be
+  // rewritten through an approved shell command. The list is a speculative
+  // superset (config.worktree/commondir/gitdir exist only in linked
+  // worktrees); bwrap aborts the whole launch when a bind source is absent.
+  for (const p of policy.protectedSubpaths) {
+    if (existsSync(p)) {
+      const wp = winPathToWsl(p);
+      args.push("--ro-bind", wp, wp);
+    }
+  }
+  for (const p of policy.controlPaths ?? []) {
+    if (existsSync(p)) {
+      const wp = winPathToWsl(p);
+      args.push("--ro-bind", wp, wp);
+    }
+  }
+  for (const slice of [policy.scratchDir, policy.privateTmpDir]) {
+    if (slice && existsSync(slice)) {
+      const wp = winPathToWsl(slice);
+      args.push("--bind", wp, wp);
+    }
+  }
+  args.push(...bwrapSensitiveMasks(sensitiveReadPathsForJail(), winPathToWsl));
+  if (networkDenied(policy)) args.push("--unshare-net");
+  const wslSeccomp = bwrapSeccomp(policy, true);
+  args.push(...wslSeccomp.args);
+  const inner = `cd ${shellQuote(wslCwd)} || exit 127; ${withPrivateTmpEnv(command, policy, winPathToWsl(policy.privateTmpDir))}`;
+  args.push("--", "/bin/sh", "-c", inner);
+  // `wsl.exe -e` executes a program; it does not parse a shell string. One
+  // argv of the quoted bwrap line makes WSL look up an executable by that
+  // whole name (`execvpe(...) failed`) and the command never starts.
+  return {
+    command: args.map(shellQuote).join(" ") + wslSeccomp.redirect,
+    shell: "wsl.exe",
+    shellArgs: ["-e", "/bin/sh", "-c"],
+    sandboxed: true,
+    backend,
+  };
+}
+
+function wrapBwrapCommand(
+  command: string,
+  policy: ResolvedSandbox,
+  backend: SandboxBackend,
+  proxyMode: boolean,
+  slirp: string | null,
+  enforcedBwrapProxy: boolean,
+): WrappedCommand {
+  // bwrap: mount / read-only, re-bind writable roots rw, fresh /dev+/proc.
+  // Proxy mode without slirp4netns cannot enforce the allowlist — degrade to
+  // deny-all egress (--unshare-net) instead of either refusing every command
+  // or silently falling back to cooperative env vars. The allowlist is honestly
+  // unreachable in this state, so the wrapped command announces the degraded
+  // egress on stderr before running.
   const degradedProxyDenyAll = proxyMode && !slirp;
   const proxyDegradeNotice = degradedProxyDenyAll
     ? `echo ${shellQuote(
@@ -679,24 +798,18 @@ export function wrapCommand(
   for (const p of [...policy.protectedSubpaths, ...(policy.controlPaths ?? [])]) {
     if (existsSync(p)) args.push("--ro-bind", p, p);
   }
+  for (const slice of [policy.scratchDir, policy.privateTmpDir]) {
+    if (slice && existsSync(slice)) args.push("--bind", slice, slice);
+  }
   args.push(...bwrapSensitiveMasks());
+  const linuxSeccomp = bwrapSeccomp(policy, false);
   if (enforcedBwrapProxy && slirp) {
     // Enforced proxy: isolate the network namespace, attach slirp4netns whose
     // only egress is the loopback proxy. bwrap reports its namespace pid on
     // --info-fd (fd 10) and blocks on --block-fd (fd 11) until tap0 is up.
     const innerCmd = withProxyEnv(withPrivateTmpEnv(command, policy), policy, SLIRP_GATEWAY);
-    args.push(
-      "--unshare-net",
-      "--info-fd",
-      "10",
-      "--block-fd",
-      "11",
-      "--",
-      "/bin/sh",
-      "-c",
-      innerCmd,
-    );
-    const bwrapInner = args.map(shellQuote).join(" ");
+    args.push("--unshare-net", "--info-fd", "10", "--block-fd", "11", ...linuxSeccomp.args, "--", "/bin/sh", "-c", innerCmd);
+    const bwrapInner = args.map(shellQuote).join(" ") + linuxSeccomp.redirect;
     return {
       command: buildSlirpOrchestration(bwrapInner, slirp),
       sandboxed: true,
@@ -706,8 +819,8 @@ export function wrapCommand(
   const agentSock = sshAgentForwardTarget(policy);
   if (agentSock) args.push("--bind", agentSock, agentSock);
   if (networkDenied(policy) || degradedProxyDenyAll) args.push("--unshare-net");
-  args.push("--", "/bin/sh", "-c", proxyDegradeNotice + withPrivateTmpEnv(command, policy));
-  const bwrapCmd = args.map(shellQuote).join(" ");
+  args.push(...linuxSeccomp.args, "--", "/bin/sh", "-c", proxyDegradeNotice + withPrivateTmpEnv(command, policy));
+  const bwrapCmd = args.map(shellQuote).join(" ") + linuxSeccomp.redirect;
   return { command: bwrapCmd, sandboxed: true, backend };
 }
 
@@ -747,9 +860,23 @@ export function linuxStrictReadRoots(policy: ResolvedSandbox, home: string = hom
   // credential-bearing subpaths (`.config/gh`, `.config/gcloud`, …) are masked
   // even while their parent is visible.
   for (const rel of [
-    ".npm", ".cache", ".local/share", ".config", ".nvm", ".pyenv", ".rbenv",
-    ".sdkman", ".gradle", ".m2", ".ivy2", ".go", "go", ".bun", ".cargo",
-    ".rustup", ".deno",
+    ".npm",
+    ".cache",
+    ".local/share",
+    ".config",
+    ".nvm",
+    ".pyenv",
+    ".rbenv",
+    ".sdkman",
+    ".gradle",
+    ".m2",
+    ".ivy2",
+    ".go",
+    "go",
+    ".bun",
+    ".cargo",
+    ".rustup",
+    ".deno",
   ]) {
     add(resolve(home, rel));
   }
@@ -764,10 +891,7 @@ export function linuxStrictReadRoots(policy: ResolvedSandbox, home: string = hom
  * the mask wins over a writable root that contains it. `toJail` maps a host
  * path to its in-jail path (WSL).
  */
-export function bwrapSensitiveMasks(
-  paths: string[] = sensitiveReadPathsForJail(),
-  toJail: (p: string) => string = (p) => p,
-): string[] {
+export function bwrapSensitiveMasks(paths: string[] = sensitiveReadPathsForJail(), toJail: (p: string) => string = (p) => p): string[] {
   const args: string[] = [];
   for (const p of paths) {
     let st: ReturnType<typeof statSync>;

@@ -24,10 +24,7 @@ describe("hook fail policy", () => {
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
-  async function engineWith(
-    config: HooksConfig,
-    scripts: string[],
-  ): Promise<HookEngine> {
+  async function engineWith(config: HooksConfig, scripts: string[]): Promise<HookEngine> {
     const h = new HookEngine(config, dir);
     h.setTrustFile(join(dir, "trust.json"));
     for (const s of scripts) await h.approveHook(s);
@@ -35,7 +32,7 @@ describe("hook fail policy", () => {
     return h;
   }
 
-  it("default is fail-closed: a crashing PreToolUse hook blocks (the flipped security default)", async () => {
+  it("default is fail-closed: a crashing PreToolUse hook blocks", async () => {
     dir = mkdtempSync(join(tmpdir(), "hook-fp-open-"));
     const script = makeScript(dir, "crash.sh", CRASH_BODY);
     const h = await engineWith({ PreToolUse: [{ matcher: "*", command: script }] }, [script]);
@@ -59,7 +56,10 @@ describe("hook fail policy", () => {
     dir = mkdtempSync(join(tmpdir(), "hook-fp-policy-open-"));
     const script = makeScript(dir, "crash.sh", CRASH_BODY);
     const h = await engineWith(
-      { PreToolUse: [{ matcher: "*", command: script }], failPolicy: { PreToolUse: "open" } },
+      {
+        PreToolUse: [{ matcher: "*", command: script }],
+        failPolicy: { PreToolUse: "open" },
+      },
       [script],
     );
     const r = await h.runPreToolUse("bash", { command: "ls" });
@@ -70,10 +70,7 @@ describe("hook fail policy", () => {
   it("per-hook failClosed blocks on crash (baseline, PreToolUse)", async () => {
     dir = mkdtempSync(join(tmpdir(), "hook-fp-hook-"));
     const script = makeScript(dir, "crash.sh", CRASH_BODY);
-    const h = await engineWith(
-      { PreToolUse: [{ matcher: "*", command: script, failClosed: true }] },
-      [script],
-    );
+    const h = await engineWith({ PreToolUse: [{ matcher: "*", command: script, failClosed: true }] }, [script]);
     const r = await h.runPreToolUse("bash", { command: "ls" });
     expect(r.action).toBe("block");
     expect((r as { reason?: string }).reason).toContain("failClosed");
@@ -111,7 +108,10 @@ describe("hook fail policy", () => {
     dir = mkdtempSync(join(tmpdir(), "hook-fp-ups-"));
     const script = makeScript(dir, "crash.sh", CRASH_BODY);
     const h = await engineWith(
-      { failPolicy: { UserPromptSubmit: "closed" }, UserPromptSubmit: [{ matcher: "*", command: script }] },
+      {
+        failPolicy: { UserPromptSubmit: "closed" },
+        UserPromptSubmit: [{ matcher: "*", command: script }],
+      },
       [script],
     );
     const r = await h.runUserPromptSubmit("hello");
@@ -123,7 +123,10 @@ describe("hook fail policy", () => {
     dir = mkdtempSync(join(tmpdir(), "hook-fp-pc-"));
     const script = makeScript(dir, "crash.sh", CRASH_BODY);
     const h = await engineWith(
-      { failPolicy: { PreCompact: "closed" }, PreCompact: [{ matcher: "*", command: script }] },
+      {
+        failPolicy: { PreCompact: "closed" },
+        PreCompact: [{ matcher: "*", command: script }],
+      },
       [script],
     );
     const r = await h.runPreCompact("manual");
@@ -134,7 +137,10 @@ describe("hook fail policy", () => {
     dir = mkdtempSync(join(tmpdir(), "hook-fp-stop-"));
     const script = makeScript(dir, "crash.sh", CRASH_BODY);
     const h = await engineWith(
-      { failPolicy: { Stop: "closed" }, Stop: [{ matcher: "*", command: script }] },
+      {
+        failPolicy: { Stop: "closed" },
+        Stop: [{ matcher: "*", command: script }],
+      },
       [script],
     );
     const r = await h.runStop();
@@ -154,7 +160,10 @@ describe("hook fail policy", () => {
     dir = mkdtempSync(join(tmpdir(), "hook-fp-obs-"));
     const script = makeScript(dir, "crash.sh", CRASH_BODY);
     const h = await engineWith(
-      { failPolicy: { PostToolUse: "closed" }, PostToolUse: [{ matcher: "*", command: script }] },
+      {
+        failPolicy: { PostToolUse: "closed" },
+        PostToolUse: [{ matcher: "*", command: script }],
+      },
       [script],
     );
     const r = await h.runPostToolUse("bash", {}, "output", false);
@@ -164,7 +173,7 @@ describe("hook fail policy", () => {
   });
 
   it("config schema accepts failPolicy and round-trips it", async () => {
-    const { HooksConfigSchema } = await import("../src/config/config.js");
+    const { HooksConfigSchema } = await import("@codepilot/config/config.js");
     const parsed = HooksConfigSchema.parse({
       failPolicy: { PreToolUse: "closed", Stop: "open" },
     });
@@ -172,13 +181,9 @@ describe("hook fail policy", () => {
   });
 
   it("config schema rejects bogus failPolicy values", async () => {
-    const { HooksConfigSchema } = await import("../src/config/config.js");
-    expect(() =>
-      HooksConfigSchema.parse({ failPolicy: { PreToolUse: "sometimes" } }),
-    ).toThrow();
-    expect(() =>
-      HooksConfigSchema.parse({ failPolicy: { NotAnEvent: "closed" } }),
-    ).toThrow();
+    const { HooksConfigSchema } = await import("@codepilot/config/config.js");
+    expect(() => HooksConfigSchema.parse({ failPolicy: { PreToolUse: "sometimes" } })).toThrow();
+    expect(() => HooksConfigSchema.parse({ failPolicy: { NotAnEvent: "closed" } })).toThrow();
   });
 
   it("timeout counts as a failure for failClosed gates", async () => {

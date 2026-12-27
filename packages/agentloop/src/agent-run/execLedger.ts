@@ -1,25 +1,65 @@
-// Turn-scoped ledger of completed tool executions keyed by tool_use id.
-// A retry that re-issues an already-completed id must reuse the recorded
-// result — re-running a non-idempotent side effect (bash append, git commit)
-// because a stream died afterwards is the exact corruption class the
-// no-replay invariant exists to prevent.
+// Run-scoped ledger of completed tool executions. The key is the assistant
+// message, the call's index in that message, the tool name, and a hash of
+// the input — never the provider call id alone. Gateways reuse ids such as
+// `call_0` across responses; treating a reused id as a replay skips the
+// second write. Replaying the same sealed call still returns the recorded
+// result so a non-idempotent side effect does not run twice.
 
+import { createHash } from "node:crypto";
 import type { ToolUseBlock } from "@codepilot/contracts/blocks.js";
-import type { ToolExecResult } from "../agent-tools.js";
+import type { ToolExecResult } from "../agentTools.js";
 
 export interface ExecLedger {
-  /** Prior result for an already-completed id, marked as a replay. */
+  /** Attach the assistant message and index this call belongs to. */
+  bind(tc: ToolUseBlock, messageId: string, callIndex: number): void;
+  /** Prior result for this exact sealed call, marked as a replay. */
   replay(tc: ToolUseBlock): ToolExecResult | undefined;
   /** Record a completed execution. Error results count — a denial must not
-   * re-prompt the user when the model re-issues the call after a retry. */
+   * re-prompt the user when the model re-issues the same sealed call. */
   record(tc: ToolUseBlock, result: ToolExecResult): void;
+}
+
+interface BoundCall {
+  messageId: string;
+  callIndex: number;
+}
+
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
+  const obj = value as Record<string, unknown>;
+  return `{${Object.keys(obj)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${canonicalJson(obj[key])}`)
+    .join(",")}}`;
+}
+
+export function execInputHash(input: unknown): string {
+  return createHash("sha256").update(canonicalJson(input)).digest("hex");
+}
+
+export function execLedgerKey(bound: BoundCall, tc: ToolUseBlock): string {
+  return `${bound.messageId}\0${bound.callIndex}\0${tc.name}\0${execInputHash(tc.input)}`;
 }
 
 export function createExecLedger(): ExecLedger {
   const done = new Map<string, ToolExecResult>();
+  const bound = new WeakMap<ToolUseBlock, BoundCall>();
+
+  function keyOf(tc: ToolUseBlock): string | undefined {
+    const identity = bound.get(tc);
+    if (!identity) return undefined;
+    return execLedgerKey(identity, tc);
+  }
+
   return {
+    bind(tc, messageId, callIndex) {
+      bound.set(tc, { messageId, callIndex });
+    },
     replay(tc) {
-      const prior = done.get(tc.id);
+      const key = keyOf(tc);
+      if (!key) return undefined;
+      const prior = done.get(key);
       if (!prior) return undefined;
       return {
         ...prior,
@@ -30,9 +70,19 @@ export function createExecLedger(): ExecLedger {
       };
     },
     record(tc, result) {
-      if (!done.has(tc.id)) done.set(tc.id, { ...result });
+      const key = keyOf(tc);
+      if (!key || done.has(key)) return;
+      done.set(key, { ...result });
     },
   };
+}
+
+/** Bind every call in a sealed assistant message before the batch drains. */
+export function bindExecBatch(ledger: ExecLedger | undefined, messageId: string, toolCalls: readonly ToolUseBlock[]): void {
+  if (!ledger) return;
+  for (let i = 0; i < toolCalls.length; i++) {
+    ledger.bind(toolCalls[i]!, messageId, i);
+  }
 }
 
 /** Wrap an execution closure with ledger replay/record semantics. */

@@ -11,9 +11,9 @@ import { z } from "zod";
 import { runAgent } from "@codepilot/agentloop/agent-run/runAgent.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "../src/types.js";
-import type { AgentDeps } from "@codepilot/agentkernel/types.js";
+import type { AgentDeps } from "@codepilot/kernel/agentTypes.js";
 import { redactSecrets } from "@codepilot/trust/redact.js";
 
 class MockProvider implements ChatProvider {
@@ -50,14 +50,15 @@ function echoTool(marker: string, onExecute?: () => void) {
 
 function toolCall(id: string): StreamEvent[] {
   return [
-    { kind: "tool_call", messageId: id, toolCall: { type: "tool_use", id, name: "echo", input: { x: "1" } } } as never,
+    {
+      kind: "tool_call",
+      messageId: id,
+      toolCall: { type: "tool_use", id, name: "echo", input: { x: "1" } },
+    } as never,
     { kind: "done", finishReason: "tool_use" } as never,
   ];
 }
-const finalText = (t: string): StreamEvent[] => [
-  { kind: "text_delta", messageId: "fin", text: t } as never,
-  { kind: "done", finishReason: "stop" } as never,
-];
+const finalText = (t: string): StreamEvent[] => [{ kind: "text_delta", messageId: "fin", text: t } as never, { kind: "done", finishReason: "stop" } as never];
 
 function makeDeps(cwd: string, provider: MockProvider, tools: ToolRegistry): AgentDeps {
   return {
@@ -80,15 +81,17 @@ describe("runAgent ToolSurface freeze (B5-s6 integration)", () => {
 
     const tools = new ToolRegistry();
     const executions: string[] = [];
-    tools.register(echoTool("v1", () => {
-      executions.push("v1");
-      // Mid-run mutation, simulating an MCP list_changed re-registration that
-      // lands right inside the first call's execution window.
-      if (executions.length === 1) {
-        tools.unregister("echo");
-        tools.register(echoTool("v2", () => executions.push("v2")));
-      }
-    }));
+    tools.register(
+      echoTool("v1", () => {
+        executions.push("v1");
+        // Mid-run mutation, simulating an MCP list_changed re-registration that
+        // lands right inside the first call's execution window.
+        if (executions.length === 1) {
+          tools.unregister("echo");
+          tools.register(echoTool("v2", () => executions.push("v2")));
+        }
+      }),
+    );
 
     const deps = makeDeps(cwd, provider, tools);
     await runAgent({ history: [], userText: "go" }, deps);
@@ -107,7 +110,18 @@ describe("runAgent ToolSurface freeze (B5-s6 integration)", () => {
     const deps2 = makeDeps(cwd, provider2, tools);
     const r2 = await runAgent({ history: [], userText: "go again" }, deps2);
     if (executions.length !== 1) {
-      console.log("RUN2 EVENTS:", JSON.stringify(r2.events.map((e) => ({ t: e.type, m: (e as { message?: string }).message, c: (e as { content?: string }).content })), null, 0).slice(0, 2000));
+      console.log(
+        "RUN2 EVENTS:",
+        JSON.stringify(
+          r2.events.map((e) => ({
+            t: e.type,
+            m: (e as { message?: string }).message,
+            c: (e as { content?: string }).content,
+          })),
+          null,
+          0,
+        ).slice(0, 2000),
+      );
     }
     expect(executions).toEqual(["v2"]);
   });
@@ -117,7 +131,11 @@ describe("runAgent ToolSurface freeze (B5-s6 integration)", () => {
     const provider = new MockProvider();
     provider.responses = [
       [
-        { kind: "tool_call", messageId: "t1", toolCall: { type: "tool_use", id: "t1", name: "late", input: {} } } as never,
+        {
+          kind: "tool_call",
+          messageId: "t1",
+          toolCall: { type: "tool_use", id: "t1", name: "late", input: {} },
+        } as never,
         { kind: "done", finishReason: "tool_use" } as never,
       ],
       finalText("gave up"),
@@ -130,9 +148,7 @@ describe("runAgent ToolSurface freeze (B5-s6 integration)", () => {
     const r = await gen;
     // The late registration was never adopted: no tool_result carries its
     // marker output, and the run still completes (unknown-tool error path).
-    const resultTexts = r.events
-      .filter((e) => e.type === "tool_result")
-      .map((e) => (e as { content?: string }).content ?? "");
+    const resultTexts = r.events.filter((e) => e.type === "tool_result").map((e) => (e as { content?: string }).content ?? "");
     expect(resultTexts.some((c) => c.includes("late-output-sentinel"))).toBe(false);
     expect(resultTexts.length).toBeGreaterThan(0);
   });

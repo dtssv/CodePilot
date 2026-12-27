@@ -66,11 +66,20 @@ describe("adoptDetachedSubagents machinery", () => {
         finishedAt: Date.now(),
       }),
     );
-    const deliveries: Array<{ sessionId: string; summary: string; ok: boolean }> = [];
+    const deliveries: Array<{
+      sessionId: string;
+      summary: string;
+      ok: boolean;
+    }> = [];
     const registry = new BackgroundSubagentRegistry();
     const deliver = (m: { sessionId: string; summary: string; ok: boolean }) => deliveries.push(m);
 
-    const first = await adoptDetachedSubagents({ stateDir: state, parentSessionId: "parent_a", registry, deliver });
+    const first = await adoptDetachedSubagents({
+      stateDir: state,
+      parentSessionId: "parent_a",
+      registry,
+      deliver,
+    });
     expect(first).toBe(1);
     expect(deliveries).toHaveLength(1);
     expect(deliveries[0]!.summary).toContain("finished while daemon down");
@@ -78,7 +87,12 @@ describe("adoptDetachedSubagents machinery", () => {
 
     // Second adoption (next restart) must not redeliver.
     deliveries.length = 0;
-    await adoptDetachedSubagents({ stateDir: state, parentSessionId: "parent_a", registry, deliver });
+    await adoptDetachedSubagents({
+      stateDir: state,
+      parentSessionId: "parent_a",
+      registry,
+      deliver,
+    });
     expect(deliveries).toHaveLength(0);
   });
 
@@ -96,7 +110,10 @@ describe("adoptDetachedSubagents machinery", () => {
       }),
     );
     const registry = new BackgroundSubagentRegistry();
-    const usageCalls: Array<{ sessionId: string; usage: { input: number; output: number } }> = [];
+    const usageCalls: Array<{
+      sessionId: string;
+      usage: { input: number; output: number };
+    }> = [];
     const args = {
       stateDir: state,
       parentSessionId: "parent_a",
@@ -115,6 +132,34 @@ describe("adoptDetachedSubagents machinery", () => {
     usageCalls.length = 0;
     await adoptDetachedSubagents(args);
     expect(usageCalls).toHaveLength(0);
+  });
+
+  it("records a dispatch crash when the spec exists and spawn.json does not", async () => {
+    const state = stateRoot();
+    writeSpecFixture(state, "sub_unspawned", "parent_a");
+    const deliveries: Array<{
+      sessionId: string;
+      ok: boolean;
+      summary: string;
+    }> = [];
+    const registry = new BackgroundSubagentRegistry();
+    const count = await adoptDetachedSubagents({
+      stateDir: state,
+      parentSessionId: "parent_a",
+      registry,
+      deliver: (m) => deliveries.push(m),
+    });
+    expect(count).toBe(1);
+    expect(deliveries[0]!.ok).toBe(false);
+    expect(deliveries[0]!.sessionId).toBe("sub_unspawned");
+    deliveries.length = 0;
+    await adoptDetachedSubagents({
+      stateDir: state,
+      parentSessionId: "parent_a",
+      registry,
+      deliver: (m) => deliveries.push(m),
+    });
+    expect(deliveries).toHaveLength(0);
   });
 
   it("records a crash for dead pid without result, once", async () => {
@@ -156,7 +201,13 @@ describe("adoptDetachedSubagents machinery", () => {
     const dir = writeSpecFixture(state, "sub_decoy", "parent_a");
     // A live foreign process standing at the pid our dead child once held.
     const decoy = spawn("sleep", ["30"], { stdio: "ignore" });
-    cleanups.push(() => { try { decoy.kill(); } catch { /* reaped */ } });
+    cleanups.push(() => {
+      try {
+        decoy.kill();
+      } catch {
+        /* reaped */
+      }
+    });
     expect(decoy.pid).toBeGreaterThan(0);
     writeFileSync(join(dir, "spawn.json"), JSON.stringify({ pid: decoy.pid, startedAt: Date.now() }));
 
@@ -176,5 +227,4 @@ describe("adoptDetachedSubagents machinery", () => {
     expect(await verifyDetachedChildProcess(decoy.pid!, join(dir, "spec.json"))).toBe(false);
     decoy.kill();
   }, 15_000);
-
 });

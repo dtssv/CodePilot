@@ -1,26 +1,9 @@
-// OS-level sandboxing for tool execution. Two layers driven by one
-// SandboxConfig: process layer (bash via sandbox-exec/bwrap/WSL) and tool
-// layer (assertPathAllowed validates paths before I/O). Pure Node;
-// dependency-free; never throws from detection.
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: literal template placeholders are fixture, seed, or config data
+// Command shapes no sandbox can make safe: catastrophic operations, and
+// uploads that carry readable data past a filesystem jail.
 
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { realpath } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
-import type { SandboxConfig } from "@codepilot/contracts/permissions.js";
-import { filterSpuriousWritablePaths } from "@codepilot/paths/deliveryRoots.js";
-import { projectStatePath } from "@codepilot/paths/projectState.js";
-import { detectSandboxBackend, slirp4netnsPath } from "./backend.js";
 import { parseShell } from "./shellParse.js";
-import {
-  type DangerCheck,
-  type PathCheckResult,
-  type ResolvedSandbox,
-  SANDBOX_PROMPT_EXTRA_ROOTS_CAP,
-  type SandboxBackend,
-  type SandboxMode,
-} from "@codepilot/contracts/sandbox.js";
-
+import type { DangerCheck } from "@codepilot/contracts/sandbox.js";
 
 /** Cross-command / syntax patterns that cannot be seen on a single argv. */
 const RAW_DANGEROUS_PATTERNS: Array<{ re: RegExp; why: string }> = [
@@ -33,15 +16,7 @@ const RAW_DANGEROUS_PATTERNS: Array<{ re: RegExp; why: string }> = [
 
 const SYSTEM_SHRED_ROOT = /^\/(?:etc|boot|bin|sbin|usr|System)(?:\/|$)/;
 const SYSTEM_TRUNCATE_ROOT = /^\/(?:etc|boot|bin|sbin|usr)(?:\/|$)/;
-const GIT_GLOBAL_VALUE_OPTS = new Set([
-  "-C",
-  "-c",
-  "--git-dir",
-  "--work-tree",
-  "--namespace",
-  "--super-prefix",
-  "--config-env",
-]);
+const GIT_GLOBAL_VALUE_OPTS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"]);
 
 /** Split a single command string into argv tokens, respecting shell quotes. */
 export function splitDangerArgv(cmd: string): string[] {
@@ -121,24 +96,23 @@ export function checkDangerousArgv(rawArgv: string[]): DangerCheck {
     for (const op of operands) {
       if (/^\/+$/.test(op)) return { dangerous: true, why: "recursive delete of /" };
       if (!hasRF) continue;
-      if (
-        op === "~" ||
-        op.startsWith("~/") ||
-        op === "$HOME" ||
-        op.startsWith("$HOME/") ||
-        op === "${HOME}" ||
-        op.startsWith("${HOME}/")
-      ) {
+      if (op === "~" || op.startsWith("~/") || op === "$HOME" || op.startsWith("$HOME/") || op === "${HOME}" || op.startsWith("${HOME}/")) {
         return { dangerous: true, why: "recursive delete of $HOME" };
       }
       if (op.startsWith("/") && op.includes("*")) {
         return { dangerous: true, why: "recursive delete of a root glob" };
       }
       if (op === "." || op === "./" || op === "*" || op === "./*") {
-        return { dangerous: true, why: "recursive delete of the working directory" };
+        return {
+          dangerous: true,
+          why: "recursive delete of the working directory",
+        };
       }
       if (op === ".." || op.startsWith("../")) {
-        return { dangerous: true, why: "recursive delete of the parent directory" };
+        return {
+          dangerous: true,
+          why: "recursive delete of the parent directory",
+        };
       }
       if (/(?:^|\/)\.git(?:\/.*)?$/.test(op)) {
         return { dangerous: true, why: "delete of a .git directory" };
@@ -175,26 +149,13 @@ export function checkDangerousArgv(rawArgv: string[]): DangerCheck {
       if (rest.some((a) => a === "--force-with-lease" || a.startsWith("--force-with-lease="))) {
         return { dangerous: true, why: "force push (with lease)" };
       }
-      if (
-        rest.some(
-          (a) =>
-            a === "--force" ||
-            a === "--force-if-includes" ||
-            (a.startsWith("-") && !a.startsWith("--") && a.slice(1).includes("f")),
-        )
-      ) {
+      if (rest.some((a) => a === "--force" || a === "--force-if-includes" || (a.startsWith("-") && !a.startsWith("--") && a.slice(1).includes("f")))) {
         return { dangerous: true, why: "force push" };
       }
     } else if (sub === "reset") {
       if (rest.includes("--hard")) return { dangerous: true, why: "hard reset" };
     } else if (sub === "clean") {
-      if (
-        rest.some(
-          (a) =>
-            a === "--force" ||
-            (a.startsWith("-") && !a.startsWith("--") && /[fx]/.test(a.slice(1))),
-        )
-      ) {
+      if (rest.some((a) => a === "--force" || (a.startsWith("-") && !a.startsWith("--") && /[fx]/.test(a.slice(1))))) {
         return { dangerous: true, why: "git clean -fx" };
       }
     }
@@ -303,7 +264,7 @@ export function checkDangerousCommand(command: string): DangerCheck {
 
 export interface NetworkUploadCheck {
   upload: boolean;
-  why?: string;
+  why?: string | undefined;
 }
 
 /** curl long options that send a request body or upload a file: `--data*`
@@ -334,8 +295,7 @@ function networkUploadArgv(rawArgv: string[]): NetworkUploadCheck {
   const argv = rawArgv.slice(start);
   if (argv.length === 0) return { upload: false };
   const rawProg = argv[0]!;
-  const prog = (rawProg.includes("/") ? rawProg.slice(rawProg.lastIndexOf("/") + 1) : rawProg)
-    .replace(/\.exe$/i, "");
+  const prog = (rawProg.includes("/") ? rawProg.slice(rawProg.lastIndexOf("/") + 1) : rawProg).replace(/\.exe$/i, "");
   const args = argv.slice(1);
 
   if (prog === "curl") {
@@ -344,7 +304,10 @@ function networkUploadArgv(rawArgv: string[]): NetworkUploadCheck {
       if (a === "--") break;
       if (a.startsWith("--")) {
         if (CURL_UPLOAD_LONG.test(a)) {
-          return { upload: true, why: `curl ${a.split("=")[0]} sends local data` };
+          return {
+            upload: true,
+            why: `curl ${a.split("=")[0]} sends local data`,
+          };
         }
         continue;
       }
@@ -366,7 +329,10 @@ function networkUploadArgv(rawArgv: string[]): NetworkUploadCheck {
       const a = args[i]!;
       if (a === "--") break;
       if (WGET_UPLOAD_LONG.test(a)) {
-        return { upload: true, why: `wget ${a.split("=")[0]} sends local data` };
+        return {
+          upload: true,
+          why: `wget ${a.split("=")[0]} sends local data`,
+        };
       }
       const rc =
         a === "-e" || a === "--execute"
@@ -387,7 +353,10 @@ function networkUploadArgv(rawArgv: string[]): NetworkUploadCheck {
   // confines the filesystem but cannot tell which side of the transfer the
   // secrets are on, so neither direction gets the auto-allow.
   if (prog === "scp" || prog === "sftp") {
-    return { upload: true, why: `${prog} moves files to or from a remote host` };
+    return {
+      upload: true,
+      why: `${prog} moves files to or from a remote host`,
+    };
   }
 
   // Raw channels to a remote host. Nothing in the invocation reveals what the
@@ -404,7 +373,10 @@ function networkUploadArgv(rawArgv: string[]): NetworkUploadCheck {
       // bare `name:path` token as remote, so local paths never match this
       // shape from rsync's point of view either.
       if (/^(?:[\w.-]+@)?[\w.-]+::?/.test(a) && a.includes(":")) {
-        return { upload: true, why: "rsync with a remote source or destination" };
+        return {
+          upload: true,
+          why: "rsync with a remote source or destination",
+        };
       }
     }
     return { upload: false };
@@ -432,7 +404,10 @@ export function checkNetworkUpload(command: string): NetworkUploadCheck {
     if (hit.upload) return hit;
   }
   if (parsed.opaque && RAW_UPLOAD_RE.test(command)) {
-    return { upload: true, why: "curl/wget with upload flags (unparsed command)" };
+    return {
+      upload: true,
+      why: "curl/wget with upload flags (unparsed command)",
+    };
   }
   return { upload: false };
 }

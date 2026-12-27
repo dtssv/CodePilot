@@ -18,12 +18,7 @@ export function ThemeToggle({
   onToggle(): void;
 }): React.ReactElement {
   return (
-    <button
-      type="button"
-      onClick={onToggle}
-      title={`${t("Theme")}: ${prefLabel(preference)}`}
-      className="cp-icon-btn"
-    >
+    <button type="button" onClick={onToggle} title={`${t("Theme")}: ${prefLabel(preference)}`} className="cp-icon-btn">
       {theme === "dark" ? <MoonIcon className="h-4 w-4" /> : <SunIcon className="h-4 w-4" />}
     </button>
   );

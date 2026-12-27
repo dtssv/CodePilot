@@ -1,5 +1,6 @@
 {
   "name": "@codepilot/workspace",
+  "private": true,
   "version": "1.0.0",
   "description": "Workspace/project detection, state layout, and worktree primitives.",
   "type": "module",
@@ -21,11 +22,6 @@
       "source": "./src/artifacts.ts",
       "types": "./dist/artifacts.d.ts",
       "import": "./dist/artifacts.js"
-    },
-    "./formattersBuiltin.js": {
-      "source": "./src/formattersBuiltin.ts",
-      "types": "./dist/formattersBuiltin.d.ts",
-      "import": "./dist/formattersBuiltin.js"
     },
     "./fsObservation.js": {
       "source": "./src/fsObservation.ts",
@@ -52,11 +48,6 @@
       "types": "./dist/mitmCa.d.ts",
       "import": "./dist/mitmCa.js"
     },
-    "./mitmConnect.js": {
-      "source": "./src/mitmConnect.ts",
-      "types": "./dist/mitmConnect.d.ts",
-      "import": "./dist/mitmConnect.js"
-    },
     "./netAdvertise.js": {
       "source": "./src/netAdvertise.ts",
       "types": "./dist/netAdvertise.d.ts",
@@ -78,11 +69,6 @@
       "types": "./dist/postWrite.d.ts",
       "import": "./dist/postWrite.js"
     },
-    "./privateIp.js": {
-      "source": "./src/privateIp.ts",
-      "types": "./dist/privateIp.d.ts",
-      "import": "./dist/privateIp.js"
-    },
     "./promptFiles.js": {
       "source": "./src/promptFiles.ts",
       "types": "./dist/promptFiles.d.ts",
@@ -99,13 +85,13 @@
       "import": "./dist/remoteControl.js"
     },
     "./scheduledShell.js": {
-      "types": "./dist/scheduledShell.d.ts",
       "source": "./src/scheduledShell.ts",
+      "types": "./dist/scheduledShell.d.ts",
       "default": "./dist/scheduledShell.js"
     },
     "./scheduledTasks.js": {
-      "types": "./dist/scheduledTasks.d.ts",
       "source": "./src/scheduledTasks.ts",
+      "types": "./dist/scheduledTasks.d.ts",
       "default": "./dist/scheduledTasks.js"
     },
     "./sessionNetProxy.js": {
@@ -127,11 +113,12 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@codepilot/contracts": "workspace:*",
-    "@codepilot/paths": "workspace:*",
+    "@codepilot/platform": "workspace:*",
     "@codepilot/sandbox": "workspace:*",
     "@codepilot/session-store": "workspace:*"
   },

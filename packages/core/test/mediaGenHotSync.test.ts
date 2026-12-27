@@ -9,13 +9,10 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { testUserHome } from "../../../scripts/test-user-home.mjs";
 
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
-import {
-  reloadMediaGenTools,
-  syncMediaGenTools,
-} from "../src/session/session-builtins.js";
-import { sessionReload, type ReloadHost } from "../src/session/sessionReload.js";
+import { reloadMediaGenTools, syncMediaGenTools } from "@codepilot/session/sessionBuiltins.js";
+import { sessionReload, type ReloadHost } from "@codepilot/session/sessionReload.js";
 
 const cleanups: Array<() => void> = [];
 afterAll(() => {
@@ -28,11 +25,28 @@ function tmpCwd(): string {
   return dir;
 }
 
-function hostWith(config: CodepilotConfig) {
-  return { config, toolRegistry: new ToolRegistry() };
+function hostWith(config: CodepilotConfig, cwd?: string) {
+  const host: {
+    config: CodepilotConfig;
+    toolRegistry: ToolRegistry;
+    cwd?: string;
+    setConfig(value: CodepilotConfig): void;
+  } = {
+    config,
+    toolRegistry: new ToolRegistry(),
+    ...(cwd !== undefined ? { cwd } : {}),
+    setConfig(value: CodepilotConfig) {
+      host.config = value;
+    },
+  };
+  return host;
 }
 
-const endpoint = { baseURL: "https://img.example.com/v1", apiKey: "test-key-1", model: "gpt-image-1" };
+const endpoint = {
+  baseURL: "https://img.example.com/v1",
+  apiKey: "test-key-1",
+  model: "gpt-image-1",
+};
 
 function writeUserConfig(patch: Record<string, unknown>): void {
   const dir = join(testUserHome(), ".codepilot");
@@ -74,9 +88,14 @@ describe("syncMediaGenTools", () => {
     expect(syncMediaGenTools(host)).toBe(true);
     expect(syncMediaGenTools(host)).toBe(false);
 
-    host.config = { ...host.config, imageGen: { ...endpoint, apiKey: "rotated-key" } };
+    host.config = {
+      ...host.config,
+      imageGen: { ...endpoint, apiKey: "rotated-key" },
+    };
     expect(syncMediaGenTools(host)).toBe(true);
-    const tool = host.toolRegistry.get("image_gen") as { config?: { apiKey?: string } };
+    const tool = host.toolRegistry.get("image_gen") as {
+      config?: { apiKey?: string };
+    };
     expect(tool!.config!.apiKey).toBe("rotated-key");
   });
 
@@ -92,12 +111,16 @@ describe("reloadMediaGenTools (file-backed hot path)", () => {
   it("picks up a config.json write the session never saw", async () => {
     const cwd = tmpCwd();
     writeUserConfig({ provider: "openai", model: "x" });
-    const host = { cwd, ...hostWith({}) };
+    const host = hostWith({}, cwd);
     expect(host.toolRegistry.get("image_gen")).toBeUndefined();
 
     // The user configures the endpoint mid-session — the file write path is
     // what the settings RPC and direct edits share.
-    writeUserConfig({ provider: "openai", model: "x", imageGen: { ...endpoint } });
+    writeUserConfig({
+      provider: "openai",
+      model: "x",
+      imageGen: { ...endpoint },
+    });
     expect(await reloadMediaGenTools(host)).toBe(true);
     expect(host.toolRegistry.get("image_gen")).toBeDefined();
 
@@ -109,8 +132,12 @@ describe("reloadMediaGenTools (file-backed hot path)", () => {
 
   it("does not clobber session-owned endpoint keys while copying media keys", async () => {
     const cwd = tmpCwd();
-    writeUserConfig({ provider: "openai", model: "file-model", imageGen: { ...endpoint } });
-    const host = { cwd, ...hostWith({ model: "session-model", apiKey: "session-key" } as never) };
+    writeUserConfig({
+      provider: "openai",
+      model: "file-model",
+      imageGen: { ...endpoint },
+    });
+    const host = hostWith({ model: "session-model", apiKey: "session-key" } as never, cwd);
     await reloadMediaGenTools(host);
     expect((host.config as { model?: string }).model).toBe("session-model");
     expect((host.config as { apiKey?: string }).apiKey).toBe("session-key");
@@ -120,7 +147,7 @@ describe("reloadMediaGenTools (file-backed hot path)", () => {
 
 describe("sessionReload media-tool sync", () => {
   function minimalHost(overrides: Partial<ReloadHost> = {}): ReloadHost {
-    return {
+    const host: Record<string, unknown> = {
       cwd: tmpCwd(),
       config: {} as never,
       discoveredSkills: [],
@@ -135,10 +162,51 @@ describe("sessionReload media-tool sync", () => {
       mcpReady: Promise.resolve(null),
       ...overrides,
     };
+    host.setConfig = (value: unknown) => {
+      host.config = value;
+    };
+    host.setFileConfig = (value: unknown) => {
+      host.fileConfig = value;
+    };
+    host.setDiscoveredSkills = (value: unknown) => {
+      host.discoveredSkills = value;
+    };
+    host.setCustomAgents = (value: unknown) => {
+      host.customAgents = value;
+    };
+    host.setMcp = (value: unknown) => {
+      host.mcp = value;
+    };
+    host.setMcpReady = (value: unknown) => {
+      host.mcpReady = value;
+    };
+    host.setRuntime = (value: unknown) => {
+      host.runtime = value;
+    };
+    host.setRuntimeName = (value: unknown) => {
+      host.runtimeName = value;
+    };
+    host.setEventSink = (value: unknown) => {
+      host.eventSink = value;
+    };
+    host.setPluginSkillDirs = (value: unknown) => {
+      host.pluginSkillDirs = value;
+    };
+    host.setPluginAgentDirs = (value: unknown) => {
+      host.pluginAgentDirs = value;
+    };
+    host.setHooks = (value: unknown) => {
+      host.hooks = value;
+    };
+    return host as unknown as ReloadHost;
   }
 
   it("reload registers image_gen when the fresh config brings an endpoint", async () => {
-    writeUserConfig({ provider: "openai", model: "x", imageGen: { ...endpoint } });
+    writeUserConfig({
+      provider: "openai",
+      model: "x",
+      imageGen: { ...endpoint },
+    });
     const toolRegistry = new ToolRegistry();
     const host = minimalHost({ toolRegistry });
     await sessionReload(host);
@@ -152,7 +220,7 @@ describe("sessionReload media-tool sync", () => {
 
 describe("prompt-admission hot registration (end-to-end)", () => {
   it("a session without the endpoint gains image_gen on the next prompt after a config write", async () => {
-    const { Session } = await import("../src/session/session.js");
+    const { Session } = await import("@codepilot/session/session.js");
     const { ScriptedChatProvider, textTurn } = await import("./helpers/sessionTestkit.js");
     const dir = tmpCwd();
     writeUserConfig({ provider: "openai", model: "mock-model" });
@@ -184,7 +252,11 @@ describe("prompt-admission hot registration (end-to-end)", () => {
       writeUserConfig({
         provider: "openai",
         model: "mock-model",
-        imageGen: { baseURL: "https://img.example.com/v1", apiKey: "e2e-key", model: "gpt-image-1" },
+        imageGen: {
+          baseURL: "https://img.example.com/v1",
+          apiKey: "e2e-key",
+          model: "gpt-image-1",
+        },
       });
       await session.turns.prompt("second");
       await session.lifecycle.waitUntilIdle();

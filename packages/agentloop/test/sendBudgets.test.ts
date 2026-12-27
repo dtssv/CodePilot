@@ -3,7 +3,7 @@
 // matrix, provable without a provider.
 
 import { describe, expect, it } from "vitest";
-import { computeSendBudgets, type SendBudgetArgs } from "@codepilot/agentloop/agent-run/compactionGate.js";
+import { computeSendBudgets, type SendBudgetArgs } from "../src/agent-run/compactionGate.js";
 
 function base(overrides: Partial<SendBudgetArgs> = {}): SendBudgetArgs {
   return {

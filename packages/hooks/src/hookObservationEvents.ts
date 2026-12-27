@@ -10,9 +10,9 @@ export class HookObservationEvents {
    */
   async runPermissionRequest(payload: {
     tool: string;
-    input?: unknown;
+    input?: unknown | undefined;
     requestId: string;
-    reason?: string;
+    reason?: string | undefined;
   }): Promise<SimpleHookResult> {
     const warnings: string[] = [];
     for (const h of this.ctx.matching("PermissionRequest", payload.tool, {
@@ -27,9 +27,7 @@ export class HookObservationEvents {
         cwd: this.ctx.cwd,
       });
       if (r.code !== 0 && r.code !== null) {
-        warnings.push(
-          `PermissionRequest hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
-        );
+        warnings.push(`PermissionRequest hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`);
       }
       if (r.timedOut) {
         warnings.push(`PermissionRequest hook "${hookLabel(h)}" timed out`);
@@ -43,10 +41,14 @@ export class HookObservationEvents {
    */
   async runPermissionDenied(payload: {
     tool: string;
-    input?: unknown;
-    reason?: string;
+    input?: unknown | undefined;
+    reason?: string | undefined;
     scope: string;
-    cause?: { kind: string; detail?: string; subject?: string };
+    cause?: {
+      kind: string;
+      detail?: string | undefined;
+      subject?: string | undefined;
+    };
   }): Promise<SimpleHookResult> {
     const warnings: string[] = [];
     for (const h of this.ctx.matching("PermissionDenied", payload.tool, {
@@ -62,9 +64,7 @@ export class HookObservationEvents {
         cwd: this.ctx.cwd,
       });
       if (r.code !== 0 && r.code !== null) {
-        warnings.push(
-          `PermissionDenied hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
-        );
+        warnings.push(`PermissionDenied hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`);
       }
       if (r.timedOut) {
         warnings.push(`PermissionDenied hook "${hookLabel(h)}" timed out`);
@@ -73,7 +73,7 @@ export class HookObservationEvents {
     return { warnings };
   }
 
- /**
+  /**
    * Fire after a permission decision is finalized (allow/deny/always*).
    * Observational only — cannot block. Payload carries decision / reason /
    * scope so auditors do not depend on telemetry.
@@ -81,10 +81,14 @@ export class HookObservationEvents {
   async runPostPermissionDecision(payload: {
     tool: string;
     decision: string;
-    reason?: string;
+    reason?: string | undefined;
     scope: string;
-    cause?: { kind: string; detail?: string; subject?: string };
-    input?: unknown;
+    cause?: {
+      kind: string;
+      detail?: string | undefined;
+      subject?: string | undefined;
+    };
+    input?: unknown | undefined;
   }): Promise<SimpleHookResult> {
     const warnings: string[] = [];
     for (const h of this.ctx.matching("PostPermissionDecision", payload.tool, {
@@ -101,9 +105,7 @@ export class HookObservationEvents {
         cwd: this.ctx.cwd,
       });
       if (r.code !== 0 && r.code !== null) {
-        warnings.push(
-          `PostPermissionDecision hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
-        );
+        warnings.push(`PostPermissionDecision hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`);
       }
       if (r.timedOut) {
         warnings.push(`PostPermissionDecision hook "${hookLabel(h)}" timed out`);
@@ -111,31 +113,31 @@ export class HookObservationEvents {
     }
     return { warnings };
   }
- /** Run PostCompact hooks. Cannot block; fire-and-forget feedback. */
-  async runPostCompact(
-    trigger: "manual" | "auto",
-    compactSummary: string,
-  ): Promise<SimpleHookResult> {
-    return this.ctx.runNotificationEvent("PostCompact", trigger, { trigger }, {
-      event: "PostCompact",
+  /** Run PostCompact hooks. Cannot block; fire-and-forget feedback. */
+  async runPostCompact(trigger: "manual" | "auto", compactSummary: string): Promise<SimpleHookResult> {
+    return this.ctx.runNotificationEvent(
+      "PostCompact",
       trigger,
-      compact_summary: compactSummary.slice(0, 50_000),
-    });
+      { trigger },
+      {
+        event: "PostCompact",
+        trigger,
+        compact_summary: compactSummary.slice(0, 50_000),
+      },
+    );
   }
 
- /** Run SessionEnd hooks (matcher: "*"). Observational — a block decision
-  * cannot stop disposal, so only warnings are collected. Fire-and-forget. */
-  async runSessionEnd(payload: { sessionId?: string } = {}): Promise<SimpleHookResult> {
+  /** Run SessionEnd hooks (matcher: "*"). Observational — a block decision
+   * cannot stop disposal, so only warnings are collected. Fire-and-forget. */
+  async runSessionEnd(payload: { sessionId?: string | undefined } = {}): Promise<SimpleHookResult> {
     return this.ctx.runNotificationEvent("SessionEnd", "*", payload, {
       event: "SessionEnd",
       session_id: payload.sessionId,
     });
   }
 
- /** Run SessionStart hooks (matcher: source). Fire-and-forget. */
-  async runSessionStart(
-    source: "startup" | "resume" | "clear" | "compact" | "fork",
-  ): Promise<SimpleHookResult> {
+  /** Run SessionStart hooks (matcher: source). Fire-and-forget. */
+  async runSessionStart(source: "startup" | "resume" | "clear" | "compact" | "fork"): Promise<SimpleHookResult> {
     const warnings: string[] = [];
     for (const h of this.ctx.matching("SessionStart", source, { source })) {
       const r = await this.ctx.runner.runHook(h, {
@@ -144,9 +146,7 @@ export class HookObservationEvents {
         cwd: this.ctx.cwd,
       });
       if (r.code !== 0 && r.code !== null) {
-        warnings.push(
-          `SessionStart hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
-        );
+        warnings.push(`SessionStart hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`);
       }
       if (r.timedOut) warnings.push(`SessionStart hook "${hookLabel(h)}" timed out`);
     }
@@ -156,10 +156,7 @@ export class HookObservationEvents {
    * Fires once per session after built-ins are wired (MCP, skills, prompts)
    * and before SessionStart. Matcher: "*" (no discriminator field).
    */
-  async runSetup(payload: {
-    resumed: boolean;
-    sessionId?: string;
-  }): Promise<SimpleHookResult> {
+  async runSetup(payload: { resumed: boolean; sessionId?: string | undefined }): Promise<SimpleHookResult> {
     return this.ctx.runNotificationEvent("Setup", "*", payload, {
       event: "Setup",
       resumed: payload.resumed,
@@ -170,41 +167,40 @@ export class HookObservationEvents {
    * Fires when a sub-agent run begins (tools narrowed, cwd resolved).
    * Matcher: agent_type (explore|plan|worker|custom name).
    */
-  async runSubagentStart(
-    agentType: string,
-    payload: Record<string, unknown>,
-  ): Promise<SimpleHookResult> {
-    return this.ctx.runNotificationEvent("SubagentStart", agentType, { agent_type: agentType, ...payload }, {
-      event: "SubagentStart",
-      agent_type: agentType,
-      ...payload,
-    });
+  async runSubagentStart(agentType: string, payload: Record<string, unknown>): Promise<SimpleHookResult> {
+    return this.ctx.runNotificationEvent(
+      "SubagentStart",
+      agentType,
+      { agent_type: agentType, ...payload },
+      {
+        event: "SubagentStart",
+        agent_type: agentType,
+        ...payload,
+      },
+    );
   }
   /**
    * Fires when a file was written or edited by a tool. Matcher: file path
    * (regex or exact). Intended for callers after successful writes.
    */
-  async runFileChanged(payload: {
-    path: string;
-    change: "create" | "modify" | "delete";
-    tool?: string;
-  }): Promise<SimpleHookResult> {
-    return this.ctx.runNotificationEvent("FileChanged", payload.path, { path: payload.path }, {
-      event: "FileChanged",
-      path: payload.path,
-      change: payload.change,
-      tool: payload.tool,
-    });
+  async runFileChanged(payload: { path: string; change: "create" | "modify" | "delete"; tool?: string | undefined }): Promise<SimpleHookResult> {
+    return this.ctx.runNotificationEvent(
+      "FileChanged",
+      payload.path,
+      { path: payload.path },
+      {
+        event: "FileChanged",
+        path: payload.path,
+        change: payload.change,
+        tool: payload.tool,
+      },
+    );
   }
   /**
    * Fires when the session working directory changes. Matcher: "*" unless
    * matchField is set on the hook entry.
    */
-  async runCwdChanged(payload: {
-    previous: string;
-    next: string;
-    reason?: string;
-  }): Promise<SimpleHookResult> {
+  async runCwdChanged(payload: { previous: string; next: string; reason?: string | undefined }): Promise<SimpleHookResult> {
     return this.ctx.runNotificationEvent("CwdChanged", "*", payload, {
       event: "CwdChanged",
       previous: payload.previous,
@@ -216,26 +212,21 @@ export class HookObservationEvents {
    * Fires when a linked git worktree is created for isolation. Matcher: "*"
    * or regex on branch name when matchField is `branch`.
    */
-  async runWorktreeCreate(payload: {
-    path: string;
-    branch: string;
-    baseRef: string;
-    repoRoot: string;
-    label?: string;
-  }): Promise<SimpleHookResult> {
+  async runWorktreeCreate(payload: { path: string; branch: string; baseRef: string; repoRoot: string; label?: string | undefined }): Promise<SimpleHookResult> {
     return this.ctx.runNotificationEvent("WorktreeCreate", payload.branch, payload, {
       event: "WorktreeCreate",
       ...payload,
     });
   }
 
- /** Fire-and-forget notification hooks (legacy). Prefer {@link runStop} for Stop. */
-  async runSimple(
-    event: "Notification" | "Stop",
-    payload: Record<string, unknown>,
-  ): Promise<void> {
+  /** Fire-and-forget notification hooks (legacy). Prefer {@link runStop} for Stop. */
+  async runSimple(event: "Notification" | "Stop", payload: Record<string, unknown>): Promise<void> {
     for (const h of this.ctx.matching(event, "*", payload)) {
-      await this.ctx.runner.runHook(h, { event, cwd: this.ctx.cwd, ...payload });
+      await this.ctx.runner.runHook(h, {
+        event,
+        cwd: this.ctx.cwd,
+        ...payload,
+      });
     }
   }
 
@@ -246,12 +237,12 @@ export class HookObservationEvents {
    * can gate anything; the payload summarizes the batch for audit and
    * monitoring automation.
    */
-  async runPostToolBatch(payload: {
-    tools: { tool: string; isError: boolean; aborted?: boolean }[];
-  }): Promise<SimpleHookResult> {
+  async runPostToolBatch(payload: { tools: { tool: string; isError: boolean; aborted?: boolean | undefined }[] }): Promise<SimpleHookResult> {
     const warnings: string[] = [];
     const joined = payload.tools.map((t) => t.tool).join(",");
-    for (const h of this.ctx.matching("PostToolBatch", joined, { tools: joined })) {
+    for (const h of this.ctx.matching("PostToolBatch", joined, {
+      tools: joined,
+    })) {
       const r = await this.ctx.runner.runHook(h, {
         event: "PostToolBatch",
         tools: joined,
@@ -275,9 +266,9 @@ export class HookObservationEvents {
    */
   async runWorktreeRemove(payload: {
     path: string;
-    branch?: string;
-    keepBranch?: boolean;
-    agentId?: string;
+    branch?: string | undefined;
+    keepBranch?: boolean | undefined;
+    agentId?: string | undefined;
   }): Promise<SimpleHookResult> {
     const warnings: string[] = [];
     for (const h of this.ctx.matching("WorktreeRemove", "*", {})) {

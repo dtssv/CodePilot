@@ -10,9 +10,7 @@ export interface TitleBarColors {
 }
 
 export function titleBarColors(theme: "light" | "dark"): TitleBarColors {
-  return theme === "dark"
-    ? { color: "#0b0c0e", symbolColor: "#eceef1" }
-    : { color: "#f5f6f8", symbolColor: "#1a1c1f" };
+  return theme === "dark" ? { color: "#0b0c0e", symbolColor: "#eceef1" } : { color: "#f5f6f8", symbolColor: "#1a1c1f" };
 }
 
 /** Accept a theme name or an explicit `{ color, symbolColor }` pair; anything

@@ -6,11 +6,11 @@
 
 export interface OutputBudgetInput {
   /** Caller-requested total output ceiling (`maxTokens`). */
-  requestedMaxTokens?: number;
+  requestedMaxTokens?: number | undefined;
   /** Model/provider hard output ceiling, when known. */
-  hardMaxOutputTokens?: number;
+  hardMaxOutputTokens?: number | undefined;
   /** Requested thinking budget in tokens; values below the provider minimum mean off. */
-  thinkingBudget?: number;
+  thinkingBudget?: number | undefined;
   /** Provider default total output ceiling when the caller did not set one. */
   defaultMaxTokens: number;
   /** Tokens reserved for visible text / tool-call arguments after thinking. */
@@ -30,9 +30,7 @@ export interface OutputBudgetResolution {
 }
 
 function positiveInt(value: number | undefined): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value > 0
-    ? Math.floor(value)
-    : undefined;
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined;
 }
 
 /**
@@ -56,9 +54,7 @@ export function resolveOutputBudget(input: OutputBudgetInput): OutputBudgetResol
   const minThinking = Math.max(1, Math.floor(input.minThinkingBudget));
 
   const wantsThinking = thinking >= minThinking;
-  const defaultCeiling = wantsThinking
-    ? Math.max(defaultMax, thinking + answerHeadroom)
-    : defaultMax;
+  const defaultCeiling = wantsThinking ? Math.max(defaultMax, thinking + answerHeadroom) : defaultMax;
   let maxTokens = requested ?? defaultCeiling;
   let maxTokensClampedToHardCap = false;
   if (hardCap !== undefined && maxTokens > hardCap) {
@@ -99,10 +95,7 @@ export function resolveOutputBudget(input: OutputBudgetInput): OutputBudgetResol
 }
 /** Clamp an explicit OpenAI-style output ceiling to model metadata without
  * inventing a ceiling when the caller left the provider default in place. */
-export function clampExplicitMaxTokensToHardCap(
-  requestedMaxTokens: number | undefined,
-  hardMaxOutputTokens: number | undefined,
-): number | undefined {
+export function clampExplicitMaxTokensToHardCap(requestedMaxTokens: number | undefined, hardMaxOutputTokens: number | undefined): number | undefined {
   const requested = positiveInt(requestedMaxTokens);
   if (requested === undefined) return undefined;
   const hardCap = positiveInt(hardMaxOutputTokens);

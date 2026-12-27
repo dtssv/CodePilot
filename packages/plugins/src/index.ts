@@ -7,7 +7,7 @@ export * from "./declarativeTools.js";
 export * from "./gating.js";
 export * from "./install.js";
 export * from "./isolatedRuntime.js";
-export * from "./plugins-trust.js";
+export * from "./pluginsTrust.js";
 export * from "./promptSectionEval.js";
 export * from "./runtimeIpc.js";
 export * from "./runtimeRebind.js";

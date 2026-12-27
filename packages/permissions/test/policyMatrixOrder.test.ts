@@ -15,8 +15,6 @@ describe("preflight policy matrix order", () => {
       "mode-network-sandbox-defaults",
     ]);
     expect(new Set(PREFLIGHT_POLICY_MATRIX_STEPS).size).toBe(PREFLIGHT_POLICY_MATRIX_STEPS.length);
-    expect(PREFLIGHT_POLICY_MATRIX_STEPS.indexOf("ask-rules")).toBeLessThan(
-      PREFLIGHT_POLICY_MATRIX_STEPS.indexOf("allow-rules"),
-    );
+    expect(PREFLIGHT_POLICY_MATRIX_STEPS.indexOf("ask-rules")).toBeLessThan(PREFLIGHT_POLICY_MATRIX_STEPS.indexOf("allow-rules"));
   });
 });

@@ -4,37 +4,32 @@
 // Four canonical sections (Project context, Rules, Architecture decisions,
 // Discovered durable knowledge); parser also tolerates arbitrary `## <title>`.
 
-import { mkdir, readFile, writeFile, access } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { homedir } from "node:os";
-import { projectStatePath } from "@codepilot/paths/projectState.js";
+import { projectStatePath } from "@codepilot/platform/projectState.js";
 import {
   resolveMemoryTopic,
   writeAdHocMemoryNote,
   withMemoryWriteLock,
+  normalizeMemoryText,
   type AutoMemoryConfig,
   type AutoMemoryCategory,
 } from "./autoMemory.js";
 import { redactSecrets, type RedactionPattern } from "@codepilot/trust/redact.js";
-import { resolveRepoRoot } from "@codepilot/gitops/worktree.js";
-import { openTrustStore, resolveProjectTrust } from "@codepilot/trust/projectTrust.js";
+import { resolveRepoRoot } from "@codepilot/platform/worktree.js";
+import { projectTrust } from "@codepilot/trust/projectTrust.js";
 
 /** Options carried with a memory_write tool call into the sink. */
 export interface MemoryWriteOpts {
-  topic?: string;
-  category?: AutoMemoryCategory;
+  topic?: string | undefined;
+  category?: AutoMemoryCategory | undefined;
 }
 
 /** Durable memory write endpoint; the session wires FileMemorySink into the tool. */
 export interface MemorySink {
-  write(
-    scope: "project" | "user",
-    title: string,
-    content: string,
-    section?: string,
-    opts?: MemoryWriteOpts,
-  ): Promise<string>;
+  write(scope: "project" | "user", title: string, content: string, section?: string, opts?: MemoryWriteOpts): Promise<string>;
 }
 
 /** Legacy / shareable name still *read* from the workspace tree. */
@@ -47,13 +42,7 @@ const AGENTS_MEMORY_NAME = "AGENTS.md";
  * (first = highest). Override/local variants win over the formal file of the
  * same family; identical content is read only once.
  */
-const MEMORY_CANDIDATE_NAMES = [
-  PROJECT_MEMORY_NAME,
-  "AGENTS.override.md",
-  AGENTS_MEMORY_NAME,
-  "CLAUDE.local.md",
-  "CLAUDE.md",
-] as const;
+const MEMORY_CANDIDATE_NAMES = [PROJECT_MEMORY_NAME, "AGENTS.override.md", AGENTS_MEMORY_NAME, "CLAUDE.local.md", "CLAUDE.md"] as const;
 /** Agent-written project memory filename under the project-state root. */
 const PROJECT_STATE_MEMORY_NAME = "MEMORY.md";
 const USER_MEMORY_PATH = join(homedir(), ".codepilot", "MEMORY.md");
@@ -64,34 +53,29 @@ export function projectMemoryPath(cwd: string): string {
 }
 
 /** Canonical sections for CODEPILOT.md / MEMORY.md. */
-export const MEMORY_SECTIONS = [
-  "Project context",
-  "Rules",
-  "Architecture decisions",
-  "Discovered durable knowledge",
-] as const;
+export const MEMORY_SECTIONS = ["Project context", "Rules", "Architecture decisions", "Discovered durable knowledge"] as const;
 
 type MemorySection = (typeof MEMORY_SECTIONS)[number];
 
 export interface MemoryContents {
   /** Workspace instruction files (CODEPILOT.md / AGENTS.md / CLAUDE.md, nearest
    * first). Injected verbatim — these are the repo's rules, not notes. */
-  instructions?: string;
-  project?: string;
-  user?: string;
+  instructions?: string | undefined;
+  project?: string | undefined;
+  user?: string | undefined;
   /** Progressive index (~/.codepilot/memory/<hash>/MEMORY.md) — bullets + topic paths. */
-  progressive?: string;
+  progressive?: string | undefined;
 }
 
 /** A single section's contents, parsed from a memory file. */
 interface ParsedMemory {
- /** Map of section name → body. Always contains all MEMORY_SECTIONS keys. */
+  /** Map of section name → body. Always contains all MEMORY_SECTIONS keys. */
   sections: Record<MemorySection, string>;
- /** Sections outside the canonical four (legacy / ad-hoc). */
+  /** Sections outside the canonical four (legacy / ad-hoc). */
   extras: Array<{ title: string; body: string }>;
- /** True if the original file lacked any `## <title>` headers. */
+  /** True if the original file lacked any `## <title>` headers. */
   unstructured: boolean;
- /** Raw text for callers that want to fall back to the full file. */
+  /** Raw text for callers that want to fall back to the full file. */
   raw: string;
 }
 
@@ -102,12 +86,12 @@ export async function readMemory(cwd: string): Promise<MemoryContents> {
   try {
     out.project = await readFile(projectMemoryPath(cwd), "utf-8");
   } catch {
- /* missing */
+    /* missing */
   }
   try {
     out.user = await readFile(USER_MEMORY_PATH, "utf-8");
   } catch {
- /* missing */
+    /* missing */
   }
   return out;
 }
@@ -127,13 +111,15 @@ export interface InstructionLayer {
 }
 
 /** Collect instruction files walking upward from `cwd` (nearest first),
- * stopping at the repo ceiling. Exported for edit-triggered deeper-subtree
- * injection: the session diffs the edited path's chain against the startup
- * chain to find governance the model has not seen. */
+ * stopping at the repo ceiling. Empty for a project the user has not trusted:
+ * this is the only reader of instruction files, so nothing can bypass the
+ * check. The edit-triggered injection calls it for the edited directory, which
+ * may belong to another project with a decision of its own. */
 export async function collectInstructionLayers(
   cwd: string,
-  opts?: { walkToHome?: boolean },
+  opts?: { walkToHome?: boolean | undefined; trusted?: boolean | undefined },
 ): Promise<InstructionLayer[]> {
+  if (!(opts?.trusted ?? projectTrust(cwd).trusted)) return [];
   const layers: InstructionLayer[] = [];
   const home = homedir();
   let start = resolve(cwd);
@@ -144,7 +130,7 @@ export async function collectInstructionLayers(
   } catch {
     /* cwd may not exist yet — fall back to the resolved path */
   }
-  const ceiling = opts?.walkToHome ? home : (await resolveRepoRoot(start)) ?? start;
+  const ceiling = opts?.walkToHome ? home : ((await resolveRepoRoot(start)) ?? start);
   // Content already injected (trimmed) — dedup across names and levels.
   const seen = new Set<string>();
   let dir = start;
@@ -183,10 +169,7 @@ const INSTRUCTION_LAYER_SEPARATOR = "\n\n---\n\n";
  * collecting instruction files (nearest first), stopping at the git toplevel
  * (or home with `walkToHome`).
  */
-export async function readLayeredProjectMemory(
-  cwd: string,
-  opts?: { walkToHome?: boolean },
-): Promise<string | undefined> {
+export async function readLayeredProjectMemory(cwd: string, opts?: { walkToHome?: boolean | undefined }): Promise<string | undefined> {
   const layers = await collectInstructionLayers(cwd, opts);
   if (layers.length === 0) return undefined;
   return layers.map((l) => l.text).join(INSTRUCTION_LAYER_SEPARATOR);
@@ -203,14 +186,12 @@ const PROJECT_INSTRUCTIONS_MAX_BYTES = 32 * 1024;
  */
 export async function readProjectInstructions(
   cwd: string,
-  opts?: { walkToHome?: boolean; maxBytes?: number; trusted?: boolean },
+  opts?: {
+    walkToHome?: boolean | undefined;
+    maxBytes?: number | undefined;
+    trusted?: boolean | undefined;
+  },
 ): Promise<string | undefined> {
-  // Project instructions are system-prompt-level injection: they load only
-  // for trusted projects. Resolution is cheap (a small JSON read) and
-  // self-contained so a mid-session /trust grant takes effect on the next
-  // prompt rebuild without threading state through every caller.
-  const trusted = opts?.trusted ?? (await resolveProjectTrust({ cwd, store: openTrustStore() }));
-  if (!trusted) return undefined;
   const layers = await collectInstructionLayers(cwd, opts);
   if (layers.length === 0) return undefined;
   const max = opts?.maxBytes ?? PROJECT_INSTRUCTIONS_MAX_BYTES;
@@ -224,8 +205,7 @@ export async function readProjectInstructions(
   // that point there is nothing left to drop.
   const sepBytes = Buffer.byteLength(INSTRUCTION_LAYER_SEPARATOR, "utf-8");
   const costOf = (arr: InstructionLayer[]): number =>
-    arr.reduce((sum, l) => sum + Buffer.byteLength(l.text, "utf-8"), 0) +
-    (arr.length > 0 ? sepBytes * (arr.length - 1) : 0);
+    arr.reduce((sum, l) => sum + Buffer.byteLength(l.text, "utf-8"), 0) + (arr.length > 0 ? sepBytes * (arr.length - 1) : 0);
 
   const kept = [...layers];
   while (kept.length > 1 && costOf(kept) > max) kept.pop();
@@ -233,11 +213,7 @@ export async function readProjectInstructions(
 
   const notes: string[] = [];
   if (dropped.length > 0) {
-    notes.push(
-      `${dropped.length} outer instruction layer(s) omitted for budget: ` +
-        dropped.map((l) => l.source).join(", ") +
-        ` — read_file them for the rest`,
-    );
+    notes.push(`${dropped.length} outer instruction layer(s) omitted for budget: ${dropped.map((l) => l.source).join(", ")} — read_file them for the rest`);
   }
 
   let text = kept.map((l) => l.text).join(INSTRUCTION_LAYER_SEPARATOR);
@@ -247,13 +223,10 @@ export async function readProjectInstructions(
     let end = max;
     while (end > 0 && (buf[end]! & 0xc0) === 0x80) end--;
     text = buf.subarray(0, end).toString("utf-8");
-    notes.unshift(
-      `instructions truncated at ${max} bytes of ${buf.length}; ` +
-        `read_file the source files named in the <!-- from … --> markers for the rest`,
-    );
+    notes.unshift(`instructions truncated at ${max} bytes of ${buf.length}; read_file the source files named in the <!-- from … --> markers for the rest`);
   }
   if (notes.length === 0) return text;
-  return text + `\n\n[... ${notes.join("; ")}]`;
+  return `${text}\n\n[... ${notes.join("; ")}]`;
 }
 
 /** Max recursion depth for @import expansion. */
@@ -272,20 +245,18 @@ async function expandImports(text: string, baseDir: string, depth: number): Prom
   let last = 0;
   for (const m of text.matchAll(IMPORT_RE)) {
     const matchStart = m.index ?? 0;
- // Keep the text before the @token (including its leading whitespace).
+    // Keep the text before the @token (including its leading whitespace).
     out.push(text.slice(last, matchStart));
     const rawPath = m[1]!;
- // Resolve ~ to home, otherwise relative to baseDir.
-    const resolved = rawPath.startsWith("~")
-      ? join(homedir(), rawPath.slice(1))
-      : resolve(baseDir, rawPath);
+    // Resolve ~ to home, otherwise relative to baseDir.
+    const resolved = rawPath.startsWith("~") ? join(homedir(), rawPath.slice(1)) : resolve(baseDir, rawPath);
     try {
       const imported = await readFile(resolved, "utf-8");
- // Recurse, relative to the imported file's directory.
+      // Recurse, relative to the imported file's directory.
       const sub = await expandImports(imported, dirname(resolved), depth + 1);
       out.push(`<!-- @import ${rawPath} from ${resolved} -->\n${sub.trim()}`);
     } catch {
- // Missing import — leave the literal token so the model can see it.
+      // Missing import — leave the literal token so the model can see it.
       out.push(`@${rawPath}`);
     }
     last = (m.index ?? 0) + m[0]!.length;
@@ -299,7 +270,7 @@ export function parseMemory(raw: string | undefined): ParsedMemory {
   const empty: ParsedMemory = {
     sections: {
       "Project context": "",
-      "Rules": "",
+      Rules: "",
       "Architecture decisions": "",
       "Discovered durable knowledge": "",
     },
@@ -316,7 +287,7 @@ export function parseMemory(raw: string | undefined): ParsedMemory {
     if (m) headerIndex.push({ title: m[1]!, line: i });
   }
   if (headerIndex.length === 0) {
- // Treat the whole file as "Project context".
+    // Treat the whole file as "Project context".
     return {
       sections: { ...empty.sections, "Project context": raw.trim() },
       extras: [],
@@ -338,7 +309,7 @@ export function parseMemory(raw: string | undefined): ParsedMemory {
       extras.push({ title, body });
     }
   }
- // Capture any preamble above the first `##` heading.
+  // Capture any preamble above the first `##` heading.
   const preamble = lines.slice(0, headerIndex[0]!.line).join("\n").trim();
   if (preamble) {
     extras.unshift({ title: "_preamble", body: preamble });
@@ -349,23 +320,14 @@ export function parseMemory(raw: string | undefined): ParsedMemory {
 /** Heading titles that mark a user-authored "compact instructions" block in a
  * project memory file (CODEPILOT.md / AGENTS.md / CLAUDE.md). Matched
  * case-insensitively; every matching section's body is collected. */
-const COMPACT_INSTRUCTION_TITLES = [
-  "compact instructions",
-  "compaction instructions",
-  "summary instructions",
-  "压缩指令",
-  "压缩说明",
-];
+const COMPACT_INSTRUCTION_TITLES = ["compact instructions", "compaction instructions", "summary instructions", "压缩指令", "压缩说明"];
 
 /**
  * Extract the user's "compact instructions" from layered project memory.
  * Returns the concatenated bodies (deduped) of every `## Compact Instructions`-style
  * section, or undefined when none is present.
  */
-export async function readCompactInstructions(
-  cwd: string,
-  opts?: { walkToHome?: boolean },
-): Promise<string | undefined> {
+export async function readCompactInstructions(cwd: string, opts?: { walkToHome?: boolean | undefined }): Promise<string | undefined> {
   const raw = await readLayeredProjectMemory(cwd, opts);
   return extractCompactInstructions(raw);
 }
@@ -415,21 +377,14 @@ export class FileMemorySink implements MemorySink {
   constructor(
     private readonly cwd: string,
     private readonly opts?: {
-      autoMemory?: AutoMemoryConfig | false;
+      autoMemory?: AutoMemoryConfig | false | undefined;
       /** Deployment redaction patterns applied on top of the built-in floor. */
-      redactPatterns?: readonly RedactionPattern[];
+      redactPatterns?: readonly RedactionPattern[] | undefined;
     },
   ) {}
 
-  async write(
-    scope: "project" | "user",
-    title: string,
-    content: string,
-    section?: string,
-    writeOpts?: MemoryWriteOpts,
-  ): Promise<string> {
-    const path =
-      scope === "project" ? projectMemoryPath(this.cwd) : USER_MEMORY_PATH;
+  async write(scope: "project" | "user", title: string, content: string, section?: string, writeOpts?: MemoryWriteOpts): Promise<string> {
+    const path = scope === "project" ? projectMemoryPath(this.cwd) : USER_MEMORY_PATH;
     const target = canonicaliseSection(section) ?? classifySection(title, content);
     const stamp = new Date().toISOString().slice(0, 10);
     // Redact secrets before anything reaches disk — a credential the agent put
@@ -451,24 +406,28 @@ export class FileMemorySink implements MemorySink {
       // Keep MEMORY.md lean: long bodies live in progressive notes/;
       // the section only keeps a short blurb + pointer when spilling.
       const { blurb, spilled } = spillBlurb(body);
+      const stored = spilled ? blurb : body;
+      if (existing && normalizeMemoryText(existing).includes(normalizeMemoryText(stored))) {
+        return;
+      }
       const block = spilled
         ? `\n### ${title} (${stamp})\n\n${blurb}\n\n_Full note in progressive memory (\`~/.codepilot/memory/<hash>/notes/\`)._\n`
         : `\n### ${title} (${stamp})\n\n${body}\n`;
-      parsed.sections[target] = (parsed.sections[target] || "").trimEnd() + "\n" + block;
+      parsed.sections[target] = `${(parsed.sections[target] || "").trimEnd()}\n${block}`;
       const newText = renderMemory(parsed);
       await mkdir(join(path, ".."), { recursive: true }).catch(() => undefined);
       await writeFile(path, newText, "utf-8");
     });
 
     const am = this.opts?.autoMemory;
-    if (am !== false && (am?.enabled !== false)) {
+    if (am !== false && am?.enabled !== false) {
       const resolved = resolveMemoryTopic({
         scope,
         section: section ?? target,
         title,
         content: body,
-        topic: writeOpts?.topic,
-        category: writeOpts?.category,
+        ...(writeOpts?.topic !== undefined ? { topic: writeOpts.topic } : {}),
+        ...(writeOpts?.category !== undefined ? { category: writeOpts.category } : {}),
       });
       await writeAdHocMemoryNote(
         this.cwd,
@@ -493,7 +452,7 @@ function spillBlurb(body: string): { blurb: string; spilled: boolean } {
   if (body.length <= MEMORY_BLURB_CHARS) return { blurb: body, spilled: false };
   const cut = body.slice(0, MEMORY_BLURB_CHARS);
   const at = Math.max(cut.lastIndexOf("\n"), cut.lastIndexOf(". "));
-  const blurb = (at > 80 ? cut.slice(0, at + 1) : cut).trimEnd() + "…";
+  const blurb = `${(at > 80 ? cut.slice(0, at + 1) : cut).trimEnd()}…`;
   return { blurb, spilled: true };
 }
 
@@ -524,19 +483,16 @@ export function renderMemory(parsed: ParsedMemory): string {
       out.push(`## ${sec}`, "", "_(none yet)_", "");
     }
   }
-  return out.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd() + "\n";
+  return `${out
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trimEnd()}\n`;
 }
 
 /** Summarise memory for system-prompt injection. Truncates intelligently. */
-export function summariseMemory(
-  contents: MemoryContents,
-  maxChars = 4000
-): MemoryContents {
+export function summariseMemory(contents: MemoryContents, maxChars = 4000): MemoryContents {
   const out: MemoryContents = {};
-  for (const [k, v] of Object.entries(contents) as [
-    keyof MemoryContents,
-    string | undefined
-  ][]) {
+  for (const [k, v] of Object.entries(contents) as [keyof MemoryContents, string | undefined][]) {
     if (!v) continue;
     if (v.length <= maxChars) {
       out[k] = v;
@@ -554,15 +510,12 @@ export function summariseMemory(
  */
 export function summariseMemoryText(text: string, maxChars: number): string {
   const lines = text.split(/\r?\n/);
- // Threshold: if under 200 lines, use the simple prefix; otherwise section.
+  // Threshold: if under 200 lines, use the simple prefix; otherwise section.
   if (lines.length <= 200) {
-    return (
-      text.slice(0, maxChars) +
-      `\n\n[...truncated, ${text.length - maxChars} more chars]`
-    );
+    return `${text.slice(0, maxChars)}\n\n[...truncated, ${text.length - maxChars} more chars]`;
   }
   const parsed = parseMemory(text);
- // For each canonical section, keep the first 20 non-empty lines.
+  // For each canonical section, keep the first 20 non-empty lines.
   const summary: string[] = [];
   for (const sec of MEMORY_SECTIONS) {
     const body = parsed.sections[sec];
@@ -576,27 +529,12 @@ export function summariseMemoryText(text: string, maxChars: number): string {
       if (l.trim().length > 0) count++;
       if (count >= 20) break;
     }
-    summary.push(`## ${sec}\n${head.join("\n").trimEnd()}\n[...truncated, ${
-      sectionLines.length - count
-    } more lines]`);
+    summary.push(`## ${sec}\n${head.join("\n").trimEnd()}\n[...truncated, ${sectionLines.length - count} more lines]`);
   }
   if (summary.length === 0) {
-    return (
-      text.slice(0, maxChars) +
-      `\n\n[...truncated, ${text.length - maxChars} more chars]`
-    );
+    return `${text.slice(0, maxChars)}\n\n[...truncated, ${text.length - maxChars} more chars]`;
   }
   const joined = summary.join("\n\n");
   if (joined.length <= maxChars) return joined;
-  return joined.slice(0, maxChars) + `\n\n[...truncated ${joined.length - maxChars} chars]`;
-}
-
-/** True if a memory file exists. */
-async function memoryFileExists(path: string): Promise<boolean> {
-  try {
-    await access(path);
-    return true;
-  } catch {
-    return false;
-  }
+  return `${joined.slice(0, maxChars)}\n\n[...truncated ${joined.length - maxChars} chars]`;
 }

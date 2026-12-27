@@ -9,14 +9,14 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 /** Signed-catalog loader port — wired by the composition layer. */
-type SignedCatalogLoader = <T>(kind: string, opts?: { force?: boolean }) => Promise<{ data: T }>;
+type SignedCatalogLoader = <T>(kind: string, opts?: { force?: boolean | undefined }) => Promise<{ data: T }>;
 let catalogLoader: SignedCatalogLoader | undefined;
 export function registerMcpCatalogLoader(fn: SignedCatalogLoader): void {
   catalogLoader = fn;
 }
 import { INLINE_MCP_MARKETS_SEED } from "./mcpMarketsSeed.js";
 import { McpManager } from "./mcp.js";
-import type { McpServerConfigEntry } from "./mcp-types.js";
+import type { McpServerConfigEntry } from "./mcpTypes.js";
 
 export interface McpMarketLink {
   id: string;
@@ -26,8 +26,8 @@ export interface McpMarketLink {
 }
 
 interface McpMarketsDoc {
-  version?: number;
-  markets?: McpMarketLink[];
+  version?: number | undefined;
+  markets?: McpMarketLink[] | undefined;
 }
 
 function bundledMarkets(): McpMarketLink[] {
@@ -45,7 +45,7 @@ function bundledMarkets(): McpMarketLink[] {
 }
 
 /** Open MCP marketplaces for users to browse in the browser. */
-export async function listMcpMarkets(opts?: { force?: boolean }): Promise<McpMarketLink[]> {
+export async function listMcpMarkets(opts?: { force?: boolean | undefined }): Promise<McpMarketLink[]> {
   try {
     if (!catalogLoader) throw new Error("catalog loader not wired");
     const { data } = await catalogLoader<McpMarketsDoc>("mcp-markets", opts);
@@ -79,10 +79,7 @@ export interface InstallMcpJsonResult {
  * Merge a pasted mcpServers JSON blob into ~/.codepilot/mcp.json.
  * Accepts full `{ "mcpServers": { ... } }` or a single server object with a name.
  */
-export async function installMcpJson(
-  raw: string,
-  opts?: { mcpConfigPath?: string; name?: string },
-): Promise<InstallMcpJsonResult> {
+export async function installMcpJson(raw: string, opts?: { mcpConfigPath?: string | undefined; name?: string | undefined }): Promise<InstallMcpJsonResult> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -122,18 +119,11 @@ export async function installMcpJson(
   const mcpPath = opts?.mcpConfigPath ?? defaultMcpConfigPath();
   await mkdir(join(mcpPath, ".."), { recursive: true });
   const cfg = await readJson(mcpPath);
-  const servers =
-    (cfg.mcpServers as Record<string, unknown> | undefined) ??
-    (cfg.servers as Record<string, unknown> | undefined) ??
-    {};
+  const servers = (cfg.mcpServers as Record<string, unknown> | undefined) ?? (cfg.servers as Record<string, unknown> | undefined) ?? {};
   for (const [k, v] of Object.entries(incoming)) {
     servers[k] = v;
   }
-  await writeFile(
-    mcpPath,
-    JSON.stringify({ ...cfg, mcpServers: servers }, null, 2) + "\n",
-    "utf-8",
-  );
+  await writeFile(mcpPath, `${JSON.stringify({ ...cfg, mcpServers: servers }, null, 2)}\n`, "utf-8");
   return {
     mcpConfigPath: mcpPath,
     names,
@@ -146,9 +136,9 @@ export interface InstalledMcpServer {
   enabled: boolean;
   /** Short summary for the UI (command / url), no secrets. */
   summary: string;
-  command?: string;
-  url?: string;
-  type?: string;
+  command?: string | undefined;
+  url?: string | undefined;
+  type?: string | undefined;
 }
 
 function summarizeServer(cfg: Record<string, unknown>): string {
@@ -157,17 +147,13 @@ function summarizeServer(cfg: Record<string, unknown>): string {
     return `${typ ?? "http"} · ${cfg.url}`;
   }
   const cmd = typeof cfg.command === "string" ? cfg.command : "";
-  const args = Array.isArray(cfg.args)
-    ? cfg.args.filter((a): a is string => typeof a === "string")
-    : [];
+  const args = Array.isArray(cfg.args) ? cfg.args.filter((a): a is string => typeof a === "string") : [];
   const line = [cmd, ...args].filter(Boolean).join(" ").trim();
   return line || (typ ?? "stdio");
 }
 
 /** List MCP servers from `~/.codepilot/mcp.json` (Settings → 自定义连接器). */
-export async function listInstalledMcpServers(opts?: {
-  mcpConfigPath?: string;
-}): Promise<InstalledMcpServer[]> {
+export async function listInstalledMcpServers(opts?: { mcpConfigPath?: string | undefined }): Promise<InstalledMcpServer[]> {
   const path = opts?.mcpConfigPath ?? defaultMcpConfigPath();
   const cfg = await readJson(path);
   const servers = (cfg.mcpServers ?? cfg.servers ?? {}) as Record<string, unknown>;
@@ -192,7 +178,7 @@ export async function listInstalledMcpServers(opts?: {
 export async function setMcpServerEnabled(
   name: string,
   enabled: boolean,
-  opts?: { mcpConfigPath?: string },
+  opts?: { mcpConfigPath?: string | undefined },
 ): Promise<{ name: string; enabled: boolean; message: string }> {
   const trimmed = name.trim();
   if (!trimmed) throw new Error("MCP 名称不能为空");
@@ -212,17 +198,11 @@ export async function setMcpServerEnabled(
     servers[trimmed] = { ...entry, disabled: true };
   }
   await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(
-    path,
-    JSON.stringify({ ...cfg, mcpServers: servers }, null, 2) + "\n",
-    "utf-8",
-  );
+  await writeFile(path, `${JSON.stringify({ ...cfg, mcpServers: servers }, null, 2)}\n`, "utf-8");
   return {
     name: trimmed,
     enabled,
-    message: enabled
-      ? `已启用「${trimmed}」。新会话生效。`
-      : `已停用「${trimmed}」。配置仍保留。`,
+    message: enabled ? `已启用「${trimmed}」。新会话生效。` : `已停用「${trimmed}」。配置仍保留。`,
   };
 }
 
@@ -234,12 +214,12 @@ interface McpCapabilityTool {
 interface McpCapabilityResource {
   uri: string;
   name: string;
-  description?: string;
+  description?: string | undefined;
 }
 
 interface McpCapabilityPrompt {
   name: string;
-  description?: string;
+  description?: string | undefined;
 }
 
 export interface InspectMcpServerResult {
@@ -248,21 +228,16 @@ export interface InspectMcpServerResult {
   tools: McpCapabilityTool[];
   resources: McpCapabilityResource[];
   prompts: McpCapabilityPrompt[];
-  error?: string;
+  error?: string | undefined;
   /** True when the failure looks like missing / expired OAuth. */
-  needsAuth?: boolean;
+  needsAuth?: boolean | undefined;
 }
 
 function looksLikeAuthError(message: string): boolean {
-  return /\b401\b|unauthori[sz]ed|www-authenticate|oauth|login required|access.?token/i.test(
-    message,
-  );
+  return /\b401\b|unauthori[sz]ed|www-authenticate|oauth|login required|access.?token/i.test(message);
 }
 
-async function loadEnabledServerEntry(
-  name: string,
-  mcpConfigPath?: string,
-): Promise<McpServerConfigEntry> {
+async function loadEnabledServerEntry(name: string, mcpConfigPath?: string): Promise<McpServerConfigEntry> {
   const path = mcpConfigPath ?? defaultMcpConfigPath();
   const cfg = await readJson(path);
   const servers = (cfg.mcpServers ?? cfg.servers ?? {}) as Record<string, unknown>;
@@ -282,9 +257,9 @@ async function loadEnabledServerEntry(
 export async function inspectMcpServer(
   name: string,
   opts?: {
-    mcpConfigPath?: string;
-    cwd?: string;
-    openAuthUrl?: ((server: string, url: string) => void | Promise<void>) | null;
+    mcpConfigPath?: string | undefined;
+    cwd?: string | undefined;
+    openAuthUrl?: ((server: string, url: string) => void | Promise<void>) | null | undefined;
   },
 ): Promise<InspectMcpServerResult> {
   const trimmed = name.trim();
@@ -336,7 +311,7 @@ export async function inspectMcpServer(
 interface AuthorizeMcpServerResult {
   name: string;
   authorized: boolean;
-  error?: string;
+  error?: string | undefined;
 }
 
 /** Sign out of an OAuth-enabled MCP server by deleting the persisted
@@ -344,15 +319,18 @@ interface AuthorizeMcpServerResult {
  * out of a server that was never authorized is a truthful no-op. Callers
  * holding a live manager should reconnect the server afterwards so the
  * running connection drops its token as well. */
-export async function signOutMcpServer(
-  name: string,
-  opts?: { cwd?: string },
-): Promise<{ name: string; removed: boolean }> {
+export async function signOutMcpServer(name: string, opts?: { cwd?: string | undefined }): Promise<{ name: string; removed: boolean }> {
   const trimmed = name.trim();
   if (!trimmed) throw new Error("MCP server name required");
   const cwd = opts?.cwd ?? process.cwd();
-  const { loadTokenBundle, clearTokenBundle } = await import("@codepilot/mcp/mcpOAuth.js");
+  const { loadTokenBundle, clearTokenBundle, revokeToken } = await import("./mcpOAuth.js");
   const existing = await loadTokenBundle(cwd, trimmed);
+  if (existing?.revocationEndpoint && existing.clientId) {
+    await revokeToken(existing.revocationEndpoint, existing.accessToken, existing.clientId).catch(() => undefined);
+    if (existing.refreshToken) {
+      await revokeToken(existing.revocationEndpoint, existing.refreshToken, existing.clientId).catch(() => undefined);
+    }
+  }
   await clearTokenBundle(cwd, trimmed);
   return { name: trimmed, removed: existing !== null };
 }
@@ -365,16 +343,14 @@ export async function authorizeMcpServer(
   name: string,
   opts: {
     openAuthUrl: (server: string, url: string) => void | Promise<void>;
-    mcpConfigPath?: string;
-    cwd?: string;
+    mcpConfigPath?: string | undefined;
+    cwd?: string | undefined;
   },
 ): Promise<AuthorizeMcpServerResult> {
   const trimmed = name.trim();
   if (!trimmed) throw new Error("MCP 名称不能为空");
   const entry = await loadEnabledServerEntry(trimmed, opts.mcpConfigPath);
-  const hasRemoteUrl =
-    typeof (entry as { url?: unknown }).url === "string" &&
-    Boolean((entry as { url?: string }).url?.trim());
+  const hasRemoteUrl = typeof (entry as { url?: unknown | undefined }).url === "string" && Boolean((entry as { url?: string | undefined }).url?.trim());
   if (!hasRemoteUrl) {
     return {
       name: trimmed,

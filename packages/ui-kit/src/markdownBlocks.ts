@@ -7,14 +7,19 @@ export type Align = "left" | "center" | "right" | undefined;
 
 export interface CanonicalListItem {
   text: string;
-  task?: boolean;
-  done?: boolean;
+  task?: boolean | undefined;
+  done?: boolean | undefined;
 }
 
 export type CanonicalBlock =
   | { kind: "code"; lang: string | undefined; lines: string[] }
   | { kind: "heading"; level: number; text: string }
-  | { kind: "list"; ordered: boolean; start: number; items: CanonicalListItem[] }
+  | {
+      kind: "list";
+      ordered: boolean;
+      start: number;
+      items: CanonicalListItem[];
+    }
   | { kind: "quote"; text: string }
   | { kind: "table"; header: string[]; align: Align[]; rows: string[][] }
   | { kind: "rule"; text: string }
@@ -84,7 +89,11 @@ export function parseMarkdownBlocks(src: string): CanonicalBlock[] {
 
     const heading = line.match(HEADING);
     if (heading) {
-      blocks.push({ kind: "heading", level: heading[1]!.length, text: heading[2] ?? "" });
+      blocks.push({
+        kind: "heading",
+        level: heading[1]!.length,
+        text: heading[2] ?? "",
+      });
       i++;
       continue;
     }

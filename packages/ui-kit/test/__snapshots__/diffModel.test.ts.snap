@@ -1,0 +1,252 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`parseGitDiffModels > snapshots side-by-side and unified rendering rows 1`] = `
+[
+  {
+    "kind": "meta",
+    "line": {
+      "kind": "meta",
+      "spans": [
+        {
+          "kind": "same",
+          "text": "@@ -1,2 +1,2 @@",
+        },
+      ],
+      "text": "@@ -1,2 +1,2 @@",
+    },
+    "prefix": "",
+  },
+  {
+    "kind": "remove",
+    "line": {
+      "kind": "remove",
+      "oldNo": 1,
+      "spans": [
+        {
+          "kind": "same",
+          "text": "const name = ",
+        },
+        {
+          "kind": "del",
+          "text": ""old";",
+        },
+      ],
+      "text": "const name = "old";",
+    },
+    "prefix": "-",
+  },
+  {
+    "kind": "add",
+    "line": {
+      "kind": "add",
+      "newNo": 1,
+      "spans": [
+        {
+          "kind": "same",
+          "text": "const name = ",
+        },
+        {
+          "kind": "add",
+          "text": ""new";",
+        },
+      ],
+      "text": "const name = "new";",
+    },
+    "prefix": "+",
+  },
+  {
+    "kind": "context",
+    "line": {
+      "kind": "context",
+      "newNo": 2,
+      "oldNo": 2,
+      "spans": [
+        {
+          "kind": "same",
+          "text": "keep();",
+        },
+      ],
+      "text": "keep();",
+    },
+    "prefix": " ",
+  },
+]
+`;
+
+exports[`parseGitDiffModels > snapshots side-by-side and unified rendering rows 2`] = `
+[
+  {
+    "kind": "meta",
+    "meta": {
+      "kind": "meta",
+      "spans": [
+        {
+          "kind": "same",
+          "text": "@@ -1,2 +1,2 @@",
+        },
+      ],
+      "text": "@@ -1,2 +1,2 @@",
+    },
+  },
+  {
+    "kind": "change",
+    "left": {
+      "kind": "remove",
+      "lineNo": 1,
+      "spans": [
+        {
+          "kind": "same",
+          "text": "const name = ",
+        },
+        {
+          "kind": "del",
+          "text": ""old";",
+        },
+      ],
+      "text": "const name = "old";",
+    },
+    "right": {
+      "kind": "add",
+      "lineNo": 1,
+      "spans": [
+        {
+          "kind": "same",
+          "text": "const name = ",
+        },
+        {
+          "kind": "add",
+          "text": ""new";",
+        },
+      ],
+      "text": "const name = "new";",
+    },
+  },
+  {
+    "kind": "context",
+    "left": {
+      "kind": "context",
+      "lineNo": 2,
+      "spans": [
+        {
+          "kind": "same",
+          "text": "keep();",
+        },
+      ],
+      "text": "keep();",
+    },
+    "right": {
+      "kind": "context",
+      "lineNo": 2,
+      "spans": [
+        {
+          "kind": "same",
+          "text": "keep();",
+        },
+      ],
+      "text": "keep();",
+    },
+  },
+]
+`;
+
+exports[`parseGitDiffModels > snapshots side-by-side and unified rendering rows 3`] = `
+[
+  {
+    "kind": "meta",
+    "meta": {
+      "kind": "meta",
+      "spans": [
+        {
+          "kind": "same",
+          "text": "binary file",
+        },
+      ],
+      "text": "binary file",
+    },
+  },
+]
+`;
+
+exports[`parseGitDiffModels > snapshots the review model summary for large files 1`] = `
+{
+  "added": 1,
+  "count": 4001,
+  "head": [
+    {
+      "kind": "context",
+      "newNo": 1,
+      "oldNo": 1,
+      "spans": [
+        {
+          "kind": "same",
+          "text": "line 0",
+        },
+      ],
+      "text": "line 0",
+    },
+    {
+      "kind": "context",
+      "newNo": 2,
+      "oldNo": 2,
+      "spans": [
+        {
+          "kind": "same",
+          "text": "line 1",
+        },
+      ],
+      "text": "line 1",
+    },
+    {
+      "kind": "context",
+      "newNo": 3,
+      "oldNo": 3,
+      "spans": [
+        {
+          "kind": "same",
+          "text": "line 2",
+        },
+      ],
+      "text": "line 2",
+    },
+  ],
+  "removed": 1,
+  "tail": [
+    {
+      "kind": "context",
+      "newNo": 3998,
+      "oldNo": 3998,
+      "spans": [
+        {
+          "kind": "same",
+          "text": "line 3997",
+        },
+      ],
+      "text": "line 3997",
+    },
+    {
+      "kind": "context",
+      "newNo": 3999,
+      "oldNo": 3999,
+      "spans": [
+        {
+          "kind": "same",
+          "text": "line 3998",
+        },
+      ],
+      "text": "line 3998",
+    },
+    {
+      "kind": "context",
+      "newNo": 4000,
+      "oldNo": 4000,
+      "spans": [
+        {
+          "kind": "same",
+          "text": "line 3999",
+        },
+      ],
+      "text": "line 3999",
+    },
+  ],
+}
+`;

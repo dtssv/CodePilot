@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createSession, getSessionsDir } from "../src/session/session.js";
+import { createSession, getSessionsDir } from "@codepilot/session/session.js";
 import type { Event } from "../src/types.js";
 
 let workDir: string;
@@ -23,17 +23,19 @@ afterEach(() => {
  * "successful" compaction the transcript may stay over a very small budget. */
 function stubTinySummary(): void {
   const enc = new TextEncoder();
-  vi.stubGlobal("fetch", async () =>
-    new Response(
-      new ReadableStream<Uint8Array>({
-        start(c) {
-          c.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"S"}}]}\n\n'));
-          c.enqueue(enc.encode("data: [DONE]\n\n"));
-          c.close();
-        },
-      }),
-      { status: 200, headers: { "content-type": "text/event-stream" } },
-    ),
+  vi.stubGlobal(
+    "fetch",
+    async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"S"}}]}\n\n'));
+            c.enqueue(enc.encode("data: [DONE]\n\n"));
+            c.close();
+          },
+        }),
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      ),
   );
 }
 
@@ -45,14 +47,19 @@ describe("auto-compaction circuit breaker", () => {
     // tail below the (tiny) trigger — every auto attempt stays "still full".
     const lines: string[] = [];
     for (let i = 0; i < 40; i++) {
-      lines.push(JSON.stringify({
-        type: "message", id: `u${i}`, role: "user", pinned: true,
-        content: [{ type: "text", text: `turn ${i} ${"word ".repeat(40)}` }],
-      }));
+      lines.push(
+        JSON.stringify({
+          type: "message",
+          id: `u${i}`,
+          role: "user",
+          pinned: true,
+          content: [{ type: "text", text: `turn ${i} ${"word ".repeat(40)}` }],
+        }),
+      );
     }
     const dir = getSessionsDir();
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, `${id}.jsonl`), lines.join("\n") + "\n", "utf-8");
+    writeFileSync(join(dir, `${id}.jsonl`), `${lines.join("\n")}\n`, "utf-8");
 
     const session = await createSession({
       cwd: workDir,
@@ -73,11 +80,13 @@ describe("auto-compaction circuit breaker", () => {
     });
 
     const errors: Event[] = [];
-    session.subscribe((e) => { if (e.type === "error") errors.push(e); });
+    session.subscribe((e) => {
+      if (e.type === "error") errors.push(e);
+    });
 
     const internal = session as unknown as {
       maybeCompact: (o?: { force?: boolean }) => Promise<void>;
-      autoCompactDisabled: boolean;
+      compactionState: { disabled(): boolean };
     };
 
     // Drive several auto-compaction attempts; each should stay over budget.
@@ -85,7 +94,7 @@ describe("auto-compaction circuit breaker", () => {
       await internal.maybeCompact();
     }
 
-    expect(internal.autoCompactDisabled).toBe(true);
+    expect(internal.compactionState.disabled()).toBe(true);
     const tripped = errors.find((e) => e.type === "error" && e.message.includes("Auto-compaction disabled"));
     expect(tripped).toBeTruthy();
 

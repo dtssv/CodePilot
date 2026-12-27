@@ -34,14 +34,7 @@ export type SessionOpsParams = {
   refreshSessions: () => Promise<void>;
 };
 
-export function useSessionOps({
-  client,
-  live,
-  lastWs,
-  dispatch,
-  setWorkspaces,
-  refreshSessions,
-}: SessionOpsParams) {
+function useWorkspaceOps({ client, live, lastWs, dispatch, setWorkspaces, refreshSessions }: SessionOpsParams) {
   const applyPreferredModel = useCallback(
     async (cwd: string) => {
       try {
@@ -56,17 +49,21 @@ export function useSessionOps({
         const matched = matchPreferredEndpoint(cwd, all);
         if (!matched) return;
         saveEndpointPref(cwd, matched);
-        dispatch({ type: "endpoint", model: matched.model, providerId: matched.providerId });
+        dispatch({
+          type: "endpoint",
+          model: matched.model,
+          providerId: matched.providerId,
+        });
         live.current = {
           ...live.current,
           model: matched.model,
           providerId: matched.providerId,
         };
       } catch {
- /* optional */
+        /* optional */
       }
     },
-    [client],
+    [client, live.current, dispatch, live],
   );
 
   const openWorkspace = useCallback(
@@ -98,7 +95,11 @@ export function useSessionOps({
           cwd,
           ...(hold
             ? {}
-            : { sessionId: undefined, model: undefined, providerId: undefined }),
+            : {
+                sessionId: undefined,
+                model: undefined,
+                providerId: undefined,
+              }),
         };
         if (hold) void refreshSessions();
         else await refreshSessions();
@@ -107,25 +108,28 @@ export function useSessionOps({
         dispatch({ type: "notice", text: describeError(err) });
       }
     },
-    [client, refreshSessions, applyPreferredModel],
+    [client, refreshSessions, applyPreferredModel, setWorkspaces, lastWs.current, lastWs, live.current, dispatch, live],
   );
 
-  const seedWorkspaces = useCallback((cwds: string[], opts?: { replace?: boolean }) => {
-    // Replace mode (remote phone): the displayed set becomes EXACTLY the
-    // grant-authorized cwds, purging any localStorage-cached workspaces from a
-    // prior local session — otherwise a phone paired for 2 workspaces would
-    // still see every workspace this browser profile had open before.
-    if (opts?.replace) {
-      setWorkspaces(replaceWorkspaces(cwds));
-      return;
-    }
-    let next = loadPrefs().workspaces;
-    for (const raw of cwds) {
-      const cwd = raw.trim().replace(/\/+$/, "") || raw.trim();
-      if (cwd) next = addWorkspace(cwd);
-    }
-    setWorkspaces(next);
-  }, []);
+  const seedWorkspaces = useCallback(
+    (cwds: string[], opts?: { replace?: boolean }) => {
+      // Replace mode (remote phone): the displayed set becomes EXACTLY the
+      // grant-authorized cwds, purging any localStorage-cached workspaces from a
+      // prior local session — otherwise a phone paired for 2 workspaces would
+      // still see every workspace this browser profile had open before.
+      if (opts?.replace) {
+        setWorkspaces(replaceWorkspaces(cwds));
+        return;
+      }
+      let next = loadPrefs().workspaces;
+      for (const raw of cwds) {
+        const cwd = raw.trim().replace(/\/+$/, "") || raw.trim();
+        if (cwd) next = addWorkspace(cwd);
+      }
+      setWorkspaces(next);
+    },
+    [setWorkspaces],
+  );
 
   const changeCwd = useCallback(
     async (cwd: string) => {
@@ -134,6 +138,7 @@ export function useSessionOps({
     [openWorkspace],
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: hook reads refs/latest closures and uses trigger-only dependencies intentionally
   const closeWorkspace = useCallback(
     async (cwd: string) => {
       const next = removeWorkspace(cwd);
@@ -160,6 +165,17 @@ export function useSessionOps({
     [openWorkspace],
   );
 
+  return {
+    applyPreferredModel,
+    openWorkspace,
+    seedWorkspaces,
+    changeCwd,
+    closeWorkspace,
+  };
+}
+
+function useModelOps({ client, live, dispatch }: SessionOpsParams) {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reads the live session refs through the latest closure
   const syncEndpoint = useCallback(
     async (sessionId: string) => {
       try {
@@ -171,23 +187,20 @@ export function useSessionOps({
           saveEndpointPref(live.current.cwd, { model: ep.model, providerId });
         }
       } catch {
- /* endpoint optional on older servers */
+        /* endpoint optional on older servers */
       }
     },
     [client],
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: hook reads refs/latest closures and uses trigger-only dependencies intentionally
   const setModel = useCallback(
-    async (
-      model: string,
-      providerId?: string,
-      reasoningEffort?: ReasoningEffort | null,
-    ) => {
-      const pref = { model, providerId: providerId ?? live.current.providerId ?? "_active" };
-      const effort =
-        reasoningEffort !== undefined
-          ? reasoningEffort
-          : loadReasoningEffort(model, pref.providerId);
+    async (model: string, providerId?: string, reasoningEffort?: ReasoningEffort | null) => {
+      const pref = {
+        model,
+        providerId: providerId ?? live.current.providerId ?? "_active",
+      };
+      const effort = reasoningEffort !== undefined ? reasoningEffort : loadReasoningEffort(model, pref.providerId);
       // Remember for this cwd (and as last-used). newSession pins whatever is
       // in live.current.model so the picker display and the new chat match.
       // Intensity is resolved here (override → global default) but never
@@ -200,12 +213,7 @@ export function useSessionOps({
       const id = live.current.sessionId;
       if (!id) return; // no live session yet — applied on next newSession / send
       try {
-        const result = await client.setModel(
-          id,
-          model,
-          providerId,
-          effort === undefined ? null : effort,
-        );
+        const result = await client.setModel(id, model, providerId, effort === undefined ? null : effort);
         dispatch({
           type: "endpoint",
           model: result.model,
@@ -242,8 +250,7 @@ export function useSessionOps({
       if (!id) return; // applied on the next send / newSession
       // Dropping the override means "follow the default", so push the default
       // itself rather than clearing the session back to the provider default.
-      const pending =
-        choice === undefined ? loadDefaultReasoningEffort() : reasoningEffortFromChoice(choice);
+      const pending = choice === undefined ? loadDefaultReasoningEffort() : reasoningEffortFromChoice(choice);
       try {
         await client.setReasoningEffort(id, pending ?? null);
       } catch (err) {
@@ -251,7 +258,7 @@ export function useSessionOps({
         throw err;
       }
     },
-    [client],
+    [client, live.current.sessionId, live.current.providerId, live.current.model, dispatch],
   );
 
   // Global default: every model without its own override follows it, including
@@ -271,16 +278,25 @@ export function useSessionOps({
         throw err;
       }
     },
-    [client],
+    [client, live.current.sessionId, live.current.providerId, live.current.model, dispatch],
   );
 
+  return {
+    syncEndpoint,
+    setModel,
+    setModelReasoningEffort,
+    setDefaultReasoningEffort,
+  };
+}
+
+function useFollowUpOps({ client, live, dispatch }: SessionOpsParams) {
   const removeFollowUp = useCallback(
     async (followUpId: string) => {
       const id = live.current.sessionId;
       if (!id) return;
       await client.removeFollowUp(id, followUpId).catch(() => {});
     },
-    [client],
+    [client, live.current.sessionId],
   );
 
   const updateFollowUp = useCallback(
@@ -291,7 +307,7 @@ export function useSessionOps({
         dispatch({ type: "notice", text: describeError(err) });
       });
     },
-    [client],
+    [client, live.current.sessionId, dispatch],
   );
 
   const sendFollowUpNow = useCallback(
@@ -301,43 +317,47 @@ export function useSessionOps({
       try {
         const res = await client.sendFollowUpNow(id, followUpId);
         if (res?.delivery === "steered" || res?.delivery === "started") {
-          dispatch({ type: "notice", text: t("Will apply after the current step") });
+          dispatch({
+            type: "notice",
+            text: t("Will apply after the current step"),
+          });
         } else if (res?.delivery === "queued") {
-          dispatch({ type: "notice", text: t("Could not prepare it now; kept in the queue") });
+          dispatch({
+            type: "notice",
+            text: t("Could not prepare it now; kept in the queue"),
+          });
         } else if (res?.delivery === "rejected") {
           dispatch({ type: "notice", text: t("Queued message was rejected") });
         } else {
-          dispatch({ type: "notice", text: t("Could not send queued message (already gone?)") });
+          dispatch({
+            type: "notice",
+            text: t("Could not send queued message (already gone?)"),
+          });
         }
       } catch (err) {
         dispatch({ type: "notice", text: describeError(err) });
         throw err;
       }
     },
-    [client],
+    [client, live.current.sessionId, dispatch],
   );
 
   const decidePermission = useCallback(
     async (resolution: PermissionResolution, requestId?: string) => {
-      const req = requestId
-        ? live.current.pending?.permissions.find((p) => p.requestId === requestId)
-        : live.current.permission;
+      const req = requestId ? live.current.pending?.permissions.find((p) => p.requestId === requestId) : live.current.permission;
       if (!req) return;
       dispatch({ type: "permission-resolved", requestId: req.requestId });
       try {
         // Split a decline-with-feedback object into decision + message.
         // `{ decision: "abort" }` carries no feedback.
         const decision = typeof resolution === "string" ? resolution : resolution.decision;
-        const feedback =
-          typeof resolution === "string" || resolution.decision === "abort"
-            ? undefined
-            : resolution.feedback;
+        const feedback = typeof resolution === "string" || resolution.decision === "abort" ? undefined : resolution.feedback;
         await client.respondPermission(req.requestId, decision, feedback);
       } catch (err) {
         dispatch({ type: "notice", text: describeError(err) });
       }
     },
-    [client],
+    [client, live.current.permission, live.current.pending?.permissions.find, dispatch],
   );
 
   const answerQuestion = useCallback(
@@ -351,23 +371,37 @@ export function useSessionOps({
         dispatch({ type: "notice", text: describeError(err) });
       }
     },
-    [client],
+    [client, live.current.question, dispatch],
   );
 
   return {
-    applyPreferredModel,
-    openWorkspace,
-    seedWorkspaces,
-    changeCwd,
-    closeWorkspace,
-    syncEndpoint,
-    setModel,
-    setModelReasoningEffort,
-    setDefaultReasoningEffort,
-    decidePermission,
-    answerQuestion,
     removeFollowUp,
     updateFollowUp,
     sendFollowUpNow,
+    decidePermission,
+    answerQuestion,
+  };
+}
+
+export function useSessionOps(params: SessionOpsParams) {
+  const workspaceOps = useWorkspaceOps(params);
+  const modelOps = useModelOps(params);
+  const followUpOps = useFollowUpOps(params);
+
+  return {
+    applyPreferredModel: workspaceOps.applyPreferredModel,
+    openWorkspace: workspaceOps.openWorkspace,
+    seedWorkspaces: workspaceOps.seedWorkspaces,
+    changeCwd: workspaceOps.changeCwd,
+    closeWorkspace: workspaceOps.closeWorkspace,
+    syncEndpoint: modelOps.syncEndpoint,
+    setModel: modelOps.setModel,
+    setModelReasoningEffort: modelOps.setModelReasoningEffort,
+    setDefaultReasoningEffort: modelOps.setDefaultReasoningEffort,
+    decidePermission: followUpOps.decidePermission,
+    answerQuestion: followUpOps.answerQuestion,
+    removeFollowUp: followUpOps.removeFollowUp,
+    updateFollowUp: followUpOps.updateFollowUp,
+    sendFollowUpNow: followUpOps.sendFollowUpNow,
   };
 }

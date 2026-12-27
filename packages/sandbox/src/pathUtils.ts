@@ -9,9 +9,7 @@ export function join2(...parts: string[]): string {
 
 export function normPath(p: string): string {
   const r = resolve(p);
-  return process.platform === "win32" || process.platform === "darwin"
-    ? r.toLowerCase()
-    : r;
+  return process.platform === "win32" || process.platform === "darwin" ? r.toLowerCase() : r;
 }
 
 export function isUnder(path: string, root: string): boolean {

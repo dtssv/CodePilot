@@ -3,7 +3,7 @@
 // and the authority-scan disclaimer. Annotation order is load-bearing — the
 // disclaimer ends up at the very top of what the parent receives.
 
-import { snapshotWorktreeChanges, type WorktreeHandle, type WorktreeSnapshotResult } from "@codepilot/gitops/worktree.js";
+import { snapshotWorktreeChanges, type WorktreeHandle, type WorktreeSnapshotResult } from "@codepilot/platform/worktree.js";
 import { annotateSubagentReport } from "./outputScan.js";
 import type { assessSubagentOutcome } from "./outcome.js";
 import type { createCostLedger } from "./subagentCostLedger.js";
@@ -28,16 +28,26 @@ export async function finalizeSubagentReport(params: {
   effectiveCwd: string;
   costLedger: CostLedger;
   costBudget: number | undefined;
-  treeCostLedger?: import("./subagentCostLedger.js").TreeCostLedger;
+  treeCostLedger?: import("./subagentCostLedger.js").TreeCostLedger | undefined;
   reachedTurnBudget: boolean;
   effectiveMaxSteps: number | undefined;
   droppedTools: string[];
   effectiveType: string;
 }): Promise<SubagentFinalizeResult> {
   let {
-    finalText, outcome, worktreeHandle, reusedWorktree, isolationFellBack,
-    effectiveCwd, costLedger, costBudget, treeCostLedger, reachedTurnBudget, effectiveMaxSteps,
-    droppedTools, effectiveType,
+    finalText,
+    outcome,
+    worktreeHandle,
+    reusedWorktree,
+    isolationFellBack,
+    effectiveCwd,
+    costLedger,
+    costBudget,
+    treeCostLedger,
+    reachedTurnBudget,
+    effectiveMaxSteps,
+    droppedTools,
+    effectiveType,
   } = params;
   let worktreeSnapshot: WorktreeSnapshotResult | undefined;
   if (worktreeHandle) {
@@ -58,10 +68,9 @@ export async function finalizeSubagentReport(params: {
           ? `The worktree checkout was left in place for continuation; the branch is kept for review or merge.`
           : `The worktree directory was removed; the branch is kept for review or merge.`);
     } else {
-      finalText +=
-        reusedWorktree
-          ? `\n\n[worktree: no changes; checkout left in place for continuation]`
-          : `\n\n[worktree: no changes; temporary branch removed]`;
+      finalText += reusedWorktree
+        ? `\n\n[worktree: no changes; checkout left in place for continuation]`
+        : `\n\n[worktree: no changes; temporary branch removed]`;
     }
   } else if (isolationFellBack) {
     // Worktree isolation was requested but could not be provided. Keep this
@@ -84,23 +93,15 @@ export async function finalizeSubagentReport(params: {
         `resuming with continue_session_id resumes under the same ceiling.]`;
     outcome = { ...outcome, ok: false };
   }
-  if (
-    reachedTurnBudget &&
-    typeof effectiveMaxSteps === "number" &&
-    effectiveMaxSteps > 0
-  ) {
+  if (reachedTurnBudget && typeof effectiveMaxSteps === "number" && effectiveMaxSteps > 0) {
     finalText +=
       `\n\n[turn budget reached: ${effectiveMaxSteps}` +
       (outcome.steps > 0 ? `, ${outcome.steps} tool step(s)` : "") +
       `. Parent: resume with continue_session_id if more work is needed; do not re-dispatch the same objective.]`;
   }
   if (droppedTools.length > 0) {
-    const poolHint =
-      effectiveType === "worker"
-        ? "not in this agent_type pool"
-        : "not in explore/plan pool (read-only; use agent_type:worker for bash/writes)";
-    finalText =
-      `Note: dropped tools ${poolHint}: ${droppedTools.join(", ")}.\n\n` + finalText;
+    const poolHint = effectiveType === "worker" ? "not in this agent_type pool" : "not in explore/plan pool (read-only; use agent_type:worker for bash/writes)";
+    finalText = `Note: dropped tools ${poolHint}: ${droppedTools.join(", ")}.\n\n${finalText}`;
   }
   // Authority scan at the handoff boundary — after every other annotation
   // so the disclaimer sits at the very top of what the parent receives.

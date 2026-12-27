@@ -21,7 +21,12 @@ export function cloneNoticeCopy(): string {
 
 /** Resume phrasing: one verb family across every resume path. The workspace
  * name is user-meaningful; raw session ids are not, so they never appear. */
-export function resumeNoticeCopy(opts: { kind: "picked" | "reconnect"; cwd?: string }): string {
+/** Durable persist cannot continue: a failed append left the log unrestorable. */
+export function sessionPersistHaltCopy(): string {
+  return "This session stopped writing because a failed append could not be rolled back. Reopen the session after repairing the log.";
+}
+
+export function resumeNoticeCopy(opts: { kind: "picked" | "reconnect"; cwd?: string | undefined }): string {
   if (opts.kind === "reconnect") return "Resumed — session restored after reconnect.";
   const folder = opts.cwd ? (opts.cwd.replace(/\/+$/, "").split("/").pop() ?? opts.cwd) : undefined;
   return folder ? `Resumed · ${folder}` : "Resumed.";
@@ -37,6 +42,10 @@ export function noticeKindLabel(noticeKind: string): string {
       return "Background job";
     case "sandbox_escalation_verdict":
       return "Sandbox permission request";
+    case "project_trust":
+      return "Project trust";
+    case "session_persist_halted":
+      return "Session log halted";
     default:
       return "System notice";
   }
@@ -46,10 +55,7 @@ export function noticeKindLabel(noticeKind: string): string {
  * A micro-fold is lossless archiving (large results swapped for retrievable
  * stubs) and must never wear the lossy "compacted" framing; a budget reset
  * starts a fresh window; anything else is a real summary compaction. */
-export function compactionTitle(opts: {
-  foldKind?: "summary" | "micro-fold";
-  budgetReset: boolean;
-}): string {
+export function compactionTitle(opts: { foldKind?: "summary" | "micro-fold" | undefined; budgetReset: boolean }): string {
   if (opts.foldKind === "micro-fold") return "Archived large results";
   return opts.budgetReset ? "Context budget reset" : "Context compacted";
 }
@@ -57,14 +63,9 @@ export function compactionTitle(opts: {
 /** Compaction annotation: the same fact in two lengths — `long` for clients
  * with inline room, `short` for chip-width layouts. Clients pick per layout
  * but never invent their own wording for the same state. */
-export function compactionAnnotation(opts: {
-  kind: "budget-reset" | "hard-trim-fallback";
-  form: "long" | "short";
-}): string {
+export function compactionAnnotation(opts: { kind: "budget-reset" | "hard-trim-fallback"; form: "long" | "short" }): string {
   if (opts.kind === "budget-reset") {
     return opts.form === "long" ? "older context is outside this fresh window" : "fresh window";
   }
-  return opts.form === "long"
-    ? "summary failed; older context was cut without a handoff"
-    : "hard-trim fallback";
+  return opts.form === "long" ? "summary failed; older context was cut without a handoff" : "hard-trim fallback";
 }

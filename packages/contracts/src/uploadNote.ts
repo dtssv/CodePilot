@@ -6,12 +6,6 @@ import type { SavedUpload } from "./blocks.js";
 
 export function formatUploadNote(files: SavedUpload[]): string {
   if (files.length === 0) return "";
-  const lines = files.map(
-    (f) =>
-      `- \`${f.path}\` (${f.mediaType || "file"}, ${f.bytes.toLocaleString()} bytes)`,
-  );
-  return (
-    "Attached files (saved under `~/.codepilot/projects/…/uploads/` — use `read_file` / `bash` / `read_image` as needed):\n" +
-    lines.join("\n")
-  );
+  const lines = files.map((f) => `- \`${f.path}\` (${f.mediaType || "file"}, ${f.bytes.toLocaleString()} bytes)`);
+  return `Attached files (saved under \`~/.codepilot/projects/…/uploads/\` — use \`read_file\` / \`bash\` / \`read_image\` as needed):\n${lines.join("\n")}`;
 }

@@ -1,0 +1,8 @@
+[
+  "Add-Type -AssemblyName System.Drawing",
+  "Add-Type -AssemblyName System.Windows.Forms",
+  "Authorization: Bearer ${MY_KEY}",
+  "Closest in file:",
+  "This tool call was cut off by the output-token limit",
+  "This tool call's arguments were not valid JSON"
+]

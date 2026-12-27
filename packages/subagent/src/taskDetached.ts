@@ -13,66 +13,67 @@ import { formatTraceparent } from "@codepilot/telemetry/telemetry.js";
 import { emitParentUsage } from "./subagentPrimitives.js";
 import { estimateCostUSD } from "@codepilot/context/tokens.js";
 import type { TreeCostLedger } from "./subagentCostLedger.js";
+import type { PermissionMode } from "@codepilot/contracts/modes.js";
 
 export interface DetachedContext {
   stateDir: string;
   // Evaluated at SPAWN time, not construction: rules granted and mode
   // switches landing after session start must reach the child exactly as the
   // parent's own engine sees them — a construction-time snapshot is empty.
-  permissionMode: () => "ask" | "auto" | "yolo";
+  permissionMode: () => PermissionMode;
   permissionRules: string[];
-  permissionRuleBuckets?: () => { allow: string[]; ask: string[]; deny: string[] };
+  permissionRuleBuckets?: (() => { allow: string[]; ask: string[]; deny: string[] }) | undefined;
   sandboxSnapshot: Record<string, unknown>;
   deliveryRoots: () => string[];
-  artifactStoreDir?: string;
-  scratchDir?: string;
-  projectStateDir?: string;
-  forkEvents?: () => unknown[];
+  artifactStoreDir?: string | undefined;
+  scratchDir?: string | undefined;
+  projectStateDir?: string | undefined;
+  forkEvents?: (() => unknown[]) | undefined;
   parentStaticPrefix?: () => string | undefined;
-  timeoutMs?: number;
-  maxCostUSD?: number;
+  timeoutMs?: number | undefined;
+  maxCostUSD?: number | undefined;
   enabled: boolean;
   /** Evaluated at each spawn — never frozen at session construction: the
    * parent switches provider/model mid-session, and the snapshot must carry
    * the resolution the parent is actually using at dispatch time. */
-  endpoint?: () => import("./detachedSpec.js").DetachedEndpointSnapshot;
+  endpoint?: (() => import("./detachedSpec.js").DetachedEndpointSnapshot) | undefined;
   /** Shared tree-wide dollar pool. Detached runs cannot feed it mid-flight
    * (separate process), so completion retro-feeds: finished spend counts
    * against the pool and trips the spawn gate for later dispatches. */
-  treeCostLedger?: TreeCostLedger;
+  treeCostLedger?: TreeCostLedger | undefined;
 }
 
 interface TeamMemberInput {
   role: "leader" | "worker" | "specialist";
-  objective?: string;
-  name?: string;
-  agent_type?: string;
-  tools?: string[];
-  model?: string;
-  maxSteps?: number;
+  objective?: string | undefined;
+  name?: string | undefined;
+  agent_type?: string | undefined;
+  tools?: string[] | undefined;
+  model?: string | undefined;
+  maxSteps?: number | undefined;
 }
 
 interface TaskInput {
-  objective?: string;
-  agent_type?: "explore" | "plan" | "worker" | (string & {});
-  model?: string;
-  maxSteps?: number;
-  isolation?: string;
-  context?: string;
-  fork_max_tokens?: number;
-  continue_session_id?: string;
-  omit_memory?: boolean;
-  output_schema?: Record<string, unknown>;
+  objective?: string | undefined;
+  agent_type?: "explore" | "plan" | "worker" | (string & {}) | undefined;
+  model?: string | undefined;
+  maxSteps?: number | undefined;
+  isolation?: string | undefined;
+  context?: string | undefined;
+  fork_max_tokens?: number | undefined;
+  continue_session_id?: string | undefined;
+  omit_memory?: boolean | undefined;
+  output_schema?: Record<string, unknown> | undefined;
 }
 
 export async function dispatchDetachedSubagent(args: {
   dc: DetachedContext;
   ctx: {
     cwd: string;
-    sessionId?: string;
-    span?: import("@codepilot/telemetry/telemetry.js").Span;
-    emitEvent?: (e: Event) => void | Promise<void>;
-    toolCallId?: string;
+    sessionId?: string | undefined;
+    span?: import("@codepilot/telemetry/telemetry.js").Span | undefined;
+    emitEvent?: ((e: Event) => void | Promise<void>) | undefined;
+    toolCallId?: string | undefined;
   };
   input: TaskInput;
   ownerId: string;
@@ -81,18 +82,22 @@ export async function dispatchDetachedSubagent(args: {
   controller: AbortController;
   mailbox: SubagentMailbox;
   progress: (extra: {
-    state?: "running" | "ok" | "failed" | "interrupted";
-    event?: Event;
-    summary?: string;
-    steps?: number;
+    state?: "running" | "ok" | "failed" | "interrupted" | undefined;
+    event?: Event | undefined;
+    summary?: string | undefined;
+    steps?: number | undefined;
   }) => void;
   sem: {
     withPermit<T>(
       fn: () => Promise<T>,
-      opts: { signal: AbortSignal; timeoutMs?: number; onTimeout?: () => void },
+      opts: {
+        signal: AbortSignal;
+        timeoutMs?: number | undefined;
+        onTimeout?: (() => void) | undefined;
+      },
     ): Promise<T>;
   };
-  timeoutMs?: number;
+  timeoutMs?: number | undefined;
   registry: BackgroundSubagentRegistry;
 }): Promise<{ content: string }> {
   if (args.dc.treeCostLedger?.exceeded) {
@@ -136,6 +141,7 @@ export async function dispatchDetachedSubagent(args: {
       sessionId: ownerId,
       parentSessionId: ctx.sessionId ?? "unknown",
       ownerId,
+      runSeq,
       timeoutMs: dc.timeoutMs,
       maxCostUSD: dc.maxCostUSD,
       ...(ctx.span ? { traceparent: formatTraceparent(ctx.span) } : {}),
@@ -163,9 +169,7 @@ export async function dispatchDetachedSubagent(args: {
   // resumes where this stops — no dupes, no gaps.
   let replayOffset = 0;
   let bridging = true;
-  const transcriptPath = dc.projectStateDir
-    ? join(dc.projectStateDir, "subagents", `${ownerId}.jsonl`)
-    : undefined;
+  const transcriptPath = dc.projectStateDir ? join(dc.projectStateDir, "subagents", `${ownerId}.jsonl`) : undefined;
   const bridgeNewEvents = async (): Promise<void> => {
     if (!transcriptPath) return;
     try {
@@ -184,9 +188,7 @@ export async function dispatchDetachedSubagent(args: {
       /* transcript may not exist yet — next tick retries */
     }
   };
-  const bridgeTimer = transcriptPath
-    ? setInterval(() => void bridgeNewEvents().catch(() => undefined), 1_500)
-    : undefined;
+  const bridgeTimer = transcriptPath ? setInterval(() => void bridgeNewEvents().catch(() => undefined), 1_500) : undefined;
   bridgeTimer?.unref?.();
 
   const done = sem
@@ -205,9 +207,7 @@ export async function dispatchDetachedSubagent(args: {
       // without this the detail view is always empty for detached runs.
       if (dc.projectStateDir) {
         try {
-          const lines = (await readFile(join(dc.projectStateDir, "subagents", `${ownerId}.jsonl`), "utf8"))
-            .split("\n")
-            .filter(Boolean);
+          const lines = (await readFile(join(dc.projectStateDir, "subagents", `${ownerId}.jsonl`), "utf8")).split("\n").filter(Boolean);
           for (let li = replayOffset; li < lines.length; li++) {
             progress({ event: JSON.parse(lines[li]!) as Event });
           }
@@ -243,7 +243,14 @@ export async function dispatchDetachedSubagent(args: {
       return { conclusion: msg, steps: 0, ok: false as const };
     });
 
-  registry.register({ sessionId: ownerId, objective: input.objective!, runSeq, controller, done, mailbox });
+  registry.register({
+    sessionId: ownerId,
+    objective: input.objective!,
+    runSeq,
+    controller,
+    done,
+    mailbox,
+  });
   return {
     content:
       `Background sub-agent started (detached process).\n\n` +
@@ -265,17 +272,17 @@ export async function dispatchDetachedTeam(args: {
   dc: DetachedContext;
   ctx: {
     cwd: string;
-    sessionId?: string;
-    span?: import("@codepilot/telemetry/telemetry.js").Span;
-    emitEvent?: (e: Event) => void | Promise<void>;
-    toolCallId?: string;
+    sessionId?: string | undefined;
+    span?: import("@codepilot/telemetry/telemetry.js").Span | undefined;
+    emitEvent?: ((e: Event) => void | Promise<void>) | undefined;
+    toolCallId?: string | undefined;
   };
   input: TaskInput & {
     team: TeamMemberInput[];
-    merge_strategy?: "leader_summary" | "voting" | "concat";
-    shared_worktree?: boolean;
-    team_isolation?: "per-member" | "shared" | "none";
-    team_board?: boolean;
+    merge_strategy?: "leader_summary" | "voting" | "concat" | undefined;
+    shared_worktree?: boolean | undefined;
+    team_isolation?: "per-member" | "shared" | "none" | undefined;
+    team_board?: boolean | undefined;
   };
   teamId: string;
   runSeq: number;
@@ -284,10 +291,14 @@ export async function dispatchDetachedTeam(args: {
   sem: {
     withPermit<T>(
       fn: () => Promise<T>,
-      opts: { signal: AbortSignal; timeoutMs?: number; onTimeout?: () => void },
+      opts: {
+        signal: AbortSignal;
+        timeoutMs?: number | undefined;
+        onTimeout?: (() => void) | undefined;
+      },
     ): Promise<T>;
   };
-  timeoutMs?: number;
+  timeoutMs?: number | undefined;
   registry: BackgroundSubagentRegistry;
 }): Promise<{ content: string }> {
   const { dc, ctx, input, teamId, runSeq, currentDepth, controller, sem, registry } = args;
@@ -322,6 +333,7 @@ export async function dispatchDetachedTeam(args: {
       sessionId: teamId,
       parentSessionId: ctx.sessionId ?? "unknown",
       ownerId: teamId,
+      runSeq,
       timeoutMs: dc.timeoutMs,
       maxCostUSD: dc.maxCostUSD,
       ...(ctx.span ? { traceparent: formatTraceparent(ctx.span) } : {}),
@@ -362,7 +374,12 @@ export async function dispatchDetachedTeam(args: {
     })
     .catch((err) => {
       const msg = err instanceof Error ? err.message : String(err);
-      return { conclusion: msg, steps: 0, ok: false as const, outcome: "failed" };
+      return {
+        conclusion: msg,
+        steps: 0,
+        ok: false as const,
+        outcome: "failed",
+      };
     });
 
   // Steer bridge: same file transport as single sub-agents. The child drains
@@ -374,7 +391,14 @@ export async function dispatchDetachedTeam(args: {
     for (const item of pushed) void spawned.steer(item.text);
     return origPush(...pushed);
   };
-  registry.register({ sessionId: teamId, objective: input.objective!, runSeq, controller, done, mailbox });
+  registry.register({
+    sessionId: teamId,
+    objective: input.objective!,
+    runSeq,
+    controller,
+    done,
+    mailbox,
+  });
   return {
     content:
       `team dispatched in background as a detached process: ${teamId}\n` +

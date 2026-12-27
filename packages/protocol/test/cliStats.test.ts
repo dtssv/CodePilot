@@ -21,21 +21,67 @@ afterEach(() => {
 
 function jsonl(dir: string, name: string, events: unknown[]): string {
   const file = join(dir, name);
-  writeFileSync(file, events.map((e) => JSON.stringify(e)).join("\n") + "\n");
+  writeFileSync(file, `${events.map((e) => JSON.stringify(e)).join("\n")}\n`);
   return file;
 }
 
 function fixtureEvents(): unknown[] {
   return [
-    { type: "message", role: "user", content: [{ type: "text", text: "hi" }], ts: 1000 },
-    { type: "message", role: "assistant", content: [{ type: "text", text: "working" }], ts: 1100 },
+    {
+      type: "message",
+      role: "user",
+      content: [{ type: "text", text: "hi" }],
+      ts: 1000,
+    },
+    {
+      type: "message",
+      role: "assistant",
+      content: [{ type: "text", text: "working" }],
+      ts: 1100,
+    },
     { type: "tool_started", toolCallId: "c1", name: "bash", ts: 1200 },
-    { type: "tool_result", toolCallId: "c1", name: "bash", content: "ok", ts: 1700 },
+    {
+      type: "tool_result",
+      toolCallId: "c1",
+      name: "bash",
+      content: "ok",
+      ts: 1700,
+    },
     { type: "tool_started", toolCallId: "c2", name: "write_file", ts: 1800 },
-    { type: "permission_decision", invocationId: "i1", toolCallId: "c2", tool: "write_file", decision: "deny", source: "user", ts: 1850 },
-    { type: "tool_result", toolCallId: "c2", name: "write_file", content: "denied", isError: true, ts: 1900 },
-    { type: "usage", usage: { input: 100, output: 50, costUSD: 0.002, cacheRead: 800, cacheWrite: 200 }, ts: 2000 },
-    { type: "usage", usage: { input: 300, output: 80, costUSD: 0.005 }, rollup: true, ts: 2100 },
+    {
+      type: "permission_decision",
+      invocationId: "i1",
+      toolCallId: "c2",
+      tool: "write_file",
+      decision: "deny",
+      source: "user",
+      ts: 1850,
+    },
+    {
+      type: "tool_result",
+      toolCallId: "c2",
+      name: "write_file",
+      content: "denied",
+      isError: true,
+      ts: 1900,
+    },
+    {
+      type: "usage",
+      usage: {
+        input: 100,
+        output: 50,
+        costUSD: 0.002,
+        cacheRead: 800,
+        cacheWrite: 200,
+      },
+      ts: 2000,
+    },
+    {
+      type: "usage",
+      usage: { input: 300, output: 80, costUSD: 0.005 },
+      rollup: true,
+      ts: 2100,
+    },
     { type: "compaction", summary: "s", kind: "summary", ts: 2200 },
   ];
 }
@@ -51,7 +97,10 @@ describe("metrics projection counting", () => {
     expect(snap.counters['codepilot.tool.calls{outcome="ok",tool="bash"}']).toBe(1);
     expect(snap.counters['codepilot.tool.calls{outcome="error",tool="write_file"}']).toBe(1);
     // Latency pairs started→result by call id: bash 1700-1200=500ms.
-    expect(snap.histograms['codepilot.tool.latency_ms{tool="bash"}']).toEqual({ count: 1, sum: 500 });
+    expect(snap.histograms['codepilot.tool.latency_ms{tool="bash"}']).toEqual({
+      count: 1,
+      sum: 500,
+    });
     expect(snap.histograms['codepilot.tool.latency_ms{tool="write_file"}']).toEqual({ count: 1, sum: 100 });
     expect(snap.counters['codepilot.permission.denied{tool="write_file"}']).toBe(1);
     expect(snap.counters['codepilot.compactions{kind="summary"}']).toBe(1);
@@ -96,7 +145,10 @@ describe("aggregateSessions over transcript files", () => {
   it("tolerates corrupt lines and missing dirs", () => {
     const dir = mkdtempSync(join(tmpdir(), "cp-stats-"));
     dirs.push(dir);
-    writeFileSync(join(dir, "broken.jsonl"), '{"type":"message","role":"assistant","content":[{"type":"text","text":"x"}],"ts":1}\nnot-json\n{"type":"message"');
+    writeFileSync(
+      join(dir, "broken.jsonl"),
+      '{"type":"message","role":"assistant","content":[{"type":"text","text":"x"}],"ts":1}\nnot-json\n{"type":"message"',
+    );
     const agg = aggregateSessions({ dir });
     expect(agg.counters["codepilot.turns"]).toBe(1);
     expect(aggregateSessions({ dir: join(dir, "nonexistent") }).sessions).toBe(0);

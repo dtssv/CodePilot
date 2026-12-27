@@ -5,19 +5,61 @@
  */
 import { reducer, initialState, addUsage } from "../src/ui/state.js";
 
-const s0 = initialState({ sessionId: "abc", cwd: "/tmp", model: "m", permissionMode: "ask", agentMode: "agent" });
+const s0 = initialState({
+  sessionId: "abc",
+  cwd: "/tmp",
+  model: "m",
+  permissionMode: "ask",
+  agentMode: "agent",
+});
 if (s0.agentMode !== "agent") {
   console.error("FAIL: initialState agentMode not applied, got", s0.agentMode);
   process.exit(1);
 }
 console.log("PASS  initialState agentMode default");
 
-const u1 = reducer(s0, { type: "event", event: { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "hello" }] } });
-const a1delta1 = reducer(u1, { type: "event", event: { type: "message_delta", messageId: "a1", delta: { type: "text", text: "hi " } } });
-const a1delta2 = reducer(a1delta1, { type: "event", event: { type: "message_delta", messageId: "a1", delta: { type: "text", text: "there" } } });
-const a1final = reducer(a1delta2, { type: "event", event: { type: "message", id: "a1", role: "assistant", content: [{ type: "text", text: "hi there" }] } });
-const used = reducer(a1final, { type: "event", event: { type: "usage", usage: { input: 5, output: 8, costUSD: 0.0002 } } });
-const used2 = reducer(used, { type: "event", event: { type: "usage", usage: { input: 3, output: 4, costUSD: 0.0001 } } });
+const u1 = reducer(s0, {
+  type: "event",
+  event: {
+    type: "message",
+    id: "u1",
+    role: "user",
+    content: [{ type: "text", text: "hello" }],
+  },
+});
+const a1delta1 = reducer(u1, {
+  type: "event",
+  event: {
+    type: "message_delta",
+    messageId: "a1",
+    delta: { type: "text", text: "hi " },
+  },
+});
+const a1delta2 = reducer(a1delta1, {
+  type: "event",
+  event: {
+    type: "message_delta",
+    messageId: "a1",
+    delta: { type: "text", text: "there" },
+  },
+});
+const a1final = reducer(a1delta2, {
+  type: "event",
+  event: {
+    type: "message",
+    id: "a1",
+    role: "assistant",
+    content: [{ type: "text", text: "hi there" }],
+  },
+});
+const used = reducer(a1final, {
+  type: "event",
+  event: { type: "usage", usage: { input: 5, output: 8, costUSD: 0.0002 } },
+});
+const used2 = reducer(used, {
+  type: "event",
+  event: { type: "usage", usage: { input: 3, output: 4, costUSD: 0.0001 } },
+});
 
 console.log("rows count:", used2.rows.length);
 const last = used2.rows[used2.rows.length - 1]!;
@@ -44,11 +86,17 @@ if (assistant.msg.streaming !== false) {
 }
 
 // Plan event
-const planned = reducer(a1final, { type: "event", event: { type: "plan", steps: [
-  { id: "s1", title: "step one", status: "completed" },
-  { id: "s2", title: "step two", status: "in_progress" },
-] } });
-console.log("plan rows after plan event:", planned.rows.filter(r => r.kind === "plan").length);
+const planned = reducer(a1final, {
+  type: "event",
+  event: {
+    type: "plan",
+    steps: [
+      { id: "s1", title: "step one", status: "completed" },
+      { id: "s2", title: "step two", status: "in_progress" },
+    ],
+  },
+});
+console.log("plan rows after plan event:", planned.rows.filter((r) => r.kind === "plan").length);
 
 // Collaboration mode: optimistic local switch.
 const switched = reducer(planned, { type: "set-agent-mode", mode: "plan" });
@@ -59,7 +107,10 @@ if (switched.agentMode !== "plan") {
 console.log("PASS  set-agent-mode{plan}");
 
 // Collaboration mode: core-pushed `mode` event.
-const corePushed = reducer(switched, { type: "event", event: { type: "mode", mode: "chat" } });
+const corePushed = reducer(switched, {
+  type: "event",
+  event: { type: "mode", mode: "chat" },
+});
 if (corePushed.agentMode !== "chat") {
   console.error("FAIL: mode event did not update agentMode, got", corePushed.agentMode);
   process.exit(1);

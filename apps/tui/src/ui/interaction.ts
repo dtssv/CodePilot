@@ -49,10 +49,7 @@ function wrap(index: number, count: number): number {
   return ((index % count) + count) % count;
 }
 
-export function interactionReducer(
-  state: InteractionState,
-  action: InteractionAction,
-): InteractionState {
+export function interactionReducer(state: InteractionState, action: InteractionAction): InteractionState {
   switch (action.type) {
     case "toggle": {
       // The caller passes how the row currently renders, so a row that defaults
@@ -73,13 +70,21 @@ export function interactionReducer(
     case "focus":
       return { ...state, focus: action.index };
     case "scroll":
-      return { ...state, scroll: Math.max(0, Math.min(action.max, state.scroll + action.delta)) };
+      return {
+        ...state,
+        scroll: Math.max(0, Math.min(action.max, state.scroll + action.delta)),
+      };
     case "scroll-to":
       return { ...state, scroll: Math.max(0, action.value) };
     case "reset-scroll":
       return { ...state, scroll: 0 };
     case "enter":
-      return { ...state, viewing: { key: action.key, run: action.run }, scroll: 0, focus: -1 };
+      return {
+        ...state,
+        viewing: { key: action.key, run: action.run },
+        scroll: 0,
+        focus: -1,
+      };
     case "run": {
       if (!state.viewing) return state;
       const run = wrap(state.viewing.run + action.delta, action.count);

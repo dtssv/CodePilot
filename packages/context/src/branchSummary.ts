@@ -7,7 +7,6 @@
 import type { Event } from "@codepilot/contracts/events.js";
 import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
 import { branchPathIds, buildBranchPath } from "@codepilot/session-store/treePath.js";
-import { estimateTokens } from "./tokens.js";
 
 /** Events that carry conversation content worth summarizing. Tool traffic is
  * skipped: the assistant message's tool_use blocks already name the action,
@@ -35,8 +34,7 @@ function eventText(e: Event): string | undefined {
 function summarizeInput(name: string, input: unknown): string {
   if (input === null || typeof input !== "object") return "";
   const rec = input as Record<string, unknown>;
-  const pick = (key: string): string =>
-    typeof rec[key] === "string" ? String(rec[key]).slice(0, 200) : "";
+  const pick = (key: string): string => (typeof rec[key] === "string" ? String(rec[key]).slice(0, 200) : "");
   switch (name) {
     case "read_file":
     case "write_file":
@@ -56,11 +54,7 @@ function summarizeInput(name: string, input: unknown): string {
  * `newLeafId`: the span from the old leaf back to the deepest common ancestor
  * (exclusive), in chronological order. Empty when there is nothing to lose —
  * same-position moves, forward-only moves, or a missing old leaf. */
-export function collectBranchEvents(
-  events: readonly Event[],
-  oldLeafId: string | undefined,
-  newLeafId: string | undefined,
-): Event[] {
+export function collectBranchEvents(events: readonly Event[], oldLeafId: string | undefined, newLeafId: string | undefined): Event[] {
   if (!oldLeafId || oldLeafId === newLeafId) return [];
   const oldPath = branchPathIds(events, oldLeafId);
   const oldSet = new Set(oldPath);
@@ -154,8 +148,7 @@ function inputPath(input: unknown): string | undefined {
   return typeof p === "string" ? p : undefined;
 }
 
-export const BRANCH_SUMMARY_PREAMBLE =
-  "The user explored a different conversation branch before returning here.\nSummary of that exploration:\n\n";
+export const BRANCH_SUMMARY_PREAMBLE = "The user explored a different conversation branch before returning here.\nSummary of that exploration:\n\n";
 
 const BRANCH_SUMMARY_PROMPT = `Create a structured summary of this conversation branch for context when returning later. Write in the user's language (the dominant language of the conversation).
 
@@ -204,7 +197,11 @@ interface BranchSummaryResult {
 export async function generateBranchSummary(
   provider: ChatProvider,
   prep: BranchPreparation,
-  opts: { model?: string; maxTokens?: number; signal?: AbortSignal } = {},
+  opts: {
+    model?: string | undefined;
+    maxTokens?: number | undefined;
+    signal?: AbortSignal | undefined;
+  } = {},
 ): Promise<BranchSummaryResult> {
   const promptText = `<conversation>\n${prep.transcript}\n</conversation>\n\n${BRANCH_SUMMARY_PROMPT}`;
   const collected: string[] = [];
@@ -227,30 +224,17 @@ export async function generateBranchSummary(
     if (prep.readFiles.length > 0) summary += `\nRead: ${prep.readFiles.join(", ")}`;
     if (prep.modifiedFiles.length > 0) summary += `\nModified: ${prep.modifiedFiles.join(", ")}`;
   }
-  return { summary, readFiles: prep.readFiles, modifiedFiles: prep.modifiedFiles };
+  return {
+    summary,
+    readFiles: prep.readFiles,
+    modifiedFiles: prep.modifiedFiles,
+  };
 }
 
 /** Token budget for the serialized transcript: the small model's context
  * window minus reserve for prompt scaffold and the response itself. */
 function branchTokenBudget(contextWindow: number | undefined, reserve = 16384): number {
   return Math.max(4096, (contextWindow ?? 128000) - reserve);
-}
-
-/** Full best-effort pipeline: collect the abandoned span, prepare within
- * budget, summarize. Returns undefined when there is nothing worth
- * summarizing; throws only on provider failure (caller degrades). */
-async function summarizeAbandonedBranch(
-  events: readonly Event[],
-  oldLeafId: string | undefined,
-  newLeafId: string | undefined,
-  provider: ChatProvider,
-  opts: { model?: string; contextWindow?: number; signal?: AbortSignal } = {},
-): Promise<BranchSummaryResult | undefined> {
-  const collected = collectBranchEvents(events, oldLeafId, newLeafId);
-  if (collected.length === 0) return undefined;
-  const prep = prepareBranchEvents(collected, branchTokenBudget(opts.contextWindow));
-  if (!prep.transcript) return undefined;
-  return generateBranchSummary(provider, prep, opts);
 }
 
 // ---------------------------------------------------------------------------
@@ -269,7 +253,10 @@ export async function buildBranchSummaryEventForNavigation(
   oldLeafId: string | undefined,
   newLeafId: string,
   config: CodepilotConfig,
-  opts: { signal?: AbortSignal; providerOverride?: ChatProvider } = {},
+  opts: {
+    signal?: AbortSignal | undefined;
+    providerOverride?: ChatProvider | undefined;
+  } = {},
 ): Promise<Extract<Event, { type: "branch_summary" }> | null> {
   if (!oldLeafId || oldLeafId === newLeafId) return null;
   const collected = collectBranchEvents(events, oldLeafId, newLeafId);
@@ -298,15 +285,18 @@ import { linkIdForEvent } from "@codepilot/session-store/eventMeta.js";
 
 export interface BranchNavHost {
   lifecycle: { reloadFromDisk(): Promise<void> };
-  history: { getBranchTree(): Promise<import("@codepilot/session-store/treePath.js").BranchTree> };
+  history: {
+    getBranchTree(): Promise<import("@codepilot/session-store/treePath.js").BranchTree>;
+  };
   readOnly: boolean;
   id: string;
   config: CodepilotConfig;
-  persisted: Event[];
-  allPersisted: Event[];
+  persisted: readonly Event[];
+  allPersisted: readonly Event[];
   treeLeafNodeId: string | undefined;
   lastPersistedLinkId: string | undefined;
-  providerOverride?: ChatProvider;
+  setLastPersistedLinkId(value: string | undefined): void;
+  providerOverride?: ChatProvider | undefined;
   persistEvent(e: Event): Promise<void>;
 }
 
@@ -341,11 +331,11 @@ export async function branchFromImpl(host: BranchNavHost, nodeId: string): Promi
     treeParent: nodeId,
   } as Event;
   const previousLink = host.lastPersistedLinkId;
-  host.lastPersistedLinkId = linkParentAtNode(fullLog, nodeId);
+  host.setLastPersistedLinkId(linkParentAtNode(fullLog, nodeId));
   try {
     await host.persistEvent(marker);
   } catch (err) {
-    host.lastPersistedLinkId = previousLink;
+    host.setLastPersistedLinkId(previousLink);
     throw err;
   }
   await host.lifecycle.reloadFromDisk();

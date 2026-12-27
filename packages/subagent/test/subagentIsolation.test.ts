@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 import { describe, expect, it } from "vitest";
-import { setupSubagentIsolation } from "@codepilot/subagent/subagentIsolation.js";
+import { setupSubagentIsolation } from "../src/subagentIsolation.js";
 
 describe("setupSubagentIsolation", () => {
   it("re-anchors sandbox and delivery roots for a shared team worktree", async () => {

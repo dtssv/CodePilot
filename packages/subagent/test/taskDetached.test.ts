@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { dispatchDetachedSubagent, dispatchDetachedTeam, type DetachedContext } from "@codepilot/subagent/taskDetached.js";
+import { dispatchDetachedSubagent, dispatchDetachedTeam, type DetachedContext } from "../src/taskDetached.js";
 import { spawnDetachedSubagent } from "@codepilot/subagent/detachedSpawn.js";
 import { BackgroundSubagentRegistry } from "@codepilot/subagent/subagentJobs.js";
 
@@ -43,7 +43,9 @@ function baseArgs(dc: DetachedContext, result = { conclusion: "done", steps: 2, 
   const progressEvents: unknown[] = [];
   const controller = new AbortController();
   const mailbox = { items: [] as Array<{ source: string; text: string }> };
-  const sem = { withPermit: async <T>(fn: () => Promise<T>): Promise<T> => fn() };
+  const sem = {
+    withPermit: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
+  };
   return {
     spawned,
     registry,
@@ -59,7 +61,9 @@ function baseArgs(dc: DetachedContext, result = { conclusion: "done", steps: 2, 
       currentDepth: 0,
       controller,
       mailbox: mailbox as never,
-      progress: (extra: unknown) => { progressEvents.push(extra); },
+      progress: (extra: unknown) => {
+        progressEvents.push(extra);
+      },
       sem: sem as never,
       registry,
     },
@@ -92,8 +96,15 @@ describe("dispatchDetachedSubagent", () => {
       parentSessionId: "parent-1",
       ownerId: "sub_test1",
     });
-    expect(spec.permissions).toMatchObject({ mode: "auto", rules: ["bash(git *)"] });
-    expect(spec.permissions.ruleBuckets).toEqual({ allow: ["a"], ask: [], deny: ["d"] });
+    expect(spec.permissions).toMatchObject({
+      mode: "auto",
+      rules: ["bash(git *)"],
+    });
+    expect(spec.permissions.ruleBuckets).toEqual({
+      allow: ["a"],
+      ask: [],
+      deny: ["d"],
+    });
     expect(spec.deliveryRoots).toEqual(["/tmp/delivery"]);
     expect(spec.endpoint).toMatchObject({ provider: "anthropic" });
     expect(out.content).toContain("session_id: sub_test1");
@@ -119,10 +130,17 @@ describe("dispatchDetachedSubagent", () => {
       usage: { input: 1000, output: 500, costUSD: 0.42 },
     };
     const { args } = baseArgs(dc, result);
-    const emitted: Array<{ type: string; usage?: unknown; rollup?: boolean; attribution?: unknown }> = [];
+    const emitted: Array<{
+      type: string;
+      usage?: unknown;
+      rollup?: boolean;
+      attribution?: unknown;
+    }> = [];
     args.ctx = {
       ...args.ctx,
-      emitEvent: (e: never) => { emitted.push(e); },
+      emitEvent: (e: never) => {
+        emitted.push(e);
+      },
       toolCallId: "tc_1",
     };
     args.input = { ...args.input, model: "claude-sonnet-4.5" };
@@ -184,10 +202,7 @@ describe("dispatchDetachedSubagent", () => {
   it("forwards the recorded transcript before the terminal state", async () => {
     const ps = mkdtempSync(join(tmpdir(), "cp-det-ps-"));
     mkdirSync(join(ps, "subagents"), { recursive: true });
-    writeFileSync(
-      join(ps, "subagents", "sub_test1.jsonl"),
-      JSON.stringify({ type: "message", role: "assistant", content: [] }) + "\n",
-    );
+    writeFileSync(join(ps, "subagents", "sub_test1.jsonl"), `${JSON.stringify({ type: "message", role: "assistant", content: [] })}\n`);
     const dc = makeDc({ projectStateDir: ps });
     const { args, progressEvents } = baseArgs(dc);
     await dispatchDetachedSubagent(args);
@@ -206,7 +221,9 @@ describe("dispatchDetachedSubagent", () => {
     const registry = new BackgroundSubagentRegistry();
     const progressEvents: unknown[] = [];
     const controller = new AbortController();
-    const sem = { withPermit: async <T>(fn: () => Promise<T>): Promise<T> => fn() };
+    const sem = {
+      withPermit: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
+    };
     await dispatchDetachedSubagent({
       dc,
       ctx: { cwd: "/tmp/project" },
@@ -216,7 +233,9 @@ describe("dispatchDetachedSubagent", () => {
       currentDepth: 0,
       controller,
       mailbox: { items: [] } as never,
-      progress: (extra: unknown) => { progressEvents.push(extra); },
+      progress: (extra: unknown) => {
+        progressEvents.push(extra);
+      },
       sem: sem as never,
       registry,
     });
@@ -239,13 +258,18 @@ describe("dispatchDetachedTeam", () => {
     spawnMock.mockResolvedValue(spawned as never);
     const registry = new BackgroundSubagentRegistry();
     const controller = new AbortController();
-    const sem = { withPermit: async <T>(fn: () => Promise<T>): Promise<T> => fn() };
+    const sem = {
+      withPermit: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
+    };
     const out = await dispatchDetachedTeam({
       dc,
       ctx: { cwd: "/tmp/project", sessionId: "parent-9" },
       input: {
         objective: "team objective",
-        team: [{ role: "leader", objective: "lead" }, { role: "worker", objective: "work" }],
+        team: [
+          { role: "leader", objective: "lead" },
+          { role: "worker", objective: "work" },
+        ],
         merge_strategy: "leader_summary",
         shared_worktree: true,
         team_isolation: "shared",
@@ -278,7 +302,12 @@ describe("dispatchDetachedTeam", () => {
 
   it("refuses a detached spawn before any process work when the tree pool is exhausted", async () => {
     const dc = makeDc({
-      treeCostLedger: { track: vi.fn(), usd: 5, budgetUsd: 5, exceeded: true } as never,
+      treeCostLedger: {
+        track: vi.fn(),
+        usd: 5,
+        budgetUsd: 5,
+        exceeded: true,
+      } as never,
     });
     const { args } = baseArgs(dc);
     const out = await dispatchDetachedSubagent(args);
@@ -288,7 +317,12 @@ describe("dispatchDetachedTeam", () => {
 
   it("refuses a detached team spawn when the tree pool is exhausted", async () => {
     const dc = makeDc({
-      treeCostLedger: { track: vi.fn(), usd: 6, budgetUsd: 5, exceeded: true } as never,
+      treeCostLedger: {
+        track: vi.fn(),
+        usd: 6,
+        budgetUsd: 5,
+        exceeded: true,
+      } as never,
     });
     spawnMock.mockResolvedValue(makeSpawned({ conclusion: "x", steps: 1, ok: true }) as never);
     const out = await dispatchDetachedTeam({
@@ -299,7 +333,9 @@ describe("dispatchDetachedTeam", () => {
       runSeq: 1,
       currentDepth: 0,
       controller: new AbortController(),
-      sem: { withPermit: async <T>(fn: () => Promise<T>): Promise<T> => fn() } as never,
+      sem: {
+        withPermit: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
+      } as never,
       registry: new BackgroundSubagentRegistry(),
     });
     expect(out.content).toContain("exhausted");
@@ -308,7 +344,14 @@ describe("dispatchDetachedTeam", () => {
 
   it("team completion usage rolls up and retro-feeds the tree pool", async () => {
     const track = vi.fn();
-    const dc = makeDc({ treeCostLedger: { track, usd: 0, budgetUsd: 10, exceeded: false } as never });
+    const dc = makeDc({
+      treeCostLedger: {
+        track,
+        usd: 0,
+        budgetUsd: 10,
+        exceeded: false,
+      } as never,
+    });
     const spawned = makeSpawned({
       conclusion: "merged",
       steps: 5,
@@ -318,13 +361,21 @@ describe("dispatchDetachedTeam", () => {
     spawnMock.mockResolvedValue(spawned as never);
     const registry = new BackgroundSubagentRegistry();
     const controller = new AbortController();
-    const sem = { withPermit: async <T>(fn: () => Promise<T>): Promise<T> => fn() };
-    const emitted: Array<{ type: string; attribution?: unknown; usage?: unknown }> = [];
+    const sem = {
+      withPermit: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
+    };
+    const emitted: Array<{
+      type: string;
+      attribution?: unknown;
+      usage?: unknown;
+    }> = [];
     await dispatchDetachedTeam({
       dc,
       ctx: {
         cwd: "/tmp/project",
-        emitEvent: (e: never) => { emitted.push(e); },
+        emitEvent: (e: never) => {
+          emitted.push(e);
+        },
         toolCallId: "tc_team",
       },
       input: { objective: "obj", team: [{ role: "leader" }] },
@@ -339,7 +390,10 @@ describe("dispatchDetachedTeam", () => {
 
     const rollup = emitted.find((e) => e.type === "usage");
     expect(rollup).toBeDefined();
-    expect(rollup!.attribution).toMatchObject({ kind: "subagent", subagentSessionId: "team_pool" });
+    expect(rollup!.attribution).toMatchObject({
+      kind: "subagent",
+      subagentSessionId: "team_pool",
+    });
     expect(track).toHaveBeenCalledWith(1.7);
   });
 
@@ -349,7 +403,9 @@ describe("dispatchDetachedTeam", () => {
     spawnMock.mockResolvedValue(spawned as never);
     const registry = new BackgroundSubagentRegistry();
     const controller = new AbortController();
-    const sem = { withPermit: async <T>(fn: () => Promise<T>): Promise<T> => fn() };
+    const sem = {
+      withPermit: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
+    };
     await dispatchDetachedTeam({
       dc,
       ctx: { cwd: "/tmp/project" },

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildChatBody } from "@codepilot/providers/openaiChatApi.js";
-import { buildResponsesBody } from "@codepilot/providers/openaiResponsesApi.js";
+import { buildChatBody } from "../src/openaiChatApi.js";
+import { buildResponsesBody } from "../src/openaiResponsesApi.js";
 import type { StreamChatOptions } from "@codepilot/contracts/chatProvider.js";
 
 function opts(overrides: Partial<StreamChatOptions>): StreamChatOptions {

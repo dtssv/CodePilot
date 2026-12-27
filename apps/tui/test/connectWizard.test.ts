@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noControlCharactersInRegex: matching ANSI/control bytes is intentional
 import { EventEmitter } from "node:events";
 import { render } from "ink";
 import React from "react";
@@ -16,17 +17,25 @@ function renderText(el: React.ReactElement, columns = 100): string {
       return true;
     },
   });
-  const app = render(el, { stdout: out as never, debug: true, patchConsole: false });
+  const app = render(el, {
+    stdout: out as never,
+    debug: true,
+    patchConsole: false,
+  });
   app.unmount();
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: strip ANSI
   return (out.frames.at(-1) ?? "").replace(/\u001b\[[0-9;]*m/g, "");
 }
 
 describe("ConnectWizard vendor picker", () => {
   // The list must never emit a row wider than the terminal: a wrapped row
-  // desyncs Ink's erase count and interleaves frames (the overlapping-text bug).
+  // desyncs Ink's erase count and interleaves frames (overlapping-text case).
   it.skipIf(!!process.env.CI)("keeps every row within the terminal width", () => {
-    const text = renderText(React.createElement(ConnectWizard, { existingIds: [], onDone: () => {} }));
+    const text = renderText(
+      React.createElement(ConnectWizard, {
+        existingIds: [],
+        onDone: () => {},
+      }),
+    );
     const rows = text.split("\n").filter((l) => l.trim() !== "");
     for (const row of rows) {
       expect(textWidth(row)).toBeLessThanOrEqual(100);
@@ -34,7 +43,12 @@ describe("ConnectWizard vendor picker", () => {
   });
 
   it.skipIf(!!process.env.CI)("windows long lists instead of printing all vendors", () => {
-    const text = renderText(React.createElement(ConnectWizard, { existingIds: [], onDone: () => {} }));
+    const text = renderText(
+      React.createElement(ConnectWizard, {
+        existingIds: [],
+        onDone: () => {},
+      }),
+    );
     expect(text).toContain("more");
     expect(text).toContain("OpenAI");
     // 23+ vendors would overflow a 30-row terminal without windowing.

@@ -11,17 +11,32 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-
 import type { WebSocketServerHandle } from "@codepilot/protocol/ws";
-import { launchChromePage, type ChromePage } from "./cdp.js";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type ChromePage, launchChromePage } from "./cdp.js";
 
-const CHROME = process.env.CP_CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const CHROME =
+  process.env.CP_CHROME ??
+  (existsSync("/usr/bin/google-chrome")
+    ? "/usr/bin/google-chrome"
+    : existsSync("/usr/bin/chromium-browser")
+      ? "/usr/bin/chromium-browser"
+      : "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
 const distRoot = resolve(import.meta.dirname, "../../dist");
-const runnable = existsSync(CHROME) && existsSync(join(distRoot, "index.html"));
+const missingPrerequisites = [
+  ...(existsSync(CHROME) ? [] : [`Chrome not found (CP_CHROME=${process.env.CP_CHROME ?? "unset"}, probed ${CHROME})`]),
+  ...(existsSync(join(distRoot, "index.html")) ? [] : [`web build missing at ${join(distRoot, "index.html")}`]),
+];
+if (missingPrerequisites.length > 0 && (process.env.CI === "true" || process.env.CI === "1")) {
+  throw new Error(`web UI image E2E prerequisites missing in CI: ${missingPrerequisites.join("; ")}`);
+}
+const runnable = missingPrerequisites.length === 0;
 
 interface ChatRequest {
-  messages: { role: string; content: string | { type: string; image_url?: { url: string } }[] }[];
+  messages: {
+    role: string;
+    content: string | { type: string; image_url?: { url: string } }[];
+  }[];
 }
 
 function startFakeModel(requests: ChatRequest[]): Promise<{ server: Server; url: string }> {
@@ -33,7 +48,7 @@ function startFakeModel(requests: ChatRequest[]): Promise<{ server: Server; url:
       res.writeHead(200, { "Content-Type": "text/event-stream" });
       const chunk = (delta: object, finish: string | null): string =>
         `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
-      res.end(chunk({ role: "assistant", content: "Got the mockup." }, null) + chunk({}, "stop") + "data: [DONE]\n\n");
+      res.end(`${chunk({ role: "assistant", content: "Got the mockup." }, null) + chunk({}, "stop")}data: [DONE]\n\n`);
     });
   });
   return new Promise((done) =>
@@ -69,7 +84,15 @@ describe.skipIf(!runnable)("web UI image prompts (real browser)", () => {
       JSON.stringify({
         sandbox: { mode: "off" },
         model: "fake-vision",
-        providers: { fake: { provider: "openai", baseURL: fake.url, apiKey: "x", model: "fake-vision", models: ["fake-vision"] } },
+        providers: {
+          fake: {
+            provider: "openai",
+            baseURL: fake.url,
+            apiKey: "x",
+            model: "fake-vision",
+            models: ["fake-vision"],
+          },
+        },
       }),
     );
     const { startWebSocketServer } = await import("@codepilot/protocol/ws");
@@ -82,7 +105,7 @@ describe.skipIf(!runnable)("web UI image prompts (real browser)", () => {
       token: "e2e-img-token",
     } as never);
     const httpUrl = server.url.replace(/^ws:/, "http:").replace(/\/rpc.*$/, "/");
- // Chrome itself needs the real HOME; config/session lookups keep the temp one.
+    // Chrome itself needs the real HOME; config/session lookups keep the temp one.
     process.env.HOME = prevHome;
     page = await launchChromePage(`${httpUrl}?lang=en`);
     process.env.HOME = home;
@@ -115,14 +138,14 @@ describe.skipIf(!runnable)("web UI image prompts (real browser)", () => {
       Array.from(document.querySelectorAll('button')).find(b => /connect/i.test(b.textContent || '')).click();
     })()`);
     await page.waitFor(`document.body.innerText.includes('connected') && !document.body.innerText.includes('disconnected')`, 15000);
- // Stand in for the native folder dialog.
+    // Stand in for the native folder dialog.
     await page.eval(`(() => {
       window.codepilotDesktop = { pickFolder: async () => ${JSON.stringify(root)}, openPath() {} };
       Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').includes('Open workspace'))?.click();
     })()`);
     await page.waitFor(`!!document.querySelector('textarea[aria-label="Prompt"]:not([disabled])')`, 15000);
 
- // Paste a 40×30 red PNG drawn in the page.
+    // Paste a 40×30 red PNG drawn in the page.
     await page.eval(`(async () => {
       const c = document.createElement('canvas'); c.width = 40; c.height = 30;
       const g = c.getContext('2d'); g.fillStyle = '#e11'; g.fillRect(0, 0, 40, 30);
@@ -143,11 +166,14 @@ describe.skipIf(!runnable)("web UI image prompts (real browser)", () => {
     });
     const chat = requests.find((r) => r.messages.some((m) => Array.isArray(m.content)));
     const user = chat?.messages.find((m) => m.role === "user" && Array.isArray(m.content));
-    const parts = (user?.content ?? []) as { type: string; image_url?: { url: string } }[];
+    const parts = (user?.content ?? []) as {
+      type: string;
+      image_url?: { url: string };
+    }[];
     expect(parts.some((p) => p.type === "text")).toBe(true);
     expect(parts.find((p) => p.type === "image_url")?.image_url?.url).toMatch(/^data:image\/png;base64,/);
 
- // The user bubble renders the attachment; the composer has been cleared.
+    // The user bubble renders the attachment; the composer has been cleared.
     await page.waitFor(`document.querySelectorAll('img[src^="data:image/png"]').length >= 1 && !document.querySelector('img[alt="mockup.png"]')`, 8000);
     if (process.env.CP_E2E_SHOT) writeFileSync(process.env.CP_E2E_SHOT, await page.screenshot());
   }, 60000);

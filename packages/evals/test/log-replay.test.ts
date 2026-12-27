@@ -2,10 +2,7 @@ import { describe, expect, it } from "vitest";
 import { firstUserPrompt, type Event } from "@codepilot/core";
 import { runEvalCase } from "../src/harness.js";
 import type { EvalTask } from "../src/plan.js";
-import {
-  createLogReplaySessionHostRunner,
-  replayScriptFromEvents,
-} from "../src/runners/logReplay.js";
+import { createLogReplaySessionHostRunner, replayScriptFromEvents } from "../src/runners/logReplay.js";
 
 const sourceEvents: Event[] = [
   {
@@ -17,7 +14,12 @@ const sourceEvents: Event[] = [
     type: "message",
     role: "assistant",
     content: [
-      { type: "tool_use", id: "call_read", name: "read_file", input: { path: "hello.ts" } },
+      {
+        type: "tool_use",
+        id: "call_read",
+        name: "read_file",
+        input: { path: "hello.ts" },
+      },
     ],
   } as Event,
   {
@@ -43,13 +45,15 @@ describe("log-derived replay runner", () => {
 
     const task: EvalTask = {
       id: "log-replay-read-file",
-      category: "search-read",
-      prompt: firstUserPrompt(sourceEvents),
+      category: "search",
+      description: "Replay a recorded read.",
+      prompts: [firstUserPrompt(sourceEvents)],
       fixtures: [{ path: "hello.ts", content: "export const greeting = 'Hello';\n" }],
       assertions: {
-        toolsUsed: [{ name: "read_file" }],
-        transcriptIncludes: ["already says hello"],
+        toolsUsed: ["read_file"],
+        answerIncludes: ["already says Hello"],
       },
+      reference: [],
     };
 
     const result = await runEvalCase(task, createLogReplaySessionHostRunner({ events: sourceEvents }), {

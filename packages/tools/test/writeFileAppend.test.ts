@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { writeFileTool } from "@codepilot/tools/write_file.js";
+import { writeFileTool } from "@codepilot/tools/writeFile.js";
 
 const cleanups: Array<() => void> = [];
 afterAll(() => {
@@ -31,7 +31,15 @@ function ctxFor(cwd: string) {
     sessionId: "t",
     touchedFiles: new Set<string>(),
     readFiles: new Set<string>(),
-    policy: { mode: "workspace-write", writableRoots: [cwd], protectedSubpaths: [], controlPaths: [], networkPolicy: { mode: "full" }, tmpWrite: "host", fallback: "allow-unsandboxed" },
+    policy: {
+      mode: "workspace-write",
+      writableRoots: [cwd],
+      protectedSubpaths: [],
+      controlPaths: [],
+      networkPolicy: { mode: "full" },
+      tmpWrite: "host",
+      fallback: "allow-unsandboxed",
+    },
   } as never;
 }
 
@@ -40,10 +48,7 @@ describe("append write-through immunity", () => {
     const { ws, victim } = setup();
     const link = join(ws, "link.txt");
     symlinkSync(victim, link);
-    const res = await writeFileTool.execute(
-      { path: "link.txt", content: "-appended", append: true },
-      ctxFor(ws),
-    );
+    const res = await writeFileTool.execute({ path: "link.txt", content: "-appended", append: true }, ctxFor(ws));
     void res;
     // Victim bytes unchanged — the write-through shape is closed.
     expect(readFileSync(victim, "utf-8")).toBe("victim-original");
@@ -53,10 +58,7 @@ describe("append write-through immunity", () => {
     const { ws, victim } = setup();
     const link = join(ws, "hard.txt");
     linkSync(victim, link);
-    await writeFileTool.execute(
-      { path: "hard.txt", content: "-appended", append: true },
-      ctxFor(ws),
-    );
+    await writeFileTool.execute({ path: "hard.txt", content: "-appended", append: true }, ctxFor(ws));
     expect(readFileSync(victim, "utf-8")).toBe("victim-original");
     // Non-vacuity: the append itself really happened at the workspace path,
     // as a fresh inode decoupled from the victim.
@@ -68,10 +70,7 @@ describe("append write-through immunity", () => {
     const { ws } = setup();
     writeFileSync(join(ws, "real.txt"), "base\n");
     symlinkSync(join(ws, "real.txt"), join(ws, "sym.txt"));
-    await writeFileTool.execute(
-      { path: "sym.txt", content: "more\n", append: true },
-      ctxFor(ws),
-    );
+    await writeFileTool.execute({ path: "sym.txt", content: "more\n", append: true }, ctxFor(ws));
     // Same semantics as overwrite: the path ends up holding the full intended
     // content — no write-through ambiguity, no partial states.
     expect(readFileSync(join(ws, "sym.txt"), "utf-8")).toBe("base\nmore\n");
@@ -80,19 +79,13 @@ describe("append write-through immunity", () => {
   it("append to a normal file keeps correct bytes", async () => {
     const { ws } = setup();
     writeFileSync(join(ws, "log.txt"), "line1\n");
-    await writeFileTool.execute(
-      { path: "log.txt", content: "line2\n", append: true },
-      ctxFor(ws),
-    );
+    await writeFileTool.execute({ path: "log.txt", content: "line2\n", append: true }, ctxFor(ws));
     expect(readFileSync(join(ws, "log.txt"), "utf-8")).toBe("line1\nline2\n");
   });
 
   it("append to a missing file creates it", async () => {
     const { ws } = setup();
-    await writeFileTool.execute(
-      { path: "new.txt", content: "fresh\n", append: true },
-      ctxFor(ws),
-    );
+    await writeFileTool.execute({ path: "new.txt", content: "fresh\n", append: true }, ctxFor(ws));
     expect(readFileSync(join(ws, "new.txt"), "utf-8")).toBe("fresh\n");
   });
 

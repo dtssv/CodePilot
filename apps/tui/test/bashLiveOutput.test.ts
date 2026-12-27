@@ -130,7 +130,12 @@ describe("bash_output live preview", () => {
       id: "sa-3",
       ts: Date.now(),
       sessionId: "s1",
-      event: { type: "bash_output", toolCallId: "inner-1", tail: "compiling…", truncated: false },
+      event: {
+        type: "bash_output",
+        toolCallId: "inner-1",
+        tail: "compiling…",
+        truncated: false,
+      },
     } as Event);
     const parent = rowFor(s, "c1");
     const step = parent?.subagents?.[0]?.steps.find((st) => st.id === "inner-1");

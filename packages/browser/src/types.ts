@@ -58,13 +58,7 @@ export interface BrowserActionResult {
   url: string;
 }
 
-export type BrowserActionError =
-  | "stale_ref"
-  | "document_changed"
-  | "no_such_ref"
-  | "timeout"
-  | "navigation_failed"
-  | "unsupported";
+export type BrowserActionError = "stale_ref" | "document_changed" | "no_such_ref" | "timeout" | "navigation_failed" | "unsupported";
 
 /** A single console message or uncaught page error captured from a tab.
  * Entries accumulate per tab in a bounded ring and clear on navigation —
@@ -83,9 +77,9 @@ export interface BrowserNetworkEntry {
   method: string;
   url: string;
   resourceType: string;
-  status?: number;
-  failure?: string;
-  durationMs?: number;
+  status?: number | undefined;
+  failure?: string | undefined;
+  durationMs?: number | undefined;
   ts: number;
 }
 
@@ -96,7 +90,7 @@ export interface BrowserDownloadEntry {
    * Empty when the download failed. */
   path: string;
   sizeBytes: number;
-  failure?: string;
+  failure?: string | undefined;
   ts: number;
 }
 

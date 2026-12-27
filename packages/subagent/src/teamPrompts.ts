@@ -19,8 +19,7 @@ export function assignmentSchema(names: string[]): Record<string, unknown> {
             member: { type: "string", enum: names },
             objective: {
               type: "string",
-              description:
-                "A self-contained objective: the goal, the files/areas to work in, and exactly what to report back.",
+              description: "A self-contained objective: the goal, the files/areas to work in, and exactly what to report back.",
             },
           },
         },
@@ -44,11 +43,7 @@ export function decomposePrompt(objective: string, roster: string): string {
   );
 }
 
-export function summaryPrompt(
-  objective: string,
-  members: TeamMemberResult[],
-  conflicts: TeamConflict[],
-): string {
+export function summaryPrompt(objective: string, members: TeamMemberResult[], conflicts: TeamConflict[]): string {
   const body = members
     .map(
       (m) =>
@@ -79,12 +74,7 @@ export function summaryPrompt(
 }
 
 export function votePrompt(objective: string, members: TeamMemberResult[]): string {
-  const body = members
-    .map(
-      (m) =>
-        `<candidate member="${m.name}" role="${m.role}">\n${m.conclusion}\n</candidate>`,
-    )
-    .join("\n\n");
+  const body = members.map((m) => `<candidate member="${m.name}" role="${m.role}">\n${m.conclusion}\n</candidate>`).join("\n\n");
   return (
     `Several agents independently worked on the same goal:\n\n${objective}\n\n` +
     `${body}\n\n` +
@@ -100,7 +90,10 @@ export const VOTE_SCHEMA: Record<string, unknown> = {
   required: ["winner", "rationale"],
   properties: {
     winner: { type: "string", description: "The name of the winning member." },
-    rationale: { type: "string", description: "One line: why this answer won." },
+    rationale: {
+      type: "string",
+      description: "One line: why this answer won.",
+    },
     agreed_with_winner: {
       type: "array",
       items: { type: "string" },
@@ -125,24 +118,22 @@ export const TRIAGE_SCHEMA: Record<string, unknown> = {
         required: ["member", "respawn"],
         properties: {
           member: { type: "string", description: "Failed member name." },
-          respawn: { type: "boolean", description: "true to re-run this assignment once with a fresh member." },
-          note: { type: "string", description: "One line: why respawn or why accept the loss." },
+          respawn: {
+            type: "boolean",
+            description: "true to re-run this assignment once with a fresh member.",
+          },
+          note: {
+            type: "string",
+            description: "One line: why respawn or why accept the loss.",
+          },
         },
       },
     },
   },
 };
 
-export function triagePrompt(
-  objective: string,
-  failed: Array<{ name: string; objective: string; conclusion: string }>,
-): string {
-  const rows = failed
-    .map(
-      (f) =>
-        `- ${f.name}\n  assignment: ${f.objective}\n  failure output: ${f.conclusion.slice(0, 600)}`,
-    )
-    .join("\n");
+export function triagePrompt(objective: string, failed: Array<{ name: string; objective: string; conclusion: string }>): string {
+  const rows = failed.map((f) => `- ${f.name}\n  assignment: ${f.objective}\n  failure output: ${f.conclusion.slice(0, 600)}`).join("\n");
   return (
     `You are the leader of an agent team. The team's objective:\n${objective}\n\n` +
     `These members FAILED their assignments:\n${rows}\n\n` +
@@ -154,4 +145,3 @@ export function triagePrompt(
     `Reply with JSON only.`
   );
 }
-

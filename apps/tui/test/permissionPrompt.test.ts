@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noControlCharactersInRegex: matching ANSI/control bytes is intentional
 import { EventEmitter } from "node:events";
 import { render } from "ink";
 import React from "react";
@@ -15,9 +16,12 @@ function renderText(el: React.ReactElement): string {
       return true;
     },
   });
-  const app = render(el, { stdout: out as never, debug: true, patchConsole: false });
+  const app = render(el, {
+    stdout: out as never,
+    debug: true,
+    patchConsole: false,
+  });
   app.unmount();
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: strip ANSI
   return (out.frames.at(-1) ?? "").replace(/\u001b\[[0-9;]*m/g, "");
 }
 
@@ -35,11 +39,7 @@ describe("PermissionPrompt layout", () => {
           rule: "web_search(domain:html.duckduckgo.com)",
         },
         alwaysProposal: {
-          rules: [
-            "web_search(domain:html.duckduckgo.com)",
-            "web_search(domain:www.bing.com)",
-            "web_search(domain:google.serper.dev)",
-          ],
+          rules: ["web_search(domain:html.duckduckgo.com)", "web_search(domain:www.bing.com)", "web_search(domain:google.serper.dev)"],
           why: "covers every listed host; a future unlisted fallback host still asks",
         },
         onDecide: () => {},
@@ -97,7 +97,11 @@ describe("PermissionPrompt layout", () => {
         toolName: "bash",
         input: { command: "npm test --watch" },
         reason: "",
-        alwaysProposal: { rules: ["bash(npm test --watch)"], exact: true, triggers: ["npm test --watch"] },
+        alwaysProposal: {
+          rules: ["bash(npm test --watch)"],
+          exact: true,
+          triggers: ["npm test --watch"],
+        },
         onDecide: () => {},
       }),
     );
@@ -124,7 +128,8 @@ describe("PermissionPrompt layout", () => {
       }),
     );
     expect(without).not.toContain("e explain");
-  });  it.skipIf(!!process.env.CI)("renders the shared permission posture and warnings", () => {
+  });
+  it.skipIf(!!process.env.CI)("renders the shared permission posture and warnings", () => {
     const text = renderText(
       React.createElement(PermissionPrompt, {
         toolName: "bash",
@@ -136,8 +141,17 @@ describe("PermissionPrompt layout", () => {
           backend: "seatbelt",
           enforcement: "partial",
           missing: ["network-proxy-os-enforcement"],
-          network: { mode: "proxy", allowCount: 1, enforcement: "best-effort" },
-          filesystem: { strictReadModel: false, writableRootCount: 1, readableRootCount: 0, protectedSubpathCount: 0 },
+          network: {
+            mode: "proxy",
+            allowCount: 1,
+            enforcement: "best-effort",
+          },
+          filesystem: {
+            strictReadModel: false,
+            writableRootCount: 1,
+            readableRootCount: 0,
+            protectedSubpathCount: 0,
+          },
           classifierActive: false,
           ignoringPersistedAllows: false,
           summary: ["Permission mode: auto-edit.", "Network proxy is best-effort."],
@@ -151,4 +165,30 @@ describe("PermissionPrompt layout", () => {
     expect(text).toContain("Network allowlist is not OS-enforced.");
   });
 
+  it.skipIf(!!process.env.CI)("names the plugin that requested approval", () => {
+    const text = renderText(
+      React.createElement(PermissionPrompt, {
+        toolName: "fmt_file",
+        input: { path: "a.ts" },
+        reason: "needs approval",
+        pluginName: "fmt",
+        onDecide: () => {},
+      }),
+    );
+    expect(text).toContain('Requested by plugin "fmt".');
+  });
+
+  it.skipIf(!!process.env.CI)("renders an approval preview from the shared diff model", () => {
+    const text = renderText(
+      React.createElement(PermissionPrompt, {
+        toolName: "edit_file",
+        input: { path: "a.ts" },
+        reason: "needs approval",
+        preview: "--- a/a.ts\n+++ b/a.ts\n@@\n-foo bar\n+foo baz\n",
+        onDecide: () => {},
+      }),
+    );
+    expect(text).toContain("foo");
+    expect(text).toContain("baz");
+  });
 });

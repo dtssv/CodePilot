@@ -9,20 +9,29 @@
  */
 
 import { z } from "zod";
+import { EVENT_SCHEMAS, EventSchema } from "./wireSchemaEvents.js";
 import { PermissionModeSchema, SessionIdSchema } from "./wireSchemaPrims.js";
-import { EventParamsSchema, InitializeParamsSchema, InitializeResultSchema, PermissionRequestParamsSchema, PermissionRespondParamsSchema, PermissionsAddResultSchema, PermissionsEditParamsSchema, PermissionsListParamsSchema, PermissionsListResultSchema, PermissionsRemoveResultSchema, PromptCancelParamsSchema, PromptFollowupRemoveParamsSchema, PromptFollowupSendNowParamsSchema, PromptFollowupUpdateParamsSchema, PromptResolvedParamsSchema, PromptResumeParamsSchema, PromptResumeResultSchema, PromptSendParamsSchema, PromptSendResultSchema, QuestionRequestParamsSchema, QuestionRespondParamsSchema, SessionBranchParamsSchema, SessionBranchTreeParamsSchema, SessionEventsSinceParamsSchema, SessionEventsSinceResultSchema, SessionForkParamsSchema, SessionGetEnvironmentParamsSchema, SessionGetEnvironmentResultSchema, SessionGetPermissionProfileParamsSchema, SessionGetPermissionProfileResultSchema, SessionGetSandboxStatusParamsSchema, SessionGetSandboxStatusResultSchema, PermissionProfileWireSchema, SessionHistoryParamsSchema, SessionHistoryResultSchema, SessionInvocationLedgerParamsSchema, SessionInvocationLedgerResultSchema, SessionListResultSchema, SessionNewParamsSchema, SessionResumeParamsSchema, SessionResumeResultSchema, SessionSetModeParamsSchema, SessionSetModelParamsSchema, SessionSetReasoningEffortParamsSchema, SessionSubagentControlParamsSchema, SessionSubagentInterruptResultSchema, SessionSubagentListParamsSchema, SessionSubagentListResultSchema, SessionSubagentWaitResultSchema, UsageParamsSchema } from "./wireSchemaSession.js";
-import { BackgroundSubagentJobSchema, ConfigDeleteProviderParamsSchema, ConfigSetActiveParamsSchema, ConfigUpsertProviderParamsSchema, CopilotAuthSnapshotSchema, CopilotAuthStartParamsSchema, DiagnosticsRequestParamsSchema, DiagnosticsRequestResultSchema, SystemUpdateApplyResultSchema, SystemUpdateCheckResultSchema } from "./wireSchemaSystem.js";
-import { CommandInfoRpcSchema, CommandsExpandParamsSchema, CommandsExpandResultSchema, CommandsListParamsSchema, CommandsListResultSchema, CompletionCancelParamsSchema, CompletionCandidateSchema, GitActionParamsSchema, GitBranchesResultSchema, GitCheckoutParamsSchema, GitCommitMessageResultSchema, GitCommitParamsSchema, GitGenericResultSchema, GitPushPullParamsSchema, InlineCompletionParamsSchema, InlineCompletionResultSchema, SandboxStatusWireSchema, WorkspaceBrowseParamsSchema, WorkspaceBrowseResultSchema, WorkspaceChangedParamsSchema, WorkspaceCompleteParamsSchema, WorkspaceCompleteResultSchema, WorkspaceEntrySchema, WorkspaceGitDiffParamsSchema, WorkspaceGitDiffResultSchema, WorkspaceGitStatusResultSchema, WorkspaceListParamsSchema, WorkspaceListResultSchema, WorkspacePickFolderResultSchema, WorkspaceReadParamsSchema, WorkspaceReadResultSchema, WorkspaceResolveParamsSchema, WorkspaceResolveResultSchema, WorkspaceSearchParamsSchema, WorkspaceSearchResultSchema, WorkspaceStatParamsSchema, WorkspaceStatResultSchema, WorkspaceWatchParamsSchema, WorkspaceWatchResultSchema, WorkspaceWriteParamsSchema, WorkspaceWriteResultSchema } from "./wireSchemaWorkspace.js";
-
-export {
-  CompletionKindSchema,
-  SessionIdSchema,
-} from "./wireSchemaPrims.js";
-export {
-  DEFAULT_RESUME_HISTORY_LIMIT,
+import {
+  CLIENT_NOTIFICATION_PARAM_SCHEMAS,
+  ConfigGetWireResultSchema,
+  CopilotAuthResultSchema,
+  DeviceAuthSnapshotSchema,
+  GatewayGetResultSchema,
+  GatewayStatsResultSchema,
+  McpRuntimeWireResultSchema,
+  METHOD_RESULT_SCHEMAS,
+  REVERSE_REQUEST_PARAM_SCHEMAS,
+  REVERSE_REQUEST_RESULT_SCHEMAS,
+  SERVER_NOTIFICATION_PARAM_SCHEMAS,
+  SessionGetEndpointWireResultSchema,
+  SessionReloadResultSchema,
+  TerminalShellsResultSchema,
+} from "./wireSchemaResults.js";
+import {
   EventParamsSchema,
   InitializeParamsSchema,
   InitializeResultSchema,
+  PermissionProfileWireSchema,
   PermissionRequestParamsSchema,
   PermissionRespondParamsSchema,
   PermissionsAddResultSchema,
@@ -46,7 +55,6 @@ export {
   SessionEventsSinceParamsSchema,
   SessionEventsSinceResultSchema,
   SessionForkParamsSchema,
-  PermissionProfileWireSchema,
   SessionGetEnvironmentParamsSchema,
   SessionGetEnvironmentResultSchema,
   SessionGetPermissionProfileParamsSchema,
@@ -57,12 +65,15 @@ export {
   SessionHistoryResultSchema,
   SessionInvocationLedgerParamsSchema,
   SessionInvocationLedgerResultSchema,
+  SessionListParamsSchema,
   SessionListResultSchema,
   SessionNewParamsSchema,
+  SessionNewResultSchema,
   SessionResumeParamsSchema,
   SessionResumeResultSchema,
-  SessionSetModeParamsSchema,
+  SessionSearchParamsSchema,
   SessionSetModelParamsSchema,
+  SessionSetModeParamsSchema,
   SessionSetReasoningEffortParamsSchema,
   SessionSubagentControlParamsSchema,
   SessionSubagentInterruptResultSchema,
@@ -71,60 +82,24 @@ export {
   SessionSubagentWaitResultSchema,
   UsageParamsSchema,
 } from "./wireSchemaSession.js";
-export type {
-  EventParams,
-  InitializeParams,
-  InitializeResult,
-  PermissionRequestParams,
-  PermissionRespondParams,
-  PermissionRuleEffect,
-  PermissionRuleScope,
-  PermissionsAddResult,
-  PermissionsEditParams,
-  PermissionsListParams,
-  PermissionsListResult,
-  PermissionsRemoveResult,
-  PromptCancelParams,
-  PromptFollowupRemoveParams,
-  PromptFollowupSendNowParams,
-  PromptFollowupUpdateParams,
-  PromptResolvedParams,
-  PromptResumeParams,
-  PromptResumeResult,
-  PromptSendParams,
-  PromptSendResult,
-  QuestionRequestParams,
-  QuestionRespondParams,
-  SessionBranchParams,
-  SessionBranchTreeParams,
-  SessionEventsSinceParams,
-  SessionEventsSinceResult,
-  SessionForkParams,
-  SessionGetEnvironmentParams,
-  SessionGetEnvironmentResult,
-  SessionGetPermissionProfileParams,
-  SessionGetPermissionProfileResult,
-  SessionGetSandboxStatusParams,
-  SessionGetSandboxStatusResult,
-  SessionHistoryParams,
-  SessionHistoryResult,
-  SessionInvocationLedgerParams,
-  SessionInvocationLedgerResult,
-  SessionListResult,
-  SessionNewParams,
-  SessionResumeParams,
-  SessionResumeResult,
-  SessionSetModeParams,
-  SessionSetModelParams,
-  SessionSetReasoningEffortParams,
-  SessionSubagentControlParams,
-  SessionSubagentInterruptResult,
-  SessionSubagentListParams,
-  SessionSubagentListResult,
-  SessionSubagentWaitResult,
-  UsageParams,
-} from "./wireSchemaSession.js";
-export {
+import {
+  BackgroundSubagentJobSchema,
+  ConfigDeleteProviderParamsSchema,
+  ConfigResolveModelTargetParamsSchema,
+  ConfigSelectableModelsParamsSchema,
+  ConfigSetActiveParamsSchema,
+  ConfigSetImageGenParamsSchema,
+  ConfigUpsertProviderParamsSchema,
+  CopilotAuthSnapshotSchema,
+  CopilotAuthStartParamsSchema,
+  DiagnosticsRequestParamsSchema,
+  DiagnosticsRequestResultSchema,
+  McpResolveToolExposureParamsSchema,
+  ProviderChatGptAuthSubmitParamsSchema,
+  SystemUpdateApplyResultSchema,
+  SystemUpdateCheckResultSchema,
+} from "./wireSchemaSystem.js";
+import {
   CommandInfoRpcSchema,
   CommandsExpandParamsSchema,
   CommandsExpandResultSchema,
@@ -167,6 +142,170 @@ export {
   WorkspaceWriteParamsSchema,
   WorkspaceWriteResultSchema,
 } from "./wireSchemaWorkspace.js";
+
+export {
+  CompletionKindSchema,
+  SessionIdSchema,
+} from "./wireSchemaPrims.js";
+export type {
+  EventParams,
+  InitializeParams,
+  InitializeResult,
+  PermissionRequestParams,
+  PermissionRespondParams,
+  PermissionRuleEffect,
+  PermissionRuleScope,
+  PermissionsAddResult,
+  PermissionsEditParams,
+  PermissionsListParams,
+  PermissionsListResult,
+  PermissionsRemoveResult,
+  PromptCancelParams,
+  PromptFollowupRemoveParams,
+  PromptFollowupSendNowParams,
+  PromptFollowupUpdateParams,
+  PromptResolvedParams,
+  PromptResumeParams,
+  PromptResumeResult,
+  PromptSendParams,
+  PromptSendResult,
+  QuestionRequestParams,
+  QuestionRespondParams,
+  SandboxEscalationScope,
+  SessionBranchParams,
+  SessionBranchTreeParams,
+  SessionEventsSinceParams,
+  SessionEventsSinceResult,
+  SessionForkParams,
+  SessionGetEnvironmentParams,
+  SessionGetEnvironmentResult,
+  SessionGetPermissionProfileParams,
+  SessionGetPermissionProfileResult,
+  SessionGetSandboxStatusParams,
+  SessionGetSandboxStatusResult,
+  SessionHistoryParams,
+  SessionHistoryResult,
+  SessionInvocationLedgerParams,
+  SessionInvocationLedgerResult,
+  SessionListParams,
+  SessionListResult,
+  SessionNewParams,
+  SessionNewResult,
+  SessionResumeParams,
+  SessionResumeResult,
+  SessionSearchParams,
+  SessionSetModelParams,
+  SessionSetModeParams,
+  SessionSetReasoningEffortParams,
+  SessionSubagentControlParams,
+  SessionSubagentInterruptResult,
+  SessionSubagentListParams,
+  SessionSubagentListResult,
+  SessionSubagentWaitResult,
+  UsageParams,
+} from "./wireSchemaSession.js";
+export {
+  DEFAULT_RESUME_HISTORY_LIMIT,
+  EventParamsSchema,
+  InitializeParamsSchema,
+  InitializeResultSchema,
+  PermissionProfileWireSchema,
+  PermissionRequestParamsSchema,
+  PermissionRespondParamsSchema,
+  PermissionsAddResultSchema,
+  PermissionsEditParamsSchema,
+  PermissionsListParamsSchema,
+  PermissionsListResultSchema,
+  PermissionsRemoveResultSchema,
+  PromptCancelParamsSchema,
+  PromptFollowupRemoveParamsSchema,
+  PromptFollowupSendNowParamsSchema,
+  PromptFollowupUpdateParamsSchema,
+  PromptResolvedParamsSchema,
+  PromptResumeParamsSchema,
+  PromptResumeResultSchema,
+  PromptSendParamsSchema,
+  PromptSendResultSchema,
+  QuestionRequestParamsSchema,
+  QuestionRespondParamsSchema,
+  SandboxEscalationScopeSchema,
+  SessionBranchParamsSchema,
+  SessionBranchTreeParamsSchema,
+  SessionEventsSinceParamsSchema,
+  SessionEventsSinceResultSchema,
+  SessionForkParamsSchema,
+  SessionGetEnvironmentParamsSchema,
+  SessionGetEnvironmentResultSchema,
+  SessionGetPermissionProfileParamsSchema,
+  SessionGetPermissionProfileResultSchema,
+  SessionGetSandboxStatusParamsSchema,
+  SessionGetSandboxStatusResultSchema,
+  SessionHistoryParamsSchema,
+  SessionHistoryResultSchema,
+  SessionInvocationLedgerParamsSchema,
+  SessionInvocationLedgerResultSchema,
+  SessionListParamsSchema,
+  SessionListResultSchema,
+  SessionNewParamsSchema,
+  SessionNewResultSchema,
+  SessionResumeParamsSchema,
+  SessionResumeResultSchema,
+  SessionSearchParamsSchema,
+  SessionSetModelParamsSchema,
+  SessionSetModeParamsSchema,
+  SessionSetReasoningEffortParamsSchema,
+  SessionSubagentControlParamsSchema,
+  SessionSubagentInterruptResultSchema,
+  SessionSubagentListParamsSchema,
+  SessionSubagentListResultSchema,
+  SessionSubagentWaitResultSchema,
+  UsageParamsSchema,
+} from "./wireSchemaSession.js";
+export type {
+  BackgroundSubagentJobWire,
+  ChatGptAuthSnapshot,
+  ConfigDeleteProviderParams,
+  ConfigResolveModelTargetParams,
+  ConfigResolveModelTargetResult,
+  ConfigSelectableModelsParams,
+  ConfigSelectableModelsResult,
+  ConfigSetActiveParams,
+  ConfigStartupNoticesResult,
+  ConfigUpsertProviderParams,
+  CopilotAuthSnapshot,
+  CopilotAuthStartParams,
+  CopilotAuthState,
+  DiagnosticsRequestParams,
+  DiagnosticsRequestResult,
+  McpExposure,
+  McpResolveToolExposureParams,
+  McpResolveToolExposureResult,
+  ProviderChatGptAuthSubmitParams,
+  SystemUpdateApplyResult,
+  SystemUpdateCheckResult,
+} from "./wireSchemaSystem.js";
+export {
+  BackgroundSubagentJobSchema,
+  ChatGptAuthSnapshotSchema,
+  ConfigDeleteProviderParamsSchema,
+  ConfigResolveModelTargetParamsSchema,
+  ConfigResolveModelTargetResultSchema,
+  ConfigSelectableModelsParamsSchema,
+  ConfigSelectableModelsResultSchema,
+  ConfigSetActiveParamsSchema,
+  ConfigStartupNoticesResultSchema,
+  ConfigUpsertProviderParamsSchema,
+  CopilotAuthSnapshotSchema,
+  CopilotAuthStartParamsSchema,
+  DiagnosticsRequestParamsSchema,
+  DiagnosticsRequestResultSchema,
+  McpExposureSchema,
+  McpResolveToolExposureParamsSchema,
+  McpResolveToolExposureResultSchema,
+  ProviderChatGptAuthSubmitParamsSchema,
+  SystemUpdateApplyResultSchema,
+  SystemUpdateCheckResultSchema,
+} from "./wireSchemaSystem.js";
 export type {
   CommandInfoRpc,
   CommandsExpandParams,
@@ -212,30 +351,48 @@ export type {
   WorkspaceWriteResult,
 } from "./wireSchemaWorkspace.js";
 export {
-  BackgroundSubagentJobSchema,
-  ConfigDeleteProviderParamsSchema,
-  ConfigSetActiveParamsSchema,
-  ConfigUpsertProviderParamsSchema,
-  CopilotAuthSnapshotSchema,
-  CopilotAuthStartParamsSchema,
-  DiagnosticsRequestParamsSchema,
-  DiagnosticsRequestResultSchema,
-  SystemUpdateApplyResultSchema,
-  SystemUpdateCheckResultSchema,
-} from "./wireSchemaSystem.js";
-export type {
-  BackgroundSubagentJobWire,
-  ConfigDeleteProviderParams,
-  ConfigSetActiveParams,
-  ConfigUpsertProviderParams,
-  CopilotAuthSnapshot,
-  CopilotAuthStartParams,
-  CopilotAuthState,
-  DiagnosticsRequestParams,
-  DiagnosticsRequestResult,
-  SystemUpdateApplyResult,
-  SystemUpdateCheckResult,
-} from "./wireSchemaSystem.js";
+  CommandInfoRpcSchema,
+  CommandsExpandParamsSchema,
+  CommandsExpandResultSchema,
+  CommandsListParamsSchema,
+  CommandsListResultSchema,
+  CompletionCancelParamsSchema,
+  CompletionCandidateSchema,
+  GitActionParamsSchema,
+  GitBranchesResultSchema,
+  GitCheckoutParamsSchema,
+  GitCommitMessageResultSchema,
+  GitCommitParamsSchema,
+  GitGenericResultSchema,
+  GitPushPullParamsSchema,
+  InlineCompletionParamsSchema,
+  InlineCompletionResultSchema,
+  SandboxStatusWireSchema,
+  WorkspaceBrowseParamsSchema,
+  WorkspaceBrowseResultSchema,
+  WorkspaceChangedParamsSchema,
+  WorkspaceCompleteParamsSchema,
+  WorkspaceCompleteResultSchema,
+  WorkspaceEntrySchema,
+  WorkspaceGitDiffParamsSchema,
+  WorkspaceGitDiffResultSchema,
+  WorkspaceGitStatusResultSchema,
+  WorkspaceListParamsSchema,
+  WorkspaceListResultSchema,
+  WorkspacePickFolderResultSchema,
+  WorkspaceReadParamsSchema,
+  WorkspaceReadResultSchema,
+  WorkspaceResolveParamsSchema,
+  WorkspaceResolveResultSchema,
+  WorkspaceSearchParamsSchema,
+  WorkspaceSearchResultSchema,
+  WorkspaceStatParamsSchema,
+  WorkspaceStatResultSchema,
+  WorkspaceWatchParamsSchema,
+  WorkspaceWatchResultSchema,
+  WorkspaceWriteParamsSchema,
+  WorkspaceWriteResultSchema,
+} from "./wireSchemaWorkspace.js";
 
 /** Wire-type Zod schemas keyed by their public type name (JSON Schema export). */
 export const WIRE_SCHEMA_REGISTRY: Record<string, z.ZodTypeAny> = {
@@ -255,6 +412,7 @@ export const WIRE_SCHEMA_REGISTRY: Record<string, z.ZodTypeAny> = {
   CopilotAuthStartParams: CopilotAuthStartParamsSchema,
   ConfigSetActiveParams: ConfigSetActiveParamsSchema,
   SessionNewParams: SessionNewParamsSchema,
+  SessionNewResult: SessionNewResultSchema,
   SessionResumeParams: SessionResumeParamsSchema,
   SessionResumeResult: SessionResumeResultSchema,
   SessionHistoryParams: SessionHistoryParamsSchema,
@@ -267,7 +425,9 @@ export const WIRE_SCHEMA_REGISTRY: Record<string, z.ZodTypeAny> = {
   SessionSubagentControlParams: SessionSubagentControlParamsSchema,
   SessionSubagentWaitResult: SessionSubagentWaitResultSchema,
   SessionSubagentInterruptResult: SessionSubagentInterruptResultSchema,
+  SessionListParams: SessionListParamsSchema,
   SessionListResult: SessionListResultSchema,
+  SessionSearchParams: SessionSearchParamsSchema,
   WorkspaceListParams: WorkspaceListParamsSchema,
   WorkspaceEntry: WorkspaceEntrySchema,
   WorkspaceListResult: WorkspaceListResultSchema,
@@ -338,7 +498,21 @@ export const WIRE_SCHEMA_REGISTRY: Record<string, z.ZodTypeAny> = {
   SessionGetSandboxStatusResult: SessionGetSandboxStatusResultSchema,
   SessionGetEnvironmentParams: SessionGetEnvironmentParamsSchema,
   SessionGetEnvironmentResult: SessionGetEnvironmentResultSchema,
+  Event: EventSchema,
+  ConfigGetWireResult: ConfigGetWireResultSchema,
+  CopilotAuthResult: CopilotAuthResultSchema,
+  DeviceAuthSnapshot: DeviceAuthSnapshotSchema,
+  GatewayGetResult: GatewayGetResultSchema,
+  GatewayStatsResult: GatewayStatsResultSchema,
+  McpRuntimeWireResult: McpRuntimeWireResultSchema,
+  SessionGetEndpointWireResult: SessionGetEndpointWireResultSchema,
+  SessionReloadResult: SessionReloadResultSchema,
+  TerminalShellsResult: TerminalShellsResultSchema,
 };
+
+for (const [tag, schema] of Object.entries(EVENT_SCHEMAS)) {
+  WIRE_SCHEMA_REGISTRY[`Event_${tag}`] = schema;
+}
 
 /** RPC method → params schema for server-side trust-boundary validation.
  * Handlers are typed at compile time only; the server checks incoming params
@@ -363,9 +537,9 @@ const BrowserHostAttachParamsSchema = z
 
 export const METHOD_PARAM_SCHEMAS = {
   initialize: InitializeParamsSchema,
-    "browserHost/attach": BrowserHostAttachParamsSchema,
+  "browserHost/attach": BrowserHostAttachParamsSchema,
   "browserHost/event": BrowserHostEventParamsSchema,
-"session/new": SessionNewParamsSchema,
+  "session/new": SessionNewParamsSchema,
   "session/resume": SessionResumeParamsSchema,
   "session/history": SessionHistoryParamsSchema,
   "session/introspection/invocationLedger": SessionInvocationLedgerParamsSchema,
@@ -386,6 +560,9 @@ export const METHOD_PARAM_SCHEMAS = {
   "permissions/remove": PermissionsEditParamsSchema,
   "config/upsertProvider": ConfigUpsertProviderParamsSchema,
   "config/setActive": ConfigSetActiveParamsSchema,
+  "config/resolveModelTarget": ConfigResolveModelTargetParamsSchema,
+  "config/selectableModels": ConfigSelectableModelsParamsSchema,
+  "config/startupNotices": z.object({}).strict().optional(),
   "completion/inline": InlineCompletionParamsSchema,
   "prompt/send": PromptSendParamsSchema,
   "prompt/resume": PromptResumeParamsSchema,
@@ -394,13 +571,30 @@ export const METHOD_PARAM_SCHEMAS = {
   "prompt/followup/sendNow": PromptFollowupSendNowParamsSchema,
   "prompt/cancel": PromptCancelParamsSchema,
   "mcp/runtime": z.object({ sessionId: SessionIdSchema }).strict(),
+  "mcp/resolveToolExposure": McpResolveToolExposureParamsSchema,
   "session/abort-user-bash": z.object({ sessionId: SessionIdSchema }).strict(),
   "session/branch-nodes": z.object({ sessionId: SessionIdSchema }).strict(),
   "session/delete": z.object({ sessionId: SessionIdSchema }).strict(),
   "session/introspection/describeHooks": z.object({ sessionId: SessionIdSchema }).strict(),
+  "session/introspection/describeSkills": z
+    .object({
+      sessionId: SessionIdSchema.optional(),
+      cwd: z.string().optional(),
+    })
+    .strict()
+    .optional(),
+  "session/introspection/commandGrants": z
+    .object({
+      sessionId: SessionIdSchema.optional(),
+      cwd: z.string().optional(),
+    })
+    .strict()
+    .optional(),
+  "session/share": z.object({ sessionId: SessionIdSchema }).strict(),
   "session/history/forkPoints": z.object({ sessionId: SessionIdSchema }).strict(),
   "session/introspection/budgetReport": z.object({ sessionId: SessionIdSchema }).strict(),
-  "session/introspection/usage": z.object({ sessionId: SessionIdSchema }).strict(), "session/introspection/cacheWaste": z.object({ sessionId: SessionIdSchema }).strict(),
+  "session/introspection/usage": z.object({ sessionId: SessionIdSchema }).strict(),
+  "session/introspection/cacheWaste": z.object({ sessionId: SessionIdSchema }).strict(),
   "session/models/getEndpoint": z.object({ sessionId: SessionIdSchema }).strict(),
   "session/project-trust": z.object({ sessionId: SessionIdSchema }).strict(),
   "session/history/redo": z.object({ sessionId: SessionIdSchema }).strict(),
@@ -411,17 +605,19 @@ export const METHOD_PARAM_SCHEMAS = {
   "mcp/list": z.object({}).strict().optional(),
   "mcp/markets": z.object({}).strict().optional(),
   "plugins/list": z.object({}).strict().optional(),
-  "plugins/setUserConfig": z.object({
-    plugin: z.string().min(1),
-    key: z.string().min(1),
-    value: z.union([z.string(), z.number(), z.boolean(), z.null()]),
-    cwd: z.string().optional(),
-  }).strict(),
+  "plugins/setUserConfig": z
+    .object({
+      plugin: z.string().min(1),
+      key: z.string().min(1),
+      value: z.union([z.string(), z.number(), z.boolean(), z.null()]),
+      cwd: z.string().optional(),
+    })
+    .strict(),
   "provider/copilotAuth-cancel": z.object({}).strict().optional(),
   "provider/copilotAuth-status": z.object({}).strict().optional(),
   "remote/revoke-all": z.object({}).strict().optional(),
   "schedule/list": z.object({}).strict().optional(),
-  "shutdown": z.object({}).strict().optional(),
+  shutdown: z.object({}).strict().optional(),
   "skills/creator-prompt": z.object({}).strict().optional(),
   "system/lan-ips": z.object({}).strict().optional(),
   "system/update-apply": z.object({}).strict().optional(),
@@ -441,6 +637,10 @@ export const METHOD_PARAM_SCHEMAS = {
   "git/unstage": GitActionParamsSchema,
   "permission/respond": PermissionRespondParamsSchema,
   "provider/copilotAuth-start": CopilotAuthStartParamsSchema,
+  "provider/chatgptAuth-start": z.object({}).strict().optional(),
+  "provider/chatgptAuth-status": z.object({}).strict().optional(),
+  "provider/chatgptAuth-submit": ProviderChatGptAuthSubmitParamsSchema,
+  "provider/chatgptAuth-cancel": z.object({}).strict().optional(),
   "question/respond": QuestionRespondParamsSchema,
   "session/eventsSince": SessionEventsSinceParamsSchema,
   "workspace/browse": WorkspaceBrowseParamsSchema,
@@ -450,35 +650,71 @@ export const METHOD_PARAM_SCHEMAS = {
   "workspace/read": WorkspaceReadParamsSchema,
   "workspace/resolve": WorkspaceResolveParamsSchema,
   "workspace/search": WorkspaceSearchParamsSchema,
+  "workspace/set-trust": z.object({ cwd: z.string().min(1), trusted: z.boolean() }).strict(),
   "workspace/stat": WorkspaceStatParamsSchema,
+  "workspace/trust": z.object({ cwd: z.string().min(1) }).strict(),
   "workspace/watch": WorkspaceWatchParamsSchema,
   "workspace/write": WorkspaceWriteParamsSchema,
   "config/get": z.object({ cwd: z.string().optional() }).strict().optional(),
-  "config/setImageGen": z.object({ baseURL: z.string().optional(), apiKey: z.string().optional(), model: z.string().optional(), enabled: z.boolean().optional() }).strict().optional(),
+  "config/setImageGen": ConfigSetImageGenParamsSchema,
   "config/setOnboarded": z.object({ onboardedAt: z.string().optional() }).strict().optional(),
-  "config/setSandbox": z.object({ mode: z.enum(["off", "workspace-write", "read-only"]).optional(), sessionId: SessionIdSchema.optional() }).strict().optional(),
-  "config/setBrowser": z.object({
-    enabled: z.boolean().optional(),
-    backend: z.enum(["auto", "playwright", "desktop"]).optional(),
-    headless: z.boolean().optional(),
-    profile: z.enum(["isolated", "persistent"]).optional(),
-    allowLocal: z.boolean().optional(),
-    tunnel: z.boolean().optional(),
-    openLinksIn: z.enum(["system", "browser"]).optional(),
-    extensions: z.array(z.string()).optional(),
-  }).strict().optional(),
+  "config/setSandbox": z
+    .object({
+      mode: z.enum(["off", "workspace-write", "read-only"]).optional(),
+      sessionId: SessionIdSchema.optional(),
+    })
+    .strict()
+    .optional(),
+  "config/setBrowser": z
+    .object({
+      enabled: z.boolean().optional(),
+      backend: z.enum(["auto", "playwright", "desktop"]).optional(),
+      headless: z.boolean().optional(),
+      profile: z.enum(["isolated", "persistent"]).optional(),
+      allowLocal: z.boolean().optional(),
+      tunnel: z.boolean().optional(),
+      openLinksIn: z.enum(["system", "browser"]).optional(),
+      extensions: z.array(z.string()).optional(),
+    })
+    .strict()
+    .optional(),
   "browser/listImportSources": z.object({}).strict().optional(),
   "browser/importLoginState": z.object({ sourceId: z.string() }).strict(),
   "connectors/set-enabled": z.object({ connectorId: z.string(), enabled: z.boolean() }).strict(),
-  "gateway/stats": z.object({ days: z.number().optional(), now: z.number().optional(), tzOffsetMinutes: z.number().optional() }).strict().optional(),
-  "gateway/tokenCreate": z.object({ label: z.string().optional(), expiresInDays: z.number().optional() }).strict().optional(),
+  "gateway/stats": z
+    .object({
+      days: z.number().optional(),
+      now: z.number().optional(),
+      tzOffsetMinutes: z.number().optional(),
+    })
+    .strict()
+    .optional(),
+  "gateway/tokenCreate": z
+    .object({
+      label: z.string().optional(),
+      expiresInDays: z.number().optional(),
+    })
+    .strict()
+    .optional(),
   "gateway/tokenReveal": z.object({ id: z.string() }).strict(),
   "gateway/tokenRevoke": z.object({ id: z.string() }).strict(),
   "git/branches": z.object({ cwd: z.string().optional() }).strict().optional(),
-  "git/commit-message": z.object({ cwd: z.string().optional(), sessionId: SessionIdSchema.optional() }).strict().optional(),
+  "git/commit-message": z
+    .object({
+      cwd: z.string().optional(),
+      sessionId: SessionIdSchema.optional(),
+    })
+    .strict()
+    .optional(),
   "git/init": z.object({ cwd: z.string().optional() }).strict().optional(),
   "mcp/approve-project": z.object({ name: z.string(), cwd: z.string().optional() }).strict(),
-  "mcp/exposure-live": z.object({ sessionId: SessionIdSchema, name: z.string().optional(), exposure: z.string().optional() }).strict(),
+  "mcp/exposure-live": z
+    .object({
+      sessionId: SessionIdSchema,
+      name: z.string().optional(),
+      exposure: z.string().optional(),
+    })
+    .strict(),
   "mcp/inspect": z.object({ name: z.string() }).strict(),
   "mcp/install-json": z.object({ json: z.string(), name: z.string().optional() }).strict(),
   "mcp/list-project": z.object({ cwd: z.string().optional() }).strict().optional(),
@@ -488,10 +724,23 @@ export const METHOD_PARAM_SCHEMAS = {
   "mcp/reconnect": z.object({ sessionId: SessionIdSchema, name: z.string().optional() }).strict(),
   "mcp/set-enabled": z.object({ name: z.string(), enabled: z.boolean() }).strict(),
   "mcp/signout-live": z.object({ sessionId: SessionIdSchema, name: z.string().optional() }).strict(),
-  "mcp/toggle-live": z.object({ sessionId: SessionIdSchema, name: z.string().optional(), enabled: z.boolean().optional() }).strict(),
-  "mcp/tool-exposure-live": z.object({ sessionId: SessionIdSchema, name: z.string().optional(), tool: z.string().optional(), exposure: z.string().optional() }).strict(),
+  "mcp/toggle-live": z
+    .object({
+      sessionId: SessionIdSchema,
+      name: z.string().optional(),
+      enabled: z.boolean().optional(),
+    })
+    .strict(),
+  "mcp/tool-exposure-live": z
+    .object({
+      sessionId: SessionIdSchema,
+      name: z.string().optional(),
+      tool: z.string().optional(),
+      exposure: z.string().optional(),
+    })
+    .strict(),
   "plugins/inspect": z.object({ source: z.string() }).strict(),
-  "plugins/install": z.object({ source: z.string(), force: z.boolean().optional() }).strict(),
+  "plugins/install": z.object({ source: z.string(), force: z.boolean().optional(), expectedHash: z.string() }).strict(),
   "plugins/market": z.object({ query: z.string().optional() }).strict().optional(),
   "plugins/trust": z.object({ name: z.string() }).strict(),
   "plugins/uninstall": z.object({ name: z.string() }).strict(),
@@ -499,23 +748,53 @@ export const METHOD_PARAM_SCHEMAS = {
   "provider/deviceAuth-start": z.object({ providerId: z.string().optional() }).strict().optional(),
   "provider/deviceAuth-status": z.object({ providerId: z.string().optional() }).strict().optional(),
   "provider/logout": z.object({ providerId: z.string().optional() }).strict().optional(),
-  "remote/pair-mint": z.object({ serveUrl: z.string(), cwd: z.string().optional(), cwds: z.array(z.string()).optional(), sessionId: SessionIdSchema.optional() }).strict(),
+  "remote/pair-mint": z
+    .object({
+      serveUrl: z.string(),
+      cwd: z.string().optional(),
+      cwds: z.array(z.string()).optional(),
+      sessionId: SessionIdSchema.optional(),
+    })
+    .strict(),
   "remote/pair-redeem": z.object({ code: z.string(), secret: z.string() }).strict(),
   "schedule/remove": z.object({ id: z.string() }).strict(),
   "session/archive": z.object({ sessionId: SessionIdSchema, archived: z.boolean() }).strict(),
   "session/branch-from": z.object({ sessionId: SessionIdSchema, nodeId: z.string() }).strict(),
   "session/compaction/compact": z.object({ sessionId: SessionIdSchema, focus: z.string().optional() }).strict(),
   "session/compaction/clear": z.object({ sessionId: SessionIdSchema, reason: z.string().optional() }).strict(),
-  "session/compaction/pinMessage": z.object({ sessionId: SessionIdSchema, messageId: z.string(), pinned: z.boolean().optional() }).strict(),
+  "session/compaction/pinMessage": z
+    .object({
+      sessionId: SessionIdSchema,
+      messageId: z.string(),
+      pinned: z.boolean().optional(),
+    })
+    .strict(),
   "session/compaction/report": z.object({ sessionId: SessionIdSchema }).strict(),
   "session/compaction/countPrecise": z.object({ sessionId: SessionIdSchema }).strict(),
-  "session/introspection/describeAgents": z.object({ sessionId: SessionIdSchema.optional(), cwd: z.string().optional() }).strict().optional(),
-  "session/export": z.object({ sessionId: SessionIdSchema, format: z.enum(["markdown", "jsonl", "invocations", "html"]).optional() }).strict(),
+  "session/introspection/describeAgents": z
+    .object({
+      sessionId: SessionIdSchema.optional(),
+      cwd: z.string().optional(),
+    })
+    .strict()
+    .optional(),
+  "session/export": z
+    .object({
+      sessionId: SessionIdSchema,
+      format: z.enum(["markdown", "jsonl", "invocations", "html"]).optional(),
+    })
+    .strict(),
   "session/gc-artifacts": z.object({ sessionId: SessionIdSchema, dryRun: z.boolean().optional() }).strict(),
-  "session/goal": z.object({ sessionId: SessionIdSchema, objective: z.string(), maxRounds: z.number().optional() }).strict(),
-  "session/list": z.object({ cwd: z.string().optional() }).strict().optional(),
+  "session/goal": z
+    .object({
+      sessionId: SessionIdSchema,
+      objective: z.string(),
+      maxRounds: z.number().optional(),
+    })
+    .strict(),
+  "session/list": SessionListParamsSchema,
   "session/waiting": z.object({}).strict().optional(),
-  "session/search": z.object({ query: z.string(), cwd: z.string().optional(), limit: z.number().optional() }).strict(),
+  "session/search": SessionSearchParamsSchema,
   "session/pin": z.object({ sessionId: SessionIdSchema, pinned: z.boolean() }).strict(),
   // Plugin-UI channel: the state query mirrors current frames for late
   // joiners; the event call posts one declarative interaction back. Frame and
@@ -532,10 +811,28 @@ export const METHOD_PARAM_SCHEMAS = {
     })
     .strict(),
   "session/rename": z.object({ sessionId: SessionIdSchema, name: z.string() }).strict(),
-  "session/history/rewind": z.object({ sessionId: SessionIdSchema, messageId: z.string().optional(), files: z.boolean().optional() }).strict(),
-  "session/set-label": z.object({ sessionId: SessionIdSchema, nodeId: z.string(), label: z.string().optional() }).strict(),
+  "session/history/rewind": z
+    .object({
+      sessionId: SessionIdSchema,
+      messageId: z.string().optional(),
+      files: z.boolean().optional(),
+    })
+    .strict(),
+  "session/set-label": z
+    .object({
+      sessionId: SessionIdSchema,
+      nodeId: z.string(),
+      label: z.string().optional(),
+    })
+    .strict(),
   "session/set-project-trust": z.object({ sessionId: SessionIdSchema, trusted: z.boolean() }).strict(),
-  "session/user-bash": z.object({ sessionId: SessionIdSchema, command: z.string(), excludeFromContext: z.boolean().optional() }).strict(),
+  "session/user-bash": z
+    .object({
+      sessionId: SessionIdSchema,
+      command: z.string(),
+      excludeFromContext: z.boolean().optional(),
+    })
+    .strict(),
   "session/browser-direct": z.object({ sessionId: SessionIdSchema, line: z.string() }).strict(),
   "skills/get": z.object({ name: z.string() }).strict(),
   "skills/get-file": z.object({ name: z.string(), relativePath: z.string() }).strict(),
@@ -546,22 +843,151 @@ export const METHOD_PARAM_SCHEMAS = {
   "skills/save-file": z.object({ name: z.string(), relativePath: z.string(), content: z.string() }).strict(),
   "skills/set-enabled": z.object({ name: z.string(), enabled: z.boolean() }).strict(),
   "terminal/close": z.object({ terminalId: z.string() }).strict(),
-  "terminal/open": z.object({ shell: z.string().optional(), cwd: z.string().optional(), cols: z.number().optional(), rows: z.number().optional() }).strict().optional(),
+  "terminal/open": z
+    .object({
+      shell: z.string().optional(),
+      cwd: z.string().optional(),
+      cols: z.number().optional(),
+      rows: z.number().optional(),
+    })
+    .strict()
+    .optional(),
   "terminal/resize": z.object({ terminalId: z.string(), cols: z.number(), rows: z.number() }).strict(),
   "terminal/write": z.object({ terminalId: z.string(), data: z.string() }).strict(),
   "workspace/git-status": z.object({ cwd: z.string().optional() }).strict().optional(),
-  "workspace/init": z.object({ force: z.boolean().optional(), filename: z.enum(["AGENTS.md", "CODEPILOT.md"]).optional() }).strict().optional(),
-  "config/listRemoteModels": z.object({ providerId: z.string().optional(), provider: z.enum(["anthropic", "openai", "copilot", "gemini", "azure", "bedrock"]).optional(), baseURL: z.string().optional(), apiKey: z.string().optional(), headers: z.record(z.string()).optional() }).strict().optional(),
-  "config/setWebSearch": z.object({ provider: z.enum(["duckduckgo", "exa", "tavily", "parallel", "firecrawl", "brave", "serper", "google", "custom"]).nullable().optional(), apiKey: z.string().optional(), cx: z.string().optional(), engineId: z.string().nullable().optional(), env: z.record(z.string()).nullable().optional(), custom: z.unknown().nullable().optional() }).strict().optional(),
+  "workspace/init": z
+    .object({
+      force: z.boolean().optional(),
+      filename: z.enum(["AGENTS.md", "CODEPILOT.md"]).optional(),
+    })
+    .strict()
+    .optional(),
+  "config/listRemoteModels": z
+    .object({
+      providerId: z.string().optional(),
+      provider: z.enum(["anthropic", "openai", "copilot", "gemini", "azure", "bedrock"]).optional(),
+      baseURL: z.string().optional(),
+      apiKey: z.string().optional(),
+      headers: z.record(z.string()).optional(),
+    })
+    .strict()
+    .optional(),
+  "config/setWebSearch": z
+    .object({
+      provider: z.enum(["duckduckgo", "exa", "tavily", "parallel", "firecrawl", "brave", "serper", "google", "custom"]).nullable().optional(),
+      apiKey: z.string().optional(),
+      cx: z.string().optional(),
+      engineId: z.string().nullable().optional(),
+      env: z.record(z.string()).nullable().optional(),
+      custom: z.unknown().nullable().optional(),
+    })
+    .strict()
+    .optional(),
   "connectors/install": z.object({ connectorId: z.string(), values: z.record(z.string()) }).strict(),
-  "connectors/list": z.object({ q: z.string().optional(), tab: z.enum(["all","installed","available"]).optional(), offset: z.number().optional(), limit: z.number().optional() }).strict().optional(),
+  "connectors/list": z
+    .object({
+      q: z.string().optional(),
+      tab: z.enum(["all", "installed", "available"]).optional(),
+      offset: z.number().optional(),
+      limit: z.number().optional(),
+    })
+    .strict()
+    .optional(),
   "connectors/update": z.object({ connectorId: z.string(), values: z.record(z.string()) }).strict(),
   "gateway/set": z.object({ gateway: z.unknown().optional() }).strict(),
-  "permission/explain": z.object({ sessionId: SessionIdSchema, toolName: z.string(), input: z.unknown().optional(), reason: z.string().optional() }).strict(),
-  "schedule/add": z.object({ title: z.string(), prompt: z.string(), cwd: z.string().optional(), kind: z.enum(["idle","once","daily","weekly","interval","cron"]), at: z.string().optional(), daysOfWeek: z.array(z.number()).optional(), cron: z.string().optional(), timezone: z.string().optional(), runAt: z.number().optional(), everyMinutes: z.number().optional(), idleAfterMs: z.number().optional(), delivery: z.union([z.literal("new_session"), z.object({ sessionId: SessionIdSchema })]).optional(), paused: z.boolean().optional(), endsAt: z.number().optional(), model: z.string().optional(), providerId: z.string().optional(), agentMode: z.enum(["chat","plan","agent"]).optional() }).strict(),
-  "schedule/update": z.object({ id: z.string(), title: z.string().optional(), prompt: z.string().optional(), cwd: z.string().optional(), at: z.string().optional(), daysOfWeek: z.array(z.number()).optional(), cron: z.string().optional(), timezone: z.string().optional(), runAt: z.number().optional(), everyMinutes: z.number().optional(), idleAfterMs: z.number().optional(), delivery: z.union([z.literal("new_session"), z.object({ sessionId: SessionIdSchema })]).optional(), paused: z.boolean().optional(), endsAt: z.number().optional(), model: z.string().optional(), providerId: z.string().optional(), agentMode: z.enum(["chat","plan","agent"]).optional(), enabled: z.boolean().optional() }).strict(),
-  "session/history/editContext": z.object({ sessionId: SessionIdSchema, target: z.string(), replacement: z.string().nullable(), reason: z.string().optional() }).strict(),
+  "permission/explain": z
+    .object({
+      sessionId: SessionIdSchema,
+      toolName: z.string(),
+      input: z.unknown().optional(),
+      reason: z.string().optional(),
+    })
+    .strict(),
+  "schedule/add": z
+    .object({
+      title: z.string(),
+      prompt: z.string(),
+      cwd: z.string().optional(),
+      kind: z.enum(["idle", "once", "daily", "weekly", "interval", "cron"]),
+      at: z.string().optional(),
+      daysOfWeek: z.array(z.number()).optional(),
+      cron: z.string().optional(),
+      timezone: z.string().optional(),
+      runAt: z.number().optional(),
+      everyMinutes: z.number().optional(),
+      idleAfterMs: z.number().optional(),
+      delivery: z.union([z.literal("new_session"), z.object({ sessionId: SessionIdSchema })]).optional(),
+      paused: z.boolean().optional(),
+      endsAt: z.number().optional(),
+      model: z.string().optional(),
+      providerId: z.string().optional(),
+      agentMode: z.enum(["chat", "plan", "agent"]).optional(),
+    })
+    .strict(),
+  "schedule/update": z
+    .object({
+      id: z.string(),
+      title: z.string().optional(),
+      prompt: z.string().optional(),
+      cwd: z.string().optional(),
+      at: z.string().optional(),
+      daysOfWeek: z.array(z.number()).optional(),
+      cron: z.string().optional(),
+      timezone: z.string().optional(),
+      runAt: z.number().optional(),
+      everyMinutes: z.number().optional(),
+      idleAfterMs: z.number().optional(),
+      delivery: z.union([z.literal("new_session"), z.object({ sessionId: SessionIdSchema })]).optional(),
+      paused: z.boolean().optional(),
+      endsAt: z.number().optional(),
+      model: z.string().optional(),
+      providerId: z.string().optional(),
+      agentMode: z.enum(["chat", "plan", "agent"]).optional(),
+      enabled: z.boolean().optional(),
+    })
+    .strict(),
+  "session/history/editContext": z
+    .object({
+      sessionId: SessionIdSchema,
+      target: z.string(),
+      replacement: z.string().nullable(),
+      reason: z.string().optional(),
+    })
+    .strict(),
   "session/permissions/setMode": z.object({ sessionId: SessionIdSchema, mode: PermissionModeSchema }).strict(),
-  "session/permissions/setPreset": z.object({ sessionId: SessionIdSchema, preset: z.enum(["safe","standard","full-access","supervised-auto"]) }).strict(),
-  "skills/list": z.object({ q: z.string().optional(), tab: z.enum(["all","installed","available"]).optional(), offset: z.number().optional(), limit: z.number().optional() }).strict().optional(),
+  "session/permissions/setPreset": z
+    .object({
+      sessionId: SessionIdSchema,
+      preset: z.enum(["safe", "standard", "full-access", "supervised-auto"]),
+    })
+    .strict(),
+  "skills/list": z
+    .object({
+      q: z.string().optional(),
+      tab: z.enum(["all", "installed", "available"]).optional(),
+      offset: z.number().optional(),
+      limit: z.number().optional(),
+    })
+    .strict()
+    .optional(),
 } satisfies Record<string, z.ZodTypeAny>;
+
+export type { MethodName, MethodParamsMap, MethodResultMap } from "./wireSchemaResults.js";
+export {
+  CLIENT_NOTIFICATION_PARAM_SCHEMAS,
+  ConfigGetWireResultSchema,
+  CopilotAuthResultSchema,
+  DeviceAuthSnapshotSchema,
+  EVENT_SCHEMAS,
+  EventSchema,
+  GatewayGetResultSchema,
+  GatewayStatsResultSchema,
+  McpRuntimeWireResultSchema,
+  METHOD_RESULT_SCHEMAS,
+  REVERSE_REQUEST_PARAM_SCHEMAS,
+  REVERSE_REQUEST_RESULT_SCHEMAS,
+  SERVER_NOTIFICATION_PARAM_SCHEMAS,
+  SessionGetEndpointWireResultSchema,
+  SessionReloadResultSchema,
+  TerminalShellsResultSchema,
+};

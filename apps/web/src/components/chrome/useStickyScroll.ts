@@ -13,9 +13,12 @@ export type StickyScrollOptions = {
  * Returns the callback ref to attach to the container, plus a RefObject to the
  * live element so callers (e.g. sub-agent drill-down) can save/restore scroll. */
 export function useStickyScroll(
-  dep: unknown,
+  _dep: unknown,
   opts?: StickyScrollOptions,
-): { setRef: (el: HTMLDivElement | null) => void; elRef: React.RefObject<HTMLDivElement | null> } {
+): {
+  setRef: (el: HTMLDivElement | null) => void;
+  elRef: React.RefObject<HTMLDivElement | null>;
+} {
   // A callback ref, because the container mounts later than the hook runs
   // (after the connect screen, after switching sessions).
   const elRef = useRef<HTMLDivElement | null>(null);
@@ -96,7 +99,7 @@ export function useStickyScroll(
       el.scrollTop = el.scrollHeight;
       pinBottom(el);
     }
-  }, [sessionKey, pinBottom]);
+  }, [sessionKey, pinBottom, headKey]);
 
   // Content growth: if stuck → pin bottom. Older history prepended while the
   // user is reading upward is anchored by the transcript when it can; this
@@ -122,7 +125,7 @@ export function useStickyScroll(
     if (el.scrollHeight <= el.clientHeight + 8) {
       onNearTopRef.current?.();
     }
-  }, [dep, pinBottom, headKey]);
+  }, [pinBottom, headKey]);
 
   return { setRef, elRef };
 }

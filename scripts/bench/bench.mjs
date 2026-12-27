@@ -124,7 +124,7 @@ await bench("redact", "scan-large-output", () => {
 }, 600);
 
 // --- 5. truncation ---
-const { truncateNumberedByBytes } = await import(dist("tools", "read_file.js"));
+const { truncateNumberedByBytes } = await import(dist("tools", "readFile.js"));
 await bench("truncate", "numbered-large-output", () => {
   truncateNumberedByBytes(bigOutput, 50_000);
 }, 600);

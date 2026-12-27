@@ -14,25 +14,25 @@ export interface DiffLine {
 }
 
 export interface DiffHunk {
- /** Shown above the hunk, e.g. "edit 2 of 3" or "new content". */
-  label?: string;
+  /** Shown above the hunk, e.g. "edit 2 of 3" or "new content". */
+  label?: string | undefined;
   lines: DiffLine[];
 }
 
 export interface FileChange {
   path: string;
- /** What the tool call does to the file. */
+  /** What the tool call does to the file. */
   operation: "write" | "edit" | "patch";
   hunks: DiffHunk[];
- /** Counts for the summary badge. */
+  /** Counts for the summary badge. */
   added: number;
   removed: number;
- /** Set when the change is too large to render in full. */
-  truncated?: boolean;
- /** Per-file attribution for composite changes (merged execution manifests):
-  * exact per-file counts instead of an even split of the totals, plus the
-  * whole-file flag consumers need for line accounting. Absent on single-file
-  * changes, where the display path already is the file. */
+  /** Set when the change is too large to render in full. */
+  truncated?: boolean | undefined;
+  /** Per-file attribution for composite changes (merged execution manifests):
+   * exact per-file counts instead of an even split of the totals, plus the
+   * whole-file flag consumers need for line accounting. Absent on single-file
+   * changes, where the display path already is the file. */
   files?: Array<{
     path: string;
     added: number;
@@ -53,10 +53,7 @@ export function isFileMutation(toolName: string): boolean {
  * file mutation (or its input does not have the expected shape — a malformed
  * input should degrade to the raw JSON view, not throw).
  */
-export function fileChangeFromToolCall(
-  toolName: string,
-  input: unknown,
-): FileChange | null {
+export function fileChangeFromToolCall(toolName: string, input: unknown): FileChange | null {
   if (!isFileMutation(toolName)) return null;
   if (typeof input !== "object" || input === null) return null;
   const o = input as Record<string, unknown>;
@@ -95,18 +92,12 @@ export function fileChangeFromToolCall(
       truncated = truncated || before.truncated || after.truncated;
       removed += before.total;
       added += after.total;
-      const label =
-        edits.length > 1 ? `edit ${i + 1} of ${edits.length}` : undefined;
+      const label = edits.length > 1 ? `edit ${i + 1} of ${edits.length}` : undefined;
       const lines: DiffLine[] = [...before.lines, ...after.lines];
       if (edit.global_replace || edit.regex) {
         lines.unshift({
           kind: "meta",
-          text: [
-            edit.global_replace ? "every occurrence" : null,
-            edit.regex ? "regex search" : null,
-          ]
-            .filter(Boolean)
-            .join(", "),
+          text: [edit.global_replace ? "every occurrence" : null, edit.regex ? "regex search" : null].filter(Boolean).join(", "),
         });
       }
       hunks.push({ label, lines });
@@ -114,7 +105,7 @@ export function fileChangeFromToolCall(
     return { path, operation: "edit", hunks, added, removed, truncated };
   }
 
- // notebook_edit (and any other mutate tool with a bare path): path alone.
+  // notebook_edit (and any other mutate tool with a bare path): path alone.
   return {
     path,
     operation: "patch",
@@ -131,24 +122,17 @@ export function fileChangeFromToolCall(
  * hunk labels, summed counts. Repeated writes to the same file keep every
  * hunk: the card reviews what the execution did, not just the end state.
  */
-export function fileChangeFromManifest(
-  entries: readonly FileWriteManifestEntry[],
-): FileChange | null {
+export function fileChangeFromManifest(entries: readonly FileWriteManifestEntry[]): FileChange | null {
   // Keep entry/change pairs aligned: a dropped unrenderable entry must not
   // shift the inputs out from under the surviving changes.
   const pairs = entries
     .map((e) => ({ entry: e, change: fileChangeFromToolCall(e.tool, e.input) }))
     .filter((p): p is { entry: FileWriteManifestEntry; change: FileChange } => p.change !== null);
   if (pairs.length === 0) return null;
-  const filesOf = (
-    pairsList: Array<{ entry: FileWriteManifestEntry; change: FileChange }>,
-  ) =>
+  const filesOf = (pairsList: Array<{ entry: FileWriteManifestEntry; change: FileChange }>) =>
     pairsList.map(({ entry, change }) => {
       const input = entry.input;
-      const append =
-        input !== null &&
-        typeof input === "object" &&
-        (input as Record<string, unknown>).append === true;
+      const append = input !== null && typeof input === "object" && (input as Record<string, unknown>).append === true;
       return {
         path: change.path,
         added: change.added,
@@ -161,7 +145,6 @@ export function fileChangeFromManifest(
   }
   const changes = pairs.map((p) => p.change);
 
-  const multi = changes.length > 1;
   const hunks: DiffHunk[] = [];
   let added = 0;
   let removed = 0;
@@ -245,14 +228,19 @@ function fileChangeFromApplyPatch(patch: string): FileChange | null {
   }
 
   const path =
-    touches.length === 1
-      ? touches[0]!.path
-      : touches.map((t) => (t.op === "add" ? `+${t.path}` : t.op === "delete" ? `−${t.path}` : t.path)).join(", ");
+    touches.length === 1 ? touches[0]!.path : touches.map((t) => (t.op === "add" ? `+${t.path}` : t.op === "delete" ? `−${t.path}` : t.path)).join(", ");
   const allAdd = touches.every((t) => t.op === "add");
   return {
     path,
     operation: allAdd ? "write" : "patch",
-    hunks: lines.length ? [{ label: touches.length === 1 ? undefined : `${touches.length} files`, lines }] : [],
+    hunks: lines.length
+      ? [
+          {
+            label: touches.length === 1 ? undefined : `${touches.length} files`,
+            lines,
+          },
+        ]
+      : [],
     added,
     removed,
     truncated: truncated || undefined,
@@ -291,10 +279,7 @@ function readEdits(o: Record<string, unknown>): EditSpec[] {
   return [];
 }
 
-function toLines(
-  text: string,
-  kind: DiffLineKind,
-): { lines: DiffLine[]; total: number; truncated: boolean } {
+function toLines(text: string, kind: DiffLineKind): { lines: DiffLine[]; total: number; truncated: boolean } {
   if (text === "") return { lines: [], total: 0, truncated: false };
   const all = text.split("\n");
   const kept = all.slice(0, MAX_LINES_PER_HUNK);
@@ -309,10 +294,7 @@ function toLines(
   return { lines, total: all.length, truncated: false };
 }
 
-function firstString(
-  o: Record<string, unknown>,
-  keys: string[],
-): string | undefined {
+function firstString(o: Record<string, unknown>, keys: string[]): string | undefined {
   for (const k of keys) {
     const v = o[k];
     if (typeof v === "string" && v.trim() !== "") return v.trim();

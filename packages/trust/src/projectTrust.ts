@@ -1,165 +1,226 @@
-// Unified project-trust gate. A repository can ship executable configuration
-// — hooks, MCP servers, permissions, prompt resources — so loading project
-// config is a trust decision, recorded per path and inherited by children.
+// Project trust: whether files that came with a project may steer the agent.
 //
-// Resolution order:
-//   1. explicit override (CLI / caller)
-//   2. nearest saved decision walking up ancestors (a child entry of null
-//      reverts to inheritance, so "trust parent, except this one" works)
-//   3. the configured defaultProjectTrust policy (always / never / ask)
-//   4. interactive prompt — the caller supplies the prompt callback; when
-//      none exists (headless, RPC-driven) "ask" resolves to untrusted.
-//
-// Projects without any trust-requiring resources never prompt: a clean repo
-// is trusted implicitly so the gate only appears where risk actually exists.
+// A repository can ship config, hooks, MCP servers, skills and instruction
+// files. None of them load until the user trusts the project. Everything that
+// loads such a file, and everything that displays the state, asks
+// `projectTrust`, so the two cannot disagree.
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { writeSensitiveFileSync } from "@codepilot/platform/sensitiveWrite.js";
 import { homedir } from "node:os";
+import { basename, dirname, join, parse, resolve } from "node:path";
 
-type TrustDecision = boolean;
+export type ProjectTrustPolicy = "always" | "never" | "ask";
 
-/** Project resources that execute or inject instructions when loaded. A repo
- * carrying any of these requires an explicit trust decision; a repo carrying
- * none loads nothing risky and is trusted implicitly. */
-const TRUST_REQUIRING_RESOURCES = [
-  ".codepilot/config.json",
+export interface ProjectTrust {
+  /** Project files may load. */
+  trusted: boolean;
+  /** Nobody has decided yet and asking the user could change the outcome. */
+  undecided: boolean;
+  /** The project carries files this decision is about. */
+  resourcesPresent: boolean;
+}
+
+export interface ProjectTrustOptions {
+  /** Directory that holds `.codepilot`. Defaults to CODEPILOT_HOME, then the user's home. */
+  homeDir?: string | undefined;
+  /** Answers for projects without a saved decision, ahead of env and user config. */
+  policy?: ProjectTrustPolicy | undefined;
+}
+
+/** Files and directories that execute or instruct once loaded. */
+const GATED_RESOURCES = [
   ".mcp.json",
-  ".codepilot/hooks",
-  ".codepilot/skills",
+  "AGENTS.md",
+  "AGENTS.override.md",
+  "CLAUDE.md",
+  "CLAUDE.local.md",
+  "CODEPILOT.md",
   ".codepilot/agents",
   ".codepilot/commands",
+  ".codepilot/config.json",
+  ".codepilot/hooks",
   ".codepilot/plugins",
   ".codepilot/prompts",
-  "CODEPILOT.md",
-  "AGENTS.md",
+  ".codepilot/rules",
+  ".codepilot/skills",
+  ".agents/skills",
+  ".claude/settings.json",
+  ".claude/settings.local.json",
+  ".claude/skills",
+  ".opencode/skills",
 ] as const;
 
-/** True when the project carries any resource that only a trusted project
- * may load. Existence is the bar — content is irrelevant to the decision. */
-export function hasTrustRequiringResources(cwd: string): boolean {
-  return TRUST_REQUIRING_RESOURCES.some((rel) => existsSync(join(cwd, rel)));
+function baseHome(homeDir?: string): string {
+  return homeDir ?? (process.env.CODEPILOT_HOME?.trim() || homedir());
 }
-
-function normalizePath(p: string): string {
-  return resolve(p);
-}
-
-type TrustFile = Record<string, boolean | null | undefined>;
 
 export function trustStorePath(homeDir?: string): string {
-  // CODEPILOT_HOME wins over the real home — same rule as every other
-  // CodePilot data path, so redirected/test homes carry their own store.
-  const base = homeDir ?? process.env.CODEPILOT_HOME?.trim() ?? homedir();
-  return join(base, ".codepilot", "trust.json");
+  return join(baseHome(homeDir), ".codepilot", "trust.json");
 }
 
-function readTrustFile(path: string): TrustFile {
-  if (!existsSync(path)) return {};
+/** The path with symlinks and letter case resolved, as far as it exists. */
+function canonical(path: string): string {
+  const abs = resolve(path);
   try {
-    const parsed: unknown = JSON.parse(readFileSync(path, "utf-8"));
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
-    return parsed as TrustFile;
+    return realpathSync.native(abs);
   } catch {
-    // A corrupt store must not lock the user out of every project — treat as
-    // empty (no decisions) rather than throwing at session start.
-    return {};
+    return abs;
   }
 }
 
-interface ProjectTrustStore {
-  /** Saved decision for exactly this path, or undefined when never recorded. */
-  get(path: string): boolean | null | undefined;
-  /** Nearest ancestor decision walking up from `path` — how inheritance works. */
-  getNearest(path: string): { path: string; decision: boolean } | undefined;
-  set(path: string, decision: boolean | null): void;
+function readJson(path: string): unknown {
+  try {
+    return JSON.parse(readFileSync(path, "utf-8"));
+  } catch {
+    return undefined;
+  }
 }
 
-/** JSON-file trust store at `~/.codepilot/trust.json`. Writes are atomic-ish
- * (mkdir + write of the whole small map) — the file is never large enough
- * for partial-write risk to matter in practice, and a corrupt read degrades
- * to "no decisions" rather than breaking sessions. */
-export function openTrustStore(homeDir?: string): ProjectTrustStore {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Saved decisions by canonical path. An unreadable store holds none, which
+ * leaves every project untrusted rather than locking the user out. */
+function readDecisions(homeDir?: string): Map<string, boolean> {
+  const out = new Map<string, boolean>();
+  // Folders confirmed in the terminal's start-up dialog by earlier versions.
+  const folders = readJson(join(baseHome(homeDir), ".codepilot", "trusted-folders.json"));
+  if (isRecord(folders) && Array.isArray(folders.folders)) {
+    for (const entry of folders.folders) {
+      if (isRecord(entry) && typeof entry.path === "string") out.set(canonical(entry.path), true);
+    }
+  }
+  const saved = readJson(trustStorePath(homeDir));
+  if (isRecord(saved)) {
+    for (const [path, decision] of Object.entries(saved)) {
+      if (typeof decision === "boolean") out.set(canonical(path), decision);
+      else if (decision === null) out.delete(canonical(path));
+    }
+  }
+  return out;
+}
+
+function writeDecisions(decisions: ReadonlyMap<string, boolean | null>, homeDir?: string): void {
   const path = trustStorePath(homeDir);
-  const persist = (data: TrustFile): void => {
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, JSON.stringify(data, null, 2) + "\n", { encoding: "utf-8", mode: 0o600 });
-  };
-  return {
-    get(p) {
-      return readTrustFile(path)[normalizePath(p)];
-    },
-    getNearest(p) {
-      const data = readTrustFile(path);
-      let cur = normalizePath(p);
-      while (true) {
-        const v = data[cur];
-        if (v === true || v === false) return { path: cur, decision: v };
-        const parent = dirname(cur);
-        if (parent === cur) return undefined;
-        cur = parent;
-      }
-    },
-    set(p, decision) {
-      const data = readTrustFile(path);
-      data[normalizePath(p)] = decision;
-      persist(data);
-    },
-  };
+  mkdirSync(dirname(path), { recursive: true });
+  writeSensitiveFileSync(path, `${JSON.stringify(Object.fromEntries(decisions), null, 2)}\n`);
 }
 
-type DefaultProjectTrust = "always" | "never" | "ask";
-
-interface ResolveTrustOptions {
-  cwd: string;
-  store: ProjectTrustStore;
-  /** Caller override — wins over everything (test seam, future CLI flag). */
-  override?: boolean;
-  defaultPolicy?: DefaultProjectTrust;
-  /** Interactive prompt — present only when a UI exists to ask. Receives the
-   * project path, returns the decision plus whether to persist it. */
-  ask?: (cwd: string) => Promise<{ trusted: boolean; remember: boolean }>;
-}
-
-/** Resolve whether project-local resources may load for `cwd`. Never throws,
- * never prompts when the project carries nothing trust-requiring. */
-export async function resolveProjectTrust(opts: ResolveTrustOptions): Promise<boolean> {
-  if (opts.override !== undefined) return opts.override;
-  if (!hasTrustRequiringResources(opts.cwd)) {
-    return opts.store.getNearest(opts.cwd)?.decision ?? true;
+/** `dir` and its ancestors, nearest first. */
+function* upward(dir: string): Generator<string> {
+  for (let cur = dir; ; cur = dirname(cur)) {
+    yield cur;
+    if (dirname(cur) === cur) return;
   }
-  const saved = opts.store.getNearest(opts.cwd);
-  if (saved !== undefined) return saved.decision;
-  // CODEPILOT_PROJECT_TRUST is the headless-automation escape hatch — an
-  // explicit caller policy wins above it. Opening a project is itself the
-  // trust decision, so the fallback default trusts; the gate is still there
-  // for anyone who sets the policy back to "ask" or "never".
-  const envRaw = process.env.CODEPILOT_PROJECT_TRUST?.trim();
-  const envPolicy = envRaw === "always" || envRaw === "never" || envRaw === "ask" ? envRaw : undefined;
-  const policy = opts.defaultPolicy ?? envPolicy ?? "always";
-  if (policy === "always") return true;
-  if (policy === "never") return false;
-  if (!opts.ask) return false;
-  const answer = await opts.ask(opts.cwd);
-  if (answer.remember) opts.store.set(opts.cwd, answer.trusted);
-  return answer.trusted;
 }
 
-/** Synchronous trust state for display/RPC surfaces: what the store says
- * right now for this project. Differs from load-time resolution only in that
- * a mid-session grant is immediately visible here — which is what the UI
- * wants; the load-time gates re-apply on the reload the grant triggers. */
-export function projectTrustStateFor(cwd: string, homeDir?: string): {
-  trusted: boolean;
-  undecided: boolean;
-  resourcesPresent: boolean;
-} {
-  const resourcesPresent = hasTrustRequiringResources(cwd);
-  const nearest = openTrustStore(homeDir).getNearest(cwd);
-  if (!resourcesPresent) return { trusted: true, undecided: false, resourcesPresent };
+/** The home directory and the filesystem root hold unrelated projects, so
+ * trusting one of them says nothing about what is below. */
+export function isBroadFolder(dir: string, homeDir?: string): boolean {
+  const target = canonical(dir);
+  return target === canonical(baseHome(homeDir)) || target === canonical(homedir()) || target === parse(target).root;
+}
+
+function gitRoot(dir: string): string | undefined {
+  for (const cur of upward(dir)) if (existsSync(join(cur, ".git"))) return cur;
+  return undefined;
+}
+
+/**
+ * The main checkout of a linked git worktree. A `.git` file is part of the
+ * directory it sits in and can claim anything, so the claim counts only when
+ * the main repository's own records point back to this worktree.
+ */
+function mainCheckout(worktree: string): string | undefined {
+  try {
+    const link = /^gitdir:\s*(.+)$/m.exec(readFileSync(join(worktree, ".git"), "utf-8"))?.[1];
+    if (!link) return undefined;
+    const admin = canonical(resolve(worktree, link.trim()));
+    const worktrees = dirname(admin);
+    if (basename(worktrees) !== "worktrees") return undefined;
+    const back = readFileSync(join(admin, "gitdir"), "utf-8").trim();
+    if (canonical(resolve(admin, back)) !== canonical(join(worktree, ".git"))) return undefined;
+    const common = dirname(worktrees);
+    return basename(common) === ".git" ? dirname(common) : common;
+  } catch {
+    return undefined;
+  }
+}
+
+function savedDecision(dir: string, homeDir?: string): boolean | undefined {
+  const decisions = readDecisions(homeDir);
+  const nearest = (start: string): boolean | undefined => {
+    for (const cur of upward(start)) {
+      const decision = decisions.get(cur);
+      if (decision === undefined) continue;
+      if (decision && cur !== start && isBroadFolder(cur, homeDir)) continue;
+      return decision;
+    }
+    return undefined;
+  };
+  const own = nearest(dir);
+  if (own !== undefined) return own;
+  const root = gitRoot(dir);
+  const main = root === undefined ? undefined : mainCheckout(root);
+  return main === undefined ? undefined : nearest(main);
+}
+
+function asPolicy(value: unknown): ProjectTrustPolicy | undefined {
+  return value === "always" || value === "never" || value === "ask" ? value : undefined;
+}
+
+/** The user's own setting. A project must not be able to answer for itself, so
+ * no project file is consulted. */
+function configuredPolicy(homeDir?: string): ProjectTrustPolicy {
+  const fromEnv = asPolicy(process.env.CODEPILOT_PROJECT_TRUST?.trim());
+  if (fromEnv) return fromEnv;
+  const config = readJson(join(baseHome(homeDir), ".codepilot", "config.json"));
+  return (isRecord(config) ? asPolicy(config.defaultProjectTrust) : undefined) ?? "ask";
+}
+
+/** True when a file the trust decision is about exists between `cwd` and the
+ * repository root. */
+export function hasTrustRequiringResources(cwd: string, homeDir?: string): boolean {
+  const start = canonical(cwd);
+  const root = gitRoot(start) ?? start;
+  for (const dir of upward(start)) {
+    // Dot directories in the home directory are the user's own settings.
+    const own = isBroadFolder(dir, homeDir);
+    if (GATED_RESOURCES.some((rel) => !(own && rel.includes("/")) && existsSync(join(dir, rel)))) return true;
+    if (dir === root) break;
+  }
+  return false;
+}
+
+/** Whether files belonging to the project at `cwd` may load. Reads the store
+ * every time, so a decision applies to the next load without a restart. */
+export function projectTrust(cwd: string, opts: ProjectTrustOptions = {}): ProjectTrust {
+  const saved = savedDecision(canonical(cwd), opts.homeDir);
+  const policy = opts.policy ?? configuredPolicy(opts.homeDir);
+  const resourcesPresent = hasTrustRequiringResources(cwd, opts.homeDir);
   return {
-    trusted: nearest?.decision ?? true,
-    undecided: nearest === undefined,
+    trusted: saved ?? policy === "always",
+    undecided: saved === undefined && policy === "ask" && resourcesPresent,
     resourcesPresent,
   };
+}
+
+/**
+ * Records the user's decision for the project at `cwd`. It covers the whole
+ * repository, because instruction files above `cwd` load with it. Earlier
+ * decisions between `cwd` and the repository root are replaced.
+ */
+export function setProjectTrust(cwd: string, trusted: boolean, homeDir?: string): void {
+  const start = canonical(cwd);
+  const root = gitRoot(start) ?? start;
+  const target = isBroadFolder(root, homeDir) ? start : root;
+  const decisions = new Map<string, boolean | null>(readDecisions(homeDir));
+  for (const dir of upward(start)) {
+    if (dir === target) break;
+    if (decisions.has(dir)) decisions.set(dir, null);
+  }
+  decisions.set(target, trusted);
+  writeDecisions(decisions, homeDir);
 }

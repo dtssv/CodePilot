@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noControlCharactersInRegex: matching ANSI/control bytes is intentional
 /**
  * Terminal mouse support for an Ink app.
  *
@@ -83,9 +84,7 @@ function x10Event(code: number, x: number, y: number): TermMouseEvent | undefine
 }
 
 // `g` flag: replace() walks every report in the chunk.
-// biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI ESC sequences
 const SGR_RE = /\u001b\[<(\d+);(\d+);(\d+)([Mm])/g;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI ESC sequences
 const X10_RE = /\u001b\[M([\s\S]{3})/g;
 
 /**
@@ -95,7 +94,10 @@ const X10_RE = /\u001b\[M([\s\S]{3})/g;
  * parsed events. A report may be split across reads — feed the tail from
  * {@link incompleteMouseTail} back in on the next chunk.
  */
-export function parseMouseSequences(input: string): { text: string; events: TermMouseEvent[] } {
+export function parseMouseSequences(input: string): {
+  text: string;
+  events: TermMouseEvent[];
+} {
   const events: TermMouseEvent[] = [];
   let text = input.replace(SGR_RE, (_m, b: string, x: string, y: string, kind: string) => {
     events.push(sgrEvent(Number(b), Number(x), Number(y), kind === "M"));

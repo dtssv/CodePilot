@@ -3,12 +3,27 @@
  * mode merging, history slicing. Split from handlers/session.ts.
  */
 
-import { loadCwdFromDisk, normalizeCwd, type AgentMode, type CodepilotConfig, type DiagnosticsProvider, type Event, type PermissionMode, type Session } from "@codepilot/core";
+import {
+  loadCwdFromDisk,
+  normalizeCwd,
+  type AgentMode,
+  type CodepilotConfig,
+  type DiagnosticsProvider,
+  type Event,
+  type PermissionMode,
+  type Session,
+} from "@codepilot/core";
 import { ErrorCode, RpcError } from "../../rpc.js";
 import { SUPPORTED_MODES } from "../supportedModes.js";
 import { assertInitialized, grantAllowedCwds, type ServerContext } from "../context.js";
 import { liveSessions } from "../liveSessions.js";
-import { DEFAULT_RESUME_HISTORY_LIMIT, type DiagnosticsRequestParams, type DiagnosticsRequestResult, type PermissionRuleEffect, type SessionHistoryResult } from "../wireTypes.js";
+import {
+  DEFAULT_RESUME_HISTORY_LIMIT,
+  type DiagnosticsRequestParams,
+  type DiagnosticsRequestResult,
+  type PermissionRuleEffect,
+  type SessionHistoryResult,
+} from "../wireTypes.js";
 
 export function makeDiagnosticsProvider(ctx: ServerContext, getSession: () => Session): DiagnosticsProvider {
   const ask = (path?: string): Promise<DiagnosticsRequestResult> => {
@@ -39,19 +54,10 @@ export function liveSessionOrThrow(ctx: ServerContext, sessionId: string): Sessi
   return live.session;
 }
 
-export const PERMISSION_MODES = new Set<PermissionMode>([
-  "ask",
-  "auto-edit",
-  "yolo",
-  "auto",
-  "dont-ask",
-]);
+export const PERMISSION_MODES = new Set<PermissionMode>(["ask", "auto-edit", "yolo", "auto", "dont-ask"]);
 
 export function isSupportedMode(value: unknown): value is AgentMode {
-  return (
-    typeof value === "string" &&
-    (SUPPORTED_MODES as string[]).includes(value)
-  );
+  return typeof value === "string" && (SUPPORTED_MODES as string[]).includes(value);
 }
 
 export function assertRuleEffect(effect: unknown): PermissionRuleEffect {
@@ -67,7 +73,11 @@ export function assertRuleEffect(effect: unknown): PermissionRuleEffect {
 export function sliceHistoryTail(
   events: Event[],
   limit: number = DEFAULT_RESUME_HISTORY_LIMIT,
-): { events: Event[]; historyTruncated: boolean; historyBefore?: number } {
+): {
+  events: Event[];
+  historyTruncated: boolean;
+  historyBefore?: number | undefined;
+} {
   if (!Number.isFinite(limit) || limit <= 0 || events.length <= limit) {
     return { events, historyTruncated: false };
   }
@@ -97,11 +107,7 @@ export function sliceHistoryTail(
 }
 
 /** Older page ending at `before` (exclusive), same boundary preference. */
-export function sliceHistoryBefore(
-  events: Event[],
-  before: number,
-  limit: number = DEFAULT_RESUME_HISTORY_LIMIT,
-): SessionHistoryResult {
+export function sliceHistoryBefore(events: Event[], before: number, limit: number = DEFAULT_RESUME_HISTORY_LIMIT): SessionHistoryResult {
   const end = Math.max(0, Math.min(Math.floor(before), events.length));
   if (end === 0) return { events: [], historyTruncated: false };
   const cap = !Number.isFinite(limit) || limit <= 0 ? end : Math.floor(limit);
@@ -126,18 +132,12 @@ export function sliceHistoryBefore(
 }
 
 /** Merge the session-supplied permission mode into config without overwriting other keys. */
-export function mergePermissionMode(
-  config: CodepilotConfig | undefined,
-  mode: PermissionMode,
-): CodepilotConfig {
+export function mergePermissionMode(config: CodepilotConfig | undefined, mode: PermissionMode): CodepilotConfig {
   return { ...(config ?? {}), permissionMode: mode };
 }
 
 /** Merge a per-call `agentMode` override into the effective config. */
-export function mergeAgentMode(
-  config: CodepilotConfig,
-  mode: AgentMode | undefined,
-): CodepilotConfig {
+export function mergeAgentMode(config: CodepilotConfig, mode: AgentMode | undefined): CodepilotConfig {
   if (!mode) return config;
   return { ...config, agentMode: mode };
 }
@@ -147,10 +147,7 @@ export function mergeAgentMode(
  * workspaces. No-op for the local (ungranted) connection. Throws if the
  * session's on-disk cwd is outside the grant's cwds.
  */
-export async function assertSessionInGrantScope(
-  ctx: ServerContext,
-  sessionId: string,
-): Promise<void> {
+export async function assertSessionInGrantScope(ctx: ServerContext, sessionId: string): Promise<void> {
   const grant = ctx.remoteGrant;
   if (!grant) return;
   // A live session we already hold is in scope by construction (it was created
@@ -159,9 +156,6 @@ export async function assertSessionInGrantScope(
   const cwd = live?.cwd ?? (await loadCwdFromDisk(sessionId));
   const allowed = grantAllowedCwds(grant);
   if (!cwd || !allowed.has(normalizeCwd(cwd))) {
-    throw new RpcError(
-      ErrorCode.InvalidRequest,
-      "Remote grant does not authorize this workspace",
-    );
+    throw new RpcError(ErrorCode.InvalidRequest, "Remote grant does not authorize this workspace");
   }
 }

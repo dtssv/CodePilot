@@ -29,10 +29,21 @@ export function editInExternalEditor(draft: string, env: NodeJS.ProcessEnv = pro
     const editor = resolveEditor(env);
     // The editor setting may carry flags (`code --wait`), so run it via the shell.
     const quoted = process.platform === "win32" ? `"${file}"` : `'${file.replace(/'/g, `'\\''`)}'`;
-    const r = spawnSync(`${editor} ${quoted}`, { stdio: "inherit", shell: true, env });
+    const r = spawnSync(`${editor} ${quoted}`, {
+      stdio: "inherit",
+      shell: true,
+      env,
+    });
     if (r.error) return { ok: false, error: r.error.message };
-    if (r.status !== 0) return { ok: false, error: `${editor} exited with status ${r.status ?? r.signal}` };
-    return { ok: true, text: readFileSync(file, "utf-8").replace(/\r?\n$/, "") };
+    if (r.status !== 0)
+      return {
+        ok: false,
+        error: `${editor} exited with status ${r.status ?? r.signal}`,
+      };
+    return {
+      ok: true,
+      text: readFileSync(file, "utf-8").replace(/\r?\n$/, ""),
+    };
   } catch (err) {
     return { ok: false, error: (err as Error).message };
   } finally {

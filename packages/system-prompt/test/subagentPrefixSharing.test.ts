@@ -3,12 +3,11 @@
 // prefix instead of paying a bespoke template per sibling. Divergent content
 // (custom identity, role addon) must never land ahead of the shared bytes.
 import { describe, expect, it } from "vitest";
-import { buildSystemPrompt } from "@codepilot/system-prompt/index.js";
-import { buildSubagentSystemPrompt } from "@codepilot/system-prompt/subagentPrompt.js";
-import { ERROR_CLASSIFY_BOUNDED_PROBES } from "@codepilot/system-prompt/sharedRules.js";
+import { buildSystemPrompt } from "@codepilot/system-prompt";
+import { buildSubagentSystemPrompt } from "../src/subagentPrompt.js";
+import { ERROR_CLASSIFY_BOUNDED_PROBES } from "../src/sharedRules.js";
 
-const PARENT_PREFIX =
-  "# CodePilot — parent static policy head\n\nShared safety and tooling policy bytes.";
+const PARENT_PREFIX = "# CodePilot — parent static policy head\n\nShared safety and tooling policy bytes.";
 
 function ctx(overrides: Record<string, unknown> = {}) {
   return {
@@ -39,9 +38,7 @@ describe("subagent prefix sharing", () => {
   });
 
   it("custom identity never precedes the shared parent bytes", async () => {
-    const r = await buildSubagentSystemPrompt(
-      ctx({ subagentCustomBody: "You are a compiler-obsessed reviewer." }),
-    );
+    const r = await buildSubagentSystemPrompt(ctx({ subagentCustomBody: "You are a compiler-obsessed reviewer." }));
     const parentAt = r.staticPrefix.indexOf(PARENT_PREFIX);
     const customAt = r.staticPrefix.indexOf("compiler-obsessed");
     expect(parentAt).toBe(0);
@@ -66,13 +63,12 @@ describe("subagent prefix sharing", () => {
   });
 
   it("leaves out rules the parent prefix already states", async () => {
-    const worker = { subagentProfile: "worker", toolNames: ["bash", "edit_file"] };
-    const parent = await buildSystemPrompt(
-      ctx({ ...worker, subagent: false, parentStaticPrefix: undefined }),
-    );
-    const r = await buildSubagentSystemPrompt(
-      ctx({ ...worker, parentStaticPrefix: parent.staticPrefix }),
-    );
+    const worker = {
+      subagentProfile: "worker",
+      toolNames: ["bash", "edit_file"],
+    };
+    const parent = await buildSystemPrompt(ctx({ ...worker, subagent: false, parentStaticPrefix: undefined }));
+    const r = await buildSubagentSystemPrompt(ctx({ ...worker, parentStaticPrefix: parent.staticPrefix }));
     expect(r.staticPrefix.split(ERROR_CLASSIFY_BOUNDED_PROBES)).toHaveLength(2);
     const own = r.staticPrefix.slice(parent.staticPrefix.length);
     expect(own).not.toContain("**Evidence.**");

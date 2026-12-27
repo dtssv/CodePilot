@@ -8,9 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
-import { Session } from "../src/session/session.js";
-import { SESSIONS_DIR } from "../src/session/session-utils.js";
-import { ScriptedChatProvider, textTurn, toolCallTurn } from "./helpers/sessionTestkit.js";
+import { Session } from "@codepilot/session/session.js";
+import { SESSIONS_DIR } from "@codepilot/session/sessionUtils.js";
+import { textTurn, toolCallTurn } from "./helpers/sessionTestkit.js";
 import { readPersistedEvents } from "./helpers/sessionTestkit.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
@@ -65,10 +65,7 @@ function workspace(): string {
   mkdirSync(join(cwd, ".codepilot", "rules"), { recursive: true });
   mkdirSync(join(cwd, "src"), { recursive: true });
   writeFileSync(join(cwd, "src", "a.ts"), "export const a = 1;\n");
-  writeFileSync(
-    join(cwd, ".codepilot", "rules", "ts-rules.md"),
-    `---\npaths: ["src/**/*.ts"]\n---\n${RULE_BODY}\n`,
-  );
+  writeFileSync(join(cwd, ".codepilot", "rules", "ts-rules.md"), `---\npaths: ["src/**/*.ts"]\n---\n${RULE_BODY}\n`);
   return cwd;
 }
 
@@ -92,7 +89,6 @@ async function makeSession(id: string, cwd: string, provider: TurnScriptedProvid
   await s.lifecycle.init();
   return s;
 }
-
 
 /** prompt() admits asynchronously — poll the persisted transcript for the
  * closing idle status, the same settling oracle the golden suite uses. */
@@ -128,7 +124,12 @@ describe("path-scoped rules", () => {
     ids.push(id);
     const provider = new TurnScriptedProvider([
       textTurn("first answer"),
-      toolCallTurn({ type: "tool_use", id: "c1", name: "write_file", input: { path: "src/out.ts", content: "x" } }),
+      toolCallTurn({
+        type: "tool_use",
+        id: "c1",
+        name: "write_file",
+        input: { path: "src/out.ts", content: "x" },
+      }),
       textTurn("done writing"),
       textTurn("third answer"),
     ]);
@@ -146,8 +147,8 @@ describe("path-scoped rules", () => {
     await s.turns.prompt("write the file");
     await settle(id);
     const msgEvents = s.events.filter((e) => e.type === "message" && e.role === "assistant");
-    const shapes = msgEvents.map((e) =>
-      (e.content ?? []).map((b) => `${b.type}${b.type === "tool_use" ? ":" + JSON.stringify(b.input).slice(0, 60) : ""}`).join("|"),
+    const _shapes = msgEvents.map((e) =>
+      (e.content ?? []).map((b) => `${b.type}${b.type === "tool_use" ? `:${JSON.stringify(b.input).slice(0, 60)}` : ""}`).join("|"),
     );
     expect(s.touchedPaths.has("src/out.ts")).toBe(true);
 
@@ -168,7 +169,12 @@ describe("path-scoped rules", () => {
     const id = `psr_${randomUUID().slice(0, 8)}`;
     ids.push(id);
     const provider = new TurnScriptedProvider([
-      toolCallTurn({ type: "tool_use", id: "c1", name: "write_file", input: { path: "src/out.ts", content: "x" } }),
+      toolCallTurn({
+        type: "tool_use",
+        id: "c1",
+        name: "write_file",
+        input: { path: "src/out.ts", content: "x" },
+      }),
       textTurn("done"),
     ]);
     const s = await makeSession(id, cwd, provider);

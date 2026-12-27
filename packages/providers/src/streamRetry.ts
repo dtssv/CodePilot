@@ -5,7 +5,7 @@
 // was yielded: once the consumer saw a delta, a re-issue would duplicate it,
 // so the error is surfaced for the agent's partial-output recovery instead.
 
-import { classifyTransportFailure } from "./failure.js";
+import { CERTIFICATE_FIX_HINT, classifyTransportFailure, formatProviderError, isCertificateFailure } from "./failure.js";
 import { RateLimitAbortedError, retryAfterMs } from "./retry.js";
 import type { StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
@@ -28,15 +28,15 @@ interface StreamBodyRetryOptions {
   /** Transient classifier for thrown stream errors (providers/transientError). */
   isTransient: (message: string) => boolean;
   /** Abort signal: a caller-initiated abort stops without retrying. */
-  signal?: AbortSignal;
+  signal?: AbortSignal | undefined;
   /** Total attempts including the first (default 5). */
-  maxAttempts?: number;
+  maxAttempts?: number | undefined;
   /** Unreachable-network retry allowance (default 10); spends its own pool. */
-  unreachableMaxRetries?: number;
+  unreachableMaxRetries?: number | undefined;
   /** Timeout-classified retry allowance (default 3); spends the general pool. */
-  timeoutMaxRetries?: number;
+  timeoutMaxRetries?: number | undefined;
   /** Body-retry notification with the same shape as fetchWithRetry's. */
-  onRetry?: (attempt: number, delayMs: number, reason: string, maxAttempts: number) => void;
+  onRetry?: ((attempt: number, delayMs: number, reason: string, maxAttempts: number) => void) | undefined;
 }
 
 /** Map a model-resolved retry budget onto the segmented stream-retry knobs.
@@ -94,13 +94,21 @@ export async function* streamWithBodyRetry(
       }
       return;
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = formatProviderError(err);
+      if (isCertificateFailure(err)) {
+        yield {
+          kind: "error",
+          message: `${message}. ${CERTIFICATE_FIX_HINT}`,
+          failureKind: "fatal",
+        };
+        return;
+      }
       if (!produced && !opts.signal?.aborted && opts.isTransient(message)) {
         // Segmented budgets: unreachable retries spend only
         // their own pool — the general attempt counter is decremented back so
         // a dead link cannot burn the allowance needed for stream kills after
         // reconnection; timeout retries spend the general pool but cap low.
-        const pool = classifyTransportFailure(message);
+        const pool = classifyTransportFailure(message, err);
         let retry = false;
         let delayMs = 0;
         if (pool === "unreachable") {
@@ -119,10 +127,14 @@ export async function* streamWithBodyRetry(
           opts.onRetry?.(attempt, delayMs, message, maxAttempts);
           await new Promise<void>((resolve) => {
             const t = setTimeout(resolve, delayMs);
-            opts.signal?.addEventListener("abort", () => {
-              clearTimeout(t);
-              resolve();
-            }, { once: true });
+            opts.signal?.addEventListener(
+              "abort",
+              () => {
+                clearTimeout(t);
+                resolve();
+              },
+              { once: true },
+            );
           });
           if (opts.signal?.aborted) return;
           if (pool === "unreachable") attempt--;

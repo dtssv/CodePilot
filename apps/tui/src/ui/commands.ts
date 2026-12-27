@@ -3,21 +3,13 @@
  * `/mode`, `/agent`, `/resume`, `/sessions`, `/goal`) open a picker when invoked
  * without args; an explicit argument is a shortcut.
  */
-import { parseExportArgs, parseRewindArgs, browserTaskPrompt, BROWSER_TASK_USAGE, isBrowserDirectLine } from "@codepilot/ui-kit";
-import type {
-  AgentMode,
-  PermissionMode,
-  PermissionPresetName,
-  ReasoningEffort,
-  ReasoningEffortChoice,
-  SlashCommand,
-} from "@codepilot/core";
-import {
-  BUILTIN_COMMANDS,
-  REASONING_EFFORT_CHOICES,
-  reasoningEffortFromChoice,
-  resolveSlashCommand,
-} from "@codepilot/core";
+
+import { REASONING_EFFORT_CHOICES, reasoningEffortFromChoice } from "@codepilot/config/reasoningEffort.js";
+import type { AgentMode, PermissionMode, PermissionPresetName, ReasoningEffort, ReasoningEffortChoice, SlashCommand } from "@codepilot/core";
+import { BUILTIN_COMMANDS } from "@codepilot/skills/builtinCommands.js";
+import { resolveSlashCommand } from "@codepilot/skills/slashCommands.js";
+import { BROWSER_TASK_USAGE, browserTaskPrompt, isBrowserDirectLine, parseExportArgs, parseRewindArgs } from "@codepilot/ui-kit";
+import { t } from "../i18n.js";
 import type { SessionController } from "./controller.js";
 import { listThemeNames } from "./themes.js";
 
@@ -74,10 +66,22 @@ export type CommandResult =
   | { kind: "branch"; index?: number }
   | { kind: "label"; index?: number; text?: string }
   | { kind: "trust"; revoke?: boolean }
-  | { kind: "show-plugins"; configOp?: { action: "set" | "reset"; plugin: string; key: string; value?: string } }
+  | {
+      kind: "show-plugins";
+      configOp?: {
+        action: "set" | "reset";
+        plugin: string;
+        key: string;
+        value?: string;
+      };
+    }
   | { kind: "show-invocations"; args?: string }
   | { kind: "show-tasks" }
-  | { kind: "export"; format: "markdown" | "jsonl" | "invocations" | "html"; outPath?: string }
+  | {
+      kind: "export";
+      format: "markdown" | "jsonl" | "invocations" | "html";
+      outPath?: string;
+    }
   | { kind: "share" }
   | { kind: "copy" }
   | { kind: "find"; query?: string }
@@ -110,7 +114,7 @@ export interface CommandContext {
 export interface CommandInfo {
   name: string;
   description: string;
- /** Optional inline argument hint. `[…]` = optional (palette runs immediately). */
+  /** Optional inline argument hint. `[…]` = optional (palette runs immediately). */
   args?: string;
 }
 
@@ -158,11 +162,43 @@ const THINK_CHOICES: readonly ReasoningEffortChoice[] = REASONING_EFFORT_CHOICES
 // missing there. Anything the catalog gains without a section appears under
 // "Other" rather than silently dropping out of the help.
 const HELP_SECTIONS: readonly { title: string; names: readonly string[] }[] = [
-  { title: "Model & mode", names: ["model", "think", "provider", "agent", "chat", "plan", "mode", "preset", "theme", "vim"] },
-  { title: "Conversation", names: ["compact", "retry", "copy", "find", "rename", "rewind", "undo", "redo", "clear"] },
-  { title: "Sessions & goals", names: ["sessions", "resume", "goal", "schedule"] },
-  { title: "Project & context", names: ["init", "export", "share", "tasks", "invocations", "diff", "artifacts", "gc-artifacts", "mcp", "hooks", "agents", "skills", "context", "cost", "usage", "plugins"] },
-  { title: "Terminal", names: ["setup", "connect", "web", "remote", "help", "exit"] },
+  {
+    title: "Model & mode",
+    names: ["model", "think", "provider", "agent", "chat", "plan", "mode", "preset", "theme", "vim"],
+  },
+  {
+    title: "Conversation",
+    names: ["compact", "retry", "copy", "find", "rename", "rewind", "undo", "redo", "clear"],
+  },
+  {
+    title: "Sessions & goals",
+    names: ["sessions", "resume", "goal", "schedule"],
+  },
+  {
+    title: "Project & context",
+    names: [
+      "init",
+      "export",
+      "share",
+      "tasks",
+      "invocations",
+      "diff",
+      "artifacts",
+      "gc-artifacts",
+      "mcp",
+      "hooks",
+      "agents",
+      "skills",
+      "context",
+      "cost",
+      "usage",
+      "plugins",
+    ],
+  },
+  {
+    title: "Terminal",
+    names: ["setup", "connect", "web", "remote", "help", "exit"],
+  },
 ];
 
 function commandLabel(c: CommandInfo): string {
@@ -184,9 +220,7 @@ export function helpSections(commands: readonly CommandInfo[] = COMMANDS): HelpS
   const sections: HelpSection[] = [];
   const placed = new Set<string>();
   for (const section of HELP_SECTIONS) {
-    const items = section.names
-      .map((name) => byName.get(name))
-      .filter((c): c is CommandInfo => c !== undefined);
+    const items = section.names.map((name) => byName.get(name)).filter((c): c is CommandInfo => c !== undefined);
     for (const c of items) placed.add(c.name);
     if (items.length > 0) sections.push({ title: section.title, items });
   }
@@ -204,20 +238,97 @@ export function renderHelpText(commands: readonly CommandInfo[] = COMMANDS): str
     for (const c of section.items) labelWidth = Math.max(labelWidth, commandLabel(c).length);
   }
 
-  const out: string[] = ["Available commands — optional arguments are shown in [ ].", ""];
+  const out: string[] = [t("Available commands — optional arguments are shown in [ ]."), ""];
   for (const section of sections) {
     out.push(section.title);
     for (const c of section.items) out.push(`  ${commandLabel(c).padEnd(labelWidth)}  ${c.description}`);
     out.push("");
   }
-  out.push("Tips");
-  out.push("  · Selection commands take an argument to skip the picker: /mode yolo, /agent plan, /theme nord");
-  out.push("  · Markdown commands in .codepilot/commands/*.md run as /<name> and are not listed above");
-  out.push("  · /? is an alias for /help, /quit for /exit");
+  out.push(t("Tips"));
+  out.push(`  · ${t("Selection commands take an argument to skip the picker: /mode yolo, /agent plan, /theme nord")}`);
+  out.push(`  · ${t("Markdown commands in .codepilot/commands/*.md run as /<name> and are not listed above")}`);
+  out.push(`  · ${t("/? is an alias for /help, /quit for /exit")}`);
   return out.join("\n");
 }
 
-export const HELP_TEXT = renderHelpText();
+function parseThinkCommand(rest: string): CommandResult {
+  const words = rest.toLowerCase().split(/\s+/).filter(Boolean);
+  const head = words[0];
+  if (!head) return { kind: "pick-think" };
+  // `/think follow` drops this model's own entry so it tracks the default.
+  if (head === "follow") return { kind: "set-think", choice: undefined };
+  // `/think default [level]` sets the habit every model inherits.
+  if (head === "default") {
+    const level = words[1];
+    if (level === undefined || level === "off") {
+      return { kind: "set-think-default", effort: undefined };
+    }
+    if (!THINK_CHOICES.includes(level as ReasoningEffortChoice)) {
+      return { kind: "pick-think" };
+    }
+    return {
+      kind: "set-think-default",
+      effort: reasoningEffortFromChoice(level as ReasoningEffortChoice),
+    };
+  }
+  if (!THINK_CHOICES.includes(head as ReasoningEffortChoice)) return { kind: "pick-think" };
+  return { kind: "set-think", choice: head as ReasoningEffortChoice };
+}
+
+function parseDiffCommand(rest: string): CommandResult {
+  const parts = rest.split(/\s+/).filter(Boolean);
+  const staged = parts.includes("--staged");
+  const turn = parts.includes("--turn");
+  const path = parts.find((p) => !p.startsWith("--"));
+  return {
+    kind: "show-diff",
+    ...(path !== undefined ? { path } : {}),
+    ...(staged ? { staged: true } : {}),
+    ...(turn ? { turn: true } : {}),
+  };
+}
+
+function parseLabelCommand(rest: string): CommandResult {
+  // `/label` lists bookmarks; `/label <n> text` bookmarks the nth recent
+  // node (same numbering as /branch); `/label <n>` clears it; anything
+  // non-numeric bookmarks the current leaf directly.
+  const sp = rest.indexOf(" ");
+  const first = sp === -1 ? rest : rest.slice(0, sp);
+  const n = Number(first);
+  const hasIndex = first !== "" && Number.isInteger(n) && n > 0;
+  if (hasIndex) {
+    const text = sp !== -1 ? rest.slice(sp + 1).trim() : "";
+    return { kind: "label", index: n, ...(text ? { text } : {}) };
+  }
+  return { kind: "label", ...(rest.trim() ? { text: rest.trim() } : {}) };
+}
+
+function parsePluginsCommand(rest: string): CommandResult {
+  // `/plugins` lists; `/plugins set <name> <key> <value>` writes one
+  // userConfig key; `/plugins reset <name> <key>` returns it to the
+  // declared default. Values arrive as raw text — type coercion against
+  // the plugin's declared schema happens in the handler, where the
+  // manifest is known.
+  const words = rest.trim().split(/\s+/).filter(Boolean);
+  if (words[0] === "set" && words.length >= 4) {
+    return {
+      kind: "show-plugins",
+      configOp: {
+        action: "set",
+        plugin: words[1],
+        key: words[2],
+        value: words.slice(3).join(" "),
+      },
+    };
+  }
+  if (words[0] === "reset" && words.length === 3) {
+    return {
+      kind: "show-plugins",
+      configOp: { action: "reset", plugin: words[1], key: words[2] },
+    };
+  }
+  return { kind: "show-plugins" };
+}
 
 export function runCommand(raw: string, _ctx: CommandContext): CommandResult {
   const trimmed = raw.trim();
@@ -228,7 +339,10 @@ export function runCommand(raw: string, _ctx: CommandContext): CommandResult {
     const bangs = trimmed.startsWith("!!") ? 2 : 1;
     const command = trimmed.slice(bangs).trim();
     if (command.length === 0) {
-      return { kind: "system", text: "Usage: !command (output shared with the agent) · !!command (local only)" };
+      return {
+        kind: "system",
+        text: "Usage: !command (output shared with the agent) · !!command (local only)",
+      };
     }
     return { kind: "user-bash", command, excludeFromContext: bangs === 2 };
   }
@@ -240,7 +354,11 @@ export function runCommand(raw: string, _ctx: CommandContext): CommandResult {
       return { kind: "system", text: BROWSER_TASK_USAGE };
     }
     if (isBrowserDirectLine(task)) return { kind: "browser-direct", line: task };
-    return { kind: "submit-prompt", text: browserTaskPrompt(task), displayAs: `/browser ${task}` };
+    return {
+      kind: "submit-prompt",
+      text: browserTaskPrompt(task),
+      displayAs: `/browser ${task}`,
+    };
   }
   if (!trimmed.startsWith("/")) {
     return { kind: "submit-prompt", text: trimmed };
@@ -254,7 +372,7 @@ export function runCommand(raw: string, _ctx: CommandContext): CommandResult {
       return { kind: "noop" };
     case "help":
     case "?":
-      return { kind: "help", text: HELP_TEXT };
+      return { kind: "help", text: renderHelpText() };
     case "connect":
       return { kind: "connect" };
     case "setup":
@@ -263,29 +381,8 @@ export function runCommand(raw: string, _ctx: CommandContext): CommandResult {
       if (rest === "") return { kind: "list-models" };
       return { kind: "set-model", model: rest };
     }
-    case "think": {
-      const words = rest.toLowerCase().split(/\s+/).filter(Boolean);
-      const head = words[0];
-      if (!head) return { kind: "pick-think" };
-      // `/think follow` drops this model's own entry so it tracks the default.
-      if (head === "follow") return { kind: "set-think", choice: undefined };
-      // `/think default [level]` sets the habit every model inherits.
-      if (head === "default") {
-        const level = words[1];
-        if (level === undefined || level === "off") {
-          return { kind: "set-think-default", effort: undefined };
-        }
-        if (!THINK_CHOICES.includes(level as ReasoningEffortChoice)) {
-          return { kind: "pick-think" };
-        }
-        return {
-          kind: "set-think-default",
-          effort: reasoningEffortFromChoice(level as ReasoningEffortChoice),
-        };
-      }
-      if (!THINK_CHOICES.includes(head as ReasoningEffortChoice)) return { kind: "pick-think" };
-      return { kind: "set-think", choice: head as ReasoningEffortChoice };
-    }
+    case "think":
+      return parseThinkCommand(rest);
     case "provider": {
       if (rest === "") return { kind: "pick-provider" };
       return { kind: "set-provider", providerId: rest };
@@ -368,18 +465,8 @@ export function runCommand(raw: string, _ctx: CommandContext): CommandResult {
       return { kind: "clone" };
     case "logout":
       return { kind: "logout" };
-    case "diff": {
-      const parts = rest.split(/\s+/).filter(Boolean);
-      const staged = parts.includes("--staged");
-      const turn = parts.includes("--turn");
-      const path = parts.find((p) => !p.startsWith("--"));
-      return {
-        kind: "show-diff",
-        ...(path !== undefined ? { path } : {}),
-        ...(staged ? { staged: true } : {}),
-        ...(turn ? { turn: true } : {}),
-      };
-    }
+    case "diff":
+      return parseDiffCommand(rest);
     case "branch": {
       const n = Number(rest);
       return {
@@ -387,39 +474,17 @@ export function runCommand(raw: string, _ctx: CommandContext): CommandResult {
         index: rest !== "" && Number.isInteger(n) && n > 0 ? n : undefined,
       };
     }
-    case "label": {
-      // `/label` lists bookmarks; `/label <n> text` bookmarks the nth recent
-      // node (same numbering as /branch); `/label <n>` clears it; anything
-      // non-numeric bookmarks the current leaf directly.
-      const sp = rest.indexOf(" ");
-      const first = sp === -1 ? rest : rest.slice(0, sp);
-      const n = Number(first);
-      const hasIndex = first !== "" && Number.isInteger(n) && n > 0;
-      if (hasIndex) {
-        const text = sp !== -1 ? rest.slice(sp + 1).trim() : "";
-        return { kind: "label", index: n, ...(text ? { text } : {}) };
-      }
-      return { kind: "label", ...(rest.trim() ? { text: rest.trim() } : {}) };
-    }
+    case "label":
+      return parseLabelCommand(rest);
     case "trust": {
       const w = rest.trim().toLowerCase();
-      return { kind: "trust", ...(w === "off" || w === "no" || w === "revoke" ? { revoke: true } : {}) };
+      return {
+        kind: "trust",
+        ...(w === "off" || w === "no" || w === "revoke" ? { revoke: true } : {}),
+      };
     }
-    case "plugins": {
-      // `/plugins` lists; `/plugins set <name> <key> <value>` writes one
-      // userConfig key; `/plugins reset <name> <key>` returns it to the
-      // declared default. Values arrive as raw text — type coercion against
-      // the plugin's declared schema happens in the handler, where the
-      // manifest is known.
-      const words = rest.trim().split(/\s+/).filter(Boolean);
-      if (words[0] === "set" && words.length >= 4) {
-        return { kind: "show-plugins", configOp: { action: "set", plugin: words[1], key: words[2], value: words.slice(3).join(" ") } };
-      }
-      if (words[0] === "reset" && words.length === 3) {
-        return { kind: "show-plugins", configOp: { action: "reset", plugin: words[1], key: words[2] } };
-      }
-      return { kind: "show-plugins" };
-    }
+    case "plugins":
+      return parsePluginsCommand(rest);
     case "invocations":
     case "invocation-ledger":
       return { kind: "show-invocations", ...(rest ? { args: rest } : {}) };
@@ -468,17 +533,9 @@ export function runCommand(raw: string, _ctx: CommandContext): CommandResult {
 // Names a custom `.md` command may not shadow: every built-in from the shared
 // catalog plus the terminal-only aliases (`?` for help, `quit` for exit) that
 // the dispatcher accepts but the catalog does not enumerate.
-export const BUILTIN_COMMAND_NAMES: ReadonlySet<string> = new Set([
-  ...BUILTIN_COMMANDS.map((c) => c.name),
-  "?",
-  "quit",
-]);
+export const BUILTIN_COMMAND_NAMES: ReadonlySet<string> = new Set([...BUILTIN_COMMANDS.map((c) => c.name), "?", "quit"]);
 
-export function runCommandWithCustom(
-  raw: string,
-  ctx: CommandContext,
-  customCommands: readonly SlashCommand[],
-): CommandResult {
+export function runCommandWithCustom(raw: string, ctx: CommandContext, customCommands: readonly SlashCommand[]): CommandResult {
   const builtin = runCommand(raw, ctx);
   if (builtin.kind !== "unknown-command") return builtin;
   const resolved = resolveSlashCommand(raw, customCommands);
@@ -489,17 +546,16 @@ export function runCommandWithCustom(
       model: resolved.command.model,
       allowedTools: resolved.command.allowedTools,
       commandName: resolved.command.name,
-      ...(resolved.command.mcpPrompt
-        ? { mcpPrompt: resolved.command.mcpPrompt, args: resolved.args }
-        : {}),
+      args: resolved.args,
+      ...(resolved.command.mcpPrompt ? { mcpPrompt: resolved.command.mcpPrompt } : {}),
     };
   }
   if (resolved.reason === "not-a-command") {
     return { kind: "submit-prompt", text: raw.trim() };
   }
   if (resolved.reason === "no-args") {
- // Custom commands that require args: still show usage — they aren't
- // enumerable pickers. Prefer running without args when possible.
+    // Custom commands that require args: still show usage — they aren't
+    // enumerable pickers. Prefer running without args when possible.
     return { kind: "system", text: resolved.message };
   }
   return {
@@ -508,12 +564,10 @@ export function runCommandWithCustom(
   };
 }
 
-export function buildCommandList(
-  customCommands: readonly SlashCommand[],
-): readonly CommandInfo[] {
+export function buildCommandList(customCommands: readonly SlashCommand[]): readonly CommandInfo[] {
   const customInfos: CommandInfo[] = customCommands.map((c) => ({
     name: c.name,
-    description: c.description || "(custom command)",
+    description: c.description || t("(custom command)"),
     args: c.argumentHint,
   }));
   return [...COMMANDS, ...customInfos];

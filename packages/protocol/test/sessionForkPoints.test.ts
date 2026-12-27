@@ -8,14 +8,27 @@ import { liveSessions } from "../src/server/liveSessions.js";
 import type { ServerContext } from "../src/server/context.js";
 
 function userMsg(text: string): Event {
-  return { type: "message", role: "user", content: [{ type: "text", text }], ts: 1 } as Event;
+  return {
+    type: "message",
+    role: "user",
+    content: [{ type: "text", text }],
+    ts: 1,
+  } as Event;
 }
 function assistantMsg(text: string): Event {
-  return { type: "message", role: "assistant", content: [{ type: "text", text }], ts: 1 } as Event;
+  return {
+    type: "message",
+    role: "assistant",
+    content: [{ type: "text", text }],
+    ts: 1,
+  } as Event;
 }
 
 describe("session/history/forkPoints RPC", () => {
-  const ctx = { initialized: true, sessions: new Map() } as unknown as ServerContext;
+  const ctx = {
+    initialized: true,
+    sessions: new Map(),
+  } as unknown as ServerContext;
 
   afterEach(() => {
     liveSessions.delete("stub-live");
@@ -27,7 +40,11 @@ describe("session/history/forkPoints RPC", () => {
 
   it("returns user messages with their event indexes, skipping other roles", () => {
     const events = [userMsg("first question"), assistantMsg("answer"), userMsg("second question")];
-    liveSessions.set("stub-live", { session: stub(events), holders: new Set(), prompts: new Map() } as never);
+    liveSessions.set("stub-live", {
+      session: stub(events),
+      holders: new Set(),
+      prompts: new Map(),
+    } as never);
     const res = handleSessionForkPoints(ctx, { sessionId: "stub-live" });
     expect(res.points).toEqual([
       { index: 0, text: "first question" },
@@ -39,7 +56,11 @@ describe("session/history/forkPoints RPC", () => {
 
   it("truncates long previews and skips empty user messages", () => {
     const events = [userMsg("x".repeat(200)), userMsg("   ")];
-    liveSessions.set("stub-live", { session: stub(events), holders: new Set(), prompts: new Map() } as never);
+    liveSessions.set("stub-live", {
+      session: stub(events),
+      holders: new Set(),
+      prompts: new Map(),
+    } as never);
     const res = handleSessionForkPoints(ctx, { sessionId: "stub-live" });
     expect(res.points).toHaveLength(1);
     expect(res.points[0]!.text).toHaveLength(120);
@@ -51,16 +72,33 @@ describe("session/history/forkPoints RPC", () => {
 });
 
 describe("fork point identity", () => {
-  const ctx = { initialized: true, sessions: new Map() } as unknown as ServerContext;
+  const ctx = {
+    initialized: true,
+    sessions: new Map(),
+  } as unknown as ServerContext;
 
   afterEach(() => {
     liveSessions.delete("stub-live");
   });
 
   it("carries the message event id so clients can match a rendered row exactly", () => {
-    const withId = { type: "message", role: "user", id: "msg-42", content: [{ type: "text", text: "hello" }], ts: 1 } as Event;
-    liveSessions.set("stub-live", { session: { id: "stub", history: { getEvents: () => [withId] } }, holders: new Set(), prompts: new Map() } as never);
+    const withId = {
+      type: "message",
+      role: "user",
+      id: "msg-42",
+      content: [{ type: "text", text: "hello" }],
+      ts: 1,
+    } as Event;
+    liveSessions.set("stub-live", {
+      session: { id: "stub", history: { getEvents: () => [withId] } },
+      holders: new Set(),
+      prompts: new Map(),
+    } as never);
     const res = handleSessionForkPoints(ctx, { sessionId: "stub-live" });
-    expect(res.points[0]).toMatchObject({ index: 0, id: "msg-42", text: "hello" });
+    expect(res.points[0]).toMatchObject({
+      index: 0,
+      id: "msg-42",
+      text: "hello",
+    });
   });
 });

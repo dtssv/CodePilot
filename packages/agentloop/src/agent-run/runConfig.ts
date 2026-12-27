@@ -2,15 +2,8 @@
 // thresholds, token budgets, and compaction policy — everything derivable from
 // `deps` alone before the first turn starts.
 
-import {
-  asSendHardBudget,
-  resolveCompactionPolicy,
-} from "@codepilot/context/compaction.js";
-import {
-  capabilitiesForModel,
-  estimateTokens,
-  lookupContextWindow,
-} from "@codepilot/context/tokens.js";
+import { asSendHardBudget, resolveCompactionPolicy } from "@codepilot/context/compaction.js";
+import { capabilitiesForModel, estimateTokens, lookupContextWindow } from "@codepilot/context/tokens.js";
 import {
   CONVERGENCE_HARD_SLACK,
   DEFAULT_CONVERGENCE_CAP,
@@ -21,10 +14,10 @@ import {
   NO_PROGRESS_LOCK_TURNS,
   NO_PROGRESS_SOFT_TURNS,
   NO_PROGRESS_STRONG_TURNS,
-} from "../agent-convergence.js";
+} from "../agentConvergence.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
 import { boundProviderCall, boundWireModel } from "../providerCall.js";
-import type { AgentDeps } from "@codepilot/agentkernel/types.js";
+import type { AgentDeps } from "@codepilot/kernel/agentTypes.js";
 
 interface ResolvedRunConfig {
   maxTurns: number;
@@ -49,9 +42,6 @@ interface ResolvedRunConfig {
   hardBudget: number;
   autoTrigger: number;
   policy: ReturnType<typeof resolveCompactionPolicy>;
-  contextBudget: number | undefined;
-  maxUnfoldedToolResults: number | undefined;
-  foldStubMemo: AgentDeps["foldedToolResultStubs"];
   planStallTurns: number;
 }
 
@@ -59,8 +49,7 @@ export function resolveRunConfig(deps: AgentDeps): ResolvedRunConfig {
   // Unset / 0 → unlimited. Abnormal loops are handled by DoomLoopDetector +
   // cancel, not by a small turn ceiling.
   const configuredMax = deps.maxTurns ?? deps.config.maxTurns;
-  const maxTurns =
-    configuredMax === undefined || configuredMax === 0 ? Number.POSITIVE_INFINITY : configuredMax;
+  const maxTurns = configuredMax === undefined || configuredMax === 0 ? Number.POSITIVE_INFINITY : configuredMax;
   const rawCostCap = deps.config.maxCostUSD;
   const maxCostUSD = rawCostCap === undefined || rawCostCap === 0 ? Number.POSITIVE_INFINITY : rawCostCap;
   const rawTokenCap = deps.config.maxTotalTokens;
@@ -73,10 +62,8 @@ export function resolveRunConfig(deps: AgentDeps): ResolvedRunConfig {
   // Resolve unset → DEFAULT (0 = off). Explicit 0 and DEFAULT both mean
   // unlimited — never leave a numeric 0 in `windDownAt` (that would lock
   // tools on turn 0).
-  const resolvedConvergenceCap =
-    deps.convergenceCap ?? cv?.cap ?? deps.config.convergenceCap ?? DEFAULT_CONVERGENCE_CAP;
-  const convergenceCap =
-    resolvedConvergenceCap === 0 ? Number.POSITIVE_INFINITY : resolvedConvergenceCap;
+  const resolvedConvergenceCap = deps.convergenceCap ?? cv?.cap ?? deps.config.convergenceCap ?? DEFAULT_CONVERGENCE_CAP;
+  const convergenceCap = resolvedConvergenceCap === 0 ? Number.POSITIVE_INFINITY : resolvedConvergenceCap;
   // The turn at which wind-down (honest handoff + toolChoice:"none") begins.
   // Whichever ceiling is lower governs; both can be unlimited.
   const windDownAt = Math.min(maxTurns, convergenceCap);
@@ -103,27 +90,21 @@ export function resolveRunConfig(deps: AgentDeps): ResolvedRunConfig {
   const preparedCall = boundProviderCall(deps, deps.provider);
   const wireModel = boundWireModel(deps, deps.provider);
   const configuredCapabilities = preparedCall ? undefined : capabilitiesForModel(deps.config, wireModel);
-  const modelWindow = lookupContextWindow(
-    wireModel,
-    undefined,
-    configuredCapabilities,
-  );
-  const contextWindow = deps.config.contextWindow ?? preparedCall?.contextWindow ?? modelWindow.contextWindow;
+  const modelWindow = lookupContextWindow(wireModel, undefined, configuredCapabilities);
+  const knownWindow =
+    (typeof deps.config.contextWindow === "number" && deps.config.contextWindow > 0) ||
+    (preparedCall ? preparedCall.contextWindow != null : configuredCapabilities?.contextWindow != null);
+  const contextWindow = knownWindow ? (deps.config.contextWindow ?? preparedCall?.contextWindow ?? modelWindow.contextWindow) : Number.MAX_SAFE_INTEGER;
   const maxOutputTokens = preparedCall?.defaults.maxOutputTokens ?? modelWindow.maxOutputTokens;
   const systemReserve =
     estimateTokens(deps.systemPrompt?.staticPrefix ?? "") +
     estimateTokens(deps.systemPrompt?.stableContext ?? deps.systemPrompt?.dynamicSuffix ?? "") +
     estimateTokens(deps.systemPrompt?.volatileSuffix ?? "");
-  const outputReserve = Math.max(
-    1_024,
-    deps.config.maxTokens ?? maxOutputTokens ?? 8_192,
-  );
+  const outputReserve = Math.max(1_024, deps.config.maxTokens ?? maxOutputTokens ?? 8_192);
   // Hard send ceiling: configured window minus system prompt + output headroom.
   // Bounds a SINGLE request's prompt only — never use this as the history
   // compaction trigger (provider usage already includes the system prompt).
-  const hardBudget = asSendHardBudget(
-    Math.max(4_000, contextWindow - systemReserve - outputReserve - 1_024),
-  );
+  const hardBudget = asSendHardBudget(Math.max(4_000, contextWindow - systemReserve - outputReserve - 1_024));
   // Same policy as session `maybeCompact`. `hardTrigger` is branded separately
   // from `hardBudget` so a send ceiling cannot be min()'d into the compact gate.
   const policy = resolveCompactionPolicy({
@@ -131,30 +112,13 @@ export function resolveRunConfig(deps: AgentDeps): ResolvedRunConfig {
     thresholdFraction: deps.config.compactionThreshold,
     maxTokens: deps.config.maxTokens,
     maxOutputTokens,
-    ...(configuredCapabilities?.autoCompactScope?.triggerTokens !== undefined
-      ? { triggerTokens: configuredCapabilities.autoCompactScope.triggerTokens }
-      : {}),
+    ...(configuredCapabilities?.autoCompactScope?.triggerTokens !== undefined ? { triggerTokens: configuredCapabilities.autoCompactScope.triggerTokens } : {}),
   });
   // Unknown window: no finite estimate-based trigger exists — the generic
   // fallback sizes output headroom but must never compress a window nobody
   // stated (a 1M model would compact at the 200k default). Reactive forced
   // compaction after a provider rejection is unaffected.
-  const knownWindow =
-    (typeof deps.config.contextWindow === "number" && deps.config.contextWindow > 0) ||
-    (preparedCall ? preparedCall.contextWindow != null : configuredCapabilities?.contextWindow != null);
-  const autoTrigger = knownWindow
-    ? policy.hardTrigger
-    : (Number.MAX_SAFE_INTEGER as typeof policy.hardTrigger);
-  // Soft escalate (`maxContextTokens`) and count-fold
-  // (`maxToolResultsInContext`) are opt-in: both rewrite mid-history and bust
-  // the prompt-cache prefix. Default rewrites nothing but a hard trim / summary.
-  const softConfigured = deps.config.maxContextTokens;
-  const contextBudget =
-    softConfigured !== undefined && softConfigured > 0
-      ? Math.max(8_000, Math.min(hardBudget, softConfigured))
-      : undefined;
-  const maxUnfoldedToolResults = deps.config.maxToolResultsInContext;
-
+  const autoTrigger = knownWindow ? policy.hardTrigger : (Number.MAX_SAFE_INTEGER as typeof policy.hardTrigger);
   return {
     maxTurns,
     maxCostUSD,
@@ -176,9 +140,6 @@ export function resolveRunConfig(deps: AgentDeps): ResolvedRunConfig {
     hardBudget,
     autoTrigger,
     policy,
-    contextBudget,
-    maxUnfoldedToolResults,
-    foldStubMemo: deps.foldedToolResultStubs,
     planStallTurns,
   };
 }

@@ -19,13 +19,13 @@ describe("parseArgs: --profile", () => {
     expect(parseArgs([]).profile).toBeUndefined();
   });
 
+  it("enables screen-reader linear mode", () => {
+    expect(parseArgs(["--screen-reader"]).screenReader).toBe(true);
+    expect(parseArgs([]).screenReader).toBe(false);
+  });
+
   it("coexists with other flags and a positional prompt", () => {
-    const args = parseArgs([
-      "--model", "gpt-4o",
-      "--profile", "prod",
-      "--yolo",
-      "fix", "the", "tests",
-    ]);
+    const args = parseArgs(["--model", "gpt-4o", "--profile", "prod", "--yolo", "fix", "the", "tests"]);
     expect(args.profile).toBe("prod");
     expect(args.model).toBe("gpt-4o");
     expect(args.yolo).toBe(true);
@@ -35,10 +35,7 @@ describe("parseArgs: --profile", () => {
 
 describe("parseArgs: --config-patch", () => {
   it("parses a JSON patch (space-separated)", () => {
-    const args = parseArgs([
-      "--config-patch",
-      '{"model":"gpt-4o","permissionMode":"yolo"}',
-    ]);
+    const args = parseArgs(["--config-patch", '{"model":"gpt-4o","permissionMode":"yolo"}']);
     expect(args.configPatch).toBe('{"model":"gpt-4o","permissionMode":"yolo"}');
   });
 
@@ -68,13 +65,11 @@ describe("parseConfigPatch", () => {
   });
 
   it("throws a friendly error on malformed JSON", () => {
-    expect(() => parseConfigPatch("{ not json")).toThrow(
-      /--config-patch is not valid JSON/
-    );
+    expect(() => parseConfigPatch("{ not json")).toThrow(/--config-patch is not valid JSON/);
   });
 
   it("rejects non-object JSON (arrays, scalars, null)", () => {
-    expect(() => parseConfigPatch('[1,2]')).toThrow(/must be a JSON object/);
+    expect(() => parseConfigPatch("[1,2]")).toThrow(/must be a JSON object/);
     expect(() => parseConfigPatch('"str"')).toThrow(/must be a JSON object/);
     expect(() => parseConfigPatch("null")).toThrow(/must be a JSON object/);
   });
@@ -106,11 +101,7 @@ describe("parseArgs: bundle subcommand", () => {
   });
 
   it("parses global flags that appear after the subcommand args", () => {
-    const args = parseArgs([
-      "bundle", "export", "./out.json",
-      "--profile", "prod",
-      "--config-patch", '{"maxTurns":33}',
-    ]);
+    const args = parseArgs(["bundle", "export", "./out.json", "--profile", "prod", "--config-patch", '{"maxTurns":33}']);
     expect(args.subcommand).toBe("bundle");
     expect(args.subcommandArgs).toEqual(["export", "./out.json"]);
     expect(args.profile).toBe("prod");
@@ -121,5 +112,16 @@ describe("parseArgs: bundle subcommand", () => {
     const args = parseArgs(["bundle", "export", "--profile=dev"]);
     expect(args.subcommandArgs).toEqual(["export"]);
     expect(args.profile).toBe("dev");
+  });
+});
+
+describe("parseArgs: print-mode run flags", () => {
+  it("parses resume, output schema, and permission mode", () => {
+    const args = parseArgs(["-p", "--resume", "sess_1", "--output-schema", '{"type":"object"}', "--permission-mode", "ask", "do", "it"]);
+    expect(args.print).toBe(true);
+    expect(args.resume).toBe("sess_1");
+    expect(args.outputSchema).toBe('{"type":"object"}');
+    expect(args.permissionMode).toBe("ask");
+    expect(args.prompt).toBe("do it");
   });
 });

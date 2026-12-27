@@ -1,14 +1,18 @@
 // StepCarry immutability acceptance: the readonly interface makes direct
 // field assignment a COMPILE error, so patchCarry is the only mutation
 // channel. The @ts-expect-error lines are the proof — if any field ever
-// becomes writable again, the expect-error itself fails typecheck and the
-// regression surfaces at compile time, exactly as prescribed.
+// becomes writable again, the expect-error itself fails typecheck, so the
+// immutability violation surfaces at compile time.
 import { describe, expect, it } from "vitest";
-import { patchCarry, type StepCarry } from "@codepilot/agentloop/agent-run/stepRunner.js";
+import { patchCarry, type StepCarry } from "../src/agent-run/stepRunner.js";
 
 function baseCarry(): StepCarry {
   return {
-    transcript: { history: [], produced: [], evicted: [] } as unknown as StepCarry["transcript"],
+    transcript: {
+      history: [],
+      produced: [],
+      evicted: [],
+    } as unknown as StepCarry["transcript"],
     input: { userText: "go" } as StepCarry["input"],
     lastInputTokens: 0,
     pendingProviderResume: null,

@@ -2,18 +2,13 @@
 // dispatch, staged-image/paste token expansion), cancel-with-reclaim, queued
 // follow-up take-back, and the exit path.
 
+import { type SessionPublic } from "@codepilot/core";
 import React from "react";
-import {
-  abortUserBash,
-  listMcpPromptSlashCommands,
-  killAllJobs,
-  type SessionPublic,
-} from "@codepilot/core";
-import { executeSlashCommand, type SlashCommandHost } from "./commandHandlers.js";
+import { t } from "../../i18n.js";
 import { expandPasteTokens } from "../pasteTokens.js";
 import { reclaimablePrompt } from "../state.js";
 import type { TuiAction } from "../stateCore.js";
-
+import { executeSlashCommand, type SlashCommandHost } from "./commandHandlers.js";
 
 const IMAGE_TOKEN_RE = /\[image #(\d+)\]/g;
 
@@ -84,272 +79,321 @@ export interface TurnControlCtx {
   initialPrompt: string | undefined;
 }
 
+type Delivery = "auto" | "queue" | "steer" | "interrupt";
+
+function slashHostFor(ctx: TurnControlCtx, setExitPending: React.Dispatch<React.SetStateAction<boolean>>): SlashCommandHost {
+  return {
+    session: ctx.session,
+    controller: ctx.controller,
+    cwd: ctx.cwd,
+    customCommands: ctx.customCommands,
+    state: {
+      permissionMode: ctx.state.permissionMode,
+      agentMode: ctx.state.agentMode,
+      plan: ctx.state.plan,
+      rows: ctx.state.rows,
+      busy: ctx.state.busy,
+      model: ctx.state.model,
+      providerId: ctx.state.providerId,
+      reasoningEffort: ctx.state.reasoningEffort,
+    },
+    dispatch: ctx.dispatch,
+    permissionBridge: ctx.permissionBridge,
+    questionBridge: ctx.questionBridge,
+    webServerRef: ctx.webServerRef,
+    setShowConnect: ctx.setShowConnect,
+    setShowSetup: ctx.setShowSetup,
+    setModelPickerRows: ctx.setModelPickerRows,
+    setShowModelPicker: ctx.setShowModelPicker,
+    setShowHelp: ctx.setShowHelp,
+    setDiffViewer: ctx.setDiffViewer,
+    setInvocationViewer: ctx.setInvocationViewer,
+    setTaskViewer: ctx.setTaskViewer,
+    setSelectOverlay: ctx.setSelectOverlay,
+    setTextOverlay: ctx.setTextOverlay,
+    jumpToEntry: ctx.jumpToEntry,
+    findStateRef: ctx.findStateRef,
+    setHistoryEpoch: ctx.setHistoryEpoch,
+    setExitPending,
+    setController: ctx.setController,
+    setSession: ctx.setSession,
+    applyProvider: ctx.applyProvider,
+    applyPermissionMode: ctx.applyPermissionMode,
+    applyPreset: ctx.applyPreset,
+    applyAgentMode: ctx.applyAgentMode,
+    applyTheme: ctx.applyTheme,
+    applyVim: ctx.applyVim,
+    openSessionPicker: ctx.openSessionPicker,
+    openTreePicker: ctx.openTreePicker,
+    reloadCustomCommands: ctx.reloadCustomCommands,
+    refreshTranscript: ctx.refreshTranscript,
+    runGoal: ctx.runGoal,
+    resumeSessionById: ctx.resumeSessionById,
+  };
+}
+
+async function dispatchPrompt(ctx: TurnControlCtx, text: string, delivery: Delivery, displayAs: string | undefined): Promise<void> {
+  const { session, state, dispatch, pasteStoreRef, stagedImagesRef, inputRef } = ctx;
+  try {
+    if (state.busy) {
+      // Busy input must go through prompt admission, not the low-level
+      // steer queue: hooks, upload validation and durable inbox admission
+      // belong to the same path for local and remote sessions.
+      const expandedText = expandPasteTokens(text, pasteStoreRef.current);
+      // Image tokens are scanned in the pre-expansion input: pasted
+      // payload is opaque text, never an attachment reference.
+      const staged = imagesForTokens(text, stagedImagesRef.current);
+      const admission = await session.turns.prompt(expandedText, staged.length ? staged : undefined, undefined, {
+        delivery,
+        ...(displayAs ? { displayAs } : {}),
+      });
+      // Attachment pools drop only once input is accepted: a rejected
+      // admission restores the text, tokens and stores intact.
+      if (admission !== "rejected") {
+        if (stagedImagesRef.current.size) stagedImagesRef.current.clear();
+        if (pasteStoreRef.current.size) pasteStoreRef.current.clear();
+      }
+      if (admission === "steered") {
+        dispatch({
+          type: "set-notice",
+          text: delivery === "interrupt" ? t("Interrupting to apply now.") : t("Will apply after the current step."),
+        });
+      } else if (admission === "rejected") {
+        dispatch({
+          type: "set-notice",
+          text: "Input was rejected; nothing was queued.",
+        });
+        if (inputRef.current.trim().length === 0) {
+          inputRef.current = text;
+          dispatch({ type: "set-input", value: text });
+        }
+      }
+      return;
+    }
+    dispatch({ type: "set-busy", busy: true });
+    dispatch({ type: "set-status", status: "thinking" });
+    const expandedText = expandPasteTokens(text, pasteStoreRef.current);
+    if (pasteStoreRef.current.size) pasteStoreRef.current.clear();
+    const staged = imagesForTokens(text, stagedImagesRef.current);
+    if (stagedImagesRef.current.size) {
+      stagedImagesRef.current.clear();
+    }
+    await session.turns.prompt(expandedText, staged.length ? staged : undefined, undefined, { delivery, ...(displayAs ? { displayAs } : {}) });
+  } catch (err: unknown) {
+    dispatch({
+      type: "set-notice",
+      text: `Prompt error: ${err instanceof Error ? err.message : String(err)}`,
+    });
+  } finally {
+    const stillBusy =
+      typeof (session as unknown as { turns?: { isBusy?: () => boolean } }).turns?.isBusy === "function"
+        ? (session as unknown as { turns: { isBusy: () => boolean } }).turns.isBusy()
+        : false;
+    if (!stillBusy && !state.busy) {
+      /* idle path clears below */
+    }
+    if (!stillBusy) {
+      dispatch({ type: "set-busy", busy: false });
+      dispatch({ type: "set-status", status: "idle" });
+    }
+  }
+}
+
+function cancelActiveTurn(ctx: TurnControlCtx, setExitPending: React.Dispatch<React.SetStateAction<boolean>>): void {
+  const { session, state, dispatch, stagedImagesRef, imageCounterRef, setHistoryEpoch } = ctx;
+  if (state.busy || state.status === "waiting_permission" || state.status === "waiting_question") {
+    // Cancelling before the model produced anything means the prompt was
+    // never really answered — take it back into the composer so it can be
+    // rephrased and sent again rather than dying as an empty bubble. The
+    // rewind is non-destructive (append-only marker), and files are left
+    // alone because no tool can have run before the first output. Waiting
+    // states are excluded by construction: a permission or question means
+    // a tool call already happened. Requires an empty composer — restoring
+    // over typed text would destroy work.
+    const target =
+      state.input.trim() === "" && state.status !== "waiting_permission" && state.status !== "waiting_question" ? reclaimablePrompt(state.rows) : undefined;
+    const rewinder = session as unknown as {
+      rewindConversation?: (
+        id: string,
+        opts: { files: boolean },
+      ) => Promise<{
+        text: string;
+        images?: import("@codepilot/core").ImageAttachment[];
+      }>;
+    };
+    const canReclaim = target !== undefined && typeof rewinder.rewindConversation === "function";
+    try {
+      session.lifecycle.cancel();
+      if (!canReclaim) dispatch({ type: "set-notice", text: "(cancelling…)" });
+    } catch (err: unknown) {
+      dispatch({
+        type: "set-notice",
+        text: `Cancel failed: ${err instanceof Error ? err.message : String(err)}`,
+      });
+      return;
+    }
+    if (canReclaim && target) {
+      void (async () => {
+        // The rewind refuses while the turn is still unwinding — retry
+        // through a short deadline; cancellation of a turn that never
+        // produced output settles fast (one in-flight stream at most).
+        const deadline = Date.now() + 3_000;
+        for (;;) {
+          try {
+            const r = await rewinder.rewindConversation!(target.id, {
+              files: false,
+            });
+            dispatch({ type: "clear" });
+            setHistoryEpoch((n) => n + 1);
+            // Attached images re-stage as fresh composer tokens — positions
+            // inside the original text are not recoverable, so they append
+            // at the end; the bytes themselves are preserved exactly.
+            let restored = r.text;
+            for (const img of r.images ?? []) {
+              const n = ++imageCounterRef.current;
+              stagedImagesRef.current.set(n, img);
+              restored += `${restored.endsWith(" ") || restored === "" ? "" : " "}[image #${n}]`;
+            }
+            if (restored.trim() !== "") dispatch({ type: "set-input", value: restored });
+            dispatch({
+              type: "set-notice",
+              text: "(message back in composer — edit and send again)",
+            });
+            return;
+          } catch (err: unknown) {
+            const unwinding = err instanceof Error && /while a turn is running/.test(err.message);
+            if (!unwinding || Date.now() > deadline) {
+              dispatch({ type: "set-notice", text: "(cancelled)" });
+              return;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+        }
+      })();
+    }
+    return;
+  }
+  // Idle with a user shell command still running: Ctrl+C kills the command,
+  // not the app — the terminal reflex users actually have. The aborted
+  // execution still records its partial output with cancelled: true.
+  const bashRunning = state.rows.some((r) => r.kind === "user-bash" && r.running);
+  if (bashRunning) {
+    void (async () => {
+      try {
+        const remote = session as unknown as {
+          abortUserBash?: () => Promise<{ killed: number }>;
+        };
+        if (typeof remote.abortUserBash !== "function") {
+          throw new Error("shell abort is unavailable on this session");
+        }
+        await remote.abortUserBash();
+        dispatch({ type: "set-notice", text: "(killing shell command…)" });
+      } catch (err: unknown) {
+        dispatch({
+          type: "set-notice",
+          text: `Kill failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    })();
+    return;
+  }
+  setExitPending(true);
+}
+
 export function useTurnControl(ctx: TurnControlCtx): {
   doSubmit: (text: string, delivery?: "auto" | "queue" | "steer" | "interrupt") => Promise<void>;
   doCancel: () => void;
   takeBackQueued: () => string | undefined;
 } {
-  const {
-    session, controller, cwd, customCommands, state, dispatch, permissionBridge, questionBridge,
-    webServerRef, setShowConnect, setShowSetup, setModelPickerRows, setShowModelPicker, setShowHelp,
-    setDiffViewer, setInvocationViewer, setTaskViewer, setSelectOverlay, setTextOverlay, jumpToEntry,
-    findStateRef, setHistoryEpoch, setController, setSession, applyProvider,
-    applyPermissionMode, applyPreset, applyAgentMode, applyTheme, applyVim, openSessionPicker,
-    openTreePicker, reloadCustomCommands, refreshTranscript, runGoal, resumeSessionById, pasteStoreRef,
-    stagedImagesRef, inputRef, imageCounterRef, initialPrompt,
-  } = ctx;
+  const { session, state, dispatch, webServerRef, initialPrompt } = ctx;
 
   const doSubmit = React.useCallback(
-    async (text: string, delivery: "auto" | "queue" | "steer" | "interrupt" = "auto") => {
-      const taken = new Set(customCommands.map((c) => c.name.toLowerCase()));
-      const slash = await executeSlashCommand(text, {
-        session,
-        controller,
-        cwd,
-        customCommands: [
-          ...customCommands,
-          ...listMcpPromptSlashCommands(session.introspection.getMcpManager(), { takenNames: taken }),
-        ],
-        state: {
-          permissionMode: state.permissionMode,
-          agentMode: state.agentMode,
-          plan: state.plan,
-          rows: state.rows,
-          busy: state.busy,
-          model: state.model,
-          providerId: state.providerId,
-          reasoningEffort: state.reasoningEffort,
-        },
-        dispatch,
-        permissionBridge,
-        questionBridge,
-        webServerRef,
-        setShowConnect,
-        setShowSetup,
-        setModelPickerRows,
-        setShowModelPicker,
-        setShowHelp,
-        setDiffViewer,
-        setInvocationViewer,
-        setTaskViewer,
-        setSelectOverlay,
-        setTextOverlay,
-        jumpToEntry,
-        findStateRef,
-        setHistoryEpoch,
-        setExitPending,
-        setController,
-        setSession,
-        applyProvider,
-        applyPermissionMode,
-        applyPreset,
-        applyAgentMode,
-        applyTheme,
-        applyVim,
-        openSessionPicker,
-        openTreePicker,
-        reloadCustomCommands,
-        refreshTranscript,
-        runGoal,
-        resumeSessionById,
-      });
+    async (text: string, delivery: Delivery = "auto") => {
+      const slash = await executeSlashCommand(text, slashHostFor(ctx, setExitPending));
       let displayAs: string | undefined;
       if (slash !== null) {
         if (slash.kind === "done") return;
         text = slash.text;
         displayAs = slash.displayAs;
       }
- // Real prompt dispatch.
+      // Real prompt dispatch.
       // Clear any lingering status notice (e.g. the setup/connect summary) so
       // it does not stay pinned below the transcript once a new turn begins.
       dispatch({ type: "set-notice", text: undefined });
-      try {
-        if (state.busy) {
-          // Busy input must go through prompt admission, not the low-level
-          // steer queue: hooks, upload validation and durable inbox admission
-          // belong to the same path for local and remote sessions.
-          const expandedText = expandPasteTokens(text, pasteStoreRef.current);
-          // Image tokens are scanned in the pre-expansion input: pasted
-          // payload is opaque text, never an attachment reference.
-          const staged = imagesForTokens(text, stagedImagesRef.current);
-          const admission = await session.turns.prompt(expandedText, staged.length ? staged : undefined, undefined, { delivery, ...(displayAs ? { displayAs } : {}) });
-          // Attachment pools drop only once input is accepted: a rejected
-          // admission restores the text, tokens and stores intact.
-          if (admission !== "rejected") {
-            if (stagedImagesRef.current.size) stagedImagesRef.current.clear();
-            if (pasteStoreRef.current.size) pasteStoreRef.current.clear();
-          }
-          if (admission === "steered") {
-            dispatch({
-              type: "set-notice",
-              text: delivery === "interrupt" ? "Interrupting to apply now." : "Will apply after the current step.",
-            });
-          } else if (admission === "rejected") {
-            dispatch({ type: "set-notice", text: "Input was rejected; nothing was queued." });
-            if (inputRef.current.trim().length === 0) {
-              inputRef.current = text;
-              dispatch({ type: "set-input", value: text });
-            }
-          }
-          return;
-        }
-        dispatch({ type: "set-busy", busy: true });
-        dispatch({ type: "set-status", status: "thinking" });
-        const expandedText = expandPasteTokens(text, pasteStoreRef.current);
-        if (pasteStoreRef.current.size) pasteStoreRef.current.clear();
-        const staged = imagesForTokens(text, stagedImagesRef.current);
-        if (stagedImagesRef.current.size) {
-          stagedImagesRef.current.clear();
-        }
-        await session.turns.prompt(expandedText, staged.length ? staged : undefined, undefined, { delivery, ...(displayAs ? { displayAs } : {}) });
-      } catch (err: unknown) {
-        dispatch({
-          type: "set-notice",
-          text: `Prompt error: ${err instanceof Error ? err.message : String(err)}`,
-        });
-      } finally {
-        const stillBusy =
-          typeof (session as unknown as { turns?: { isBusy?: () => boolean } }).turns?.isBusy === "function"
-            ? (session as unknown as { turns: { isBusy: () => boolean } }).turns.isBusy()
-            : false;
-        if (!stillBusy && !state.busy) {
-          /* idle path clears below */
-        }
-        if (!stillBusy) {
-          dispatch({ type: "set-busy", busy: false });
-          dispatch({ type: "set-status", status: "idle" });
-        }
-      }
+      await dispatchPrompt(ctx, text, delivery, displayAs);
     },
     [
-      session,
-      controller,
-      cwd,
-      state.busy,
-      state.plan,
-      state.rows,
-      state.permissionMode,
-      state.agentMode,
-      customCommands,
-      applyProvider,
-      applyPermissionMode,
-      applyPreset,
-      applyAgentMode,
-      applyVim,
-      runGoal,
-      openSessionPicker,
-      openTreePicker,
-      reloadCustomCommands,
-      refreshTranscript,
-      resumeSessionById,
+      ctx.session,
+      ctx.controller,
+      ctx.cwd,
+      ctx.state.busy,
+      ctx.state.plan,
+      ctx.state.rows,
+      ctx.state.permissionMode,
+      ctx.state.agentMode,
+      ctx.customCommands,
+      ctx.applyProvider,
+      ctx.applyPermissionMode,
+      ctx.applyPreset,
+      ctx.applyAgentMode,
+      ctx.applyVim,
+      ctx.runGoal,
+      ctx.openSessionPicker,
+      ctx.openTreePicker,
+      ctx.reloadCustomCommands,
+      ctx.refreshTranscript,
+      ctx.resumeSessionById,
+      ctx.setInvocationViewer,
+      ctx.stagedImagesRef.current.size,
+      ctx.webServerRef,
+      ctx.state.providerId,
+      ctx.state.reasoningEffort,
+      ctx.state.model,
+      ctx.stagedImagesRef.current.clear,
+      ctx.stagedImagesRef,
+      ctx.setModelPickerRows,
+      ctx.setSelectOverlay,
+      ctx.setSession,
+      ctx.setShowConnect,
+      ctx.setShowHelp,
+      ctx.setShowModelPicker,
+      ctx.setShowSetup,
+      ctx.setTaskViewer,
+      ctx.setHistoryEpoch,
+      ctx.setTextOverlay,
+      ctx.setDiffViewer,
+      ctx.setController,
+      ctx.questionBridge,
+      ctx.permissionBridge,
+      ctx.pasteStoreRef.current.size,
+      ctx.pasteStoreRef.current,
+      ctx.inputRef.current.trim,
+      ctx.applyTheme,
+      ctx.inputRef,
+      ctx.jumpToEntry,
+      ctx.findStateRef,
+      // Real prompt dispatch.
+      // Clear any lingering status notice (e.g. the setup/connect summary) so
+      // it does not stay pinned below the transcript once a new turn begins.
+      dispatch,
+      ctx,
     ],
   );
 
- // 4. Initial prompt.
+  // 4. Initial prompt.
   const initialSubmittedRef = React.useRef(false);
   React.useEffect(() => {
     if (initialSubmittedRef.current) return;
     if (initialPrompt === undefined || initialPrompt.trim() === "") return;
     initialSubmittedRef.current = true;
     void doSubmit(initialPrompt);
- // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialPrompt, doSubmit]);
 
- // 5. Cancel handler (Ctrl+C).
+  // 5. Cancel handler (Ctrl+C).
   const doCancel = React.useCallback(() => {
-    if (state.busy || state.status === "waiting_permission" || state.status === "waiting_question") {
-      // Cancelling before the model produced anything means the prompt was
-      // never really answered — take it back into the composer so it can be
-      // rephrased and sent again rather than dying as an empty bubble. The
-      // rewind is non-destructive (append-only marker), and files are left
-      // alone because no tool can have run before the first output. Waiting
-      // states are excluded by construction: a permission or question means
-      // a tool call already happened. Requires an empty composer — restoring
-      // over typed text would destroy work.
-      const target =
-        state.input.trim() === "" &&
-        state.status !== "waiting_permission" &&
-        state.status !== "waiting_question"
-          ? reclaimablePrompt(state.rows)
-          : undefined;
-      const rewinder = session as unknown as {
-        rewindConversation?: (
-          id: string,
-          opts: { files: boolean },
-        ) => Promise<{ text: string; images?: import("@codepilot/core").ImageAttachment[] }>;
-      };
-      const canReclaim = target !== undefined && typeof rewinder.rewindConversation === "function";
-      try {
-        session.lifecycle.cancel();
-        if (!canReclaim) dispatch({ type: "set-notice", text: "(cancelling…)" });
-      } catch (err: unknown) {
-        dispatch({
-          type: "set-notice",
-          text: `Cancel failed: ${err instanceof Error ? err.message : String(err)}`,
-        });
-        return;
-      }
-      if (canReclaim && target) {
-        void (async () => {
-          // The rewind refuses while the turn is still unwinding — retry
-          // through a short deadline; cancellation of a turn that never
-          // produced output settles fast (one in-flight stream at most).
-          const deadline = Date.now() + 3_000;
-          for (;;) {
-            try {
-              const r = await rewinder.rewindConversation!(target.id, { files: false });
-              dispatch({ type: "clear" });
-              setHistoryEpoch((n) => n + 1);
-              // Attached images re-stage as fresh composer tokens — positions
-              // inside the original text are not recoverable, so they append
-              // at the end; the bytes themselves are preserved exactly.
-              let restored = r.text;
-              for (const img of r.images ?? []) {
-                const n = ++imageCounterRef.current;
-                stagedImagesRef.current.set(n, img);
-                restored += `${restored.endsWith(" ") || restored === "" ? "" : " "}[image #${n}]`;
-              }
-              if (restored.trim() !== "") dispatch({ type: "set-input", value: restored });
-              dispatch({ type: "set-notice", text: "(message back in composer — edit and send again)" });
-              return;
-            } catch (err: unknown) {
-              const unwinding = err instanceof Error && /while a turn is running/.test(err.message);
-              if (!unwinding || Date.now() > deadline) {
-                dispatch({ type: "set-notice", text: "(cancelled)" });
-                return;
-              }
-              await new Promise((resolve) => setTimeout(resolve, 100));
-            }
-          }
-        })();
-      }
-      return;
-    }
-    // Idle with a user shell command still running: Ctrl+C kills the command,
-    // not the app — the terminal reflex users actually have. The aborted
-    // execution still records its partial output with cancelled: true.
-    const bashRunning = state.rows.some((r) => r.kind === "user-bash" && r.running);
-    if (bashRunning) {
-      void (async () => {
-        try {
-          const remote = session as unknown as { abortUserBash?: () => Promise<{ killed: number }> };
-          if (typeof remote.abortUserBash === "function") {
-            await remote.abortUserBash();
-          } else {
-            abortUserBash(session as never);
-          }
-          dispatch({ type: "set-notice", text: "(killing shell command…)" });
-        } catch (err: unknown) {
-          dispatch({
-            type: "set-notice",
-            text: `Kill failed: ${err instanceof Error ? err.message : String(err)}`,
-          });
-        }
-      })();
-      return;
-    }
-    setExitPending(true);
-  }, [state.busy, state.status, state.rows, state.input, session]);
+    cancelActiveTurn(ctx, setExitPending);
+  }, [ctx.stagedImagesRef.current.set, ctx.setHistoryEpoch, ctx.imageCounterRef, ctx]);
 
   // Take the newest queued follow-up back into the composer (Up on the first
   // input line). The server-side queue is the source of truth; removing here
@@ -361,21 +405,24 @@ export function useTurnControl(ctx: TurnControlCtx): {
     // The prop is typed as the core Session class but at runtime is always a
     // RemoteSession (the TUI only ever talks to the daemon), whose removeFollowUp
     // is the async RPC wrapper — hence the unknown cast.
-    const removable = session as unknown as { removeFollowUp?: (id: string) => Promise<void> };
+    const removable = session as unknown as {
+      removeFollowUp?: (id: string) => Promise<void>;
+    };
     if (typeof removable.removeFollowUp !== "function") return undefined;
     void removable.removeFollowUp(last.id).catch(() => {});
     return last.text;
   }, [state.followUps, session]);
 
- // 6. Exit.
+  // 6. Exit.
   const [exitPending, setExitPending] = React.useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: dispose reads the current web-server ref on exit
   React.useEffect(() => {
     if (!exitPending) return;
     void (async () => {
       try {
         await session.lifecycle.dispose();
       } catch {
- /* ignore */
+        /* ignore */
       }
       // Tear down the web server /web started in-process, clearing serve.json.
       if (webServerRef.current) {
@@ -384,16 +431,16 @@ export function useTurnControl(ctx: TurnControlCtx): {
           const { clearServeInfo } = await import("@codepilot/protocol/serve-info");
           await clearServeInfo();
         } catch {
- /* best-effort */
+          /* best-effort */
         }
       }
-      await killAllJobs().catch(() => {});
- // Compact the persistent prompt history on the way out.
+      // Jobs live on the engine host; disposing the session is the client's stop.
+      // Compact the persistent prompt history on the way out.
       try {
         const { compactHistory } = await import("../history.js");
         compactHistory();
       } catch {
- /* best-effort */
+        /* best-effort */
       }
       process.exit(0);
     })();

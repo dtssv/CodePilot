@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { deflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
-import { downsamplePromptImages } from "../src/session/promptImages.js";
+import { downsamplePromptImages } from "@codepilot/session/promptImages.js";
 import { probeImageDimensions, IMAGE_MAX_DIMENSION } from "@codepilot/tools/imageDownsample.js";
 import type { ImageAttachment } from "../src/types.js";
 
@@ -40,16 +40,14 @@ function makePng(width: number, height: number): Buffer {
   ihdr[9] = 2; // colour type RGB
   const row = Buffer.alloc(1 + width * 3);
   const raw = Buffer.concat(Array.from({ length: height }, () => row));
-  return Buffer.concat([
-    sig,
-    pngChunk("IHDR", ihdr),
-    pngChunk("IDAT", deflateSync(raw)),
-    pngChunk("IEND", Buffer.alloc(0)),
-  ]);
+  return Buffer.concat([sig, pngChunk("IHDR", ihdr), pngChunk("IDAT", deflateSync(raw)), pngChunk("IEND", Buffer.alloc(0))]);
 }
 
 function attachment(buf: Buffer): ImageAttachment {
-  return { mediaType: "image/png", base64: buf.toString("base64") } as unknown as ImageAttachment;
+  return {
+    mediaType: "image/png",
+    base64: buf.toString("base64"),
+  } as unknown as ImageAttachment;
 }
 
 const hasHostTool =
@@ -82,9 +80,7 @@ describe("downsamplePromptImages", () => {
     expect(after).not.toBeNull();
     expect(Math.max(after!.width, after!.height)).toBeLessThanOrEqual(IMAGE_MAX_DIMENSION);
     // Aspect ratio survives the scale.
-    expect(Math.round((after!.width / after!.height) * 100)).toBe(
-      Math.round(((IMAGE_MAX_DIMENSION + 400) / (IMAGE_MAX_DIMENSION + 100)) * 100),
-    );
+    expect(Math.round((after!.width / after!.height) * 100)).toBe(Math.round(((IMAGE_MAX_DIMENSION + 400) / (IMAGE_MAX_DIMENSION + 100)) * 100));
   });
 
   it.skipIf(!hasHostTool)("reports the real media type after conversion", async () => {

@@ -3,335 +3,38 @@
  * onto JSON-RPC 2.0 NDJSON; one process serves many sessions.
  */
 
-import type {
-  AgentMode,
-  CodepilotConfig,
-  CustomSearchTemplate,
-  ImageGenConfig,
-  PermissionMode,
-  ReasoningEffort,
-  Session,
-  WebSearchConfig, BudgetReport, CacheWasteReport, ConnectorListPage, InspectMcpServerResult, InstallMcpJsonResult, InstallSkillArchiveResult, PluginCapabilityReport, SaveSkillResult, SkillContent, SkillFileContent, SkillListPage, McpMarketLink, InstalledMcpServer, ProjectMcpServer, BranchNodeSummary, MarketplaceEntry, PermissionPresetName, ScheduledTask, SelectableModel, RedactedProviderPreset, ProviderTemplate, SearchEngineTemplate, McpSummary } from "@codepilot/core";
-import {
-  gcProjectArtifacts,
-  type ProviderName,
-  type RemoteGrant,
-  redactProviderPreset,
-  remoteGrantAllows,
-  reapOrphanedBashProcesses,
-  syncModelCostCatalog,
-  syncModelReasoningCatalog,
-} from "@codepilot/core";
-import {
-  ErrorCode,
-  negotiateProtocolVersion,
-  Peer,
-  PROTOCOL_VERSION,
-  PROTOCOL_VERSION_MAX,
-  PROTOCOL_VERSION_MIN,
-  RpcError,
-  StdioTransport,
-} from "./rpc.js";
-import {
-  assertInitialized,
-  requireSession,
-  type ServerContext,
-} from "./server/context.js";
-import {
-  handleConfigDeleteProvider,
-  handleConfigGet,
-  handleConfigListRemoteModels,
-  handleConfigSetActive,
-  handleConfigSetImageGen,
-  handleConfigSetOnboarded,
-  handleConfigSetSandbox,
-  handleConfigSetWebSearch,
-  handleConfigUpsertProvider,
-} from "./server/handlers/config.js";
-import {
-  handleCopilotAuthCancel,
-  handleProviderLogout,
-  handleCopilotAuthStart,
-  handleDeviceAuthStart,
-  handleDeviceAuthStatus,
-  handleDeviceAuthCancel,
-  handleCopilotAuthStatus,
-} from "./server/handlers/copilotAuth.js";
-import {
-  handleGatewayGet,
-  handleGatewaySet,
-  handleGatewayStats,
-  handleGatewayTokenCreate,
-  handleGatewayTokenReveal,
-  handleGatewayTokenRevoke,
-} from "./server/handlers/gateway.js";
-import {
-  handleGitBranches,
-  handleGitCheckout,
-  handleGitCommit,
-  handleGitCommitMessage,
-  handleGitFetch,
-  handleGitInit,
-  handleGitPull,
-  handleGitPush,
-  handleGitStage,
-  handleGitUnstage,
-  handleWorkspaceGitDiff,
-  handleWorkspaceGitStatus,
-} from "./server/handlers/git.js";
-import {
-  handlePermissionRespond,
-  handlePermissionsAdd,
-  handlePermissionsList,
-  handlePermissionsRemove,
-  handleQuestionRespond,
-  handleSessionArchive,
-  handleSessionBranch,
-  handleSessionBranchTree,
-  handleSessionDescribeAgents,
-  handleSessionDescribeHooks,
-  handleSessionExport,
-  handleSessionFork,
-  handleSessionGetBudgetReport,
-  handleSessionGetCacheWaste,
-  handleSessionGetEndpoint,
-  handleSessionGetSandboxStatus,
-  handleSessionGoal,
-  handleSessionHistory,
-  handleSessionInvocationLedger,
-  handleSessionSubagentInterrupt,
-  handleSessionSubagentList,
-  handleSessionSubagentWait,
-  handleSessionList,
-  handleSessionNew,
-  handleSessionPin,
-  handleSessionRename,
-  handleSessionDelete,
-  handleSessionRedo,
-  handleSessionResume,
-  handleSessionSetMode,
-  handleSessionSetModel,
-  handleSessionSetPermissionMode,
-  handleSessionSetPreset,
-  handleSessionSetReasoningEffort,
-  handleSessionUndo,
-  liveSessionOrThrow,
-  handleSessionUserBash,
-  handleSessionBranchNodes,
-  handleSessionBranchFrom,
-  handleSessionSetLabel,
-  handleSessionProjectTrust,
-  handleSessionSetProjectTrust,
-  handleSessionAbortUserBash,
-  handleSessionReload,
-  handleSessionForkPoints,
-} from "./server/handlers/session.js";
-import {
-  handleCommandsExpand,
-  handleCommandsList,
-  handleWorkspaceBrowse,
-  handleWorkspaceComplete,
-  handleWorkspaceList,
-  handleWorkspacePickFolder,
-  handleWorkspaceRead,
-  handleWorkspaceResolve,
-  handleWorkspaceSearch,
-  handleWorkspaceStat,
-  handleWorkspaceWatch,
-  handleWorkspaceWrite,
-} from "./server/handlers/workspace.js";
-import { eventsSince, type LiveSession, liveSessions, createGoalDriver } from "./server/liveSessions.js";
-import type { McpOauthState } from "./server/mcpOpenAuth.js";
+import type { PermissionMode } from "@codepilot/core";
+import { type RemoteGrant, reapOrphanedBashProcesses, remoteGrantAllows, syncModelCostCatalog, syncModelReasoningCatalog } from "@codepilot/core";
+import { ErrorCode, negotiateProtocolVersion, Peer, PROTOCOL_VERSION, PROTOCOL_VERSION_MAX, PROTOCOL_VERSION_MIN, RpcError, StdioTransport } from "./rpc.js";
+import { type ServerContext } from "./server/context.js";
+import { liveSessions } from "./server/liveSessions.js";
 import { METHOD_PARAM_SCHEMAS, SessionIdSchema } from "./server/wireTypes.js";
-import type { GatewayStatsSummary } from "./gateway/stats.js";
-import type { SandboxStatusWire } from "./server/sandboxWire.js";
-import type { ConfigGetWireResult, CopilotAuthCancelWireResult, CopilotAuthStartWireResult, CopilotAuthStatusWireResult, McpRuntimeWireResult, SessionGetEndpointWireResult } from "./server/wireTypes.js";
-import type { DeviceAuthSnapshot } from "./server/deviceOauth.js";
-import type { GatewayGetResult } from "./server/handlers/gateway.js";
-import type { TerminalShellsResult } from "./terminalHost.js";
-import { listTerminalShells, TerminalHost } from "./terminalHost.js";
+import { installServerWireValidation } from "./server/wireValidation.js";
+import { TerminalHost } from "./terminalHost.js";
 
-export { sliceHistoryBefore, sliceHistoryTail } from "./server/handlers/session.js";
+export {
+  sliceHistoryBefore,
+  sliceHistoryTail,
+} from "./server/handlers/session.js";
 
-import {
-  handleCompletionCancel,
-  handleInlineCompletion,
-} from "./server/handlers/completion.js";
-import {
-  handleConnectorsInstall,
-  handleConnectorsList,
-  handleConnectorsSetEnabled,
-  handleConnectorsUpdate,
-  handleSkillsCreatorPrompt,
-  handleSkillsGet,
-  handleSkillsGetFile,
-  handleSkillsInstall,
-  handleSkillsInstallArchive,
-  handleSkillsInstallSource,
-  handleSkillsList,
-  handleSkillsSave,
-  handleSkillsSaveFile,
-  handleSkillsSetEnabled,
-} from "./server/handlers/connectors.js";
-import {
-  defaultCapabilities,
-  handleInitialize,
-  handleShutdown,
-  teardown,
-} from "./server/handlers/lifecycle.js";
-import {
-  handleMcpApproveProject,
-  handleMcpInspect,
-  handleMcpInstallJson,
-  handleMcpList,
-  handleMcpListProject,
-  handleMcpMarkets,
-  handleMcpOauthCancel,
-  handleMcpOauthStart,
-  handleMcpOauthStatus,
-  handleMcpSetEnabled,
-  handleMcpRuntime,
-  handleMcpReconnect,
-  handleMcpToggleLive, handleMcpExposureLive,
-  handleMcpToolExposureLive,
-  handleMcpSignoutLive,
-} from "./server/handlers/mcp.js";
-import {
-  handlePluginsInspect,
-  handlePluginsInstall,
-  handlePluginsList,
-  handlePluginsMarket,
-  handlePluginsTrust,
-  handlePluginsUninstall,
-} from "./server/handlers/plugins.js";
-import {
-  handlePermissionExplain,
-  handlePromptCancel,
-  handlePromptFollowupRemove,
-  handlePromptFollowupSendNow,
-  handlePromptFollowupUpdate,
-  handlePromptResume,
-  handlePromptSend,
-} from "./server/handlers/prompt.js";
-import {
-  handleRemotePairMint,
-  handleRemotePairRedeem,
-  handleRemoteRevokeAll,
-} from "./server/handlers/remote.js";
-import {
-  handleScheduleAdd,
-  handleScheduleList,
-  handleScheduleRemove,
-  handleScheduleUpdate,
-} from "./server/handlers/schedule.js";
-import {
-  handleSystemLanIps,
-  handleSystemUpdateApply,
-  handleSystemUpdateCheck,
-  handleWorkspaceInit,
-} from "./server/handlers/system.js";
+import { defaultCapabilities, handleInitialize, handleShutdown, teardown } from "./server/handlers/lifecycle.js";
 
 export type { ServerContext } from "./server/context.js";
 export * from "./server/wireTypes.js";
 
-import type {
-  CommandsExpandParams,
-  CommandsExpandResult,
-  CommandsListParams,
-  CommandsListResult,
-  CompletionCancelParams,
-  ConfigDeleteProviderParams,
-  ConfigSetActiveParams,
-  ConfigUpsertProviderParams,
-  CopilotAuthStartParams,
-  GitActionParams,
-  GitBranchesResult,
-  GitCheckoutParams,
-  GitCommitMessageResult,
-  GitCommitParams,
-  GitGenericResult,
-  GitPushPullParams,
-  InitializeParams,
-  InitializeResult,
-  InlineCompletionParams,
-  InlineCompletionResult,
-  PermissionRespondParams,
-  PermissionsAddResult,
-  PermissionsEditParams,
-  PermissionsListParams,
-  PermissionsListResult,
-  PermissionsRemoveResult,
-  PromptCancelParams,
-  PromptFollowupRemoveParams,
-  PromptFollowupSendNowParams,
-  PromptFollowupUpdateParams,
-  PromptResumeParams,
-  PromptResumeResult,
-  PromptSendParams,
-  PromptSendResult,
-  QuestionRespondParams,
-  SessionBranchParams,
-  SessionBranchTreeParams,
-  SessionForkParams,
-  SessionHistoryParams,
-  SessionEventsSinceParams,
-  SessionEventsSinceResult,
-  SessionHistoryResult,
-  SessionInvocationLedgerParams,
-  SessionInvocationLedgerResult,
-  SessionSubagentControlParams,
-  SessionSubagentInterruptResult,
-  SessionSubagentListParams,
-  SessionSubagentListResult,
-  SessionSubagentWaitResult,
-  SessionListResult,
-  SessionNewParams,
-  SessionResumeParams,
-  SessionResumeResult,
-  SessionSetModelParams,
-  SessionSetModeParams,
-  SessionSetReasoningEffortParams,
-  SystemUpdateApplyResult,
-  SystemUpdateCheckResult,
-  WorkspaceBrowseParams,
-  WorkspaceBrowseResult,
-  WorkspaceCompleteParams,
-  WorkspaceCompleteResult,
-  WorkspaceGitDiffParams,
-  WorkspaceGitDiffResult,
-  WorkspaceGitStatusResult,
-  WorkspaceListParams,
-  WorkspaceListResult,
-  WorkspacePickFolderResult,
-  WorkspaceReadParams,
-  WorkspaceReadResult,
-  WorkspaceResolveParams,
-  WorkspaceResolveResult,
-  WorkspaceSearchParams,
-  WorkspaceSearchResult,
-  WorkspaceStatParams,
-  WorkspaceStatResult,
-  WorkspaceWatchParams,
-  WorkspaceWatchResult,
-  WorkspaceWriteParams,
-  WorkspaceWriteResult,
-} from "./server/wireTypes.js";
+import type { InitializeParams, InitializeResult } from "./server/wireTypes.js";
 
 // PROTOCOL_VERSION is defined in the dependency-free rpc module (so browser
 // clients can import the same value); re-exported here (imported above) for
 // existing `from "./server.js"` / barrel callers.
-export {
-  negotiateProtocolVersion,
-  PROTOCOL_VERSION,
-  PROTOCOL_VERSION_MAX,
-  PROTOCOL_VERSION_MIN,
-};
+export { negotiateProtocolVersion, PROTOCOL_VERSION, PROTOCOL_VERSION_MAX, PROTOCOL_VERSION_MIN };
+
+import { registerEcosystemMethods } from "./server/ecosystemMethods.js";
+import { canonicalMethod } from "./server/legacyAliases.js";
 /** All collaboration modes advertised by the server. */
 import { registerSessionMethods } from "./server/sessionMethods.js";
-import { canonicalMethod } from "./server/legacyAliases.js";
-import { registerWorkspaceMethods } from "./server/workspaceMethods.js";
-import { registerEcosystemMethods } from "./server/ecosystemMethods.js";
 import { registerSystemMethods } from "./server/systemMethods.js";
+import { registerWorkspaceMethods } from "./server/workspaceMethods.js";
 
 export { SUPPORTED_MODES } from "./server/supportedModes.js";
 
@@ -339,16 +42,16 @@ export { SUPPORTED_MODES } from "./server/supportedModes.js";
  * Wire up RPC handlers on an existing `Peer`. Exposed for tests; production
  * code uses {@link startServer}.
  */
-export function registerServer(
-  peer: Peer,
-  opts: ServerOptions = {},
-): ServerHandle {
+export function registerServer(peer: Peer, opts: ServerOptions = {}): ServerHandle {
+  installServerWireValidation(peer);
   const baseCaps = opts.capabilities ?? defaultCapabilities();
   const ctx: ServerContext = {
     peer,
     sessions: new Map(),
     defaultCwd: opts.remoteGrant?.cwd ?? opts.defaultCwd ?? process.cwd(),
     defaultPermissionMode: opts.defaultPermissionMode ?? "ask",
+    ...(opts.configProfile ? { configProfile: opts.configProfile } : {}),
+    ...(opts.configPatch ? { configPatch: opts.configPatch } : {}),
     capabilities: opts.remoteGrant
       ? {
           ...baseCaps,
@@ -360,7 +63,6 @@ export function registerServer(
     clientCapabilities: {},
     initialized: false,
     sessionSubs: new Map(),
-    goalDriver: createGoalDriver(peer),
     remoteGrant: opts.remoteGrant,
     ...(opts.lockIdentity ? { lockIdentity: opts.lockIdentity } : {}),
     terminals: new TerminalHost(),
@@ -398,14 +100,11 @@ export function registerServer(
         if (schema) {
           const parsed = schema.safeParse(params);
           if (!parsed.success) {
-            throw new RpcError(
-              ErrorCode.InvalidParams,
-              `invalid params for ${method}: ${parsed.error.issues[0]?.message ?? "schema mismatch"}`,
-            );
+            throw new RpcError(ErrorCode.InvalidParams, `invalid params for ${method}: ${parsed.error.issues[0]?.message ?? "schema mismatch"}`);
           }
           return handler(parsed.data as P);
         }
-        const sid = (params as { sessionId?: unknown } | null | undefined)?.sessionId;
+        const sid = (params as { sessionId?: unknown | undefined } | null | undefined)?.sessionId;
         if (typeof sid === "string" && !SessionIdSchema.safeParse(sid).success) {
           throw new RpcError(ErrorCode.InvalidParams, `invalid sessionId for ${method}`);
         }
@@ -419,9 +118,7 @@ export function registerServer(
   registerEcosystemMethods(peer, ctx);
   registerSystemMethods(peer, ctx);
 
-  peer.onRequest<InitializeParams, InitializeResult>("initialize", (p) =>
-    handleInitialize(ctx, p),
-  );
+  peer.onRequest<InitializeParams, InitializeResult>("initialize", (p) => handleInitialize(ctx, p));
   // GitHub Copilot sign-in (RFC 8628 device flow). `start` returns the user code
   // immediately and finishes the token poll in the background; the UI polls
   // `-status` until it flips to `authorized` (token already persisted) or `error`.
@@ -444,9 +141,7 @@ export function registerServer(
   // same source vector as plugin install. The backend already supported this
   // (`installSkillFromSource`); this RPC exposes it so clients get a "paste a
   // repo/URL" path, not only connector-catalog + zip upload.
-  peer.onRequest<{}, Record<string, never>>("shutdown", () =>
-    handleShutdown(ctx),
-  );
+  peer.onRequest<{}, Record<string, never>>("shutdown", () => handleShutdown(ctx));
 
   // Interactive workspace terminal (PTY). Not available to remote QR grants
   // (method absent from REMOTE_METHOD_CAPS → denied).
@@ -459,23 +154,31 @@ export function registerServer(
 }
 
 export interface ServerOptions {
-  defaultCwd?: string;
-  defaultPermissionMode?: PermissionMode;
-  capabilities?: InitializeResult["capabilities"];
+  defaultCwd?: string | undefined;
+  defaultPermissionMode?: PermissionMode | undefined;
+  configProfile?: string | undefined;
+  configPatch?: Record<string, unknown> | undefined;
+  capabilities?: InitializeResult["capabilities"] | undefined;
   /**
    * Scoped phone remote-control grant. When set, privileged RPCs
    * (config, updates, workspace write, minting new QR, etc.) are denied.
    */
-  remoteGrant?: RemoteGrant;
+  remoteGrant?: RemoteGrant | undefined;
   /**
    * Identity recorded in each session's write-lease lock file so a second
    * opener can be redirected to attach here as a subscriber.
    */
-  lockIdentity?: { host?: string; url?: string; token?: string };
+  lockIdentity?:
+    | {
+        host?: string | undefined;
+        url?: string | undefined;
+        token?: string | undefined;
+      }
+    | undefined;
 }
 
 /** Methods a scoped remote grant may call, keyed by required capability. */
-const REMOTE_METHOD_CAPS: Record<string, RemoteGrant["caps"][number] | "any"> = {
+export const REMOTE_METHOD_CAPS: Record<string, RemoteGrant["caps"][number] | "any"> = {
   initialize: "any",
   shutdown: "any",
   "session/list": "follow",
@@ -485,10 +188,10 @@ const REMOTE_METHOD_CAPS: Record<string, RemoteGrant["caps"][number] | "any"> = 
   "session/compaction/compact": "prompt",
   "session/compaction/clear": "prompt",
   "session/compaction/pinMessage": "prompt",
-  "session/pin": "follow",
-  "session/archive": "follow",
-  "session/rename": "follow",
-  "session/delete": "follow",
+  "session/pin": "manage",
+  "session/archive": "manage",
+  "session/rename": "manage",
+  "session/delete": "manage",
   "session/resume": "follow",
   "session/new": "follow",
   "session/modes/set": "follow",
@@ -496,6 +199,11 @@ const REMOTE_METHOD_CAPS: Record<string, RemoteGrant["caps"][number] | "any"> = 
   "session/models/setReasoningEffort": "follow",
   "session/models/getEndpoint": "follow",
   "session/permissions/profile": "follow",
+  "session/introspection/describeHooks": "follow",
+  "session/introspection/describeAgents": "follow",
+  "session/introspection/describeSkills": "follow",
+  "session/introspection/commandGrants": "follow",
+  "session/share": "manage",
   "session/sandbox/status": "follow",
   "session/history/fork": "follow",
   "session/history/forkPoints": "follow",
@@ -508,6 +216,10 @@ const REMOTE_METHOD_CAPS: Record<string, RemoteGrant["caps"][number] | "any"> = 
   "workspace/read": "follow",
   "workspace/resolve": "follow",
   "workspace/stat": "follow",
+  "workspace/trust": "follow",
+  "workspace/set-trust": "answer",
+  "session/project-trust": "follow",
+  "session/set-project-trust": "answer",
   "workspace/git-status": "follow",
   "workspace/git-diff": "follow",
   "git/branches": "follow",
@@ -529,16 +241,10 @@ const REMOTE_METHOD_CAPS: Record<string, RemoteGrant["caps"][number] | "any"> = 
 export function assertRemoteMethodAllowed(grant: RemoteGrant, method: string): void {
   const need = REMOTE_METHOD_CAPS[method];
   if (need === undefined) {
-    throw new RpcError(
-      ErrorCode.InvalidRequest,
-      `Remote grant does not allow method: ${method}`,
-    );
+    throw new RpcError(ErrorCode.InvalidRequest, `Remote grant does not allow method: ${method}`);
   }
   if (need !== "any" && !remoteGrantAllows(grant, need)) {
-    throw new RpcError(
-      ErrorCode.InvalidRequest,
-      `Remote grant missing capability: ${need}`,
-    );
+    throw new RpcError(ErrorCode.InvalidRequest, `Remote grant missing capability: ${need}`);
   }
 }
 
@@ -559,20 +265,24 @@ export async function deliverScheduledFollowup(
   sessionId: string,
   prompt: string,
   loadSession: (id: string) => Promise<{ session: SessionLike; dispose: () => Promise<void> } | null>,
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string | undefined }> {
   try {
     const existing = liveSessions.get(sessionId)?.session as SessionLike | undefined;
     if (existing) {
       // Live session: prompt() starts the turn or queues it as a follow-up when
       // the session is busy. We do NOT wait here — the live session owns its own
       // turn lifecycle and the user is watching it.
-      await existing.turns.prompt(prompt, undefined, undefined, { delivery: "queue" });
+      await existing.turns.prompt(prompt, undefined, undefined, {
+        delivery: "queue",
+      });
       return { ok: true };
     }
     const loaded = await loadSession(sessionId);
     if (!loaded) return { ok: false, error: `session not found: ${sessionId}` };
     try {
-      await loaded.session.turns.prompt(prompt, undefined, undefined, { delivery: "queue" });
+      await loaded.session.turns.prompt(prompt, undefined, undefined, {
+        delivery: "queue",
+      });
       const deadline = Date.now() + 30 * 60 * 1000;
       while (loaded.session.turns.isBusy() && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 500));
@@ -582,14 +292,17 @@ export async function deliverScheduledFollowup(
       await loaded.dispose().catch(() => {});
     }
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
 }
 
 /** The minimal Session surface the scheduler delivery path needs. */
 interface SessionLike {
   turns: {
-    prompt(text: string, images?: unknown, files?: unknown, opts?: { delivery?: "auto" | "queue" | "steer" }): Promise<unknown>;
+    prompt(text: string, images?: unknown, files?: unknown, opts?: { delivery?: "auto" | "queue" | "steer" | undefined }): Promise<unknown>;
     isBusy(): boolean;
   };
 }
@@ -597,20 +310,18 @@ interface SessionLike {
 export interface ServerHandle {
   peer: Peer;
   close(): Promise<void>;
- /**
- * Release this connection's hold on sessions. Idle sessions with no holders
- * are disposed; busy sessions stay live for reconnect. `shutdown` force-
- * disposes even busy sessions.
- */
+  /**
+   * Release this connection's hold on sessions. Idle sessions with no holders
+   * are disposed; busy sessions stay live for reconnect. `shutdown` force-
+   * disposes even busy sessions.
+   */
   dispose(): Promise<void>;
 }
 
 /**
  * Convenience: build a peer over `process.stdin/stdout` and wire up handlers.
  */
-export async function startServer(
-  opts: ServerOptions = {},
-): Promise<ServerHandle> {
+export async function startServer(opts: ServerOptions = {}): Promise<ServerHandle> {
   // Once per calendar day: refresh the per-model reasoning + cost catalogs from
   // GitHub before serving, so the first model picker already shows current
   // tiers/prices. A failed fetch keeps the cached (or bundled) data.
@@ -620,7 +331,7 @@ export async function startServer(
   const transport = new StdioTransport();
   const peer = new Peer({ transport, debug: false });
   const handle = registerServer(peer, opts);
- // Swallow loop completion — peer lives until stdin closes.
+  // Swallow loop completion — peer lives until stdin closes.
   void handle.peer.loopDone.catch(() => {});
   return handle;
 }

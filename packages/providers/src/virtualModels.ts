@@ -15,8 +15,8 @@ export const VIRTUAL_MODEL_PREFIX = "virtual/";
 /** One virtual model: effort level → physical model id on the session's
  * provider. `default` covers levels without an explicit entry. */
 export interface VirtualModelDef {
-  name?: string;
-  description?: string;
+  name?: string | undefined;
+  description?: string | undefined;
   levels: Partial<Record<ReasoningEffortChoice | "default", string>>;
 }
 
@@ -56,10 +56,7 @@ export function resolveRoute(def: VirtualModelDef, effort: ReasoningEffortChoice
  * through as well — validation already failed the session build loudly, so
  * this branch is unreachable in practice and must not throw mid-turn.
  */
-export function resolveWireModel(
-  config: Pick<CodepilotConfig, "model" | "virtualModels" | "reasoningEffort">,
-  providerDefault: string,
-): string {
+export function resolveWireModel(config: Pick<CodepilotConfig, "model" | "virtualModels" | "reasoningEffort">, providerDefault: string): string {
   const selected = config.model ?? providerDefault;
   if (!isVirtualModelId(selected)) return selected;
   const def = config.virtualModels?.[selected.slice(VIRTUAL_MODEL_PREFIX.length)] as VirtualModelDef | undefined;
@@ -70,9 +67,7 @@ export function resolveWireModel(
 /** Throw when the config selects a virtual model that is missing or invalid.
  * Runs at session build so a typo fails before the first turn, not as an
  * opaque provider error mid-turn. */
-export function assertVirtualModelConfig(
-  config: Pick<CodepilotConfig, "model" | "virtualModels">,
-): void {
+export function assertVirtualModelConfig(config: Pick<CodepilotConfig, "model" | "virtualModels">): void {
   if (!isVirtualModelId(config.model)) return;
   const id = config.model!.slice(VIRTUAL_MODEL_PREFIX.length);
   const def = config.virtualModels?.[id] as VirtualModelDef | undefined;

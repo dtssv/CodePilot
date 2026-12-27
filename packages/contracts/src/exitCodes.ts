@@ -66,33 +66,59 @@ export function classifyRunExitCode(frames: ClassifyFrames): number {
   return EXIT_OK;
 }
 
+/** Map a terminal stopReason onto the exit-code table. Frame classification
+ * still applies when the loop did not record a reason. */
+export function classifyStopReasonExit(stopReason: string | undefined, frames: ClassifyFrames): number {
+  switch (stopReason) {
+    case "completed":
+      return classifyRunExitCode(frames);
+    case "user_stop":
+      return EXIT_INTERRUPTED;
+    case "turn_budget":
+    case "cost_budget":
+    case "token_budget":
+      return EXIT_BUDGET_EXHAUSTED;
+    case "content_policy":
+    case "certificate":
+    case "retry_exhausted":
+      return EXIT_MODEL_ERROR;
+    case "error":
+      return classifyRunExitCode({ ...frames, failed: true });
+    default:
+      return classifyRunExitCode(frames);
+  }
+}
+
 /**
  * Extract the classification facts from a run's event stream. Purely
  * structural: reads the durable frames (`budget_exceeded`, `attempt`,
  * `permission_decision`) and the assistant-output facts — no message
  * scraping, so the extraction cannot drift from the wire contract.
  */
-export function extractExitFrames(
-  events: readonly unknown[],
-  input: { failed: boolean },
-): ClassifyFrames {
+export function extractExitFrames(events: readonly unknown[], input: { failed: boolean }): ClassifyFrames {
   let budgetExceeded = false;
   let providerFailure = false;
   let permissionDenied = false;
   let producedOutput = false;
   for (const e of events) {
     if (typeof e !== "object" || e === null) continue;
-    const type = (e as { type?: unknown }).type;
+    const type = (e as { type?: unknown | undefined }).type;
     if (type === "budget_exceeded") budgetExceeded = true;
     else if (type === "attempt") {
-      if ((e as { failureKind?: unknown }).failureKind !== undefined) providerFailure = true;
+      if ((e as { failureKind?: unknown | undefined }).failureKind !== undefined) providerFailure = true;
     } else if (type === "permission_decision") {
-      if ((e as { decision?: unknown }).decision === "deny") permissionDenied = true;
+      if ((e as { decision?: unknown | undefined }).decision === "deny") permissionDenied = true;
     } else if (type === "message") {
-      const m = e as { role?: unknown; content?: unknown };
+      const m = e as {
+        role?: unknown | undefined;
+        content?: unknown | undefined;
+      };
       if (m.role === "assistant" && Array.isArray(m.content)) {
         for (const b of m.content) {
-          const block = b as { type?: unknown; text?: unknown };
+          const block = b as {
+            type?: unknown | undefined;
+            text?: unknown | undefined;
+          };
           if (block.type === "text" && typeof block.text === "string" && block.text.trim() !== "") {
             producedOutput = true;
             break;
@@ -101,5 +127,11 @@ export function extractExitFrames(
       }
     }
   }
-  return { budgetExceeded, providerFailure, permissionDenied, producedOutput, failed: input.failed };
+  return {
+    budgetExceeded,
+    providerFailure,
+    permissionDenied,
+    producedOutput,
+    failed: input.failed,
+  };
 }

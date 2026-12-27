@@ -12,7 +12,7 @@ import {
   runBuiltinStopVerify,
 } from "@codepilot/agentloop/stopVerify.js";
 import { HookEngine } from "@codepilot/hooks/hooks.js";
-import { Session } from "../src/session/session.js";
+import { Session } from "@codepilot/session/session.js";
 import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 
@@ -31,9 +31,8 @@ describe("resolveStopVerifyMode", () => {
 
 describe("effectiveStopVerifyMode", () => {
   it("stays off for the unset default (no automatic upgrade — strictly opt-in)", () => {
-    // The old behaviour auto-upgraded unset→tests whenever the turn edited a
-    // code-like file, which forced a test gate onto turns the user never asked
-    // to verify (e.g. editing a string in a .ts file during an analysis task).
+    // Unset stays off regardless of whether the turn edits a code-like file:
+    // verification is strictly opt-in.
     expect(effectiveStopVerifyMode({ configured: undefined })).toBe("off");
   });
   it("honours an EXPLICIT off/false verbatim", () => {
@@ -47,7 +46,11 @@ describe("effectiveStopVerifyMode", () => {
   });
   it("reads the mode from the object form", () => {
     expect(effectiveStopVerifyMode({ configured: { mode: "tests" } })).toBe("tests");
-    expect(effectiveStopVerifyMode({ configured: { mode: "prompt", forceContinue: true } })).toBe("prompt");
+    expect(
+      effectiveStopVerifyMode({
+        configured: { mode: "prompt", forceContinue: true },
+      }),
+    ).toBe("prompt");
   });
 });
 
@@ -149,11 +152,7 @@ describe("runBuiltinStopVerify", () => {
 
   it("prompt mode silently allows on 429 / rate-limit (no transcript warning)", async () => {
     const { isTransientJudgeFailure } = await import("@codepilot/agentloop/stopVerify.js");
-    expect(
-      isTransientJudgeFailure(
-        'OpenAI 429: {"error":{"message":"访问限制","cause":"tokens limit for minute"}}',
-      ),
-    ).toBe(true);
+    expect(isTransientJudgeFailure('OpenAI 429: {"error":{"message":"访问限制","cause":"tokens limit for minute"}}')).toBe(true);
     const r = await runBuiltinStopVerify("prompt", {
       cwd: tmpdir(),
       reason: "prompt_completed",
@@ -164,9 +163,7 @@ describe("runBuiltinStopVerify", () => {
       transcript_hint: "ok",
       resolvers: {
         prompt: async () => {
-          throw new Error(
-            'OpenAI 429: {"error":{"cause":"tokens limit for minute","message":"访问限制"}}',
-          );
+          throw new Error('OpenAI 429: {"error":{"cause":"tokens limit for minute","message":"访问限制"}}');
         },
       },
     });
@@ -199,7 +196,7 @@ describe("runBuiltinStopVerify", () => {
         join(dir, "package.json"),
         JSON.stringify({
           name: "x",
-          scripts: { test: "node -e \"process.exit(1)\"" },
+          scripts: { test: 'node -e "process.exit(1)"' },
         }),
         "utf8",
       );
@@ -256,7 +253,10 @@ describe("runBuiltinStopVerify", () => {
     try {
       writeFileSync(
         join(dir, "package.json"),
-        JSON.stringify({ name: "x", scripts: { test: "node -e \"process.exit(0)\"" } }),
+        JSON.stringify({
+          name: "x",
+          scripts: { test: 'node -e "process.exit(0)"' },
+        }),
         "utf8",
       );
       const r = await runBuiltinStopVerify("tests", testsCtx(dir));
@@ -276,13 +276,15 @@ describe("runBuiltinStopVerify", () => {
         JSON.stringify({
           name: "x",
           scripts: {
-            "test:unit": "node -e \"process.exit(3)\"",
-            test: "node -e \"process.exit(0)\"",
+            "test:unit": 'node -e "process.exit(3)"',
+            test: 'node -e "process.exit(0)"',
           },
         }),
         "utf8",
       );
-      const r = await runBuiltinStopVerify("tests", testsCtx(dir), { forceContinue: true });
+      const r = await runBuiltinStopVerify("tests", testsCtx(dir), {
+        forceContinue: true,
+      });
       expect(r.action).toBe("block");
       expect(r.reason).toMatch(/test:unit/);
     } finally {
@@ -329,7 +331,11 @@ describe("Session built-in stopVerify", () => {
       smallModel: "mock",
       async *stream(): AsyncIterable<StreamEvent> {
         streamCalls += 1;
-        yield { kind: "text_delta", messageId: `m${streamCalls}`, text: `pass ${streamCalls}` };
+        yield {
+          kind: "text_delta",
+          messageId: `m${streamCalls}`,
+          text: `pass ${streamCalls}`,
+        };
         yield { kind: "done", finishReason: "stop" };
       },
     };
@@ -355,11 +361,14 @@ describe("Session built-in stopVerify", () => {
     await session.lifecycle.init();
     await session.meta.setTitle("sv");
     // registerBuiltins already wired the default small-model judge; replace it.
-    session["hooks"].setResolvers({
+    session.hooks.setResolvers({
       prompt: async () => {
         judgeCalls += 1;
         if (judgeCalls === 1) {
-          return JSON.stringify({ decision: "block", reason: "missing verification" });
+          return JSON.stringify({
+            decision: "block",
+            reason: "missing verification",
+          });
         }
         return JSON.stringify({ decision: "allow" });
       },
@@ -380,15 +389,15 @@ describe("Session built-in stopVerify", () => {
       (e): e is Extract<Event, { type: "message" }> =>
         e.type === "message" &&
         e.role === "user" &&
-        (seenUser.has(e.id) ? false : (seenUser.add(e.id), true)),
+        (() => {
+          if (seenUser.has(e.id)) return false;
+          seenUser.add(e.id);
+          return true;
+        })(),
     );
     // Only the real user prompt — stopVerify continue must not fake a user bubble.
     expect(userMsgs).toHaveLength(1);
-    expect(
-      userMsgs.some((m) =>
-        m.content.some((b) => b.type === "text" && b.text.includes("missing verification")),
-      ),
-    ).toBe(false);
+    expect(userMsgs.some((m) => m.content.some((b) => b.type === "text" && b.text.includes("missing verification")))).toBe(false);
   });
 
   it("does NOT re-run on a block when advisory (default); surfaces a notice instead", async () => {
@@ -401,7 +410,11 @@ describe("Session built-in stopVerify", () => {
       smallModel: "mock",
       async *stream(): AsyncIterable<StreamEvent> {
         streamCalls += 1;
-        yield { kind: "text_delta", messageId: `m${streamCalls}`, text: `pass ${streamCalls}` };
+        yield {
+          kind: "text_delta",
+          messageId: `m${streamCalls}`,
+          text: `pass ${streamCalls}`,
+        };
         yield { kind: "done", finishReason: "stop" };
       },
     };
@@ -426,10 +439,13 @@ describe("Session built-in stopVerify", () => {
     });
     await session.lifecycle.init();
     await session.meta.setTitle("sv");
-    session["hooks"].setResolvers({
+    session.hooks.setResolvers({
       prompt: async () => {
         judgeCalls += 1;
-        return JSON.stringify({ decision: "block", reason: "missing verification" });
+        return JSON.stringify({
+          decision: "block",
+          reason: "missing verification",
+        });
       },
     });
 
@@ -443,9 +459,7 @@ describe("Session built-in stopVerify", () => {
     expect(judgeCalls).toBe(1);
     expect(events.some((e) => e.type === "stop_continue")).toBe(false);
     // The concern is surfaced as a (recoverable) advisory notice.
-    const advice = events.find(
-      (e) => e.type === "error" && e.message.includes("missing verification"),
-    );
+    const advice = events.find((e) => e.type === "error" && e.message.includes("missing verification"));
     expect(advice).toBeTruthy();
     expect(advice && advice.type === "error" && advice.message.includes("advisory")).toBe(true);
   });
@@ -458,10 +472,7 @@ describe("HookEngine.runSubagentStop block", () => {
       const script = join(dir, "block.sh");
       writeFileSync(script, "#!/bin/sh\necho 'incomplete findings' >&2\nexit 2\n", "utf8");
       chmodSync(script, 0o755);
-      const h = new HookEngine(
-        { SubagentStop: [{ matcher: "*", command: script }] },
-        dir,
-      );
+      const h = new HookEngine({ SubagentStop: [{ matcher: "*", command: script }] }, dir);
       h.setTrustFile(join(dir, "hook_trust.json"));
       await h.approveHook(script);
       await h.loadTrustedHashes();

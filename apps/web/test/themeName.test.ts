@@ -3,12 +3,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  THEME_NAMES,
-  applyThemeName,
-  initialThemeName,
-  type ThemeName,
-} from "../src/surface.js";
+import { THEME_NAMES, applyThemeName, initialThemeName, type ThemeName } from "../src/surface.js";
 
 class FakeStorage implements Storage {
   private readonly map = new Map<string, string>();

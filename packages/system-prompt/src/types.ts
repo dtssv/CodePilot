@@ -2,7 +2,7 @@ import type { MemoryContents } from "@codepilot/memory/memory.js";
 import type { Skill } from "@codepilot/skills/skills.js";
 import type { PlanStep } from "@codepilot/contracts/blocks.js";
 import type { AgentMode, PermissionMode } from "@codepilot/contracts/modes.js";
-import type { EnvironmentProvider } from "@codepilot/environment/env.js";
+import type { EnvironmentProvider } from "@codepilot/platform/env.js";
 
 /**
  * Output style: `concise` (default), `explanatory` (lead with the why,
@@ -18,78 +18,86 @@ export interface SystemPromptContext {
   cwd: string;
   /** Hard output-language override from config (`language`). When set, an
    * explicit directive rides the volatile tail. */
-  language?: string;
+  language?: string | undefined;
   /** Session id (for citation in artifacts / logs). */
-  sessionId?: string;
+  sessionId?: string | undefined;
   /** Model-specific instructions resolved from the capability-declared
    * template reference. Injected as a model-sourced section after the core
    * policy blocks — a refinement layer, never a replacement of core policy. */
-  modelInstructions?: string;
+  modelInstructions?: string | undefined;
   /** Host surface: "cli" | "tui" | "vscode" | "idea". */
-  hostSurface?: "cli" | "tui" | "vscode" | "idea";
+  hostSurface?: "cli" | "tui" | "vscode" | "idea" | undefined;
   memory: MemoryContents;
-  plan?: PlanStep[];
+  plan?: PlanStep[] | undefined;
   toolNames: string[];
   /**
    * Parent project-bootstrap additions (CODEPILOT.md extras, user overrides)
    * → Project-Specific Notes. Do NOT put sandbox / delivery / resume here —
    * those belong in `sessionNotes` (volatile). Do NOT put sub-agent role here.
    */
-  extra?: string;
+  extra?: string | undefined;
   /**
    * Session-variant harness notes (sandbox posture, resume, custom agents).
    * Rides the volatile tail so granting a writable root does not bust the
    * cached system prefix. Delivery roots live in `<runtime>`, not here.
    */
-  sessionNotes?: string;
+  sessionNotes?: string | undefined;
   /** Host-fixed facts about the shell behind `bash` (dialect, path form).
    * Rides the cached stable tier; rendered only when `bash` is exposed. */
-  shellEnvironment?: string;
+  shellEnvironment?: string | undefined;
   /** Pre-rendered path-scoped rules active for this turn (matched against
    * the session's touched-file set upstream). Volatile by construction: the
    * touched set grows mid-session, so this must never enter the stable
    * prefix — the harness mounts it as a declared volatile section. */
-  pathScopedRules?: string;
-  model?: string;
-  provider?: string;
+  pathScopedRules?: string | undefined;
+  /** Bodies of skills whose `paths` globs matched a file touched this session.
+   * Volatile: the set grows as files are read, so it rides the hashed injection log. */
+  pathTriggeredSkills?: string | undefined;
+  /** Query-time recalled notes for this turn. Volatile: the selected set
+   * changes with the user query, so this rides the hashed injection log. */
+  relevantMemories?: string | undefined;
+  model?: string | undefined;
+  provider?: string | undefined;
   /** Collaboration mode (default: "agent"). */
-  mode?: AgentMode;
+  mode?: AgentMode | undefined;
   /** Live permission tier (ask / auto-edit / yolo / …). Surfaced in `<runtime>`. */
-  permissionMode?: PermissionMode;
+  permissionMode?: PermissionMode | undefined;
   /** Output style (default: "concise"). */
-  outputStyle?: OutputStyle;
+  outputStyle?: OutputStyle | undefined;
   /** Model context window in tokens — scales the static-prefix budget
    * (min(3500, window*0.15)); absent falls back to the 3500 constant. */
-  contextWindow?: number;
+  contextWindow?: number | undefined;
   /**
    * Absolute path for this session's scratch directory
    * (`~/.codepilot/projects/<hash>/scratch/<sessionId>/`).
    */
-  scratchDir?: string;
+  scratchDir?: string | undefined;
   /**
    * Absolute path for this project's runtime state root
    * (`~/.codepilot/projects/<hash>/`).
    */
-  projectStateDir?: string;
+  projectStateDir?: string | undefined;
   /**
    * Directories where intentional project deliverables should land.
    * Defaults to `[cwd]`. Surfaced in volatile `<runtime>` so mid-session
    * grants do not rewrite the cached stableContext.
    */
-  deliveryRoots?: string[];
+  deliveryRoots?: string[] | undefined;
   /**
    * Additional sections contributed outside the core block registry (plugin
    * prompt sections). Merged into the static tier before adjudication and
    * assembly — a contributed section is a first-class section, so the
    * adjudication surface reaches it exactly like a core one.
    */
-  additionalSections?: Array<{
-    name: string;
-    order: number;
-    source?: "core" | "model" | "plugin";
-    requires?: string[];
-    text: string;
-  }>;
+  additionalSections?:
+    | Array<{
+        name: string;
+        order: number;
+        source?: "core" | "model" | "plugin" | undefined;
+        requires?: string[] | undefined;
+        text: string;
+      }>
+    | undefined;
   /**
    * Adjudication seam for the SystemPromptSection hook chain: invoked once
    * per materialized section (after requires-filtering, before join).
@@ -108,31 +116,31 @@ export interface SystemPromptContext {
    * Override the environment provider. Tests should always supply a
    * deterministic provider.
    */
-  environmentProvider?: EnvironmentProvider;
+  environmentProvider?: EnvironmentProvider | undefined;
   /** Skills discovered for this session (stable catalog). */
-  skills?: Skill[];
+  skills?: Skill[] | undefined;
   /** MCP server instructions from initialize (volatile — may change on reconnect). */
-  mcpInstructions?: Array<{ server: string; instructions: string }>;
+  mcpInstructions?: Array<{ server: string; instructions: string }> | undefined;
   /**
    * When true, this prompt is for a `task` sub-agent: use a subagent profile
    * and Worker turn (not parent Collaboration Modes).
    */
-  subagent?: boolean;
+  subagent?: boolean | undefined;
   /**
    * Which specialist static profile to assemble when `subagent` is true.
    * Defaults to `explore` when omitted.
    */
-  subagentProfile?: SubagentPromptProfile;
+  subagentProfile?: SubagentPromptProfile | undefined;
   /** Custom agent body prepended before the standard sub-agent role. */
-  subagentCustomBody?: string;
+  subagentCustomBody?: string | undefined;
   /** Extra role suffix (e.g. structured-output JSON contract). */
-  subagentRoleAddon?: string;
- /** The parent agent's assembled static prefix, reused verbatim as the head
-  * of the sub-agent system prompt so parallel fan-out shares the provider's
-  * cached prefix instead of paying a bespoke template every turn. Role and
-  * custom content belong AFTER these shared bytes — divergent content at the
-  * head would zero the sharing for every sibling. */
-  parentStaticPrefix?: string;
+  subagentRoleAddon?: string | undefined;
+  /** The parent agent's assembled static prefix, reused verbatim as the head
+   * of the sub-agent system prompt so parallel fan-out shares the provider's
+   * cached prefix instead of paying a bespoke template every turn. Role and
+   * custom content belong AFTER these shared bytes — divergent content at the
+   * head would zero the sharing for every sibling. */
+  parentStaticPrefix?: string | undefined;
 }
 
 /** Exact channel attribution for an assembled prompt layer. `reason` records
@@ -141,8 +149,8 @@ export interface SystemPromptContext {
 export interface SystemPromptCompositionEntry {
   name: string;
   text: string;
-  tokens?: number;
-  reason?: string;
+  tokens?: number | undefined;
+  reason?: string | undefined;
 }
 
 export interface SystemPromptComposition {
@@ -170,9 +178,9 @@ export interface SystemPromptResult {
    * Per-section token attribution for `staticPrefix` (empty for sub-agent
    * short templates). Used by `/context` and budget warnings.
    */
-  sections?: Array<{ name: string; text: string; tokens: number }>;
+  sections?: Array<{ name: string; text: string; tokens: number }> | undefined;
   /** Exact channel-level provenance for the three prompt tiers. This is
    * diagnostics/replay metadata; adapters still receive only the concatenated
    * tier strings. */
-  composition?: SystemPromptComposition;
+  composition?: SystemPromptComposition | undefined;
 }

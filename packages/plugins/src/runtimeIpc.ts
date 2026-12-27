@@ -4,23 +4,9 @@
 // real deps and accepts only data-member overrides, so a worker can never
 // forge host capabilities.
 
-const DEPS_DATA_KEYS = [
-  "cwd",
-  "sessionId",
-  "systemPrompt",
-  "promptCacheKey",
-  "responseFormat",
-  "agentMode",
-] as const;
+const DEPS_DATA_KEYS = ["cwd", "sessionId", "systemPrompt", "promptCacheKey", "responseFormat", "agentMode"] as const;
 
-const DEPS_HANDLE_KEYS = [
-  "provider",
-  "tools",
-  "artifacts",
-  "permissions",
-  "config",
-  "advertisedToolNames",
-] as const;
+const DEPS_HANDLE_KEYS = ["provider", "tools", "artifacts", "permissions", "config", "advertisedToolNames"] as const;
 
 const DEPS_FN_KEYS = [
   "onEvent",
@@ -28,13 +14,10 @@ const DEPS_FN_KEYS = [
   "onRateLimit",
   "onTokenEstimate",
   "compactNow",
-  "pruneNow",
   "onWarmableRequest",
   "onPermissionRequest",
   "onModeSuggestionAlways",
 ] as const;
-
-type FnKey = (typeof DEPS_FN_KEYS)[number];
 
 /** deps as it crosses the wire, either direction. */
 export interface WireDeps {
@@ -60,10 +43,7 @@ export function serializeDeps(deps: Record<string, unknown>): WireDeps {
  * overrides the worker legitimately produced (spread-and-modify is the one
  * copy semantic). Function members and live objects always stay the host's —
  * the wire cannot influence them. */
-export function reconstituteDeps(
-  realDeps: Record<string, unknown>,
-  wire: WireDeps,
-): Record<string, unknown> {
+export function reconstituteDeps(realDeps: Record<string, unknown>, wire: WireDeps): Record<string, unknown> {
   // The wire itself is adversarial — a worker crafts it wholesale. Only keys
   // on the data list may override; anything else is dropped here even though
   // honest serialization never writes it.

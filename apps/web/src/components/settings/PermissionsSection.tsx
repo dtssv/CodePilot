@@ -12,28 +12,31 @@ import { describeError } from "../../protocol/client.js";
 import type { Codepilot } from "../../state/useCodepilot.js";
 
 type Scope = "session" | "repo" | "user";
-type Rules = { allow: string[]; ask: string[]; deny: string[]; escalation?: string[] };
+type Rules = {
+  allow: string[];
+  ask: string[];
+  deny: string[];
+  escalation?: string[];
+};
 
-const EFFECT_LABEL: Record<string, string> = { allow: "allow", ask: "ask", deny: "deny" };
+const EFFECT_LABEL: Record<string, string> = {
+  allow: "allow",
+  ask: "ask",
+  deny: "deny",
+};
 const EFFECT_CLASS: Record<string, string> = {
   allow: "text-[var(--color-ok)]",
   ask: "text-[var(--color-ink-dim)]",
   deny: "text-[var(--color-remove)]",
 };
 
-function RuleRow({
-  rule,
-  effect,
-  onRemove,
-}: {
-  rule: string;
-  effect: string;
-  onRemove?: (() => void) | undefined;
-}): React.ReactElement {
+function RuleRow({ rule, effect, onRemove }: { rule: string; effect: string; onRemove?: (() => void) | undefined }): React.ReactElement {
   return (
     <div className="flex items-center gap-2 rounded-sm border border-[var(--color-edge-subtle)] px-2.5 py-1.5">
       <span className={`shrink-0 text-[11px] font-medium ${EFFECT_CLASS[effect] ?? ""}`}>{t(EFFECT_LABEL[effect] ?? effect)}</span>
-      <code className="min-w-0 flex-1 truncate text-[12px] text-[var(--color-ink)]" title={rule}>{rule}</code>
+      <code className="min-w-0 flex-1 truncate text-[12px] text-[var(--color-ink)]" title={rule}>
+        {rule}
+      </code>
       {onRemove && (
         <button
           type="button"
@@ -58,12 +61,7 @@ function ScopeBlock({
   rules: Rules | null;
   onRemove?: ((rule: string, effect: "allow" | "ask" | "deny") => void) | undefined;
 }): React.ReactElement {
-  const empty =
-    rules !== null &&
-    rules.allow.length === 0 &&
-    rules.ask.length === 0 &&
-    rules.deny.length === 0 &&
-    (rules.escalation?.length ?? 0) === 0;
+  const empty = rules !== null && rules.allow.length === 0 && rules.ask.length === 0 && rules.deny.length === 0 && (rules.escalation?.length ?? 0) === 0;
   return (
     <div className="mb-4">
       <div className="mb-1 text-[13px] font-semibold text-[var(--color-ink)]">{title}</div>
@@ -74,18 +72,15 @@ function ScopeBlock({
         <div className="flex flex-col gap-1.5">
           {(["allow", "ask", "deny"] as const).flatMap((effect) =>
             rules[effect].map((rule) => (
-              <RuleRow
-                key={`${effect}:${rule}`}
-                rule={rule}
-                effect={effect}
-                {...(onRemove ? { onRemove: () => onRemove(rule, effect) } : {})}
-              />
+              <RuleRow key={`${effect}:${rule}`} rule={rule} effect={effect} {...(onRemove ? { onRemove: () => onRemove(rule, effect) } : {})} />
             )),
           )}
           {(rules.escalation ?? []).map((rule) => (
             <div key={`esc:${rule}`} className="flex items-center gap-2 rounded-sm border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/5 px-2.5 py-1.5">
               <span className="shrink-0 text-[11px] font-medium text-[var(--color-warn)]">{t("unsandboxed")}</span>
-              <code className="min-w-0 flex-1 truncate text-[12px] text-[var(--color-ink)]" title={rule}>{rule}</code>
+              <code className="min-w-0 flex-1 truncate text-[12px] text-[var(--color-ink)]" title={rule}>
+                {rule}
+              </code>
             </div>
           ))}
         </div>
@@ -96,7 +91,11 @@ function ScopeBlock({
 
 export function PermissionsSection({ cp }: { cp: Codepilot }): React.ReactElement {
   const sessionId = cp.state.sessionId;
-  const [rules, setRules] = useState<Record<Scope, Rules | null>>({ session: null, repo: null, user: null });
+  const [rules, setRules] = useState<Record<Scope, Rules | null>>({
+    session: null,
+    repo: null,
+    user: null,
+  });
   const [error, setError] = useState("");
 
   const load = useCallback(async (): Promise<void> => {

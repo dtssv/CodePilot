@@ -14,7 +14,7 @@ import { liveSessionOrThrow } from "./sessionHandlerShared.js";
 export async function handleSessionBranchNodes(
   ctx: ServerContext,
   params: { sessionId: string },
-): Promise<{ nodes: BranchNodeSummary[]; leafId?: string }> {
+): Promise<{ nodes: BranchNodeSummary[]; leafId?: string | undefined }> {
   const session = liveSessionOrThrow(ctx, params.sessionId);
   if (typeof session.history.getBranchTree !== "function") {
     throw new RpcError(ErrorCode.InvalidRequest, "branch navigation not supported");
@@ -30,10 +30,7 @@ export async function handleSessionBranchNodes(
 
 /** Move the conversation leaf to an earlier node — the next prompt continues
  * a new branch off it while the append-only log keeps every turn. */
-export async function handleSessionBranchFrom(
-  ctx: ServerContext,
-  params: { sessionId: string; nodeId: string },
-): Promise<{ ok: true }> {
+export async function handleSessionBranchFrom(ctx: ServerContext, params: { sessionId: string; nodeId: string }): Promise<{ ok: true }> {
   const session = liveSessionOrThrow(ctx, params.sessionId);
   if (typeof session.history.branchFrom !== "function") {
     throw new RpcError(ErrorCode.InvalidRequest, "branch navigation not supported");
@@ -49,55 +46,47 @@ export async function handleSessionBranchFrom(
 export function handleSessionForkPoints(
   ctx: ServerContext,
   params: { sessionId: string },
-): { points: Array<{ index: number; text: string; id?: string }> } {
+): { points: Array<{ index: number; text: string; id?: string | undefined }> } {
   const session = liveSessionOrThrow(ctx, params.sessionId);
   const events = session.history.getEvents();
   const points: Array<{ index: number; text: string }> = [];
   for (let i = 0; i < events.length; i++) {
     const e = events[i]!;
-    if (e.type !== "message" || (e as { role?: string }).role !== "user") continue;
-    const content = (e as { content?: unknown }).content;
+    if (e.type !== "message" || (e as { role?: string | undefined }).role !== "user") continue;
+    const content = (e as { content?: unknown | undefined }).content;
     if (!Array.isArray(content)) continue;
     const text = content
-      .filter((c): c is { type: "text"; text: string } => (c as { type?: string }).type === "text")
+      .filter((c): c is { type: "text"; text: string } => (c as { type?: string | undefined }).type === "text")
       .map((c) => c.text)
       .join("\n")
       .trim();
     if (!text) continue;
-    const id = (e as { id?: string }).id;
-    points.push({ index: i, text: text.slice(0, 120), ...(id !== undefined ? { id } : {}) });
+    const id = (e as { id?: string | undefined }).id;
+    points.push({
+      index: i,
+      text: text.slice(0, 120),
+      ...(id !== undefined ? { id } : {}),
+    });
   }
   return { points };
 }
 
-export async function handleSessionFork(
-  ctx: ServerContext,
-  params: SessionForkParams,
-): Promise<{ sessionId: string }> {
+export async function handleSessionFork(ctx: ServerContext, params: SessionForkParams): Promise<{ sessionId: string }> {
   assertInitialized(ctx);
   const session = ctx.sessions.get(params.sessionId);
   if (!session) {
-    throw new RpcError(
-      ErrorCode.SessionNotFound,
-      `session not found: ${params.sessionId}`,
-    );
+    throw new RpcError(ErrorCode.SessionNotFound, `session not found: ${params.sessionId}`);
   }
   const forked = await session.history.fork(params.atEventIndex);
   return registerSession(ctx, forked as import("@codepilot/core").Session);
 }
 
 /** Move the in-file branch leaf. New events become children of `nodeId`. */
-export async function handleSessionBranch(
-  ctx: ServerContext,
-  params: SessionBranchParams,
-): Promise<{ leaf?: string }> {
+export async function handleSessionBranch(ctx: ServerContext, params: SessionBranchParams): Promise<{ leaf?: string | undefined }> {
   assertInitialized(ctx);
   const session = ctx.sessions.get(params.sessionId);
   if (!session) {
-    throw new RpcError(
-      ErrorCode.SessionNotFound,
-      `session not found: ${params.sessionId}`,
-    );
+    throw new RpcError(ErrorCode.SessionNotFound, `session not found: ${params.sessionId}`);
   }
   await session.history.branchFrom(params.nodeId);
   return { leaf: session.history.getLeafNodeId() };
@@ -108,10 +97,10 @@ export async function handleSessionBranchTree(
   ctx: ServerContext,
   params: SessionBranchTreeParams,
 ): Promise<{
-  leaf?: string;
+  leaf?: string | undefined;
   nodes: Array<{
     id: string;
-    parentId?: string;
+    parentId?: string | undefined;
     index: number;
     type: string;
     label: string;
@@ -121,10 +110,7 @@ export async function handleSessionBranchTree(
   assertInitialized(ctx);
   const session = ctx.sessions.get(params.sessionId);
   if (!session) {
-    throw new RpcError(
-      ErrorCode.SessionNotFound,
-      `session not found: ${params.sessionId}`,
-    );
+    throw new RpcError(ErrorCode.SessionNotFound, `session not found: ${params.sessionId}`);
   }
   const tree = await session.history.getBranchTree();
   const leaf = session.history.getLeafNodeId();

@@ -24,9 +24,17 @@ function fakeWebview(id: number): WebviewLike & { fire(type: string, detail?: un
 /** CDP fake with request/response semantics: upload walks the document
  * query chain, so commands must answer like a real debugger. */
 function fakeBridge(responder?: (method: string, params?: Record<string, unknown>) => unknown): CdpBridge & {
-  commands: Array<{ id: number; method: string; params?: Record<string, unknown> }>;
+  commands: Array<{
+    id: number;
+    method: string;
+    params?: Record<string, unknown>;
+  }>;
 } {
-  const commands: Array<{ id: number; method: string; params?: Record<string, unknown> }> = [];
+  const commands: Array<{
+    id: number;
+    method: string;
+    params?: Record<string, unknown>;
+  }> = [];
   return {
     commands,
     attach: async () => true,
@@ -42,7 +50,11 @@ function fakeBridge(responder?: (method: string, params?: Record<string, unknown
 }
 
 function depsFor(view: WebviewLike, bridge: CdpBridge, events: unknown[]): BrowserHostDeps {
-  return { pushEvent: (e) => events.push(e), webviewFactory: () => view, cdpBridge: bridge };
+  return {
+    pushEvent: (e) => events.push(e),
+    webviewFactory: () => view,
+    cdpBridge: bridge,
+  };
 }
 
 describe("host executor file upload via CDP bridge", () => {
@@ -55,7 +67,11 @@ describe("host executor file upload via CDP bridge", () => {
     view.fire("dom-ready");
     await new Promise((r) => setTimeout(r, 0));
 
-    await host.execute({ kind: "upload", tabId: "t1", files: ["/tmp/a.png", "/tmp/b.png"] });
+    await host.execute({
+      kind: "upload",
+      tabId: "t1",
+      files: ["/tmp/a.png", "/tmp/b.png"],
+    });
 
     const methods = bridge.commands.map((c) => c.method);
     expect(methods).toContain("DOM.getDocument");
@@ -90,7 +106,10 @@ describe("host executor file upload via CDP bridge", () => {
   test("fails honestly when no CDP bridge exists (plain-browser host)", async () => {
     const events: unknown[] = [];
     const view = fakeWebview(42);
-    const host = createBrowserHost({ pushEvent: (e) => events.push(e), webviewFactory: () => view });
+    const host = createBrowserHost({
+      pushEvent: (e) => events.push(e),
+      webviewFactory: () => view,
+    });
     await host.execute({ kind: "openTab", tabId: "t1", url: "http://x/" });
     await expect(host.execute({ kind: "upload", tabId: "t1", files: ["/tmp/a.png"] })).rejects.toThrow(/unsupported|bridge/i);
   });
@@ -125,7 +144,12 @@ describe("host executor upload byte transport", () => {
     const bridge = fakeBridge();
     const fileBridge = fakeFileBridge({ existing: [] });
     const view = fakeWebview(42);
-    const host = createBrowserHost({ pushEvent: (e) => events.push(e), webviewFactory: () => view, cdpBridge: bridge, fileBridge });
+    const host = createBrowserHost({
+      pushEvent: (e) => events.push(e),
+      webviewFactory: () => view,
+      cdpBridge: bridge,
+      fileBridge,
+    });
     await host.execute({ kind: "openTab", tabId: "t1", url: "http://x/" });
     view.fire("dom-ready");
     await new Promise((r) => setTimeout(r, 0));
@@ -145,13 +169,22 @@ describe("host executor upload byte transport", () => {
     const bridge = fakeBridge();
     const fileBridge = fakeFileBridge({ existing: [] });
     const view = fakeWebview(42);
-    const host = createBrowserHost({ pushEvent: (e) => events.push(e), webviewFactory: () => view, cdpBridge: bridge, fileBridge });
+    const host = createBrowserHost({
+      pushEvent: (e) => events.push(e),
+      webviewFactory: () => view,
+      cdpBridge: bridge,
+      fileBridge,
+    });
     await host.execute({ kind: "openTab", tabId: "t1", url: "http://x/" });
     view.fire("dom-ready");
     await new Promise((r) => setTimeout(r, 0));
 
     await expect(
-      host.execute({ kind: "upload", tabId: "t1", files: ["/daemon-only/a.png"] }),
+      host.execute({
+        kind: "upload",
+        tabId: "t1",
+        files: ["/daemon-only/a.png"],
+      }),
     ).rejects.toThrow(/not present|missing|does not exist/i);
     expect(bridge.commands.map((c) => c.method)).not.toContain("DOM.setFileInputFiles");
   });
@@ -161,7 +194,12 @@ describe("host executor upload byte transport", () => {
     const bridge = fakeBridge();
     const fileBridge = fakeFileBridge({ existing: [] });
     const view = fakeWebview(42);
-    const host = createBrowserHost({ pushEvent: (e) => events.push(e), webviewFactory: () => view, cdpBridge: bridge, fileBridge });
+    const host = createBrowserHost({
+      pushEvent: (e) => events.push(e),
+      webviewFactory: () => view,
+      cdpBridge: bridge,
+      fileBridge,
+    });
     await host.execute({ kind: "openTab", tabId: "t1", url: "http://x/" });
     view.fire("dom-ready");
     await new Promise((r) => setTimeout(r, 0));
@@ -184,12 +222,22 @@ describe("host executor upload byte transport", () => {
     const bridge = fakeBridge();
     const fileBridge = fakeFileBridge({ existing: ["/tmp/a.png"] });
     const view = fakeWebview(42);
-    const host = createBrowserHost({ pushEvent: (e) => events.push(e), webviewFactory: () => view, cdpBridge: bridge, fileBridge });
+    const host = createBrowserHost({
+      pushEvent: (e) => events.push(e),
+      webviewFactory: () => view,
+      cdpBridge: bridge,
+      fileBridge,
+    });
     await host.execute({ kind: "openTab", tabId: "t1", url: "http://x/" });
     view.fire("dom-ready");
     await new Promise((r) => setTimeout(r, 0));
 
-    const result = await host.execute({ kind: "upload", tabId: "t1", files: ["/tmp/a.png"], allowMissingResult: true });
+    const result = await host.execute({
+      kind: "upload",
+      tabId: "t1",
+      files: ["/tmp/a.png"],
+      allowMissingResult: true,
+    });
     expect(result).toBeNull();
     expect(fileBridge.staged).toEqual([]);
     const setFiles = bridge.commands.find((c) => c.method === "DOM.setFileInputFiles");
@@ -200,12 +248,21 @@ describe("host executor upload byte transport", () => {
     const events: unknown[] = [];
     const bridge = fakeBridge();
     const view = fakeWebview(42);
-    const host = createBrowserHost({ pushEvent: (e) => events.push(e), webviewFactory: () => view, cdpBridge: bridge });
+    const host = createBrowserHost({
+      pushEvent: (e) => events.push(e),
+      webviewFactory: () => view,
+      cdpBridge: bridge,
+    });
     await host.execute({ kind: "openTab", tabId: "t1", url: "http://x/" });
     view.fire("dom-ready");
     await new Promise((r) => setTimeout(r, 0));
 
-    const result = await host.execute({ kind: "upload", tabId: "t1", files: ["/tmp/a.png"], allowMissingResult: true });
+    const result = await host.execute({
+      kind: "upload",
+      tabId: "t1",
+      files: ["/tmp/a.png"],
+      allowMissingResult: true,
+    });
     expect(result).toBeNull();
     const setFiles = bridge.commands.find((c) => c.method === "DOM.setFileInputFiles");
     expect(setFiles?.params?.files).toEqual(["/tmp/a.png"]);

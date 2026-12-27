@@ -5,20 +5,11 @@
  */
 
 import { type Event, type PlanStep } from "@codepilot/core";
-import {
-  projectTranscriptEvent,
-  projectTranscriptIntoState,
-  upsertSubagentRun,
-  type ProjectionNoticeCopy,
-} from "@codepilot/ui-kit";
-import { contentText, toolUseBlocks } from "@codepilot/ui-kit";
-import { addUsage, initialState } from "./stateCore.js";
+import { projectTranscriptEvent, projectTranscriptIntoState, upsertSubagentRun, type ProjectionNoticeCopy } from "@codepilot/ui-kit";
+import { contentText } from "@codepilot/ui-kit";
+import { initialState } from "./stateCore.js";
 import type { Row, SubagentRun, ToolRow, TuiAction, TuiState } from "./stateCore.js";
-import {
-  finishTuiToolRow,
-  newTuiToolRow,
-  tuiTranscriptProjection,
-} from "./transcriptProjection.js";
+import { tuiTranscriptProjection } from "./transcriptProjection.js";
 
 function projectInnerToolSteps(steps: ToolRow[], event: Event): ToolRow[] {
   const rows: Row[] = steps.map((tool) => ({ kind: "tool", tool }));
@@ -62,10 +53,7 @@ function applySubagent(tool: ToolRow, ev: Extract<Event, { type: "subagent" }>):
       text: "",
       startedAt: ev.ts ?? Date.now(),
     }),
-    mergeRunMetadata: (run, event) =>
-      event.state && event.state !== "running"
-        ? { ...run, finishedAt: event.ts ?? Date.now() }
-        : run,
+    mergeRunMetadata: (run, event) => (event.state && event.state !== "running" ? { ...run, finishedAt: event.ts ?? Date.now() } : run),
     projectInnerEvent: projectSubagentInner,
   });
   return { ...tool, subagents: runs };
@@ -110,8 +98,8 @@ const tuiNoticeCopy: ProjectionNoticeCopy = {
 
 function applyWireEvent(state: TuiState, ev: Event, replay = false): TuiState {
   if (ev.type === "user_bash_output") {
- // Ephemeral streaming chunk: upsert the live row keyed by execution id.
- // The durable user_bash replaces it on completion — same id.
+    // Ephemeral streaming chunk: upsert the live row keyed by execution id.
+    // The durable user_bash replaces it on completion — same id.
     const idx = state.rows.findIndex((r) => r.kind === "user-bash" && r.bashId === ev.id);
     if (idx >= 0) {
       const row = state.rows[idx]!;
@@ -170,9 +158,7 @@ function applyWireEvent(state: TuiState, ev: Event, replay = false): TuiState {
       excluded: ev.excludeFromContext === true,
       at: Date.now(),
     };
-    const idx = ev.id === undefined
-      ? -1
-      : state.rows.findIndex((r) => r.kind === "user-bash" && r.bashId === ev.id);
+    const idx = ev.id === undefined ? -1 : state.rows.findIndex((r) => r.kind === "user-bash" && r.bashId === ev.id);
     if (idx >= 0) {
       const rows = [...state.rows];
       rows[idx] = finalRow;
@@ -186,7 +172,10 @@ function applyWireEvent(state: TuiState, ev: Event, replay = false): TuiState {
     let rows = state.rows;
     if (at >= 0) {
       rows = state.rows.slice();
-      rows[at] = { kind: "tool", tool: applySubagent((rows[at] as Extract<Row, { kind: "tool" }>).tool, ev) };
+      rows[at] = {
+        kind: "tool",
+        tool: applySubagent((rows[at] as Extract<Row, { kind: "tool" }>).tool, ev),
+      };
     }
     if (ev.event?.type !== "tool_call") return rows === state.rows ? state : { ...state, rows };
     const seq = ev.runSeq ?? ev.index + 1;
@@ -278,11 +267,19 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
     case "permission-resolve": {
       const queued = state.queuedPermissions ?? [];
       if (action.requestId && state.permission?.requestId !== action.requestId) {
-        return { ...state, queuedPermissions: queued.filter((p) => p.requestId !== action.requestId) };
+        return {
+          ...state,
+          queuedPermissions: queued.filter((p) => p.requestId !== action.requestId),
+        };
       }
       const [next, ...rest] = queued;
       return next
-        ? { ...state, permission: next, queuedPermissions: rest, status: "waiting_permission" }
+        ? {
+            ...state,
+            permission: next,
+            queuedPermissions: rest,
+            status: "waiting_permission",
+          }
         : { ...state, permission: undefined, queuedPermissions: undefined };
     }
     case "question-pending":
@@ -294,11 +291,19 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
     case "question-resolve": {
       const queued = state.queuedQuestions ?? [];
       if (action.requestId && state.question?.requestId !== action.requestId) {
-        return { ...state, queuedQuestions: queued.filter((q) => q.requestId !== action.requestId) };
+        return {
+          ...state,
+          queuedQuestions: queued.filter((q) => q.requestId !== action.requestId),
+        };
       }
       const [next, ...rest] = queued;
       return next
-        ? { ...state, question: next, queuedQuestions: rest, status: "waiting_question" }
+        ? {
+            ...state,
+            question: next,
+            queuedQuestions: rest,
+            status: "waiting_question",
+          }
         : { ...state, question: undefined, queuedQuestions: undefined };
     }
     case "clear":

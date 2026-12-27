@@ -1,5 +1,6 @@
 {
   "name": "@codepilot/memory",
+  "private": true,
   "version": "1.0.0",
   "description": "Memory file discovery and layering primitives.",
   "type": "module",
@@ -39,21 +40,21 @@
       "import": "./dist/pathRules.js"
     },
     "./projectInit.js": {
-      "types": "./dist/projectInit.d.ts",
       "source": "./src/projectInit.ts",
+      "types": "./dist/projectInit.d.ts",
       "default": "./dist/projectInit.js"
     }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
   },
   "license": "Apache-2.0",
   "dependencies": {
     "@codepilot/contracts": "workspace:*",
-    "@codepilot/paths": "workspace:*",
-    "@codepilot/trust": "workspace:*",
-    "@codepilot/gitops": "workspace:*"
+    "@codepilot/platform": "workspace:*",
+    "@codepilot/trust": "workspace:*"
   }
 }

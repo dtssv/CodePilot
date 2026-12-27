@@ -4,11 +4,7 @@
 // registry (single-copy enforcement), and the interrupted-resume machinery
 // (checkpoint-aware continuation with no fabricated user bubble).
 
-import {
-  AUTO_RESUME_COPY,
-  autoResumeVerdict,
-  effectivePermissionModeFromEvents,
-} from "@codepilot/core";
+import { AUTO_RESUME_COPY, autoResumeVerdict, effectivePermissionModeFromEvents } from "@codepilot/core";
 import type { Session } from "@codepilot/core";
 import type { InterruptedRunInfo } from "@codepilot/contracts/events.js";
 import { dropUnattendedSession, registerUnattendedSession } from "./liveSessions.js";
@@ -17,12 +13,10 @@ import { dropUnattendedSession, registerUnattendedSession } from "./liveSessions
  * fully-wired sessions, tests hand over fakes. */
 export interface AutoResumableSession {
   id: string;
-  history: { getEvents(): Array<{ type: string; mode?: string }> };
+  history: { getEvents(): Array<{ type: string; mode?: string | undefined }> };
   permissions: {
     getPermissionMode(): import("@codepilot/contracts/modes.js").PermissionMode;
-    setPermissionMode(
-      mode: import("@codepilot/contracts/modes.js").PermissionMode,
-    ): unknown;
+    setPermissionMode(mode: import("@codepilot/contracts/modes.js").PermissionMode): unknown;
   };
   lifecycle: {
     canResumeInterrupted(): boolean;
@@ -51,16 +45,11 @@ export interface AutoResumeOnSealedEntry {
  * transcript evidence and (through the runtime-context drain) the fixed-copy
  * continuation the model reads.
  */
-export function autoResumeOnSealed(opts?: {
-  log?: (line: string) => void;
-}): (entry: AutoResumeOnSealedEntry) => Promise<"keep" | void> {
+export function autoResumeOnSealed(opts?: { log?: ((line: string) => void) | undefined }): (entry: AutoResumeOnSealedEntry) => Promise<"keep" | undefined> {
   const log = opts?.log ?? ((line: string) => process.stderr.write(`[serve] auto-resume: ${line}\n`));
   return async ({ session, id, recovery }) => {
     if (!session.lifecycle.canResumeInterrupted()) return;
-    const crashTimeMode = effectivePermissionModeFromEvents(
-      session.history.getEvents(),
-      session.permissions.getPermissionMode(),
-    );
+    const crashTimeMode = effectivePermissionModeFromEvents(session.history.getEvents(), session.permissions.getPermissionMode());
     const verdict = autoResumeVerdict({
       resumeOnRestart: true,
       permissionMode: crashTimeMode,

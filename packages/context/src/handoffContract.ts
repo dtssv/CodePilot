@@ -28,23 +28,17 @@ import type { Event } from "@codepilot/contracts/events.js";
 
 type HandoffSection = "boundary" | "file-ledger" | "pinned" | "plan" | "recent-tail";
 
-export const HANDOFF_SECTION_ORDER: readonly HandoffSection[] = [
-  "boundary",
-  "file-ledger",
-  "pinned",
-  "plan",
-  "recent-tail",
-];
+export const HANDOFF_SECTION_ORDER: readonly HandoffSection[] = ["boundary", "file-ledger", "pinned", "plan", "recent-tail"];
 
 interface CompactionPrefixParts {
   /** The compaction boundary event (summary handoff or trim stub). */
   boundary: Extract<Event, { type: "compaction" }>;
   /** Merged file ledger for the dropped range, when any file was touched. */
-  ledger?: Extract<Event, { type: "file_ledger" }> | null;
+  ledger?: Extract<Event, { type: "file_ledger" }> | null | undefined;
   /** Pinned messages from the dropped range, carried verbatim. */
-  pins?: Event[];
+  pins?: Event[] | undefined;
   /** Most recent plan from the dropped range. */
-  plan?: PlanStep[];
+  plan?: PlanStep[] | undefined;
   /** True when the retained tail already carries a plan — the dedup rule. */
   recentHasPlan: boolean;
 }
@@ -63,5 +57,5 @@ export function assembleCompactionPrefix(parts: CompactionPrefixParts): Event[] 
 
 /** Pinned messages in a dropped range — the user-mandated survivors. */
 export function carriedPins(drop: readonly Event[]): Event[] {
-  return drop.filter((e) => e.type === "message" && (e as { pinned?: boolean }).pinned === true);
+  return drop.filter((e) => e.type === "message" && (e as { pinned?: boolean | undefined }).pinned === true);
 }

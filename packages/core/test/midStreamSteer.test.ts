@@ -11,7 +11,7 @@ import { z } from "zod";
 
 import { runAgent } from "@codepilot/agentloop/agent.js";
 import type { AgentDeps } from "@codepilot/agentloop/agent.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
@@ -33,10 +33,18 @@ class SoftSteerProvider implements ChatProvider {
     this.calls.push(opts);
     const i = this.idx++;
     if (i === 0) {
-      yield { kind: "text_delta", messageId: "m", text: "starting the wrong approach" };
+      yield {
+        kind: "text_delta",
+        messageId: "m",
+        text: "starting the wrong approach",
+      };
       this.onFirstDelta();
       await new Promise((r) => setTimeout(r, 5));
-      yield { kind: "text_delta", messageId: "m", text: " (stream still finishes)" };
+      yield {
+        kind: "text_delta",
+        messageId: "m",
+        text: " (stream still finishes)",
+      };
       yield { kind: "done", finishReason: "stop" };
       return;
     }
@@ -89,10 +97,7 @@ describe("runAgent soft steering (wait for current step)", () => {
     );
 
     const userSteer = emitted.filter(
-      (e) =>
-        e.type === "message" &&
-        e.role === "user" &&
-        e.content.some((c) => c.type === "text" && c.text.includes("use the right approach")),
+      (e) => e.type === "message" && e.role === "user" && e.content.some((c) => c.type === "text" && c.text.includes("use the right approach")),
     );
     expect(userSteer).toHaveLength(1);
 
@@ -127,12 +132,22 @@ describe("runAgent soft steering (wait for current step)", () => {
       async *stream(): AsyncIterable<StreamEvent> {
         const i = this.idx++;
         if (i === 0) {
-          yield { kind: "tool_call", toolCall: { id: "t1", name: "noop", input: { n: 1 } } };
-          yield { kind: "tool_call", toolCall: { id: "t2", name: "noop", input: { n: 2 } } };
+          yield {
+            kind: "tool_call",
+            toolCall: { id: "t1", name: "noop", input: { n: 1 } },
+          };
+          yield {
+            kind: "tool_call",
+            toolCall: { id: "t2", name: "noop", input: { n: 2 } },
+          };
           yield { kind: "done", finishReason: "tool_calls" };
           return;
         }
-        yield { kind: "text_delta", messageId: "m", text: "done after both tools + steer" };
+        yield {
+          kind: "text_delta",
+          messageId: "m",
+          text: "done after both tools + steer",
+        };
         yield { kind: "done", finishReason: "stop" };
       }
     }
@@ -179,10 +194,7 @@ describe("runAgent soft steering (wait for current step)", () => {
       expect(r.type === "tool_result" && r.content).not.toMatch(/interrupted/);
     }
     const userSteer = emitted.filter(
-      (e) =>
-        e.type === "message" &&
-        e.role === "user" &&
-        e.content.some((c) => c.type === "text" && c.text.includes("nudge mid tools")),
+      (e) => e.type === "message" && e.role === "user" && e.content.some((c) => c.type === "text" && c.text.includes("nudge mid tools")),
     );
     expect(userSteer).toHaveLength(1);
 

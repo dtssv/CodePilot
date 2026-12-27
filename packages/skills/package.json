@@ -1,5 +1,6 @@
 {
   "name": "@codepilot/skills",
+  "private": true,
   "version": "1.0.0",
   "description": "Skill discovery, parsing, slash-command and agent-skill primitives.",
   "type": "module",
@@ -25,19 +26,14 @@
       "import": "./dist/customAgents.js"
     },
     "./package.json": "./package.json",
-    "./skillArchive.js": {
-      "source": "./src/skillArchive.ts",
-      "types": "./dist/skillArchive.d.ts",
-      "import": "./dist/skillArchive.js"
-    },
     "./skillInstall.js": {
-      "types": "./dist/skillInstall.d.ts",
       "source": "./src/skillInstall.ts",
+      "types": "./dist/skillInstall.d.ts",
       "default": "./dist/skillInstall.js"
     },
     "./skillManage.js": {
-      "types": "./dist/skillManage.d.ts",
       "source": "./src/skillManage.ts",
+      "types": "./dist/skillManage.d.ts",
       "default": "./dist/skillManage.js"
     },
     "./skillParse.js": {
@@ -54,16 +50,22 @@
       "source": "./src/slashCommands.ts",
       "types": "./dist/slashCommands.d.ts",
       "import": "./dist/slashCommands.js"
+    },
+    "./skillPaths.js": {
+      "source": "./src/skillPaths.ts",
+      "types": "./dist/skillPaths.d.ts",
+      "import": "./dist/skillPaths.js"
     }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@codepilot/contracts": "workspace:*",
-    "@codepilot/paths": "workspace:*",
+    "@codepilot/platform": "workspace:*",
     "@codepilot/providers": "workspace:*",
     "@codepilot/telemetry": "workspace:*",
     "@codepilot/trust": "workspace:*"

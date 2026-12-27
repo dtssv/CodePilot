@@ -4,14 +4,20 @@ export async function listWorkspace(
   host: ClientRpcHost,
   path = ".",
   cwd?: string,
-): Promise<{ path: string; entries: Array<{ name: string; path: string; kind: "file" | "directory"; size?: number }> }> {
+): Promise<{
+  path: string;
+  entries: Array<{
+    name: string;
+    path: string;
+    kind: "file" | "directory";
+    size?: number;
+  }>;
+}> {
   return host.wire.workspaceList({ path, cwd });
 }
 
 /** Native folder dialog on the serve host (may return null if cancelled). */
-export async function pickFolder(
-  host: ClientRpcHost,
-): Promise<{ path: string | null; supported: boolean }> {
+export async function pickFolder(host: ClientRpcHost): Promise<{ path: string | null; supported: boolean }> {
   return host.wire.workspacePickFolder({});
 }
 
@@ -32,7 +38,13 @@ export async function workspaceStat(
   host: ClientRpcHost,
   path: string,
   cwd?: string,
-): Promise<{ path: string; exists: boolean; size: number; hash: string; modifiedAt?: number }> {
+): Promise<{
+  path: string;
+  exists: boolean;
+  size: number;
+  hash: string;
+  modifiedAt?: number;
+}> {
   return host.wire.workspaceStat({ path, cwd });
 }
 
@@ -74,43 +86,62 @@ export async function commandsExpand(
 export async function workspaceComplete(
   host: ClientRpcHost,
   query: string,
-  opts: { kinds?: Array<"file" | "dir" | "mcp" | "git" | "skill">; maxResults?: number; cwd?: string } = {},
+  opts: {
+    kinds?: Array<"file" | "dir" | "mcp" | "git" | "skill">;
+    maxResults?: number;
+    cwd?: string;
+  } = {},
 ): Promise<{
-  candidates: Array<{ kind: "file" | "dir" | "mcp" | "git" | "skill"; value: string; label: string; detail?: string }>;
+  candidates: Array<{
+    kind: "file" | "dir" | "mcp" | "git" | "skill";
+    value: string;
+    label: string;
+    detail?: string;
+  }>;
   truncated?: boolean;
 }> {
   return host.wire.workspaceComplete({ query, ...opts });
 }
 
 /** Subscribe to debounced disk-change notifications for a directory. */
-export async function watchWorkspace(
-  host: ClientRpcHost,
-  path = ".",
-  cwd?: string,
-): Promise<{ watching: boolean; path: string }> {
+export async function watchWorkspace(host: ClientRpcHost, path = ".", cwd?: string): Promise<{ watching: boolean; path: string }> {
   return host.wire.workspaceWatch({ path, cwd });
 }
 
-export async function gitDiff(
-  host: ClientRpcHost,
-  path?: string,
-  staged = false,
-  cwd?: string,
-): Promise<{ path?: string; diff: string; truncated: boolean }> {
+export async function gitDiff(host: ClientRpcHost, path?: string, staged = false, cwd?: string): Promise<{ path?: string; diff: string; truncated: boolean }> {
   return host.wire.workspaceGitDiff({ path, staged, cwd });
 }
 
 export async function gitStatus(
   host: ClientRpcHost,
   cwd?: string,
-): Promise<{ branch: string; files: Array<{ path: string; index: string; worktree: string; status: string }> }> {
+): Promise<{
+  branch: string;
+  files: Array<{
+    path: string;
+    index: string;
+    worktree: string;
+    status: string;
+  }>;
+}> {
   return host.wire.workspaceGitStatus({ cwd });
 }
 
 export async function gitBranches(
   host: ClientRpcHost,
   cwd?: string,
-): Promise<{ current: string; branches: Array<{ name: string; current: boolean; upstream?: string; ahead?: number; behind?: number }>; tags: string[]; detached: boolean }> {
+): Promise<{
+  current: string;
+  branches: Array<{
+    name: string;
+    current: boolean;
+    upstream?: string;
+    ahead?: number;
+    behind?: number;
+  }>;
+  tags: string[];
+  detached: boolean;
+}> {
   return host.wire.gitBranches({ cwd });
 }
 
@@ -118,63 +149,43 @@ export async function gitInit(host: ClientRpcHost, cwd?: string): Promise<{ ok: 
   return host.wire.gitInit({ cwd });
 }
 
-export async function gitStage(
-  host: ClientRpcHost,
-  paths?: string[],
-  cwd?: string,
-): Promise<{ ok: boolean; output: string }> {
+export async function gitStage(host: ClientRpcHost, paths?: string[], cwd?: string): Promise<{ ok: boolean; output: string }> {
   return host.wire.gitStage({ paths, cwd });
 }
 
-export async function gitUnstage(
-  host: ClientRpcHost,
-  paths?: string[],
-  cwd?: string,
-): Promise<{ ok: boolean; output: string }> {
+export async function gitUnstage(host: ClientRpcHost, paths?: string[], cwd?: string): Promise<{ ok: boolean; output: string }> {
   return host.wire.gitUnstage({ paths, cwd });
 }
 
-export async function gitCommit(
-  host: ClientRpcHost,
-  message: string,
-  all = false,
-  cwd?: string,
-): Promise<{ ok: boolean; output: string }> {
+export async function gitCommit(host: ClientRpcHost, message: string, all = false, cwd?: string): Promise<{ ok: boolean; output: string }> {
   return host.wire.gitCommit({ message, all, cwd });
 }
 
 export async function gitPush(
   host: ClientRpcHost,
-  opts: { remote?: string; branch?: string; setUpstream?: boolean; cwd?: string } = {},
+  opts: {
+    remote?: string;
+    branch?: string;
+    setUpstream?: boolean;
+    cwd?: string;
+  } = {},
 ): Promise<{ ok: boolean; output: string }> {
-  return host.wire.gitPush( opts);
+  return host.wire.gitPush(opts);
 }
 
-export async function gitPull(
-  host: ClientRpcHost,
-  opts: { remote?: string; branch?: string; cwd?: string } = {},
-): Promise<{ ok: boolean; output: string }> {
-  return host.wire.gitPull( opts);
+export async function gitPull(host: ClientRpcHost, opts: { remote?: string; branch?: string; cwd?: string } = {}): Promise<{ ok: boolean; output: string }> {
+  return host.wire.gitPull(opts);
 }
 
 export async function gitFetch(host: ClientRpcHost, cwd?: string): Promise<{ ok: boolean; output: string }> {
   return host.wire.gitFetch({ cwd });
 }
 
-export async function gitCheckout(
-  host: ClientRpcHost,
-  branch: string,
-  create = false,
-  cwd?: string,
-): Promise<{ ok: boolean; output: string }> {
+export async function gitCheckout(host: ClientRpcHost, branch: string, create = false, cwd?: string): Promise<{ ok: boolean; output: string }> {
   return host.wire.gitCheckout({ branch, create, cwd });
 }
 
-export async function gitCommitMessage(
-  host: ClientRpcHost,
-  cwd?: string,
-  sessionId?: string,
-): Promise<{ message: string }> {
+export async function gitCommitMessage(host: ClientRpcHost, cwd?: string, sessionId?: string): Promise<{ message: string }> {
   return host.wire.gitCommitMessage({ cwd, sessionId });
 }
 
@@ -186,7 +197,13 @@ export async function writeWorkspace(
   expectedHash?: string,
   cwd?: string,
 ): Promise<{ path: string; size: number; hash: string }> {
-  return host.wire.workspaceWrite({ path, content, expectedSize, expectedHash, cwd });
+  return host.wire.workspaceWrite({
+    path,
+    content,
+    expectedSize,
+    expectedHash,
+    cwd,
+  });
 }
 
 export async function searchWorkspace(
@@ -195,7 +212,10 @@ export async function searchWorkspace(
   path = ".",
   maxResults = 100,
   cwd?: string,
-): Promise<{ matches: Array<{ path: string; line: number; text: string }>; truncated: boolean }> {
+): Promise<{
+  matches: Array<{ path: string; line: number; text: string }>;
+  truncated: boolean;
+}> {
   return host.wire.workspaceSearch({ query, path, maxResults, cwd });
 }
 
@@ -214,7 +234,12 @@ export async function readWorkspace(
   /** `"directory"` when `path` is a folder: `content` is empty and `entries`
    * holds one level of the listing (the preview renders it as a file list). */
   kind?: "file" | "directory";
-  entries?: Array<{ name: string; path: string; kind: "file" | "directory"; size?: number }>;
+  entries?: Array<{
+    name: string;
+    path: string;
+    kind: "file" | "directory";
+    size?: number;
+  }>;
 }> {
   return host.wire.workspaceRead({ path, cwd });
 }
@@ -240,5 +265,5 @@ export async function initWorkspace(
     filename?: "AGENTS.md" | "CODEPILOT.md";
   },
 ): Promise<{ path: string; created: boolean; skipped: boolean }> {
-  return host.wire.workspaceInit( opts ?? {});
+  return host.wire.workspaceInit(opts ?? {});
 }

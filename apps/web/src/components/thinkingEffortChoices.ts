@@ -7,11 +7,7 @@
  * catalog, then the id heuristic.
  */
 
-import {
-  reasoningEffortChoicesForModel,
-  type ReasoningEffortCaps,
-  type ReasoningEffortChoice,
-} from "../reasoningEffort.js";
+import { reasoningEffortChoicesForModel, type ReasoningEffortCaps, type ReasoningEffortChoice } from "../reasoningEffort.js";
 import { t } from "../i18n.js";
 
 /** Providers whose wire dialect the heuristic keys off. */
@@ -28,11 +24,7 @@ export function capsKey(providerId: string, model: string): string {
   return `${providerId}::${model}`;
 }
 
-export function capsFor(
-  capsByKey: Record<string, ReasoningEffortCaps>,
-  providerId: string,
-  model: string,
-): ReasoningEffortCaps | undefined {
+export function capsFor(capsByKey: Record<string, ReasoningEffortCaps>, providerId: string, model: string): ReasoningEffortCaps | undefined {
   return capsByKey[capsKey(providerId, model)];
 }
 
@@ -43,11 +35,7 @@ export function effortChoices(
   providerId: string,
   capsByKey: Record<string, ReasoningEffortCaps>,
 ): ReasoningEffortChoice[] {
-  return reasoningEffortChoicesForModel(
-    model,
-    providerKind(providerLabel, providerId),
-    capsFor(capsByKey, providerId, model),
-  );
+  return reasoningEffortChoicesForModel(model, providerKind(providerLabel, providerId), capsFor(capsByKey, providerId, model));
 }
 
 export function effortLabel(choice: ReasoningEffortChoice): string {

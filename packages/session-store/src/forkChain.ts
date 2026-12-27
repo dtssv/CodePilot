@@ -19,7 +19,10 @@ import { getSessionsDir, resolveSessionDir, scanSessionsDirSync } from "./paths.
  * whichever layout (flat legacy / date-tiered) the family lives in. */
 function sessionFilePaths(dir: string, id: string): { live: string; cold: string } {
   const base = resolveSessionDir(id, dir);
-  return { live: join(base, `${id}.jsonl`), cold: join(base, `${id}.jsonl.br`) };
+  return {
+    live: join(base, `${id}.jsonl`),
+    cold: join(base, `${id}.jsonl.br`),
+  };
 }
 
 /** Read a session's JSONL whether live (`.jsonl`) or cold (`.jsonl.br`). */
@@ -71,7 +74,8 @@ export function readSessionHeaderLineSync(dir: string, id: string): string {
  * parsed links root-first (own session last). Stops at the first missing
  * ancestor or non-forking header; cycles and depth are capped. */
 function readChainLinksSync(dir: string, id: string): ChainLink[] {
-  const ownParsed = parseSessionLines(readSessionTextSync(dir, id));
+  const ownRaw = readSessionTextSync(dir, id);
+  const ownParsed = parseSessionLines(ownRaw);
   const readLeaf = (linkId: string): string => {
     try {
       return readFileSync(join(resolveSessionDir(linkId, dir), `${linkId}.leaf`), "utf-8").trim();
@@ -79,7 +83,7 @@ function readChainLinksSync(dir: string, id: string): ChainLink[] {
       return "";
     }
   };
-  const links: ChainLink[] = [{ id, parsed: ownParsed, leaf: readLeaf(id) }];
+  const links: ChainLink[] = [{ id, rawText: ownRaw, parsed: ownParsed, leaf: readLeaf(id) }];
   const seen = new Set<string>([id]);
   let origin = ownParsed.forkOrigin;
   while (origin && !seen.has(origin.sessionId) && seen.size <= 32) {
@@ -87,7 +91,12 @@ function readChainLinksSync(dir: string, id: string): ChainLink[] {
     const text = readSessionTextSync(dir, origin.sessionId);
     if (!text) break;
     const parsed = parseSessionLines(text);
-    links.unshift({ id: origin.sessionId, parsed, leaf: readLeaf(origin.sessionId) });
+    links.unshift({
+      id: origin.sessionId,
+      rawText: text,
+      parsed,
+      leaf: readLeaf(origin.sessionId),
+    });
     origin = parsed.forkOrigin;
   }
   return links;
@@ -116,11 +125,7 @@ export function forkParentIdSync(dir: string, id: string): string | undefined {
 
 /** Newest mtime along this session's fork chain, so a parent append also
  * invalidates the child's derived index row. */
-export function forkChainStampSync(
-  dir: string,
-  id: string,
-  seen: Set<string> = new Set(),
-): number {
+export function forkChainStampSync(dir: string, id: string, seen: Set<string> = new Set()): number {
   if (seen.has(id) || seen.size > 32) return 0;
   seen.add(id);
   let stamp = 0;

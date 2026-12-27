@@ -15,14 +15,10 @@ import { z } from "zod";
 import { runAgent } from "@codepilot/agentloop/agent.js";
 import type { AgentDeps } from "@codepilot/agentloop/agent.js";
 import type { Event } from "../src/types.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
-import {
-  applyReplayOverrides,
-  deriveReplayScript,
-  type ReplayScript,
-} from "@codepilot/agentloop/replayScript.js";
+import { applyReplayOverrides, deriveReplayScript, type ReplayScript } from "@codepilot/agentloop/replayScript.js";
 import { ScriptedReplayProvider } from "@codepilot/agentloop/scriptedReplayProvider.js";
 import { normalizeTranscript } from "./helpers/goldenReplay.js";
 
@@ -69,14 +65,18 @@ async function runOnce(
   const artifacts = new ArtifactStore(join(cwd, ".codepilot", "artifacts"));
   const permissions = new PermissionEngine({ permissionMode: "auto-edit" });
 
-  let pruneCalls = 0;
+  let compactCalls = 0;
   const deps: AgentDeps = {
     provider,
     tools,
     artifacts,
     permissions,
     redactText: redactSecrets,
-    config: { provider: "anthropic", autoCompact: true },
+    config: {
+      provider: "anthropic",
+      autoCompact: true,
+      ...(opts.compactAtTurnBoundary ? { contextWindow: 200 } : {}),
+    },
     cwd,
     maxTurns: 8,
     signal: ac.signal,
@@ -85,9 +85,9 @@ async function runOnce(
     },
     ...(opts.compactAtTurnBoundary
       ? {
-          pruneNow: async () => {
-            pruneCalls++;
-            if (pruneCalls !== 2) return null;
+          compactNow: async () => {
+            compactCalls++;
+            if (compactCalls !== 2) return null;
             // Compact everything before the last user message into a summary
             // row — the transition machinery is what matters, not the text.
             const prior = events.filter((e) => e.type === "message" || e.type === "tool_call" || e.type === "tool_result");
@@ -120,7 +120,11 @@ async function runOnce(
 async function deriveAndReplay(
   master: Event[],
   opts: Parameters<typeof runOnce>[1],
-): Promise<{ derived: ReplayScript; replayed: Event[]; replayedResult: readonly Event[] }> {
+): Promise<{
+  derived: ReplayScript;
+  replayed: Event[];
+  replayedResult: readonly Event[];
+}> {
   const derived = deriveReplayScript(master);
   const run = await runOnce(derived, opts);
   return { derived, replayed: run.events, replayedResult: run.resultEvents };
@@ -140,8 +144,17 @@ describe("log-driven replay: derived scripts reproduce the run keylessly", () =>
     const master = await runOnce({
       version: 1,
       entries: [
-        { kind: "throw", chunks: [], error: "replay of a transient provider failure", failureKind: "transient" },
-        { kind: "chunks", chunks: [{ kind: "text", text: "recovered answer" }], finishReason: "stop" },
+        {
+          kind: "throw",
+          chunks: [],
+          error: "replay of a transient provider failure",
+          failureKind: "transient",
+        },
+        {
+          kind: "chunks",
+          chunks: [{ kind: "text", text: "recovered answer" }],
+          finishReason: "stop",
+        },
       ],
     });
     try {
@@ -162,14 +175,23 @@ describe("log-driven replay: derived scripts reproduce the run keylessly", () =>
         entries: [
           {
             kind: "hang",
-            chunks: [{ kind: "tool_call", id: "tc_fixture_cancel", name: "append_log", input: { x: "A" } }],
+            chunks: [
+              {
+                kind: "tool_call",
+                id: "tc_fixture_cancel",
+                name: "append_log",
+                input: { x: "A" },
+              },
+            ],
           },
         ],
       },
       { abortOnToolInput: "A" },
     );
     try {
-      const { derived, replayed } = await deriveAndReplay(master.events, { abortOnToolInput: "A" });
+      const { derived, replayed } = await deriveAndReplay(master.events, {
+        abortOnToolInput: "A",
+      });
       expect(derived.entries.some((e) => e.kind === "hang")).toBe(true);
       expect(comparable(replayed)).toEqual(comparable(master.events));
     } finally {
@@ -184,12 +206,26 @@ describe("log-driven replay: derived scripts reproduce the run keylessly", () =>
         entries: [
           {
             kind: "chunks",
-            chunks: [{ kind: "tool_call", id: "tc_fixture_compact", name: "append_log", input: { x: "B" } }],
+            chunks: [
+              {
+                kind: "tool_call",
+                id: "tc_fixture_compact",
+                name: "append_log",
+                input: { x: "B" },
+              },
+            ],
             finishReason: "tool_use",
           },
           {
             kind: "hang",
-            chunks: [{ kind: "tool_call", id: "tc_fixture_crash", name: "append_log", input: { x: "C" } }],
+            chunks: [
+              {
+                kind: "tool_call",
+                id: "tc_fixture_crash",
+                name: "append_log",
+                input: { x: "C" },
+              },
+            ],
           },
         ],
       },
@@ -216,7 +252,11 @@ describe("replay sidecar overrides", () => {
     const derived: ReplayScript = {
       version: 1,
       entries: [
-        { kind: "chunks", chunks: [{ kind: "text", text: "hi" }], finishReason: "stop" },
+        {
+          kind: "chunks",
+          chunks: [{ kind: "text", text: "hi" }],
+          finishReason: "stop",
+        },
         { kind: "throw", chunks: [], error: "x" },
       ],
     };
@@ -226,14 +266,22 @@ describe("replay sidecar overrides", () => {
       },
     });
     expect(merged.entries[0]).toEqual(derived.entries[0]);
-    expect(merged.entries[1]).toEqual({ kind: "hang", chunks: [{ kind: "text", text: "partial" }] });
+    expect(merged.entries[1]).toEqual({
+      kind: "hang",
+      chunks: [{ kind: "text", text: "partial" }],
+    });
     // Derivation output is not mutated.
     expect(derived.entries[1]!.kind).toBe("throw");
   });
 
   it("derivation ignores compaction control rows and non-assistant noise", () => {
     const events = [
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "go" }] },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "go" }],
+      },
       { type: "compaction", summary: "folded" },
       { type: "checkpoint", ref: "x" },
       {
@@ -245,7 +293,11 @@ describe("replay sidecar overrides", () => {
     ] as never as Event[];
     const script = deriveReplayScript(events);
     expect(script.entries).toEqual([
-      { kind: "chunks", chunks: [{ kind: "text", text: "answer" }], finishReason: "stop" },
+      {
+        kind: "chunks",
+        chunks: [{ kind: "text", text: "answer" }],
+        finishReason: "stop",
+      },
     ]);
   });
 });

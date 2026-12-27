@@ -4,7 +4,7 @@
 // must correct in-loop, so malformed output never reaches the parent silently.
 
 import { z } from "zod";
-import type { ToolDef } from "@codepilot/toolkernel/types.js";
+import type { ToolDef } from "@codepilot/kernel/types.js";
 import { validateAgainstJsonSchema } from "./outcome.js";
 
 const REPORT_RESULT_TOOL = "report_result";
@@ -27,10 +27,7 @@ interface ReportResultCapture {
  * The second successful-valid call is rejected: the first capture wins, which
  * keeps "the result" single-valued by construction.
  */
-export function createReportResultTool(
-  outputSchema: Record<string, unknown>,
-  capture: ReportResultCapture,
-): ToolDef {
+export function createReportResultTool(outputSchema: Record<string, unknown>, capture: ReportResultCapture): ToolDef {
   return {
     name: REPORT_RESULT_TOOL,
     description:
@@ -45,21 +42,19 @@ export function createReportResultTool(
       const payload = (input as { result: unknown }).result;
       if (capture.captured) {
         return {
-          content: "Error: a structured result was already submitted for this run. " +
-            "The first submission stands — end your turn now.",
+          content: "Error: a structured result was already submitted for this run. " + "The first submission stands — end your turn now.",
           isError: true,
         };
       }
       const verdict = validateAgainstJsonSchema(payload, outputSchema);
       if (!verdict.ok) {
-        const listed = verdict.errors.slice(0, 12).map((e) => `- ${e}`).join("\n");
-        const more = verdict.errors.length > 12
-          ? `\n- …and ${verdict.errors.length - 12} more`
-          : "";
+        const listed = verdict.errors
+          .slice(0, 12)
+          .map((e) => `- ${e}`)
+          .join("\n");
+        const more = verdict.errors.length > 12 ? `\n- …and ${verdict.errors.length - 12} more` : "";
         return {
-          content:
-            `Error: the result payload does not conform to the output schema. ` +
-            `Fix every violation and call report_result again:\n${listed}${more}`,
+          content: `Error: the result payload does not conform to the output schema. Fix every violation and call report_result again:\n${listed}${more}`,
           isError: true,
         };
       }

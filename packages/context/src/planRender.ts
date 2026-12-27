@@ -9,8 +9,7 @@ import type { PlanStep } from "@codepilot/contracts/blocks.js";
 export function renderPlanBlock(plan: PlanStep[] | undefined): string {
   if (!plan || plan.length === 0) return "";
   const lines = plan.map((s) => {
-    const mark =
-      s.status === "completed" ? "[x]" : s.status === "in_progress" ? "[~]" : "[ ]";
+    const mark = s.status === "completed" ? "[x]" : s.status === "in_progress" ? "[~]" : "[ ]";
     return `${mark} ${s.id} — ${s.title} (${s.status})`;
   });
   return `<plan>

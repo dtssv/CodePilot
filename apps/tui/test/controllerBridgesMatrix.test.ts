@@ -1,12 +1,8 @@
 // Branch-matrix tests for the UI↔core promise bridges: waiter registration,
 // resolve/dismiss semantics, stale-id tolerance, and listener unsubscribe.
 
-import { describe, it, expect, vi } from "vitest";
-import {
-  createGoalBridge,
-  createQuestionBridge,
-  createPermissionBridge,
-} from "../src/ui/controller.js";
+import { describe, it, expect } from "vitest";
+import { createGoalBridge, createQuestionBridge, createPermissionBridge } from "../src/ui/controller.js";
 
 const qReq = (id = "q1") => ({
   requestId: id,
@@ -155,7 +151,7 @@ describe("createGoalBridge matrix", () => {
   it("unsubscribed listeners stop receiving requests", () => {
     const bridge = createGoalBridge();
     const seen: unknown[] = [];
-    const off = bridge.onPending((sid, req) => seen.push(req));
+    const off = bridge.onPending((_sid, req) => seen.push(req));
     off();
     bridge.request("s1", { objective: "x" } as never);
     expect(seen).toEqual([]);

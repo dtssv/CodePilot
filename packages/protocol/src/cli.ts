@@ -16,6 +16,8 @@ import { cmdUpdate, cmdExport, cmdAcp } from "./cli/update.js";
 import { cmdReplay } from "./cli/replay.js";
 import { buildInfoPayload } from "./buildInfo.js";
 
+export { cmdRun } from "./cli/run.js";
+
 export async function runProtocolCli(rawArgv?: readonly string[]): Promise<number> {
   installProcessGuards();
   const argv = rawArgv ? [...rawArgv] : process.argv.slice(2);
@@ -23,26 +25,23 @@ export async function runProtocolCli(rawArgv?: readonly string[]): Promise<numbe
   // identity and exit BEFORE the update watcher or any engine machinery starts.
   // Legacy binaries do not know this flag — probes must tolerate a timeout.
   if (argv.includes("--build-info")) {
-    process.stdout.write(buildInfoPayload() + "\n");
+    process.stdout.write(`${buildInfoPayload()}\n`);
     return 0;
   }
   if (argv.includes("--help") || argv.includes("-h")) {
-    process.stdout.write(helpText() + "\n");
+    process.stdout.write(`${helpText()}\n`);
     return 0;
   }
-  const skipUpdate =
-    argv.includes("--no-update") ||
-    process.env.CODEPILOT_SKIP_UPDATE === "1" ||
-    process.env.CODEPILOT_NO_UPDATE === "1";
+  const skipUpdate = argv.includes("--no-update") || process.env.CODEPILOT_SKIP_UPDATE === "1" || process.env.CODEPILOT_NO_UPDATE === "1";
   // Background update watcher: once at startup, then every 24h while alive.
   // Skipped for explicit `update` (handled below) and when disabled.
   if (!skipUpdate && argv[0] !== "update" && argv[0] !== "__subagent") {
     startSelfUpdateWatcher();
   }
   if (argv.length === 0) {
- // No args in a TTY → interactive REPL. Non-TTY (pipe/CI) → help.
+    // No args in a TTY → interactive REPL. Non-TTY (pipe/CI) → help.
     if (process.stdin.isTTY) return cmdRepl([], {});
-    process.stdout.write(helpText() + "\n");
+    process.stdout.write(`${helpText()}\n`);
     return 0;
   }
   const { positional, flags } = parseArgs(argv);
@@ -93,21 +92,21 @@ export async function runProtocolCli(rawArgv?: readonly string[]): Promise<numbe
     case "repl":
       return cmdRepl(positional.slice(1), flags);
     case "connect": {
-      const { cmdConnect } = await import("./cli-connect.js");
+      const { cmdConnect } = await import("./cliConnect.js");
       return cmdConnect({
-        url: (flags["connect"] as string) || (flags["url"] as string) || (positional[1] ?? "127.0.0.1:18765"),
-        token: flags["token"] as string | undefined,
-        sessionId: flags["session"] as string | undefined,
-        fresh: flags["new"] === true,
- // `codepilot connect` is an explicit "go follow the session" command,
- // so default to the newest session unless --new or a --session id.
-        attachNewest: flags["new"] !== true,
-        cwd: flags["cwd"] as string | undefined,
+        url: (flags.connect as string) || (flags.url as string) || (positional[1] ?? "127.0.0.1:18765"),
+        token: flags.token as string | undefined,
+        sessionId: flags.session as string | undefined,
+        fresh: flags.new === true,
+        // `codepilot connect` is an explicit "go follow the session" command,
+        // so default to the newest session unless --new or a --session id.
+        attachNewest: flags.new !== true,
+        cwd: flags.cwd as string | undefined,
       });
     }
     default:
- // Unknown command — if it looks like a flags-only invocation
- // (e.g. `codepilot --cwd .`), enter REPL.
+      // Unknown command — if it looks like a flags-only invocation
+      // (e.g. `codepilot --cwd .`), enter REPL.
       if (Object.keys(flags).length > 0 && positional.length === 0) {
         return cmdRepl([], flags);
       }
@@ -122,7 +121,7 @@ export async function runProtocolCli(rawArgv?: readonly string[]): Promise<numbe
 // `import.meta.url`, so the unified entry sets `__CODEPILOT_UNIFIED__` first to
 // suppress this self-exec; the standalone protocol binary leaves it unset.
 function isDirectEntry(): boolean {
-  if ((globalThis as { __CODEPILOT_UNIFIED__?: boolean }).__CODEPILOT_UNIFIED__) {
+  if ((globalThis as { __CODEPILOT_UNIFIED__?: boolean | undefined }).__CODEPILOT_UNIFIED__) {
     return false;
   }
   try {
@@ -138,9 +137,7 @@ if (isDirectEntry()) {
   runProtocolCli().then(
     (code) => process.exit(code),
     (err) => {
-      process.stderr.write(
-        `codepilot: fatal: ${err instanceof Error ? err.stack ?? err.message : String(err)}\n`,
-      );
+      process.stderr.write(`codepilot: fatal: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`);
       process.exit(1);
     },
   );

@@ -1,6 +1,6 @@
 // Trailing-instruction summarisation shape: the handoff template always rides
-// inside the final user turn — replayed-prefix and serialized-transcript paths
-// alike — so no provider ever sees a second cache-breaking system persona.
+// inside the final user turn so no provider ever sees a second cache-breaking
+// system persona.
 
 import { describe, expect, it } from "vitest";
 import { compact } from "@codepilot/context/compaction.js";
@@ -14,15 +14,20 @@ function makeEvents(): Event[] {
       type: "message",
       id: `m${i}`,
       role: "user",
-      content: [{ type: "text", text: "user prompt " + i + " ".repeat(200) }],
+      content: [{ type: "text", text: `user prompt ${i}${" ".repeat(200)}` }],
     });
     events.push({
       type: "message",
       id: `a${i}`,
       role: "assistant",
       content: [
-        { type: "text", text: "answer " + "x".repeat(150) },
-        { type: "tool_use", id: `tc${i}`, name: "bash", input: { command: "ls" } },
+        { type: "text", text: `answer ${"x".repeat(150)}` },
+        {
+          type: "tool_use",
+          id: `tc${i}`,
+          name: "bash",
+          input: { command: "ls" },
+        },
       ],
     } as never);
     events.push({
@@ -37,7 +42,10 @@ function makeEvents(): Event[] {
 
 type CapturedReq = {
   systemPrompt?: string;
-  messages: Array<{ role: string; content: Array<{ type: string; text?: string }> }>;
+  messages: Array<{
+    role: string;
+    content: Array<{ type: string; text?: string }>;
+  }>;
   toolChoice?: string;
 };
 
@@ -55,13 +63,28 @@ function capturingSummariser(capture: { req?: CapturedReq }, reply: string): Cha
 }
 
 const STRUCTURED_REPLY = [
-  "## Goals", "g", "## Concepts", "(none)", "## Key files", "(none)",
-  "## Errors", "(none)", "## Done", "d", "## Pending", "p",
-  "## Current", "c", "## Up next", "u", "## Critical", "(none)",
+  "## Goals",
+  "g",
+  "## Concepts",
+  "(none)",
+  "## Key files",
+  "(none)",
+  "## Errors",
+  "(none)",
+  "## Done",
+  "d",
+  "## Pending",
+  "p",
+  "## Current",
+  "c",
+  "## Up next",
+  "u",
+  "## Critical",
+  "(none)",
 ].join("\n");
 
 describe("summariser instruction shape", () => {
-  it("serialized fallback embeds the transcript and template in one user turn", async () => {
+  it("without a supplied prefix the summariser still replays conversation turns", async () => {
     const capture: { req?: CapturedReq } = {};
     await compact(makeEvents(), {
       contextWindow: 2_000,
@@ -72,11 +95,12 @@ describe("summariser instruction shape", () => {
     });
     const req = capture.req!;
     expect(req.systemPrompt).toBeUndefined();
-    expect(req.messages).toHaveLength(1);
-    const text = req.messages[0]!.content.map((b) => b.text ?? "").join("\n");
-    expect(text).toContain("<conversation-to-summarize>");
-    expect(text).toContain("user prompt 0");
+    expect(req.messages.length).toBeGreaterThan(1);
+    const last = req.messages[req.messages.length - 1]!;
+    const text = last.content.map((b) => b.text ?? "").join("\n");
     expect(text).toContain("Summarize the conversation above");
+    expect(JSON.stringify(req.messages)).toContain("user prompt 0");
+    expect(JSON.stringify(req.messages)).not.toContain("<conversation-to-summarize>");
     expect(req.toolChoice).toBe("none");
   });
 
@@ -91,7 +115,10 @@ describe("summariser instruction shape", () => {
       cacheFriendlyPrefix: {
         messages: [
           { role: "user", content: [{ type: "text", text: "real user turn" }] },
-          { role: "assistant", content: [{ type: "text", text: "real assistant turn" }] },
+          {
+            role: "assistant",
+            content: [{ type: "text", text: "real assistant turn" }],
+          },
         ],
         systemPrompt: "the conversation system prompt",
         promptCacheKey: "sess-1",

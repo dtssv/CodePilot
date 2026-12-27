@@ -1,5 +1,6 @@
 {
   "name": "@codepilot/telemetry",
+  "private": true,
   "version": "1.0.0",
   "description": "Telemetry events, spans, and cost/usage attribution primitives.",
   "type": "module",
@@ -16,21 +17,6 @@
       "source": "./src/audit.ts",
       "types": "./dist/audit.d.ts",
       "import": "./dist/audit.js"
-    },
-    "./auditChain.js": {
-      "source": "./src/auditChain.ts",
-      "types": "./dist/auditChain.d.ts",
-      "import": "./dist/auditChain.js"
-    },
-    "./auditLogger.js": {
-      "source": "./src/auditLogger.ts",
-      "types": "./dist/auditLogger.d.ts",
-      "import": "./dist/auditLogger.js"
-    },
-    "./auditVerify.js": {
-      "source": "./src/auditVerify.ts",
-      "types": "./dist/auditVerify.d.ts",
-      "import": "./dist/auditVerify.js"
     },
     "./logger.js": {
       "source": "./src/logger.ts",
@@ -62,11 +48,13 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@codepilot/contracts": "workspace:*",
-    "@codepilot/trust": "workspace:*"
+    "@codepilot/trust": "workspace:*",
+    "@codepilot/platform": "workspace:*"
   },
   "license": "Apache-2.0"
 }

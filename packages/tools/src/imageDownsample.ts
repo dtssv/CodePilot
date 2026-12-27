@@ -16,7 +16,7 @@ export function probeImageDimensions(buf: Buffer): ImageDimensions | null {
   // PNG: IHDR after 8-byte signature
   if (buf.length >= 24 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
     return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
-  }  // GIF
+  } // GIF
   if (buf.length >= 10 && buf.toString("ascii", 0, 3) === "GIF") {
     return { width: buf.readUInt16LE(6), height: buf.readUInt16LE(8) };
   }
@@ -40,7 +40,10 @@ export function probeImageDimensions(buf: Buffer): ImageDimensions | null {
         (marker >= 0xc9 && marker <= 0xcb) ||
         (marker >= 0xcd && marker <= 0xcf)
       ) {
-        return { height: buf.readUInt16BE(i + 5), width: buf.readUInt16BE(i + 7) };
+        return {
+          height: buf.readUInt16BE(i + 5),
+          width: buf.readUInt16BE(i + 7),
+        };
       }
       i += 2 + len;
     }
@@ -54,7 +57,10 @@ export function probeImageDimensions(buf: Buffer): ImageDimensions | null {
       return { width: w, height: h };
     }
     if (tag === "VP8 " && buf.length >= 30) {
-      return { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff };
+      return {
+        width: buf.readUInt16LE(26) & 0x3fff,
+        height: buf.readUInt16LE(28) & 0x3fff,
+      };
     }
   }
   return null;
@@ -73,20 +79,22 @@ export function mediaTypeForImageBuffer(buf: Buffer, fallback: string): string {
   return fallback;
 }
 
-function needsDownsample(buf: Buffer, maxBytes: number): {
+function needsDownsample(
+  buf: Buffer,
+  maxBytes: number,
+): {
   needed: boolean;
   dims: ImageDimensions | null;
 } {
   const dims = probeImageDimensions(buf);
   const tooBigBytes = buf.length > maxBytes;
-  const tooBigDims =
-    dims !== null && Math.max(dims.width, dims.height) > IMAGE_MAX_DIMENSION;
+  const tooBigDims = dims !== null && Math.max(dims.width, dims.height) > IMAGE_MAX_DIMENSION;
   return { needed: tooBigBytes || tooBigDims, dims };
 }
 
 async function runHost(bin: string, args: string[]): Promise<boolean> {
   return new Promise((resolve) => {
-    let child;
+    let child: ReturnType<typeof spawn>;
     try {
       child = spawn(bin, args, { stdio: "ignore" });
     } catch {
@@ -162,14 +170,19 @@ export async function maybeDownsampleImage(
 ): Promise<{
   buf: Buffer;
   downscaled: boolean;
-  original?: ImageDimensions;
-  prepared?: ImageDimensions;
-  tool?: string;
-  error?: string;
+  original?: ImageDimensions | undefined;
+  prepared?: ImageDimensions | undefined;
+  tool?: string | undefined;
+  error?: string | undefined;
 }> {
   const { needed, dims } = needsDownsample(buf, maxBytes);
   if (!needed) {
-    return { buf, downscaled: false, original: dims ?? undefined, prepared: dims ?? undefined };
+    return {
+      buf,
+      downscaled: false,
+      original: dims ?? undefined,
+      prepared: dims ?? undefined,
+    };
   }
 
   const ext = extname(pathHint).toLowerCase() || ".png";
@@ -185,9 +198,7 @@ export async function maybeDownsampleImage(
       // sips -Z sets the max dimension to EXACTLY N (it upscales smaller
       // images — unlike magick's `>` guard), so clamp to the current size:
       // a resize that grows the pixels would only grow the bytes.
-      const target = dims
-        ? Math.min(IMAGE_MAX_DIMENSION, Math.max(dims.width, dims.height))
-        : IMAGE_MAX_DIMENSION;
+      const target = dims ? Math.min(IMAGE_MAX_DIMENSION, Math.max(dims.width, dims.height)) : IMAGE_MAX_DIMENSION;
       ok = await runHost("sips", ["-Z", String(target), src, "--out", dst]);
       if (ok) tool = "sips";
     }
@@ -223,9 +234,7 @@ export async function maybeDownsampleImage(
         buf,
         downscaled: false,
         original: dims ?? undefined,
-        error:
-          `image exceeds ${maxBytes.toLocaleString()} bytes or ${IMAGE_MAX_DIMENSION}px and no ` +
-          `host downsampler (sips/magick/convert) succeeded`,
+        error: `image exceeds ${maxBytes.toLocaleString()} bytes or ${IMAGE_MAX_DIMENSION}px and no host downsampler (sips/magick/convert) succeeded`,
       };
     }
     const out = await readFile(dst);

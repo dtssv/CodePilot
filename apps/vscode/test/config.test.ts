@@ -26,11 +26,10 @@ describe("SettingsStore", () => {
   });
 
   it("reads configured values", () => {
-    (vscode as unknown as { __setConfig(k: string, v: unknown): void }).__setConfig(
-      "codepilot.serverPath",
-      "/usr/local/bin/codepilot",
-    );
-    const mock = vscode as unknown as { __setConfig(k: string, v: unknown): void };
+    (vscode as unknown as { __setConfig(k: string, v: unknown): void }).__setConfig("codepilot.serverPath", "/usr/local/bin/codepilot");
+    const mock = vscode as unknown as {
+      __setConfig(k: string, v: unknown): void;
+    };
     mock.__setConfig("codepilot.permissionMode", "yolo");
     mock.__setConfig("codepilot.model", "claude-sonnet-4.5");
     mock.__setConfig("codepilot.provider", "anthropic");
@@ -216,9 +215,9 @@ describe("StatusBar", () => {
     bar.setState("ready");
 
     bar.addUsage({ input: 10, output: 5 });
- // No cost field yet — the status line should not show a "$<number>" cost
- // segment. (It still contains "$(check)" — the theme-icon glyph — which
- // is unrelated, so we check for the cost pattern, not the bare "$" char.)
+    // No cost field yet — the status line should not show a "$<number>" cost
+    // segment. (It still contains "$(check)" — the theme-icon glyph — which
+    // is unrelated, so we check for the cost pattern, not the bare "$" char.)
     expect(lastItem().text).not.toMatch(/\$\d/);
 
     bar.addUsage({ costUSD: 0.01234 });

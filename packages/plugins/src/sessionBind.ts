@@ -1,8 +1,8 @@
 // Plugin runtime toolkit: context transform, event sink, and contributed tools.
 
-import type { PluginToolDef } from "@codepilot/agentkernel/runtimeContract.js";
+import type { PluginToolDef } from "@codepilot/kernel/runtimeContract.js";
 import type { ProviderMessage } from "@codepilot/contracts/chatProvider.js";
-import type { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import type { ToolRegistry } from "@codepilot/kernel/types.js";
 import { BoundedSinkQueue, type SessionEventSink } from "@codepilot/session-store/sink.js";
 import { jsonSchemaToZod } from "@codepilot/mcp/jsonSchema.js";
 import { validatePluginToolDef } from "./toolDefValidation.js";
@@ -11,10 +11,11 @@ import { validatePluginToolDef } from "./toolDefValidation.js";
 const PLUGIN_TOOL_TIMEOUT_MS = 60_000;
 
 export type PluginHost = {
-  pluginContextTransform:
-    | ((view: ProviderMessage[]) => ProviderMessage[])
-    | undefined;
+  pluginState: {
+    setContextTransform(transform: ((view: ProviderMessage[]) => ProviderMessage[]) | undefined): void;
+  };
   eventSink: BoundedSinkQueue | undefined;
+  setEventSink(value: BoundedSinkQueue | undefined): void;
   toolRegistry: ToolRegistry;
 };
 
@@ -26,11 +27,8 @@ export type PluginHost = {
  * untransformed view on any problem (fail-soft). Setting it again replaces
  * the previous transform.
  */
-export function setPluginContextTransform(
-  host: PluginHost,
-  transform: (view: ProviderMessage[]) => ProviderMessage[],
-): void {
-  host.pluginContextTransform = transform;
+export function setPluginContextTransform(host: PluginHost, transform: (view: ProviderMessage[]) => ProviderMessage[]): void {
+  host.pluginState.setContextTransform(transform);
 }
 
 /**
@@ -41,15 +39,13 @@ export function setPluginContextTransform(
  * new one. The ABI `PluginEventSink` is the structural twin of
  * `SessionEventSink`, so it is stored directly.
  */
-export function registerPluginEventSink(
-  host: PluginHost,
-  sink: SessionEventSink,
-): void {
+export function registerPluginEventSink(host: PluginHost, sink: SessionEventSink): void {
   const prev = host.eventSink;
-  host.eventSink = new BoundedSinkQueue(sink, {
-    onError: (err) =>
-      process.stderr.write(`[session] event sink error: ${err.message}\n`),
-  });
+  host.setEventSink(
+    new BoundedSinkQueue(sink, {
+      onError: (err) => process.stderr.write(`[session] event sink error: ${err.message}\n`),
+    }),
+  );
   if (prev) void prev.close();
 }
 
@@ -62,7 +58,11 @@ export function registerPluginEventSink(
  * tool of the same name — the first registration wins and later ones are
  * rejected with a warning, so a plugin cannot silently hijack `bash`/`read_file`.
  */
-export function registerPluginTool(host: PluginHost, def: PluginToolDef, opts: { pluginName?: string } = {}): import("@codepilot/contracts/registration.js").RegistrationHandle | null {
+export function registerPluginTool(
+  host: PluginHost,
+  def: PluginToolDef,
+  opts: { pluginName?: string | undefined } = {},
+): import("@codepilot/contracts/registration.js").RegistrationHandle | null {
   // Deep validation: wire-incompatible definitions fail fast here with
   // plugin attribution instead of deep inside a provider request. Errors
   // refuse registration; warnings surface but do not block.
@@ -78,15 +78,10 @@ export function registerPluginTool(host: PluginHost, def: PluginToolDef, opts: {
   const name = typeof def?.name === "string" ? def.name.trim() : "";
   if (!name) throw new Error("plugin tool is missing a name");
   if (host.toolRegistry.get(name)) {
-    process.stderr.write(
-      `[session] plugin tool "${name}" ignored — a tool with that name already exists\n`,
-    );
+    process.stderr.write(`[session] plugin tool "${name}" ignored — a tool with that name already exists\n`);
     return null;
   }
-  const schema =
-    def.parameters && typeof def.parameters === "object"
-      ? def.parameters
-      : { type: "object", properties: {} };
+  const schema = def.parameters && typeof def.parameters === "object" ? def.parameters : { type: "object", properties: {} };
   return host.toolRegistry.register({
     name,
     description: typeof def.description === "string" ? def.description : "",
@@ -105,20 +100,19 @@ export function registerPluginTool(host: PluginHost, def: PluginToolDef, opts: {
       const timeoutMs = PLUGIN_TOOL_TIMEOUT_MS;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timeoutPromise = new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error(`plugin tool "${name}" timed out after ${timeoutMs}ms`)),
-          timeoutMs,
-        );
+        timer = setTimeout(() => reject(new Error(`plugin tool "${name}" timed out after ${timeoutMs}ms`)), timeoutMs);
         timer.unref?.();
       });
       try {
         const r = await Promise.race([
-          def.execute(input, { cwd: ctx.cwd, signal: ctx.signal }),
+          def.execute(input, {
+            cwd: ctx.cwd,
+            ...(ctx.signal ? { signal: ctx.signal } : {}),
+          }),
           timeoutPromise,
         ]);
         return {
-          content:
-            typeof r?.content === "string" ? r.content : String(r?.content ?? ""),
+          content: typeof r?.content === "string" ? r.content : String(r?.content ?? ""),
           isError: r?.isError === true,
         };
       } catch (err) {

@@ -1,0 +1,39 @@
+import { describe, expect, it } from "vitest";
+import { makeUnparsedInput, readUnparsedInput, UNPARSED_INPUT_TYPE } from "@codepilot/contracts/unparsedInput.js";
+import { hasUnparsedInput } from "../src/agentResume.js";
+import type { ToolUseBlock } from "@codepilot/contracts/blocks.js";
+
+function tc(input: unknown): ToolUseBlock {
+  return { type: "tool_use", id: "t1", name: "x", input } as ToolUseBlock;
+}
+
+describe("unparsed tool input typed representation", () => {
+  it("round-trips the typed sentinel", () => {
+    const u = makeUnparsedInput('{"broken": ');
+    expect(u.$type).toBe(UNPARSED_INPUT_TYPE);
+    expect(readUnparsedInput(u)).toBe('{"broken": ');
+    expect(hasUnparsedInput(tc(u))).toBe(true);
+  });
+
+  it("recognises the legacy single-key {__raw} shape from persisted transcripts", () => {
+    expect(readUnparsedInput({ __raw: "raw text" })).toBe("raw text");
+    expect(hasUnparsedInput(tc({ __raw: "raw text" }))).toBe(true);
+  });
+
+  it("detects multi-key legacy variants", () => {
+    // The shape-guessing detector must not let {__raw, extra} evade the
+    // malformed-call guard.
+    expect(hasUnparsedInput(tc({ __raw: "raw", extra: 1 }))).toBe(true);
+  });
+
+  it("detects tagged sentinels regardless of additional keys", () => {
+    expect(hasUnparsedInput(tc({ ...makeUnparsedInput("r"), extra: 1 }))).toBe(true);
+  });
+
+  it("returns null for normally-parsed argument objects", () => {
+    expect(readUnparsedInput({ command: "ls" })).toBeNull();
+    expect(readUnparsedInput(null)).toBeNull();
+    expect(readUnparsedInput("string")).toBeNull();
+    expect(hasUnparsedInput(tc({ command: "ls" }))).toBe(false);
+  });
+});

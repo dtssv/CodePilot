@@ -6,13 +6,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readImageTool } from "@codepilot/tools/read_image.js";
-import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agent-messages.js";
+import { readImageTool } from "@codepilot/tools/readImage.js";
+import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agentMessages.js";
 import { buildOpenAIMessages, buildResponsesInput } from "@codepilot/providers/openai.js";
 import { toGeminiContents } from "@codepilot/providers/gemini.js";
 import { toAnthropicMessage } from "@codepilot/providers/anthropicWire.js";
 import type { ProviderMessage } from "@codepilot/contracts/chatProvider.js";
-import type { ToolContext } from "@codepilot/toolkernel/types.js";
+import type { ToolContext } from "@codepilot/kernel/types.js";
 import type { Event } from "../src/types.js";
 
 const dirs: string[] = [];
@@ -90,7 +90,12 @@ describe("transcript conversion", () => {
     const msgs = compactTranscriptToProviderMessages(events, "");
     expect(msgs[0]!.content).toEqual([
       { type: "text", text: "read these" },
-      { type: "document", mediaType: "application/pdf", base64: "UERG", fileName: "a.pdf" },
+      {
+        type: "document",
+        mediaType: "application/pdf",
+        base64: "UERG",
+        fileName: "a.pdf",
+      },
       { type: "image", mediaType: "image/png", base64: "AAAA" },
     ]);
   });
@@ -100,26 +105,48 @@ const pdfMessage: ProviderMessage = {
   role: "user",
   content: [
     { type: "text", text: "summarize" },
-    { type: "document", mediaType: "application/pdf", base64: "UERG", fileName: "spec.pdf" },
+    {
+      type: "document",
+      mediaType: "application/pdf",
+      base64: "UERG",
+      fileName: "spec.pdf",
+    },
   ],
 };
 
 describe("provider translation", () => {
   it("anthropic emits a document content block", () => {
-    const out = toAnthropicMessage(pdfMessage) as { content: Array<Record<string, unknown>> };
-    const doc = out.content.find((c) => c.type === "document") as { source: Record<string, unknown> };
+    const out = toAnthropicMessage(pdfMessage) as {
+      content: Array<Record<string, unknown>>;
+    };
+    const doc = out.content.find((c) => c.type === "document") as {
+      source: Record<string, unknown>;
+    };
     expect(doc).toBeDefined();
-    expect(doc.source).toMatchObject({ type: "base64", media_type: "application/pdf", data: "UERG" });
+    expect(doc.source).toMatchObject({
+      type: "base64",
+      media_type: "application/pdf",
+      data: "UERG",
+    });
   });
 
   it("gemini emits inlineData with the pdf mime type", () => {
-    const out = toGeminiContents([pdfMessage]) as Array<{ parts: Array<Record<string, unknown>> }>;
-    const inline = out[0]!.parts.find((p) => p.inlineData) as { inlineData: Record<string, unknown> };
-    expect(inline.inlineData).toMatchObject({ mimeType: "application/pdf", data: "UERG" });
+    const out = toGeminiContents([pdfMessage]) as Array<{
+      parts: Array<Record<string, unknown>>;
+    }>;
+    const inline = out[0]!.parts.find((p) => p.inlineData) as {
+      inlineData: Record<string, unknown>;
+    };
+    expect(inline.inlineData).toMatchObject({
+      mimeType: "application/pdf",
+      data: "UERG",
+    });
   });
 
   it("openai chat dialect emits a file content part", () => {
-    const out = buildOpenAIMessages(undefined, [pdfMessage]) as Array<{ content: Array<Record<string, unknown>> }>;
+    const out = buildOpenAIMessages(undefined, [pdfMessage]) as Array<{
+      content: Array<Record<string, unknown>>;
+    }>;
     const user = out.find((m) => Array.isArray(m.content));
     const file = (user!.content as Array<Record<string, unknown>>).find((c) => c.type === "file") as {
       file: Record<string, unknown>;
@@ -141,16 +168,19 @@ describe("provider translation", () => {
 
 describe("read_file PDF pass-through", () => {
   it("attaches pdfs as documents instead of refusing binary content", async () => {
-    const { readFileTool } = await import("@codepilot/tools/read_file.js");
+    const { readFileTool } = await import("@codepilot/tools/readFile.js");
     const root = workspace();
     writeFileSync(join(root, "paper.pdf"), PDF_BYTES);
     const result = await readFileTool.execute({ path: "paper.pdf" }, toolCtx(root));
     expect(result.isError).toBeFalsy();
-    expect(result.images?.[0]).toMatchObject({ mediaType: "application/pdf", fileName: "paper.pdf" });
+    expect(result.images?.[0]).toMatchObject({
+      mediaType: "application/pdf",
+      fileName: "paper.pdf",
+    });
   });
 
   it("keeps non-pdf binary files on the honest refusal path", async () => {
-    const { readFileTool } = await import("@codepilot/tools/read_file.js");
+    const { readFileTool } = await import("@codepilot/tools/readFile.js");
     const root = workspace();
     writeFileSync(join(root, "blob.bin"), Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0]), Buffer.alloc(2048, 1)]));
     const result = await readFileTool.execute({ path: "blob.bin" }, toolCtx(root));

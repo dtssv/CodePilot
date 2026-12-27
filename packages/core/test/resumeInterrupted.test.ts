@@ -4,9 +4,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Session } from "../src/session/session.js";
-import { interruptedClaimResumeNote, summarizeInterruptedToolCheckpoint } from "../src/session/session-claims.js";
-import { sessionPath, SESSIONS_DIR } from "../src/session/session-utils.js";
+import { Session } from "@codepilot/session/session.js";
+import { interruptedClaimResumeNote, summarizeInterruptedToolCheckpoint } from "@codepilot/session/sessionClaims.js";
+import { sessionPath, SESSIONS_DIR } from "@codepilot/session/sessionUtils.js";
 import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 
@@ -22,11 +22,7 @@ const silentProvider: ChatProvider = {
 
 function seedSession(id: string, events: Event[]): void {
   mkdirSync(SESSIONS_DIR, { recursive: true });
-  writeFileSync(
-    sessionPath(id),
-    events.map((e) => JSON.stringify(e)).join("\n") + "\n",
-    "utf-8",
-  );
+  writeFileSync(sessionPath(id), `${events.map((e) => JSON.stringify(e)).join("\n")}\n`, "utf-8");
 }
 
 function cleanup(id: string): void {
@@ -118,9 +114,21 @@ describe("Session.resumeInterrupted", () => {
         type: "message",
         id: "a1",
         role: "assistant",
-        content: [{ type: "tool_use", id: "c1", name: "read_file", input: { path: "a.ts" } }],
+        content: [
+          {
+            type: "tool_use",
+            id: "c1",
+            name: "read_file",
+            input: { path: "a.ts" },
+          },
+        ],
       },
-      { type: "tool_call", id: "c1", name: "read_file", input: { path: "a.ts" } },
+      {
+        type: "tool_call",
+        id: "c1",
+        name: "read_file",
+        input: { path: "a.ts" },
+      },
       { type: "tool_started", toolCallId: "c1", name: "read_file" },
       {
         type: "status",
@@ -154,43 +162,88 @@ describe("Session.resumeInterrupted", () => {
     });
     await session.lifecycle.init();
     const events = session.history.getEvents();
-    const sealed = events.find(
-      (e) => e.type === "tool_result" && e.toolCallId === "c1",
-    );
+    const sealed = events.find((e) => e.type === "tool_result" && e.toolCallId === "c1");
     expect(sealed && sealed.type === "tool_result" && sealed.isError).toBe(true);
-    expect(
-      sealed && sealed.type === "tool_result" && sealed.content,
-    ).toMatch(/replay-safe/i);
+    expect(sealed && sealed.type === "tool_result" && sealed.content).toMatch(/replay-safe/i);
   });
 
   it("classifies interrupted tool calls via structured replay policy instead of copy substring", () => {
     const events: Event[] = [
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "go" }] },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "go" }],
+      },
       {
         type: "message",
         id: "a1",
         role: "assistant",
         content: [
-          { type: "tool_use", id: "c1", name: "read_file", input: { path: "a.ts" } },
-          { type: "tool_use", id: "c2", name: "bash", input: { command: "rm -rf tmp" } },
+          {
+            type: "tool_use",
+            id: "c1",
+            name: "read_file",
+            input: { path: "a.ts" },
+          },
+          {
+            type: "tool_use",
+            id: "c2",
+            name: "bash",
+            input: { command: "rm -rf tmp" },
+          },
         ],
       },
-      { type: "tool_result", toolCallId: "c1", name: "read_file", content: "[interrupted by crash]", isError: true },
-      { type: "tool_result", toolCallId: "c2", name: "bash", content: "[interrupted by crash]", isError: true },
+      {
+        type: "tool_result",
+        toolCallId: "c1",
+        name: "read_file",
+        content: "[interrupted by crash]",
+        isError: true,
+      },
+      {
+        type: "tool_result",
+        toolCallId: "c2",
+        name: "bash",
+        content: "[interrupted by crash]",
+        isError: true,
+      },
     ];
-    const summary = summarizeInterruptedToolCheckpoint(events, (name) =>
-      name === "read_file" ? "safe" : "verify",
-    );
+    const summary = summarizeInterruptedToolCheckpoint(events, (name) => (name === "read_file" ? "safe" : "verify"));
     expect(summary.replaySafe.map((c) => c.id)).toEqual(["c1"]);
     expect(summary.needsVerify.map((c) => c.id)).toEqual(["c2"]);
   });
 
   it("classifies nested canonical invocations for interrupted-run resume context", () => {
     const events: Event[] = [
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "go" }] },
-      { type: "tool_invocation", invocationId: "n_done", parentToolCallId: "outer", name: "write_file", phase: "started" },
-      { type: "tool_invocation", invocationId: "n_done", parentToolCallId: "outer", name: "write_file", phase: "finished", ok: true },
-      { type: "tool_invocation", invocationId: "n_read", parentToolCallId: "outer", name: "read_file", phase: "started" },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "go" }],
+      },
+      {
+        type: "tool_invocation",
+        invocationId: "n_done",
+        parentToolCallId: "outer",
+        name: "write_file",
+        phase: "started",
+      },
+      {
+        type: "tool_invocation",
+        invocationId: "n_done",
+        parentToolCallId: "outer",
+        name: "write_file",
+        phase: "finished",
+        ok: true,
+      },
+      {
+        type: "tool_invocation",
+        invocationId: "n_read",
+        parentToolCallId: "outer",
+        name: "read_file",
+        phase: "started",
+      },
       {
         type: "tool_invocation",
         invocationId: "n_read",
@@ -200,7 +253,13 @@ describe("Session.resumeInterrupted", () => {
         ok: false,
         error: { code: "interrupted", retryable: true, origin: "runtime" },
       },
-      { type: "tool_invocation", invocationId: "n_write", parentToolCallId: "outer", name: "write_file", phase: "started" },
+      {
+        type: "tool_invocation",
+        invocationId: "n_write",
+        parentToolCallId: "outer",
+        name: "write_file",
+        phase: "started",
+      },
       {
         type: "tool_invocation",
         invocationId: "n_write",
@@ -211,9 +270,7 @@ describe("Session.resumeInterrupted", () => {
         error: { code: "outcome_unknown", retryable: false, origin: "runtime" },
       },
     ];
-    const summary = summarizeInterruptedToolCheckpoint(events, (name) =>
-      name === "read_file" ? "safe" : "verify",
-    );
+    const summary = summarizeInterruptedToolCheckpoint(events, (name) => (name === "read_file" ? "safe" : "verify"));
     expect(summary.nestedCompleted.map((c) => c.id)).toEqual(["n_done"]);
     expect(summary.nestedReplaySafe.map((c) => c.id)).toEqual(["n_read"]);
     expect(summary.nestedNeedsVerify.map((c) => c.id)).toEqual(["n_write"]);

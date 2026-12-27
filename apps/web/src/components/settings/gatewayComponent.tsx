@@ -5,25 +5,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Toggle } from "../Toggle.js";
 import { t } from "../../i18n.js";
-import type {
-  Codepilot,
-} from "../../state/useCodepilot.js";
-import type {
-  GatewayInfo,
-  GatewayModelInfo,
-  GatewayStats,
-  GatewayTokenInfo,
-} from "../../protocol/clientGateway.js";
+import type { Codepilot } from "../../state/useCodepilot.js";
+import type { GatewayInfo, GatewayModelInfo, GatewayStats, GatewayTokenInfo } from "../../protocol/clientGateway.js";
 import { XIcon } from "../Icons.js";
 import { resolveServeUrl } from "./helpers.js";
 import { PROTOCOLS, StatsTable, TOKEN_LIFETIMES, WINDOWS, addBucket, compact, emptyAgg, expired, groupBy, num, pct } from "./gatewayStats.js";
 import type { Agg, ProtocolPreset } from "./gatewayStats.js";
 
-export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
+function useGatewayData(client: Codepilot["client"]) {
   // `useCodepilot()` builds a fresh object every render, so `cp` is never a
   // stable dep — an effect keyed on it re-fires each render and loops forever.
   // `client` is the stable handle; depend on that instead.
-  const client = cp.client;
   const [info, setInfo] = useState<GatewayInfo | null>(null);
   const [draft, setDraft] = useState<GatewayInfo | null>(null);
   const [stats, setStats] = useState<GatewayStats | null>(null);
@@ -130,10 +122,7 @@ export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
   const mint = useCallback(async (): Promise<void> => {
     setBusy(true);
     try {
-      const res = await client.createGatewayToken(
-        mintLabel.trim() || undefined,
-        mintDays || undefined,
-      );
+      const res = await client.createGatewayToken(mintLabel.trim() || undefined, mintDays || undefined);
       setInfo(res.gateway);
       setDraft(res.gateway);
       setPlaintext((cur) => ({ ...cur, [res.id]: res.token }));
@@ -164,14 +153,441 @@ export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
     [client],
   );
 
+  const patchDraft = (patch: Partial<GatewayInfo>): void => {
+    setDraft((cur) => (cur ? { ...cur, ...patch } : cur));
+  };
+
+  return {
+    info,
+    draft,
+    stats,
+    days,
+    setDays,
+    error,
+    busy,
+    copiedKey,
+    selectedId,
+    setSelectedId,
+    plaintext,
+    protocolId,
+    setProtocolId,
+    mintOpen,
+    setMintOpen,
+    mintLabel,
+    setMintLabel,
+    mintDays,
+    setMintDays,
+    copy,
+    load,
+    save,
+    mint,
+    revoke,
+    patchDraft,
+  };
+}
+
+type GatewayData = ReturnType<typeof useGatewayData>;
+
+function GatewayEndpointSection({
+  gw,
+  draft,
+  protocol,
+  gatewayUrl,
+  anyDialectUrl,
+  modelsUrl,
+  curlExample,
+}: {
+  gw: GatewayData;
+  draft: GatewayInfo;
+  protocol: ProtocolPreset;
+  gatewayUrl: string;
+  anyDialectUrl: string;
+  modelsUrl: string;
+  curlExample: string;
+}): React.ReactElement {
+  return (
+    <section className="cp-card p-3">
+      <div className="flex items-center justify-between gap-3">
+        <div className="cp-eyebrow">{t("Endpoint")}</div>
+        <div className="flex items-center gap-2">
+          <span className="flex items-center gap-2 text-[12px] text-[var(--color-ink-dim)]">
+            {t("Enable gateway")}
+            <Toggle checked={draft.enabled} onChange={(next) => gw.patchDraft({ enabled: next })} />
+          </span>
+          <button type="button" className="cp-btn-primary" disabled={gw.busy} onClick={() => void gw.save()}>
+            {t("Save")}
+          </button>
+          <button type="button" className="cp-btn-ghost" disabled={gw.busy} onClick={() => void gw.load()}>
+            {t("Reset")}
+          </button>
+        </div>
+      </div>
+
+      <div className="mt-2 flex items-center gap-2">
+        <span className="w-20 shrink-0 text-[11px] text-[var(--color-ink-faint)]">{t("Protocol")}</span>
+        <select
+          className="cp-input min-w-0 flex-1 py-1.5 text-[12px]"
+          aria-label={t("Protocol")}
+          value={protocol.id}
+          onChange={(e) => gw.setProtocolId(e.target.value as ProtocolPreset["id"])}
+        >
+          {PROTOCOLS.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="mt-2 space-y-1.5">
+        {[
+          { key: "endpoint", label: t("Endpoint"), value: gatewayUrl },
+          { key: "any", label: t("Any dialect"), value: anyDialectUrl },
+          { key: "models", label: t("Model list"), value: modelsUrl },
+        ].map((row) => (
+          <div key={row.key} className="flex items-center gap-2">
+            <span className="w-20 shrink-0 text-[11px] text-[var(--color-ink-faint)]">{row.label}</span>
+            <code className="min-w-0 flex-1 select-all truncate rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2 py-1.5 font-mono text-[11px] text-[var(--color-ink)]">
+              {row.value}
+            </code>
+            <button type="button" className="cp-btn-ghost shrink-0" onClick={() => void gw.copy(row.key, row.value)}>
+              {gw.copiedKey === row.key ? t("Copied") : t("Copy")}
+            </button>
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-2 flex items-start gap-2">
+        <pre className="min-w-0 flex-1 select-all overflow-x-auto rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2 py-1.5 font-mono text-[11px] leading-relaxed text-[var(--color-ink-dim)]">
+          {curlExample}
+        </pre>
+        <button type="button" className="cp-btn-ghost shrink-0" onClick={() => void gw.copy("curl", curlExample)}>
+          {gw.copiedKey === "curl" ? t("Copied") : t("Copy")}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function GatewayTokensSection({ gw }: { gw: GatewayData }): React.ReactElement {
+  const tokens = gw.info?.tokens ?? [];
+
+  return (
+    <section className="cp-card p-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <div className="cp-eyebrow">{t("Access tokens")}</div>
+          <span className="cp-chip">{tokens.length}</span>
+        </div>
+        <button type="button" className="cp-btn-ghost" disabled={gw.busy} onClick={() => gw.setMintOpen(true)}>
+          {t("New token")}
+        </button>
+      </div>
+      <div className="mt-1 text-[11px] text-[var(--color-ink-faint)]">{t("Tokens are stored encrypted and can be copied at any time.")}</div>
+
+      <div className="mt-2 space-y-1.5">
+        {tokens.length === 0 && <div className="text-[12px] text-[var(--color-ink-dim)]">{t("No tokens. A loopback-only gateway may run without one.")}</div>}
+        {tokens.map((tok) => {
+          const value = gw.plaintext[tok.id];
+          return (
+            <div key={tok.id} className="rounded-sm border border-[var(--color-edge-subtle)] px-2.5 py-1.5">
+              <div className="flex items-center gap-2">
+                <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--color-ink)]">{tok.label ?? tok.id}</span>
+                <span className="shrink-0 text-[11px] text-[var(--color-ink-faint)]">
+                  {t("Created")} {tok.createdAt.slice(0, 10)}
+                </span>
+                <span className={`shrink-0 text-[11px] ${expired(tok.expiresAt) ? "text-[var(--color-remove)]" : "text-[var(--color-ink-faint)]"}`}>
+                  {tok.expiresAt ? `${t("Expires")} ${tok.expiresAt.slice(0, 10)}` : t("Never expires")}
+                </span>
+                <button type="button" className="cp-btn-ghost shrink-0" disabled={gw.busy} onClick={() => void gw.revoke(tok.id)}>
+                  {t("Delete")}
+                </button>
+              </div>
+              <div className="mt-1 flex items-center gap-2">
+                <code className="min-w-0 flex-1 select-all truncate rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2 py-1 font-mono text-[11px] text-[var(--color-ink-dim)]">
+                  {value ?? `••••${tok.hint ?? ""}`}
+                </code>
+                {value ? (
+                  <button type="button" className="cp-btn-ghost shrink-0" onClick={() => void gw.copy(`token:${tok.id}`, value)}>
+                    {gw.copiedKey === `token:${tok.id}` ? t("Copied") : t("Copy")}
+                  </button>
+                ) : (
+                  <span className="shrink-0 text-[11px] text-[var(--color-ink-faint)]">{t("Re-mint to copy")}</span>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function GatewayMintDialog({ gw }: { gw: GatewayData }): React.ReactElement {
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm" onClick={() => gw.setMintOpen(false)}>
+      <div
+        className="w-full max-w-sm animate-fade-in overflow-hidden rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface)] shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("New token")}
+      >
+        <div className="flex h-11 items-center gap-2 border-b border-[var(--color-edge-subtle)] px-4">
+          <div className="min-w-0 flex-1 text-[13px] font-semibold text-[var(--color-ink)]">{t("New token")}</div>
+          <button type="button" className="cp-icon-btn" title={t("Close")} onClick={() => gw.setMintOpen(false)}>
+            <XIcon className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="space-y-3 p-4">
+          <label className="block">
+            <span className="cp-eyebrow">{t("Name")}</span>
+            <input
+              className="cp-input mt-0.5 w-full text-[13px]"
+              value={gw.mintLabel}
+              placeholder={t("Optional")}
+              onChange={(e) => gw.setMintLabel(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !gw.busy) void gw.mint();
+              }}
+            />
+          </label>
+          <label className="block">
+            <span className="cp-eyebrow">{t("Expires")}</span>
+            <select className="cp-input mt-0.5 w-full text-[13px]" value={gw.mintDays} onChange={(e) => gw.setMintDays(Number(e.target.value))}>
+              {TOKEN_LIFETIMES.map((d) => (
+                <option key={d} value={d}>
+                  {d === 0 ? t("Never expires") : t("Expires in N days").replace("N", String(d))}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-[var(--color-edge-subtle)] px-4 py-3">
+          <button type="button" className="cp-btn-ghost" onClick={() => gw.setMintOpen(false)}>
+            {t("Cancel")}
+          </button>
+          <button type="button" className="cp-btn-primary" disabled={gw.busy} onClick={() => void gw.mint()}>
+            {t("Create")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function GatewayModelsSection({
+  gw,
+  draft,
+  modelGroups,
+  selectedModel,
+}: {
+  gw: GatewayData;
+  draft: GatewayInfo;
+  modelGroups: { id: string; label: string; rows: GatewayModelInfo[] }[];
+  selectedModel: GatewayModelInfo | undefined;
+}): React.ReactElement {
+  const models = draft.models ?? [];
+
+  return (
+    <section className="cp-card p-3">
+      <div className="flex items-center gap-2">
+        <div className="cp-eyebrow">{t("Models")}</div>
+        <span className="cp-chip">{models.length}</span>
+      </div>
+
+      {models.length === 0 ? (
+        <div className="mt-2 text-[12px] text-[var(--color-ink-dim)]">{t("No models configured yet. Add a provider under Models and it appears here.")}</div>
+      ) : (
+        <>
+          <div className="mt-2 flex items-center gap-2">
+            <select
+              className="cp-input min-w-0 flex-1 py-1.5 text-[12px]"
+              aria-label={t("Models")}
+              value={selectedModel?.id ?? ""}
+              onChange={(e) => gw.setSelectedId(e.target.value)}
+            >
+              {modelGroups.map((group) => (
+                <optgroup key={group.id} label={`${group.label} · ${group.id}`}>
+                  {group.rows.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.model}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="cp-btn-ghost shrink-0"
+              disabled={!selectedModel}
+              title={t("Copy model id")}
+              onClick={() => selectedModel && void gw.copy(`model:${selectedModel.id}`, selectedModel.id)}
+            >
+              {gw.copiedKey === `model:${selectedModel?.id}` ? t("Copied") : t("Copy")}
+            </button>
+          </div>
+          {selectedModel && <div className="mt-1.5 select-all truncate font-mono text-[11px] text-[var(--color-ink-faint)]">{selectedModel.id}</div>}
+        </>
+      )}
+    </section>
+  );
+}
+
+function GatewayUsageSection({
+  gw,
+  byDay,
+  peak,
+  byProvider,
+  byModel,
+}: {
+  gw: GatewayData;
+  byDay: { day: string; agg: Agg }[];
+  peak: number;
+  byProvider: { name: string; agg: Agg }[];
+  byModel: { name: string; agg: Agg }[];
+}): React.ReactElement {
+  const { stats, days, setDays } = gw;
+  const totals = stats?.totals;
+
+  return (
+    <section className="cp-card p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <div className="cp-eyebrow">{t("Usage")}</div>
+          {totals && totals.requests > 0 && <span className="cp-chip">{t("last N days").replace("N", String(days))}</span>}
+        </div>
+        <div className="flex gap-0.5 rounded-sm border border-[var(--color-edge-subtle)] p-0.5">
+          {WINDOWS.map((w) => (
+            <button
+              key={w}
+              type="button"
+              className={`shrink-0 rounded-sm px-2 py-0.5 text-[11px] tabular-nums transition-colors ${
+                days === w ? "bg-[var(--color-surface-hover)] text-[var(--color-ink)]" : "text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
+              }`}
+              onClick={() => setDays(w)}
+            >
+              {w === 1 ? t("1 day") : `${w} ${t("days")}`}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {!stats || (totals?.requests ?? 0) === 0 ? (
+        <div className="mt-2 text-[12px] text-[var(--color-ink-dim)]">{t("No gateway traffic in this window.")}</div>
+      ) : (
+        <>
+          {/* KPI tiles */}
+          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {[
+              {
+                label: t("Requests"),
+                value: num(totals!.requests),
+                sub: `${num(totals!.failed)} ${t("failed")}`,
+              },
+              {
+                label: t("Success rate"),
+                value: pct(totals!.successRate),
+                sub: `${num(totals!.ok)} ${t("ok")}`,
+              },
+              {
+                label: t("Total tokens"),
+                value: compact(totals!.totalTokens),
+                sub: `${t("Input tokens")} ${compact(totals!.inputTokens)}`,
+              },
+              {
+                label: t("Cache hit"),
+                value: pct(totals!.cacheHitRate),
+                sub: `${t("Cache read")} ${compact(totals!.cacheReadTokens)}`,
+              },
+            ].map((tile) => (
+              <div key={tile.label} className="rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2.5 py-2">
+                <div className="text-[11px] uppercase tracking-wide text-[var(--color-ink-faint)]">{tile.label}</div>
+                <div className="mt-0.5 font-mono text-[15px] tabular-nums leading-tight text-[var(--color-ink)]">{tile.value}</div>
+                <div className="truncate text-[11px] tabular-nums text-[var(--color-ink-faint)]">{tile.sub}</div>
+              </div>
+            ))}
+          </div>
+
+          {/* Daily chart: stacked input/output columns */}
+          <div className="mt-3 flex items-center justify-between">
+            <div className="cp-eyebrow">{t("Tokens by day")}</div>
+            <div className="flex items-center gap-3 text-[11px] text-[var(--color-ink-faint)]">
+              <span className="flex items-center gap-1">
+                <span className="h-2 w-2 rounded-sm bg-[var(--color-accent)]" />
+                {t("Input tokens")}
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="h-2 w-2 rounded-sm bg-[var(--color-info)]" />
+                {t("Output tokens")}
+              </span>
+            </div>
+          </div>
+          <div className="mt-1.5 flex h-24 items-end gap-1">
+            {byDay.map((d, i) => {
+              const total = d.agg.totalTokens;
+              const h = (total / peak) * 100;
+              const inShare = total > 0 ? d.agg.inputTokens / total : 0;
+              const showLabel = byDay.length <= 7 || i % Math.ceil(byDay.length / 7) === 0;
+              return (
+                <div key={d.day} className="flex min-w-0 flex-1 flex-col items-center gap-1">
+                  <div className="flex w-full flex-1 flex-col justify-end" title={`${d.day} · ${num(total)} tokens · ${num(d.agg.requests)} ${t("Requests")}`}>
+                    <div className="flex w-full flex-col justify-end overflow-hidden rounded-sm" style={{ height: `${Math.max(total > 0 ? 3 : 0, h)}%` }}>
+                      <div className="w-full bg-[var(--color-info)]" style={{ height: `${(1 - inShare) * 100}%` }} />
+                      <div className="w-full bg-[var(--color-accent)]" style={{ height: `${inShare * 100}%` }} />
+                    </div>
+                  </div>
+                  <span className="w-full truncate text-center font-mono text-[11px] tabular-nums text-[var(--color-ink-faint)]">
+                    {showLabel ? d.day.slice(5) : ""}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="mt-3 grid gap-3 lg:grid-cols-2">
+            <StatsTable title={t("By provider")} rows={byProvider} />
+            <StatsTable title={t("By model")} rows={byModel} />
+          </div>
+
+          <div className="cp-eyebrow mt-3">{t("By endpoint")}</div>
+          <div className="mt-1 overflow-hidden rounded-sm border border-[var(--color-edge-subtle)]">
+            <div className="grid grid-cols-[minmax(0,1fr)_56px_56px_72px] gap-2 bg-[var(--color-surface-sunken)] px-2.5 py-1 text-[11px] uppercase tracking-wide text-[var(--color-ink-faint)]">
+              <span className="truncate">{t("Endpoint")}</span>
+              <span className="text-right">{t("Requests")}</span>
+              <span className="text-right">{t("Success")}</span>
+              <span className="text-right">{t("Total tokens")}</span>
+            </div>
+            {(stats.endpoints ?? []).map((ep) => (
+              <div
+                key={ep.endpoint}
+                className="grid grid-cols-[minmax(0,1fr)_56px_56px_72px] gap-2 border-t border-[var(--color-edge-subtle)] px-2.5 py-1 text-[11px] transition-colors hover:bg-[var(--color-surface-hover)]"
+              >
+                <span className="truncate font-mono text-[var(--color-ink)]">{ep.endpoint}</span>
+                <span className="text-right font-mono tabular-nums text-[var(--color-ink-dim)]">{num(ep.requests)}</span>
+                <span className="text-right font-mono tabular-nums text-[var(--color-ink-dim)]">{pct(ep.successRate)}</span>
+                <span className="text-right font-mono tabular-nums text-[var(--color-ink-dim)]">{compact(ep.totalTokens)}</span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
+  const client = cp.client;
+  const gw = useGatewayData(client);
+  const { draft, error, mintOpen, selectedId, plaintext, protocolId, stats } = gw;
+
   const protocol = PROTOCOLS.find((p) => p.id === protocolId) ?? PROTOCOLS[0]!;
   /** Base URL the client points at, plus the path pinned to the chosen dialect. */
   const gatewayUrl = useMemo(() => `${resolveServeUrl()}${protocol.path}`, [protocol.path]);
   /** The dialect-agnostic path: one URL for every body shape. */
-  const anyDialectUrl = useMemo(
-    () => `${resolveServeUrl()}${draft?.endpoint ?? "/v1/gateway"}`,
-    [draft?.endpoint],
-  );
+  const anyDialectUrl = useMemo(() => `${resolveServeUrl()}${draft?.endpoint ?? "/v1/gateway"}`, [draft?.endpoint]);
   const modelsUrl = useMemo(() => `${resolveServeUrl()}/v1/models`, []);
   /** Models grouped by provider — one `<optgroup>` per provider in the picker. */
   const modelGroups = useMemo(() => {
@@ -196,7 +612,8 @@ export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
   const curlExample = useMemo(() => {
     const model = selectedModel?.id ?? "provider/model";
     const key = Object.values(plaintext)[0] ?? "YOUR_TOKEN";
-    const headers = protocol.headers(key)
+    const headers = protocol
+      .headers(key)
       .map((h) => `  -H '${h}' \\\n`)
       .join("");
     return `curl ${gatewayUrl} \\\n${headers}  -d '${protocol.body(model)}'`;
@@ -205,10 +622,7 @@ export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
   /** Requests rejected before a model was resolved carry no provider/model.
    * They still count in the totals and the daily chart, but a nameless row in a
    * breakdown table says nothing — drop them from both tables. */
-  const attributed = useMemo(
-    () => (stats?.buckets ?? []).filter((b) => b.provider && b.model && b.provider !== "unknown" && b.model !== "unknown"),
-    [stats],
-  );
+  const attributed = useMemo(() => (stats?.buckets ?? []).filter((b) => b.provider && b.model && b.provider !== "unknown" && b.model !== "unknown"), [stats]);
   const byProvider = useMemo(() => groupBy(attributed, (b) => b.provider), [attributed]);
   const byModel = useMemo(() => groupBy(attributed, (b) => b.model), [attributed]);
   const byDay = useMemo(() => {
@@ -221,14 +635,12 @@ export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
       }
       addBucket(agg, b);
     }
-    return (stats?.dayList ?? []).map((day) => ({ day, agg: map.get(day) ?? emptyAgg() }));
+    return (stats?.dayList ?? []).map((day) => ({
+      day,
+      agg: map.get(day) ?? emptyAgg(),
+    }));
   }, [stats]);
   const peak = Math.max(1, ...byDay.map((d) => d.agg.totalTokens));
-  const totals = stats?.totals;
-
-  const patchDraft = (patch: Partial<GatewayInfo>): void => {
-    setDraft((cur) => (cur ? { ...cur, ...patch } : cur));
-  };
 
   if (!draft) {
     return (
@@ -252,415 +664,23 @@ export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
         </div>
       )}
 
-      {/* --- Endpoint --------------------------------------------------- */}
-      <section className="cp-card p-3">
-        <div className="flex items-center justify-between gap-3">
-          <div className="cp-eyebrow">{t("Endpoint")}</div>
-          <div className="flex items-center gap-2">
-            <span className="flex items-center gap-2 text-[12px] text-[var(--color-ink-dim)]">
-              {t("Enable gateway")}
-              <Toggle
-                checked={draft.enabled}
-                onChange={(next) => patchDraft({ enabled: next })}
-              />
-            </span>
-            <button type="button" className="cp-btn-primary" disabled={busy} onClick={() => void save()}>
-              {t("Save")}
-            </button>
-            <button type="button" className="cp-btn-ghost" disabled={busy} onClick={() => void load()}>
-              {t("Reset")}
-            </button>
-          </div>
-        </div>
+      <GatewayEndpointSection
+        gw={gw}
+        draft={draft}
+        protocol={protocol}
+        gatewayUrl={gatewayUrl}
+        anyDialectUrl={anyDialectUrl}
+        modelsUrl={modelsUrl}
+        curlExample={curlExample}
+      />
 
-        <div className="mt-2 flex items-center gap-2">
-          <span className="w-20 shrink-0 text-[11px] text-[var(--color-ink-faint)]">{t("Protocol")}</span>
-          <select
-            className="cp-input min-w-0 flex-1 py-1.5 text-[12px]"
-            aria-label={t("Protocol")}
-            value={protocol.id}
-            onChange={(e) => setProtocolId(e.target.value as ProtocolPreset["id"])}
-          >
-            {PROTOCOLS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
-            ))}
-          </select>
-        </div>
+      <GatewayTokensSection gw={gw} />
 
-        <div className="mt-2 space-y-1.5">
-          {[
-            { key: "endpoint", label: t("Endpoint"), value: gatewayUrl },
-            { key: "any", label: t("Any dialect"), value: anyDialectUrl },
-            { key: "models", label: t("Model list"), value: modelsUrl },
-          ].map((row) => (
-            <div key={row.key} className="flex items-center gap-2">
-              <span className="w-20 shrink-0 text-[11px] text-[var(--color-ink-faint)]">{row.label}</span>
-              <code className="min-w-0 flex-1 select-all truncate rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2 py-1.5 font-mono text-[11px] text-[var(--color-ink)]">
-                {row.value}
-              </code>
-              <button
-                type="button"
-                className="cp-btn-ghost shrink-0"
-                onClick={() => void copy(row.key, row.value)}
-              >
-                {copiedKey === row.key ? t("Copied") : t("Copy")}
-              </button>
-            </div>
-          ))}
-        </div>
+      {mintOpen && <GatewayMintDialog gw={gw} />}
 
-        <div className="mt-2 flex items-start gap-2">
-          <pre className="min-w-0 flex-1 select-all overflow-x-auto rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2 py-1.5 font-mono text-[11px] leading-relaxed text-[var(--color-ink-dim)]">
-            {curlExample}
-          </pre>
-          <button
-            type="button"
-            className="cp-btn-ghost shrink-0"
-            onClick={() => void copy("curl", curlExample)}
-          >
-            {copiedKey === "curl" ? t("Copied") : t("Copy")}
-          </button>
-        </div>
+      <GatewayModelsSection gw={gw} draft={draft} modelGroups={modelGroups} selectedModel={selectedModel} />
 
-      </section>
-
-      {/* --- Tokens ----------------------------------------------------- */}
-      <section className="cp-card p-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <div className="cp-eyebrow">{t("Access tokens")}</div>
-            <span className="cp-chip">{(info?.tokens ?? []).length}</span>
-          </div>
-          <button
-            type="button"
-            className="cp-btn-ghost"
-            disabled={busy}
-            onClick={() => setMintOpen(true)}
-          >
-            {t("New token")}
-          </button>
-        </div>
-        <div className="mt-1 text-[11px] text-[var(--color-ink-faint)]">
-          {t("Tokens are stored encrypted and can be copied at any time.")}
-        </div>
-
-        <div className="mt-2 space-y-1.5">
-          {(info?.tokens ?? []).length === 0 && (
-            <div className="text-[12px] text-[var(--color-ink-dim)]">
-              {t("No tokens. A loopback-only gateway may run without one.")}
-            </div>
-          )}
-          {(info?.tokens ?? []).map((tok) => {
-            const value = plaintext[tok.id];
-            return (
-              <div
-                key={tok.id}
-                className="rounded-sm border border-[var(--color-edge-subtle)] px-2.5 py-1.5"
-              >
-                <div className="flex items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--color-ink)]">
-                    {tok.label ?? tok.id}
-                  </span>
-                  <span className="shrink-0 text-[11px] text-[var(--color-ink-faint)]">
-                    {t("Created")} {tok.createdAt.slice(0, 10)}
-                  </span>
-                  <span
-                    className={`shrink-0 text-[11px] ${
-                      expired(tok.expiresAt) ? "text-[var(--color-remove)]" : "text-[var(--color-ink-faint)]"
-                    }`}
-                  >
-                    {tok.expiresAt
-                      ? `${t("Expires")} ${tok.expiresAt.slice(0, 10)}`
-                      : t("Never expires")}
-                  </span>
-                  <button
-                    type="button"
-                    className="cp-btn-ghost shrink-0"
-                    disabled={busy}
-                    onClick={() => void revoke(tok.id)}
-                  >
-                    {t("Delete")}
-                  </button>
-                </div>
-                <div className="mt-1 flex items-center gap-2">
-                  <code className="min-w-0 flex-1 select-all truncate rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2 py-1 font-mono text-[11px] text-[var(--color-ink-dim)]">
-                    {value ?? `••••${tok.hint ?? ""}`}
-                  </code>
-                  {value ? (
-                    <button
-                      type="button"
-                      className="cp-btn-ghost shrink-0"
-                      onClick={() => void copy(`token:${tok.id}`, value)}
-                    >
-                      {copiedKey === `token:${tok.id}` ? t("Copied") : t("Copy")}
-                    </button>
-                  ) : (
-                    <span className="shrink-0 text-[11px] text-[var(--color-ink-faint)]">
-                      {t("Re-mint to copy")}
-                    </span>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Mint dialog: name + lifetime are chosen before the token exists, so a
-          token is never minted first and given an expiry afterwards. */}
-      {mintOpen && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
-          onClick={() => setMintOpen(false)}
-        >
-          <div
-            className="w-full max-w-sm animate-fade-in overflow-hidden rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface)] shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-            aria-label={t("New token")}
-          >
-            <div className="flex h-11 items-center gap-2 border-b border-[var(--color-edge-subtle)] px-4">
-              <div className="min-w-0 flex-1 text-[13px] font-semibold text-[var(--color-ink)]">
-                {t("New token")}
-              </div>
-              <button
-                type="button"
-                className="cp-icon-btn"
-                title={t("Close")}
-                onClick={() => setMintOpen(false)}
-              >
-                <XIcon className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3 p-4">
-              <label className="block">
-                <span className="cp-eyebrow">{t("Name")}</span>
-                <input
-                  className="cp-input mt-0.5 w-full text-[13px]"
-                  value={mintLabel}
-                  placeholder={t("Optional")}
-                  onChange={(e) => setMintLabel(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !busy) void mint();
-                  }}
-                />
-              </label>
-              <label className="block">
-                <span className="cp-eyebrow">{t("Expires")}</span>
-                <select
-                  className="cp-input mt-0.5 w-full text-[13px]"
-                  value={mintDays}
-                  onChange={(e) => setMintDays(Number(e.target.value))}
-                >
-                  {TOKEN_LIFETIMES.map((d) => (
-                    <option key={d} value={d}>
-                      {d === 0 ? t("Never expires") : t("Expires in N days").replace("N", String(d))}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 border-t border-[var(--color-edge-subtle)] px-4 py-3">
-              <button type="button" className="cp-btn-ghost" onClick={() => setMintOpen(false)}>
-                {t("Cancel")}
-              </button>
-              <button type="button" className="cp-btn-primary" disabled={busy} onClick={() => void mint()}>
-                {t("Create")}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* --- Models ----------------------------------------------------- */}
-      <section className="cp-card p-3">
-        <div className="flex items-center gap-2">
-          <div className="cp-eyebrow">{t("Models")}</div>
-          <span className="cp-chip">{(draft.models ?? []).length}</span>
-        </div>
-
-        {(draft.models ?? []).length === 0 ? (
-          <div className="mt-2 text-[12px] text-[var(--color-ink-dim)]">
-            {t("No models configured yet. Add a provider under Models and it appears here.")}
-          </div>
-        ) : (
-          <>
-            <div className="mt-2 flex items-center gap-2">
-              <select
-                className="cp-input min-w-0 flex-1 py-1.5 text-[12px]"
-                aria-label={t("Models")}
-                value={selectedModel?.id ?? ""}
-                onChange={(e) => setSelectedId(e.target.value)}
-              >
-                {modelGroups.map((group) => (
-                  <optgroup key={group.id} label={`${group.label} · ${group.id}`}>
-                    {group.rows.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.model}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="cp-btn-ghost shrink-0"
-                disabled={!selectedModel}
-                title={t("Copy model id")}
-                onClick={() => selectedModel && void copy(`model:${selectedModel.id}`, selectedModel.id)}
-              >
-                {copiedKey === `model:${selectedModel?.id}` ? t("Copied") : t("Copy")}
-              </button>
-            </div>
-            {selectedModel && (
-              <div className="mt-1.5 select-all truncate font-mono text-[11px] text-[var(--color-ink-faint)]">
-                {selectedModel.id}
-              </div>
-            )}
-          </>
-        )}
-      </section>
-
-      {/* --- Usage ------------------------------------------------------ */}
-      <section className="cp-card p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <div className="cp-eyebrow">{t("Usage")}</div>
-            {totals && totals.requests > 0 && (
-              <span className="cp-chip">{t("last N days").replace("N", String(days))}</span>
-            )}
-          </div>
-          <div className="flex gap-0.5 rounded-sm border border-[var(--color-edge-subtle)] p-0.5">
-            {WINDOWS.map((w) => (
-              <button
-                key={w}
-                type="button"
-                className={`shrink-0 rounded-sm px-2 py-0.5 text-[11px] tabular-nums transition-colors ${
-                  days === w
-                    ? "bg-[var(--color-surface-hover)] text-[var(--color-ink)]"
-                    : "text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
-                }`}
-                onClick={() => setDays(w)}
-              >
-                {w === 1 ? t("1 day") : `${w} ${t("days")}`}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {!stats || (totals?.requests ?? 0) === 0 ? (
-          <div className="mt-2 text-[12px] text-[var(--color-ink-dim)]">
-            {t("No gateway traffic in this window.")}
-          </div>
-        ) : (
-          <>
-            {/* KPI tiles */}
-            <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {[
-                { label: t("Requests"), value: num(totals!.requests), sub: `${num(totals!.failed)} ${t("failed")}` },
-                { label: t("Success rate"), value: pct(totals!.successRate), sub: `${num(totals!.ok)} ${t("ok")}` },
-                { label: t("Total tokens"), value: compact(totals!.totalTokens), sub: `${t("Input tokens")} ${compact(totals!.inputTokens)}` },
-                { label: t("Cache hit"), value: pct(totals!.cacheHitRate), sub: `${t("Cache read")} ${compact(totals!.cacheReadTokens)}` },
-              ].map((tile) => (
-                <div
-                  key={tile.label}
-                  className="rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2.5 py-2"
-                >
-                  <div className="text-[11px] uppercase tracking-wide text-[var(--color-ink-faint)]">
-                    {tile.label}
-                  </div>
-                  <div className="mt-0.5 font-mono text-[15px] tabular-nums leading-tight text-[var(--color-ink)]">
-                    {tile.value}
-                  </div>
-                  <div className="truncate text-[11px] tabular-nums text-[var(--color-ink-faint)]">{tile.sub}</div>
-                </div>
-              ))}
-            </div>
-
-            {/* Daily chart: stacked input/output columns */}
-            <div className="mt-3 flex items-center justify-between">
-              <div className="cp-eyebrow">{t("Tokens by day")}</div>
-              <div className="flex items-center gap-3 text-[11px] text-[var(--color-ink-faint)]">
-                <span className="flex items-center gap-1">
-                  <span className="h-2 w-2 rounded-sm bg-[var(--color-accent)]" />
-                  {t("Input tokens")}
-                </span>
-                <span className="flex items-center gap-1">
-                  <span className="h-2 w-2 rounded-sm bg-[var(--color-info)]" />
-                  {t("Output tokens")}
-                </span>
-              </div>
-            </div>
-            <div className="mt-1.5 flex h-24 items-end gap-1">
-              {byDay.map((d, i) => {
-                const total = d.agg.totalTokens;
-                const h = (total / peak) * 100;
-                const inShare = total > 0 ? d.agg.inputTokens / total : 0;
-                const showLabel = byDay.length <= 7 || i % Math.ceil(byDay.length / 7) === 0;
-                return (
-                  <div key={d.day} className="flex min-w-0 flex-1 flex-col items-center gap-1">
-                    <div
-                      className="flex w-full flex-1 flex-col justify-end"
-                      title={`${d.day} · ${num(total)} tokens · ${num(d.agg.requests)} ${t("Requests")}`}
-                    >
-                      <div
-                        className="flex w-full flex-col justify-end overflow-hidden rounded-sm"
-                        style={{ height: `${Math.max(total > 0 ? 3 : 0, h)}%` }}
-                      >
-                        <div
-                          className="w-full bg-[var(--color-info)]"
-                          style={{ height: `${(1 - inShare) * 100}%` }}
-                        />
-                        <div className="w-full bg-[var(--color-accent)]" style={{ height: `${inShare * 100}%` }} />
-                      </div>
-                    </div>
-                    <span className="w-full truncate text-center font-mono text-[11px] tabular-nums text-[var(--color-ink-faint)]">
-                      {showLabel ? d.day.slice(5) : ""}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="mt-3 grid gap-3 lg:grid-cols-2">
-              <StatsTable title={t("By provider")} rows={byProvider} />
-              <StatsTable title={t("By model")} rows={byModel} />
-            </div>
-
-            <div className="cp-eyebrow mt-3">{t("By endpoint")}</div>
-            <div className="mt-1 overflow-hidden rounded-sm border border-[var(--color-edge-subtle)]">
-              <div className="grid grid-cols-[minmax(0,1fr)_56px_56px_72px] gap-2 bg-[var(--color-surface-sunken)] px-2.5 py-1 text-[11px] uppercase tracking-wide text-[var(--color-ink-faint)]">
-                <span className="truncate">{t("Endpoint")}</span>
-                <span className="text-right">{t("Requests")}</span>
-                <span className="text-right">{t("Success")}</span>
-                <span className="text-right">{t("Total tokens")}</span>
-              </div>
-              {(stats.endpoints ?? []).map((ep) => (
-                <div
-                  key={ep.endpoint}
-                  className="grid grid-cols-[minmax(0,1fr)_56px_56px_72px] gap-2 border-t border-[var(--color-edge-subtle)] px-2.5 py-1 text-[11px] transition-colors hover:bg-[var(--color-surface-hover)]"
-                >
-                  <span className="truncate font-mono text-[var(--color-ink)]">{ep.endpoint}</span>
-                  <span className="text-right font-mono tabular-nums text-[var(--color-ink-dim)]">
-                    {num(ep.requests)}
-                  </span>
-                  <span className="text-right font-mono tabular-nums text-[var(--color-ink-dim)]">
-                    {pct(ep.successRate)}
-                  </span>
-                  <span className="text-right font-mono tabular-nums text-[var(--color-ink-dim)]">
-                    {compact(ep.totalTokens)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </>
-        )}
-      </section>
+      <GatewayUsageSection gw={gw} byDay={byDay} peak={peak} byProvider={byProvider} byModel={byModel} />
     </div>
   );
 }

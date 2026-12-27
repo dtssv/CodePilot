@@ -6,9 +6,25 @@
 import { describe, expect, it } from "vitest";
 import { buildTraceBundle } from "../src/traceBundle.js";
 
-const toolStarted = { type: "tool_started", toolCallId: "c1", name: "read_file", ts: 1000 };
-const toolResult = { type: "tool_result", toolCallId: "c1", name: "read_file", isError: false, ts: 1250 };
-const assistantMsg = { type: "message", role: "assistant", content: [], ts: 1300 };
+const toolStarted = {
+  type: "tool_started",
+  toolCallId: "c1",
+  name: "read_file",
+  ts: 1000,
+};
+const toolResult = {
+  type: "tool_result",
+  toolCallId: "c1",
+  name: "read_file",
+  isError: false,
+  ts: 1250,
+};
+const assistantMsg = {
+  type: "message",
+  role: "assistant",
+  content: [],
+  ts: 1300,
+};
 const attemptFrame = {
   type: "attempt",
   turn: 1,
@@ -33,11 +49,7 @@ describe("buildTraceBundle", () => {
   });
 
   it("marks error outcomes and leaves unpaired starts as open spans", () => {
-    const bundle = buildTraceBundle([
-      toolStarted,
-      { ...toolResult, isError: true },
-      { type: "tool_started", toolCallId: "c2", name: "bash", ts: 1400 },
-    ]);
+    const bundle = buildTraceBundle([toolStarted, { ...toolResult, isError: true }, { type: "tool_started", toolCallId: "c2", name: "bash", ts: 1400 }]);
     const errSpan = bundle.spans.find((s) => s.toolCallId === "c1")!;
     expect(errSpan.outcome).toBe("error");
     const openSpan = bundle.spans.find((s) => s.toolCallId === "c2")!;
@@ -82,7 +94,12 @@ describe("buildTraceBundle", () => {
 
   it("carries no message content — the bundle is a diagnostic artifact, not a transcript copy", () => {
     const bundle = buildTraceBundle([
-      { type: "message", role: "user", content: [{ type: "text", text: "secret contents" }], ts: 100 },
+      {
+        type: "message",
+        role: "user",
+        content: [{ type: "text", text: "secret contents" }],
+        ts: 100,
+      },
       toolStarted,
       toolResult,
     ]);

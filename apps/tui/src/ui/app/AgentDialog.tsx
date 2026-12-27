@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noArrayIndexKey: positional rendered rows have no stable id; index preserves display order
 /**
  * Sub-agent detail dialog.
  *
@@ -10,8 +11,10 @@
  * pane: a dialog that stretches to the bottom edge reads as empty space, and a
  * finished run only needs a handful of rows.
  */
-import React from "react";
+
 import { Box } from "ink";
+import React from "react";
+import { t } from "../../i18n.js";
 import { Text } from "../safeText.js";
 
 import type { SubagentRun } from "../state.js";
@@ -55,7 +58,12 @@ function stateColor(state: SubagentRun["state"]): string {
 function conclusionOf(run: SubagentRun): string[] {
   if (!run.text) return [];
   return conclusionLines(run.text, 40)
-    .map((l) => l.replace(/\*\*|__|`/g, "").replace(/^#+\s*/, "").trim())
+    .map((l) =>
+      l
+        .replace(/\*\*|__|`/g, "")
+        .replace(/^#+\s*/, "")
+        .trim(),
+    )
     .filter(Boolean);
 }
 
@@ -63,10 +71,7 @@ function conclusionOf(run: SubagentRun): string[] {
  * Step rows the dialog shows and how far ↑/↓ may scroll. Shared with the key
  * handler so the scroll stops exactly where the list ends.
  */
-export function dialogWindow(
-  run: SubagentRun | undefined,
-  height: number,
-): { body: number; maxScroll: number } {
+export function dialogWindow(run: SubagentRun | undefined, height: number): { body: number; maxScroll: number } {
   if (!run) return { body: 0, maxScroll: 0 };
   // Conclusion rows are capped at ~40% of the pane: an unbounded conclusion
   // would crush the step list to nothing, and vice versa.
@@ -89,18 +94,12 @@ function Sep(): React.ReactElement {
   return <Text color={color.faint}>{` ${glyph.dot} `}</Text>;
 }
 
-export function AgentDialog({
-  runs,
-  index,
-  height,
-  width,
-  scroll = 0,
-}: AgentDialogProps): React.ReactElement {
+export function AgentDialog({ runs, index, height, width, scroll = 0 }: AgentDialogProps): React.ReactElement {
   const run = runs[index];
   if (!run) {
     return (
       <Box paddingX={1}>
-        <Text color={color.faint}>This run was cleared. Esc to close.</Text>
+        <Text color={color.faint}>{t("This run was cleared. Esc to close.")}</Text>
       </Box>
     );
   }
@@ -120,22 +119,14 @@ export function AgentDialog({
   const hiddenAbove = start;
   const hiddenBelow = steps - end;
   const ms = run.startedAt ? (run.finishedAt ?? Date.now()) - run.startedAt : 0;
-  const tone = stateColor(run.state);
+  const _tone = stateColor(run.state);
   const seq = run.runSeq ?? run.index + 1;
 
   const boxHeight = dialogHeight(run, height);
 
   return (
     <Box paddingX={1}>
-      <Box
-        flexDirection="column"
-        width="100%"
-        height={boxHeight}
-        borderStyle="round"
-        borderColor={color.edge}
-        paddingX={1}
-        overflow="hidden"
-      >
+      <Box flexDirection="column" width="100%" height={boxHeight} borderStyle="round" borderColor={color.edge} paddingX={1} overflow="hidden">
         {/* Every fixed row refuses to shrink. Ink's default flexShrink of 1 lets
             a fixed-height box squeeze them to zero rows on short terminals,
             which silently swallowed the title and the Progress heading. */}
@@ -198,15 +189,10 @@ export function AgentDialog({
               </Text>
             );
           })}
-          {steps === 0 ? (
-            <Text color={color.faint}>
-              {run.state === "running" ? "waiting for the first step…" : "no steps recorded"}
-            </Text>
-          ) : null}
+          {steps === 0 ? <Text color={color.faint}>{run.state === "running" ? "waiting for the first step…" : "no steps recorded"}</Text> : null}
           {hiddenBelow > 0 ? (
             <Text color={color.faint}>
-              {glyph.arrow} {hiddenBelow} newer{" "}
-              {hiddenBelow === 1 ? "step — ↓ to follow" : "steps — ↓ to follow"}
+              {glyph.arrow} {hiddenBelow} newer {hiddenBelow === 1 ? "step — ↓ to follow" : "steps — ↓ to follow"}
             </Text>
           ) : null}
         </Box>
@@ -214,11 +200,7 @@ export function AgentDialog({
         {conclusion.length > 0 ? (
           <Box flexDirection="column" marginTop={1}>
             {conclusion.map((l, i) => (
-              <Text
-                key={i}
-                wrap="truncate-end"
-                color={run.state === "running" ? color.faint : undefined}
-              >
+              <Text key={i} wrap="truncate-end" color={run.state === "running" ? color.faint : undefined}>
                 {oneLine(l, inner)}
               </Text>
             ))}

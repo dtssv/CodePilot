@@ -5,13 +5,13 @@ export default defineConfig({
   ssr: { resolve: { conditions: ["source"] } },
   test: {
     deps: { inline: [/@codepilot/] },
- // The state layer and protocol client are pure TypeScript, so they run in
- // node without a DOM. Components are deliberately thin wrappers over that
- // logic — the interesting behaviour is tested here, not through a
- // simulated browser.
+    // The state layer and protocol client are pure TypeScript, so they run in
+    // node without a DOM. Components are deliberately thin wrappers over that
+    // logic — the interesting behaviour is tested here, not through a
+    // simulated browser.
     include: ["test/**/*.test.ts", "test/**/*.test.tsx"],
-    // Real Chrome E2E is opt-in (`pnpm --filter @codepilot/web exec vitest run test/e2e`)
-    // so macOS CI runners with Chrome installed don't fail the default suite.
+    // Real Chrome E2E lives under test/e2e and is excluded from the default
+    // unit suite; run it explicitly with `--config vitest.e2e.config.ts`.
     exclude: ["test/e2e/**"],
     environment: "node",
     setupFiles: ["./test/setup.ts"],

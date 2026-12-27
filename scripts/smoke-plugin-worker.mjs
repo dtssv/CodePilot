@@ -70,7 +70,7 @@ async function seedTrust(home, pluginDir) {
   // A bare absolute path is not a valid ESM specifier on Windows (drive letter
   // parses as a URL scheme); import() takes a file:// URL on every platform.
   const { pluginContentHash, PluginTrustStore } = await import(
-    pathToFileURL(join(root, "packages", "plugins", "dist", "plugins-trust.js")).href
+    pathToFileURL(join(root, "packages", "plugins", "dist", "pluginsTrust.js")).href
   );
   const manifest = JSON.parse(readFileSync(join(pluginDir, "plugin.json"), "utf-8"));
   const store = new PluginTrustStore(join(home, ".codepilot", "plugins", ".trust.json"));

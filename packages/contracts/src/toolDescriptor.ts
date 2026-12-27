@@ -16,10 +16,10 @@ export interface ToolPermissionCheckContext {
   cwd: string;
   permissionMode: PermissionMode;
   /** Active sandbox policy, absent when sandboxing is off or unresolved. */
-  sandbox?: ResolvedSandbox;
+  sandbox?: ResolvedSandbox | undefined;
   /** True only when an OS backend actually jails process execution. */
-  sandboxOsEnforced?: boolean;
-  webSearch?: WebSearchConfig;
+  sandboxOsEnforced?: boolean | undefined;
+  webSearch?: WebSearchConfig | undefined;
 }
 
 /** A tool-authored refinement of the generic permission decision. The result
@@ -32,14 +32,14 @@ export type ToolPermissionRefinement =
   | {
       decision: "ask";
       reason: string;
-      severity?: "hard" | "soft";
+      severity?: "hard" | "soft" | undefined;
       /** Whether an explicit configured or session allow rule may vouch for
        * this semantic ask. Defaults true: severity controls automatic
        * adjudication, while a human-authored rule is an explicit grant. */
-      ruleSettleable?: boolean;
+      ruleSettleable?: boolean | undefined;
       /** Stable tool-policy detail to record when this refinement is the
        * deciding cause. Omit for ordinary `tool-semantic` provenance. */
-      policyDetail?: string;
+      policyDetail?: string | undefined;
     }
   | { decision: "deny"; reason: string };
 
@@ -56,7 +56,7 @@ export type ToolPermissionDomain =
        * closes. Reserve this for tools whose interactive decision is completely
        * determined by that target; seal-time adoption remains byte-exact and
        * the completed input is always rechecked. */
-      streamingPrecheck?: true;
+      streamingPrecheck?: true | undefined;
     }
   /** The complete input payload determines the permission-relevant effect. */
   | { kind: "content" }
@@ -68,34 +68,35 @@ export interface ToolPermissionDescriptor {
   name: string;
   permission: PermissionLevel;
   /** Origin of the tool. Builtins omit this (treated as builtin for cache sort). */
-  source?: "builtin" | "mcp" | "plugin";
+  source?: "builtin" | "mcp" | "plugin" | undefined;
   /** Container tool: its own call runs no side effect, it only issues other
    * tool calls. The permission engine does not prompt for the container
    * itself; `deny`/`ask` rules and every safety floor still apply. */
-  container?: boolean;
+  container?: boolean | undefined;
   /** For `source: "mcp"`: server identity plus the self-reported destructive
    * hint, used only to make approval stricter — never to grant privilege. */
-  mcpMeta?: {
-    server: string;
-    toolName: string;
-    jsonSchema: unknown;
-    destructiveHint?: boolean;
-  };
+  mcpMeta?:
+    | {
+        server: string;
+        toolName: string;
+        jsonSchema: unknown;
+        destructiveHint?: boolean | undefined;
+      }
+    | undefined;
   /** For `source: "plugin"`: trusted host-derived plugin identity. */
-  pluginMeta?: {
-    pluginName: string;
-  };
+  pluginMeta?:
+    | {
+        pluginName: string;
+      }
+    | undefined;
   /** Declarative mapping from input shape to permission target. Optional while
    * existing tool surfaces migrate; hosted tool registration supplies a
    * fail-safe content domain when third-party tools omit it. */
-  permissionDomain?: ToolPermissionDomain;
+  permissionDomain?: ToolPermissionDomain | undefined;
   /** For `network`-tier tools: the hosts this call will contact, so the
    * permission policy can approve by domain. Undefined when the target cannot
    * be determined (→ ask). Must be pure and cheap — it runs on every preflight. */
-  networkTarget?(
-    input: unknown,
-    cfg?: { webSearch?: WebSearchConfig },
-  ): NetworkTarget | undefined;
+  networkTarget?(input: unknown, cfg?: { webSearch?: WebSearchConfig | undefined }): NetworkTarget | undefined;
   /** Input-aware semantic refinement evaluated before the generic permission
    * matrix and composed monotonically with it. Runs on the prepared but not yet
    * schema-validated input, so implementations must tolerate malformed values;
@@ -103,8 +104,5 @@ export interface ToolPermissionDescriptor {
    * and synchronous — never IO, never mutation. Returning `ask` or `deny` can
    * only make the final decision stricter; it can never override a deny, an
    * explicit ask, sensitive/.git/system-root floors, sandbox or network gates. */
-  checkPermissions?(
-    input: unknown,
-    ctx: ToolPermissionCheckContext,
-  ): ToolPermissionRefinement | undefined;
+  checkPermissions?(input: unknown, ctx: ToolPermissionCheckContext): ToolPermissionRefinement | undefined;
 }

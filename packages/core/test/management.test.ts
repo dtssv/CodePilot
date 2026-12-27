@@ -20,12 +20,14 @@ import {
 import type { McpManager } from "@codepilot/mcp/mcp.js";
 import type { HookEngine } from "@codepilot/hooks/hooks.js";
 
-function stubMcp(over: Partial<{
-  tools: Array<{ server: string; name: string; description?: string }>;
-  resources: Array<{ server: string; uri: string }>;
-  prompts: Array<{ server: string; name: string; description?: string }>;
-  errors: Array<{ server: string; message: string }>;
-}>): McpManager {
+function stubMcp(
+  over: Partial<{
+    tools: Array<{ server: string; name: string; description?: string }>;
+    resources: Array<{ server: string; uri: string }>;
+    prompts: Array<{ server: string; name: string; description?: string }>;
+    errors: Array<{ server: string; message: string }>;
+  }>,
+): McpManager {
   return {
     listAllTools: () => over.tools ?? [],
     listAllResources: () => over.resources ?? [],
@@ -37,19 +39,27 @@ function stubMcp(over: Partial<{
 describe("describeMcp", () => {
   it("null manager yields an empty summary", () => {
     const s = describeMcp(null);
-    expect(s).toEqual({ servers: [], errors: [], tools: [], resources: [], prompts: [] });
+    expect(s).toEqual({
+      servers: [],
+      errors: [],
+      tools: [],
+      resources: [],
+      prompts: [],
+    });
   });
 
   it("derives per-server status and counts from advertised membership", () => {
-    const s = describeMcp(stubMcp({
-      tools: [
-        { server: "alpha", name: "t1" },
-        { server: "alpha", name: "t2" },
-        { server: "beta", name: "t3" },
-      ],
-      prompts: [{ server: "alpha", name: "p1" }],
-      errors: [{ server: "beta", message: "spawn failed" }],
-    }));
+    const s = describeMcp(
+      stubMcp({
+        tools: [
+          { server: "alpha", name: "t1" },
+          { server: "alpha", name: "t2" },
+          { server: "beta", name: "t3" },
+        ],
+        prompts: [{ server: "alpha", name: "p1" }],
+        errors: [{ server: "beta", message: "spawn failed" }],
+      }),
+    );
     const alpha = s.servers.find((x) => x.name === "alpha")!;
     const beta = s.servers.find((x) => x.name === "beta")!;
     expect(alpha.connected).toBe(true);
@@ -67,11 +77,19 @@ describe("formatMcp", () => {
   });
 
   it("renders status, errors, and truncates long tool lists", () => {
-    const tools = Array.from({ length: 55 }, (_, i) => ({ server: "s", name: `tool${i}`, description: "d" }));
-    const out = formatMcp(describeMcp(stubMcp({
-      tools,
-      errors: [{ server: "bad", message: "boom" }],
-    })));
+    const tools = Array.from({ length: 55 }, (_, i) => ({
+      server: "s",
+      name: `tool${i}`,
+      description: "d",
+    }));
+    const out = formatMcp(
+      describeMcp(
+        stubMcp({
+          tools,
+          errors: [{ server: "bad", message: "boom" }],
+        }),
+      ),
+    );
     expect(out).toContain("✓ connected");
     expect(out).toContain("Startup errors:");
     expect(out).toContain("bad: boom");
@@ -83,14 +101,15 @@ describe("formatMcp", () => {
 describe("describeHooks + formatHooks", () => {
   it("counts only events with entries and renders empty-state guidance", () => {
     const engine = {
-      listHooks: (event: string) =>
-        event === "PreToolUse" ? [{ command: "echo hi" }] : [],
+      listHooks: (event: string) => (event === "PreToolUse" ? [{ command: "echo hi" }] : []),
     } as unknown as HookEngine;
     const s = describeHooks(engine);
     expect(s.total).toBe(1);
     expect(s.events).toHaveLength(1);
     expect(s.events[0]!.event).toBe("PreToolUse");
-    const empty = describeHooks({ listHooks: () => [] } as unknown as HookEngine);
+    const empty = describeHooks({
+      listHooks: () => [],
+    } as unknown as HookEngine);
     expect(formatHooks(empty)).toContain("No hooks configured");
   });
 });

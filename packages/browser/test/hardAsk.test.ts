@@ -1,25 +1,29 @@
 import { describe, expect, test } from "vitest";
 import { createBrowserTools } from "../src/tools.js";
 import { BrowserSessionManager } from "../src/manager.js";
-import type {
-  BrowserActionResult,
-  BrowserBackend,
-  BrowserCapabilities,
-  BrowserImage,
-  BrowserSnapshot,
-  BrowserTabState,
-  SnapshotNode,
-} from "../src/types.js";
+import type { BrowserActionResult, BrowserBackend, BrowserCapabilities, BrowserImage, BrowserSnapshot, BrowserTabState, SnapshotNode } from "../src/types.js";
 
 /** Backend double whose snapshot carries realistic sensitive-element shapes:
  * a password input, a submit button, a plain button. */
 class SensitiveBackend implements BrowserBackend {
   kind = "playwright" as const;
   capabilities(): BrowserCapabilities {
-    return { network: false, console: false, upload: false, download: false, multiFrame: false, trace: false };
+    return {
+      network: false,
+      console: false,
+      upload: false,
+      download: false,
+      multiFrame: false,
+      trace: false,
+    };
   }
   async openTab(input: { url?: string }): Promise<BrowserTabState> {
-    return { tabId: "tab_s1", url: input.url ?? "about:blank", title: "", generation: 1 };
+    return {
+      tabId: "tab_s1",
+      url: input.url ?? "about:blank",
+      title: "",
+      generation: 1,
+    };
   }
   async closeTab(): Promise<void> {}
   async navigate(tabId: string, url: string): Promise<BrowserTabState> {
@@ -27,10 +31,37 @@ class SensitiveBackend implements BrowserBackend {
   }
   async snapshot(tabId: string): Promise<BrowserSnapshot> {
     const nodes: SnapshotNode[] = [
-      { role: "textbox", name: "password", tag: "input", backendKey: "k1", depth: 0, inputType: "password" },
-      { role: "button", name: "sign in", tag: "button", backendKey: "k2", depth: 0, submitsForm: true },
-      { role: "button", name: "cancel", tag: "button", backendKey: "k3", depth: 0 },
-      { role: "textbox", name: "card number", tag: "input", backendKey: "k4", depth: 0, autocomplete: "cc-number" },
+      {
+        role: "textbox",
+        name: "password",
+        tag: "input",
+        backendKey: "k1",
+        depth: 0,
+        inputType: "password",
+      },
+      {
+        role: "button",
+        name: "sign in",
+        tag: "button",
+        backendKey: "k2",
+        depth: 0,
+        submitsForm: true,
+      },
+      {
+        role: "button",
+        name: "cancel",
+        tag: "button",
+        backendKey: "k3",
+        depth: 0,
+      },
+      {
+        role: "textbox",
+        name: "card number",
+        tag: "input",
+        backendKey: "k4",
+        depth: 0,
+        autocomplete: "cc-number",
+      },
     ];
     return { tabId, generation: 1, nodes };
   }
@@ -65,7 +96,9 @@ class SensitiveBackend implements BrowserBackend {
 }
 
 async function setup() {
-  const manager = new BrowserSessionManager({ backendFactory: () => new SensitiveBackend() });
+  const manager = new BrowserSessionManager({
+    backendFactory: () => new SensitiveBackend(),
+  });
   const tools = createBrowserTools({ manager });
   const ctx = { cwd: "/tmp" } as never;
   // materialize the refs exactly the way the real flow does: open + snapshot
@@ -75,8 +108,16 @@ async function setup() {
 }
 
 function check(tool: { checkPermissions?: (input: unknown, ctx: never) => unknown }, input: unknown) {
-  return tool.checkPermissions?.(input, { cwd: "/tmp", permissionMode: "ask" } as never) as
-    | { decision: string; severity?: string; ruleSettleable?: boolean; reason: string }
+  return tool.checkPermissions?.(input, {
+    cwd: "/tmp",
+    permissionMode: "ask",
+  } as never) as
+    | {
+        decision: string;
+        severity?: string;
+        ruleSettleable?: boolean;
+        reason: string;
+      }
     | undefined;
 }
 
@@ -84,7 +125,11 @@ describe("browser hard-ask heuristics", () => {
   test("fill into a password input is a hard ask that no rule can settle", async () => {
     const { tools } = await setup();
     const fill = tools.find((t) => t.name === "browser_fill")!;
-    const out = check(fill as never, { tab: "tab_s1", ref: "e1", text: "hunter2" });
+    const out = check(fill as never, {
+      tab: "tab_s1",
+      ref: "e1",
+      text: "hunter2",
+    });
     expect(out?.decision).toBe("ask");
     expect(out?.severity).toBe("hard");
     expect(out?.ruleSettleable).toBe(false);
@@ -113,7 +158,11 @@ describe("browser hard-ask heuristics", () => {
   test("fill into a credit-card autocomplete field is a hard non-settleable ask", async () => {
     const { tools } = await setup();
     const fill = tools.find((t) => t.name === "browser_fill")!;
-    const out = check(fill as never, { tab: "tab_s1", ref: "e4", text: "4242" });
+    const out = check(fill as never, {
+      tab: "tab_s1",
+      ref: "e4",
+      text: "4242",
+    });
     expect(out?.decision).toBe("ask");
     expect(out?.ruleSettleable).toBe(false);
     expect(out?.reason).toMatch(/payment|card/i);

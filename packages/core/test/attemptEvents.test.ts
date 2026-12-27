@@ -4,16 +4,11 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { assertConsistency, ConsistencyError } from "@codepilot/agentloop/consistency.js";
-import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agent-messages.js";
-import { Session } from "../src/session/session.js";
-import { sessionPath } from "../src/session/session-utils.js";
+import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agentMessages.js";
+import { Session } from "@codepilot/session/session.js";
+import { sessionPath } from "@codepilot/session/sessionUtils.js";
 import type { Event } from "../src/types.js";
-import {
-  readPersistedEvents,
-  ScriptedChatProvider,
-  textTurn,
-  type ScriptedChatProvider as ScriptedProvider,
-} from "./helpers/sessionTestkit.js";
+import { readPersistedEvents, ScriptedChatProvider, textTurn, type ScriptedChatProvider as ScriptedProvider } from "./helpers/sessionTestkit.js";
 import type { StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
 function attemptRows(events: readonly Event[]): Array<Extract<Event, { type: "attempt" }>> {
@@ -72,10 +67,7 @@ describe("attempt event persistence", () => {
   }
 
   it("records a retry attempt without changing the model-visible send view or rebuilt history", async () => {
-    const { provider, events } = await runSession("retry", [
-      [{ kind: "error", message: "socket hang up (ECONNRESET)" }],
-      textTurn("recovered"),
-    ]);
+    const { provider, events } = await runSession("retry", [[{ kind: "error", message: "socket hang up (ECONNRESET)" }], textTurn("recovered")]);
 
     const attempts = attemptRows(events);
     expect(attempts).toHaveLength(1);
@@ -89,9 +81,7 @@ describe("attempt event persistence", () => {
     expect(JSON.stringify(attempts[0])).not.toContain("socket hang up");
     expect(JSON.stringify(attempts[0])).not.toContain("ECONNRESET");
 
-    expect(JSON.stringify(provider.calls[0]?.messages)).toBe(
-      JSON.stringify(provider.calls[1]?.messages),
-    );
+    expect(JSON.stringify(provider.calls[0]?.messages)).toBe(JSON.stringify(provider.calls[1]?.messages));
     const withAttempts = compactTranscriptToProviderMessages(events, "");
     const withoutAttempts = compactTranscriptToProviderMessages(
       events.filter((e) => e.type !== "attempt"),
@@ -103,23 +93,27 @@ describe("attempt event persistence", () => {
   it("records a sealed attempt with started-tool count, failure kind, shrink step, and usage", async () => {
     // read_file is used because only read/network tools still start mid-stream;
     // writes wait for the seal, so a write scenario here would regenerate instead.
-    const { events } = await runSession("sealed", [
+    const { events } = await runSession(
+      "sealed",
       [
-        {
-          kind: "tool_call",
-          messageId: "m_read",
-          toolCall: {
-            type: "tool_use",
-            id: "read_1",
-            name: "read_file",
-            input: { path: "kept.txt" },
+        [
+          {
+            kind: "tool_call",
+            messageId: "m_read",
+            toolCall: {
+              type: "tool_use",
+              id: "read_1",
+              name: "read_file",
+              input: { path: "kept.txt" },
+            },
           },
-        },
-        { kind: "usage", usage: { input: 17, output: 3 } },
-        { kind: "error", message: "413 Payload Too Large" },
+          { kind: "usage", usage: { input: 17, output: 3 } },
+          { kind: "error", message: "413 Payload Too Large" },
+        ],
+        textTurn("recovered"),
       ],
-      textTurn("recovered"),
-    ], [["kept.txt", "kept-content"]]);
+      [["kept.txt", "kept-content"]],
+    );
 
     const attempts = attemptRows(events);
     expect(attempts).toHaveLength(1);
@@ -133,17 +127,19 @@ describe("attempt event persistence", () => {
       shrinkStep: "payload",
       usage: { input: 17, output: 3 },
     });
-    const result = events.find(
-      (e): e is Extract<Event, { type: "tool_result" }> =>
-        e.type === "tool_result" && e.toolCallId === "read_1",
-    );
+    const result = events.find((e): e is Extract<Event, { type: "tool_result" }> => e.type === "tool_result" && e.toolCallId === "read_1");
     expect(result?.isError).toBeFalsy();
     expect(result?.content).toContain("kept-content");
   }, 15_000);
 
   it("I7: consistency treats attempt rows as deliberately outside provider messages", () => {
     const events: Event[] = [
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "go" }] },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "go" }],
+      },
       {
         type: "attempt",
         turn: 0,
@@ -152,18 +148,33 @@ describe("attempt event persistence", () => {
         failureKind: "transient",
         ts: 1,
       },
-      { type: "message", id: "a1", role: "assistant", content: [{ type: "text", text: "ok" }] },
+      {
+        type: "message",
+        id: "a1",
+        role: "assistant",
+        content: [{ type: "text", text: "ok" }],
+      },
     ];
     const providerMessages = compactTranscriptToProviderMessages(events, "");
     expect(JSON.stringify(providerMessages)).toBe(
-      JSON.stringify(compactTranscriptToProviderMessages(events.filter((e) => e.type !== "attempt"), "")),
+      JSON.stringify(
+        compactTranscriptToProviderMessages(
+          events.filter((e) => e.type !== "attempt"),
+          "",
+        ),
+      ),
     );
     expect(() => assertConsistency(providerMessages, events)).not.toThrow();
 
     const corrupted = providerMessages.slice();
     corrupted.splice(1, 0, {
       role: "user",
-      content: [{ type: "text", text: "attempt retry diagnostic leaked into model history" }],
+      content: [
+        {
+          type: "text",
+          text: "attempt retry diagnostic leaked into model history",
+        },
+      ],
     });
     expect(() => assertConsistency(corrupted, events)).toThrow(ConsistencyError);
   });

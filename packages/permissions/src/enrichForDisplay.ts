@@ -14,14 +14,19 @@ interface DisplayEnrichmentDeps {
   pathsFromApplyPatch(patch: string): string[];
   applyEditsOnOriginal(
     original: string,
-    edits: Array<{ search: string; replace: string; global_replace?: boolean; regex?: boolean }>,
+    edits: Array<{
+      search: string;
+      replace: string;
+      global_replace?: boolean | undefined;
+      regex?: boolean | undefined;
+    }>,
   ): {
     ok: boolean;
     message: string;
     strategy: string;
     occurrences: number;
     applied: { strategy: string; occurrences: number }[];
-    result?: string;
+    result?: string | undefined;
   };
   attachJobCommandForDisplay(cwd: string, input: unknown): Promise<unknown>;
   stripUtf8Bom(text: string): { text: string; hadBom: boolean };
@@ -61,8 +66,7 @@ export async function enrichPermissionRequestForDisplay(req: PermissionRequest, 
     }
     // Patch body is already a diff; surface a truncated form as preview.
     const body = o.patch;
-    req.preview =
-      body.length > 6_000 ? `${body.slice(0, 6_000)}\n… [patch truncated for approval]` : body;
+    req.preview = body.length > 6_000 ? `${body.slice(0, 6_000)}\n… [patch truncated for approval]` : body;
     return;
   }
 
@@ -75,19 +79,12 @@ export async function enrichPermissionRequestForDisplay(req: PermissionRequest, 
     return;
   }
 
-  if (
-    req.toolName !== "bash_kill" &&
-    req.toolName !== "write_stdin" &&
-    req.toolName !== "bash_output"
-  ) {
+  if (req.toolName !== "bash_kill" && req.toolName !== "write_stdin" && req.toolName !== "bash_output") {
     return;
   }
   if (typeof o.job_id !== "string" || !o.job_id) return;
   if (!displayDeps) return;
-  const enriched = (await displayDeps.attachJobCommandForDisplay(cwd, o)) as Record<
-    string,
-    unknown
-  >;
+  const enriched = (await displayDeps.attachJobCommandForDisplay(cwd, o)) as Record<string, unknown>;
   const command = typeof enriched.command === "string" ? enriched.command : undefined;
   const status = typeof enriched.status === "string" ? enriched.status : undefined;
   if (!command) {
@@ -106,11 +103,7 @@ export async function enrichPermissionRequestForDisplay(req: PermissionRequest, 
 }
 
 /** Compute live-disk edit preview for the approval card (best-effort). */
-async function enrichEditPreview(
-  req: PermissionRequest,
-  cwd: string,
-  o: Record<string, unknown>,
-): Promise<void> {
+async function enrichEditPreview(req: PermissionRequest, cwd: string, o: Record<string, unknown>): Promise<void> {
   const rel = typeof o.path === "string" ? o.path : typeof o.file_path === "string" ? o.file_path : null;
   if (!rel) return;
   const { readFile } = await import("node:fs/promises");
@@ -137,12 +130,14 @@ async function enrichEditPreview(
   const { text: original } = stripUtf8Bom(raw);
   const edits =
     Array.isArray(o.edits) && o.edits.length > 0
-      ? (o.edits as Array<{
-          search: string;
-          replace: string;
-          global_replace?: boolean;
-          regex?: boolean;
-        }>).map((e) => ({
+      ? (
+          o.edits as Array<{
+            search: string;
+            replace: string;
+            global_replace?: boolean | undefined;
+            regex?: boolean | undefined;
+          }>
+        ).map((e) => ({
           search: typeof e.search === "string" ? e.search : "",
           replace: typeof e.replace === "string" ? e.replace : "",
           global_replace: e.global_replace === true,
@@ -169,11 +164,7 @@ async function enrichEditPreview(
 }
 
 /** Preview write_file against the live file (overwrite) or as a create. */
-async function enrichWritePreview(
-  req: PermissionRequest,
-  cwd: string,
-  o: Record<string, unknown>,
-): Promise<void> {
+async function enrichWritePreview(req: PermissionRequest, cwd: string, o: Record<string, unknown>): Promise<void> {
   const rel = typeof o.path === "string" ? o.path : null;
   const content = typeof o.content === "string" ? o.content : null;
   if (!rel || content === null) return;

@@ -8,13 +8,15 @@ import { extractFileLedger } from "../src/fileLedger.js";
 import type { Event } from "@codepilot/contracts/events.js";
 
 function toolCall(name: string, input: Record<string, unknown>): Event {
-  return { type: "tool_call", id: `c${Math.random()}`, name, input } as unknown as Event;
+  return {
+    type: "tool_call",
+    id: `c${Math.random()}`,
+    name,
+    input,
+  } as unknown as Event;
 }
 
-function toolResult(
-  name: string,
-  structuredContent: unknown,
-): Event {
+function toolResult(name: string, structuredContent: unknown): Event {
   return {
     type: "tool_result",
     toolCallId: "x",
@@ -50,7 +52,10 @@ describe("extractFileLedger", () => {
         stderr: [],
         filesWritten: [
           { tool: "write_file", input: { path: "docs/out.md", content: "x" } },
-          { tool: "edit_file", input: { path: "src/b.ts", search: "1", replace: "2" } },
+          {
+            tool: "edit_file",
+            input: { path: "src/b.ts", search: "1", replace: "2" },
+          },
         ],
       }),
     ]);
@@ -65,7 +70,9 @@ describe("extractFileLedger", () => {
         filesWritten: [
           {
             tool: "apply_patch",
-            input: { patch: "*** Begin Patch\n*** Update File: src/c.ts\n@@\n-x\n+y\n*** End Patch" },
+            input: {
+              patch: "*** Begin Patch\n*** Update File: src/c.ts\n@@\n-x\n+y\n*** End Patch",
+            },
           },
         ],
       }),

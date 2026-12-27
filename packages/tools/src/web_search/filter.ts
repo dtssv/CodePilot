@@ -11,7 +11,10 @@ export function hitHost(url: string): string | undefined {
 
 /** Whether `host` matches a domain filter entry (exact or subdomain). */
 export function hostMatchesDomain(host: string, domain: string): boolean {
-  const d = domain.replace(/^www\./i, "").toLowerCase().replace(/^\./, "");
+  const d = domain
+    .replace(/^www\./i, "")
+    .toLowerCase()
+    .replace(/^\./, "");
   if (!d) return false;
   return host === d || host.endsWith(`.${d}`);
 }
@@ -20,11 +23,7 @@ export function hostMatchesDomain(host: string, domain: string): boolean {
  * Apply allow/block domain filters. Allow-list wins as inclusion; block-list
  * then drops matches. Empty allow = no inclusion filter.
  */
-export function filterSearchHitsByDomain(
-  hits: SearchHit[],
-  allowed?: string[],
-  blocked?: string[],
-): SearchHit[] {
+export function filterSearchHitsByDomain(hits: SearchHit[], allowed?: string[], blocked?: string[]): SearchHit[] {
   const allow = (allowed ?? []).map((d) => d.trim()).filter(Boolean);
   const block = (blocked ?? []).map((d) => d.trim()).filter(Boolean);
   return hits.filter((h) => {
@@ -40,11 +39,7 @@ export function filterSearchHitsByDomain(
  * Format hits for the model: markdown links + citation reminder so the agent
  * cites sources instead of dumping bare URLs.
  */
-export function formatSearchResultsForModel(
-  query: string,
-  hits: SearchHit[],
-  opts?: { via?: string; localeTag?: string },
-): string {
+export function formatSearchResultsForModel(query: string, hits: SearchHit[], opts?: { via?: string | undefined; localeTag?: string | undefined }): string {
   const via = opts?.via ? ` (via ${opts.via})` : "";
   const loc = opts?.localeTag ? ` [${opts.localeTag}]` : "";
   const lines = hits.map((h, i) => {

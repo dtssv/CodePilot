@@ -4,14 +4,7 @@
 // client leaks raw session ids into user-facing copy.
 
 import { describe, expect, it } from "vitest";
-import {
-  forkNoticeCopy,
-  cloneNoticeCopy,
-  resumeNoticeCopy,
-  noticeKindLabel,
-  compactionTitle,
-  compactionAnnotation,
-} from "../src/sessionStateCopy.js";
+import { forkNoticeCopy, cloneNoticeCopy, resumeNoticeCopy, noticeKindLabel, compactionTitle, compactionAnnotation } from "../src/sessionStateCopy.js";
 
 describe("fork/clone notices", () => {
   it("fork notice is canonical and carries no session id", () => {
@@ -27,7 +20,10 @@ describe("fork/clone notices", () => {
 
 describe("resume notices", () => {
   it("picker resume names the workspace, not the session id", () => {
-    const copy = resumeNoticeCopy({ kind: "picked", cwd: "/home/user/project" });
+    const copy = resumeNoticeCopy({
+      kind: "picked",
+      cwd: "/home/user/project",
+    });
     expect(copy).toContain("project");
     expect(copy).not.toMatch(/[0-9a-f]{8}-/);
     expect(copy.toLowerCase()).toContain("resumed");
@@ -44,6 +40,7 @@ describe("notice kind labels", () => {
     expect(noticeKindLabel("background_subagent_completion")).toBe("Background sub-agent");
     expect(noticeKindLabel("background_job_completion")).toBe("Background job");
     expect(noticeKindLabel("sandbox_escalation_verdict")).toBe("Sandbox permission request");
+    expect(noticeKindLabel("session_persist_halted")).toBe("Session log halted");
   });
 
   it("unknown kinds fall back to the generic label", () => {

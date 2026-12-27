@@ -1,18 +1,8 @@
-import type {
-  ConfigProviderRedacted,
-  ConfigSnapshot,
-  ModelCapabilities,
-  ModelModality,
-  ProviderTemplateInfo,
-  RemoteModelInfo,
-} from "../../protocol/client.js";
+import type { ConfigProviderRedacted, ConfigSnapshot, ModelCapabilities, ModelModality, ProviderTemplateInfo, RemoteModelInfo } from "../../protocol/client.js";
 import { t } from "../../i18n.js";
 import type { EndpointRow, HeaderRow, ProviderKind, WireProtocol } from "./panelTypes.js";
 
-export function wireFromSaved(
-  provider: ProviderKind,
-  apiStyle?: "chat" | "responses",
-): WireProtocol {
+export function wireFromSaved(provider: ProviderKind, apiStyle?: "chat" | "responses"): WireProtocol {
   if (provider === "openai") {
     return apiStyle === "responses" ? "openai-responses" : "openai-chat";
   }
@@ -119,14 +109,14 @@ export function templateLabel(tmpl: { id: string; displayName: string }): string
 
 export const ALL_MODALITIES: ModelModality[] = ["text", "image", "audio", "video"];
 
-/** Defaults when the gateway does not report limits. */
-export const DEFAULT_CONTEXT = 200_000;
+/** Output default when the gateway does not report a max. The context window
+ * stays unset until the catalog, the server, or the user states one. */
 export const DEFAULT_MAX_OUTPUT = 32_000;
 
 export function clampContext(value: number, max?: number): number {
   const n = Math.floor(value);
   if (!Number.isFinite(n) || n < 1) {
-    return max !== undefined ? Math.max(1, Math.floor(max)) : DEFAULT_CONTEXT;
+    return max !== undefined ? Math.max(1, Math.floor(max)) : 1;
   }
   if (max === undefined) return n;
   return Math.min(n, Math.max(1, Math.floor(max)));
@@ -142,7 +132,7 @@ export function defaultCaps(_modelId: string, remote?: RemoteModelInfo): ModelCa
   const max = remote?.contextWindowMax;
   return {
     ...(max !== undefined ? { contextWindowMax: max } : {}),
-    contextWindow: max ?? DEFAULT_CONTEXT,
+    ...(max !== undefined ? { contextWindow: max } : {}),
     modalities: remote?.modalities?.length ? remote.modalities : ["text"],
     maxOutputTokens: remote?.maxOutputTokens ?? DEFAULT_MAX_OUTPUT,
   };
@@ -163,32 +153,20 @@ export function reconcileRemoteSelection(
   };
 }
 
-export function mergeRemoteCaps(
-  prev: Record<string, ModelCapabilities>,
-  remote: RemoteModelInfo[],
-): Record<string, ModelCapabilities> {
+export function mergeRemoteCaps(prev: Record<string, ModelCapabilities>, remote: RemoteModelInfo[]): Record<string, ModelCapabilities> {
   const next = { ...prev };
   for (const m of remote) {
     const existing = prev[m.id];
     const max = m.contextWindowMax ?? existing?.contextWindowMax;
-    let contextWindow =
-      existing?.contextWindow ?? (max !== undefined ? max : DEFAULT_CONTEXT);
-    if (max !== undefined) {
+    let contextWindow = existing?.contextWindow ?? max;
+    if (contextWindow !== undefined && max !== undefined) {
       contextWindow = clampContext(contextWindow, max);
     }
     next[m.id] = {
       ...(max !== undefined ? { contextWindowMax: max } : {}),
-      contextWindow,
-      modalities:
-        existing?.modalities?.length
-          ? existing.modalities
-          : m.modalities?.length
-            ? m.modalities
-            : ["text"],
-      maxOutputTokens:
-        existing?.maxOutputTokens ??
-        m.maxOutputTokens ??
-        DEFAULT_MAX_OUTPUT,
+      ...(contextWindow !== undefined ? { contextWindow } : {}),
+      modalities: existing?.modalities?.length ? existing.modalities : m.modalities?.length ? m.modalities : ["text"],
+      maxOutputTokens: existing?.maxOutputTokens ?? m.maxOutputTokens ?? DEFAULT_MAX_OUTPUT,
     };
   }
   return next;
@@ -226,14 +204,10 @@ export function isLocalBaseURL(url: string | undefined): boolean {
 }
 
 /** Match a saved endpoint back to a vendor template (exact id, `id-N` clone, or baseURL). */
-export function templateForEndpoint(
-  snap: ConfigSnapshot,
-  id: string,
-  saved: ConfigProviderRedacted,
-): ProviderTemplateInfo | undefined {
+export function templateForEndpoint(snap: ConfigSnapshot, id: string, saved: ConfigProviderRedacted): ProviderTemplateInfo | undefined {
   const exact = snap.templates.find((tmpl) => tmpl.id === id);
   if (exact) return exact;
- // Longest id first so `openai-2` does not match a shorter prefix.
+  // Longest id first so `openai-2` does not match a shorter prefix.
   const clone = [...snap.templates]
     .filter((tmpl) => !tmpl.requiresBaseURL)
     .sort((a, b) => b.id.length - a.id.length)
@@ -241,12 +215,7 @@ export function templateForEndpoint(
   if (clone) return clone;
   if (saved.baseURL) {
     const norm = saved.baseURL.replace(/\/+$/, "");
-    return snap.templates.find(
-      (tmpl) =>
-        !!tmpl.baseURL &&
-        !tmpl.requiresBaseURL &&
-        tmpl.baseURL.replace(/\/+$/, "") === norm,
-    );
+    return snap.templates.find((tmpl) => !!tmpl.baseURL && !tmpl.requiresBaseURL && tmpl.baseURL.replace(/\/+$/, "") === norm);
   }
   return undefined;
 }

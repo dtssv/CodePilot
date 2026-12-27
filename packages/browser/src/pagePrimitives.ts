@@ -26,7 +26,10 @@ export function extractInPage(maxNodes: number): Array<{
     const c = win?.[ctor];
     return typeof c === "function" && el instanceof (c as new () => object);
   };
-  const w = window as unknown as { __cpRefs?: Record<string, Element>; __cpCounter?: number };
+  const w = window as unknown as {
+    __cpRefs?: Record<string, Element>;
+    __cpCounter?: number;
+  };
   w.__cpRefs = {};
   w.__cpCounter = 0;
   const nodes: Array<{
@@ -43,8 +46,20 @@ export function extractInPage(maxNodes: number): Array<{
 
   const INTERACTIVE_TAGS = new Set(["A", "BUTTON", "INPUT", "SELECT", "TEXTAREA"]);
   const WIDGET_ROLES = new Set([
-    "button", "link", "textbox", "checkbox", "radio", "combobox", "listbox",
-    "menuitem", "option", "searchbox", "slider", "spinbutton", "switch", "tab",
+    "button",
+    "link",
+    "textbox",
+    "checkbox",
+    "radio",
+    "combobox",
+    "listbox",
+    "menuitem",
+    "option",
+    "searchbox",
+    "slider",
+    "spinbutton",
+    "switch",
+    "tab",
   ]);
 
   function roleOf(el: Element): string {
@@ -123,10 +138,7 @@ export function extractInPage(maxNodes: number): Array<{
     if (!isVisible(el)) return;
     const role = roleOf(el);
     const interactive =
-      INTERACTIVE_TAGS.has(el.tagName) ||
-      WIDGET_ROLES.has(role) ||
-      el.hasAttribute("tabindex") ||
-      el.getAttribute("contenteditable") === "true";
+      INTERACTIVE_TAGS.has(el.tagName) || WIDGET_ROLES.has(role) || el.hasAttribute("tabindex") || el.getAttribute("contenteditable") === "true";
     const structural = role === "heading" || role === "img" || el.tagName === "IFRAME";
     if (interactive || structural) {
       w.__cpCounter = (w.__cpCounter ?? 0) + 1;
@@ -143,7 +155,11 @@ export function extractInPage(maxNodes: number): Array<{
       if (inRealm(el, "HTMLIFrameElement") && !(el as HTMLIFrameElement).contentDocument) {
         const src = el.getAttribute("src") ?? "";
         let host = "unknown";
-        try { host = new URL(src, location.href).host; } catch { /* keep unknown */ }
+        try {
+          host = new URL(src, location.href).host;
+        } catch {
+          /* keep unknown */
+        }
         name = `cross-origin frame (${host}) — not inspectable`;
       }
       nodes.push({
@@ -175,11 +191,16 @@ export function extractInPage(maxNodes: number): Array<{
   return nodes;
 }
 
-
 /** Re-find a stashed element and report a fresh bounding box. A missing key
  * means the document was replaced since the snapshot — the registry lives on
  * the window and dies with it. */
-export function locateInPage(backendKey: string): { found: boolean; x: number; y: number; width: number; height: number } {
+export function locateInPage(backendKey: string): {
+  found: boolean;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+} {
   const w = window as unknown as { __cpRefs?: Record<string, Element> };
   const el = w.__cpRefs?.[backendKey];
   if (!el || !el.isConnected) return { found: false, x: 0, y: 0, width: 0, height: 0 };
@@ -200,7 +221,6 @@ export function locateInPage(backendKey: string): { found: boolean; x: number; y
   return { found: true, x, y, width: rect.width, height: rect.height };
 }
 
-
 export function focusInPage(backendKey: string): boolean {
   const inRealm = (el: object, ctor: string): boolean => {
     const win = (el as Node).ownerDocument?.defaultView as unknown as Record<string, unknown> | null;
@@ -214,7 +234,6 @@ export function focusInPage(backendKey: string): boolean {
   return true;
 }
 
-
 export function writeInPage(input: { backendKey: string; text: string }): boolean {
   const inRealm = (el: object, ctor: string): boolean => {
     const win = (el as Node).ownerDocument?.defaultView as unknown as Record<string, unknown> | null;
@@ -226,7 +245,10 @@ export function writeInPage(input: { backendKey: string; text: string }): boolea
   const el = w.__cpRefs?.[backendKey];
   if (!el || !el.isConnected) return false;
   if (inRealm(el, "HTMLInputElement") || inRealm(el, "HTMLTextAreaElement")) {
-    const win = el.ownerDocument.defaultView as unknown as { HTMLInputElement: typeof HTMLInputElement; HTMLTextAreaElement: typeof HTMLTextAreaElement };
+    const win = el.ownerDocument.defaultView as unknown as {
+      HTMLInputElement: typeof HTMLInputElement;
+      HTMLTextAreaElement: typeof HTMLTextAreaElement;
+    };
     const proto = inRealm(el, "HTMLInputElement") ? win.HTMLInputElement.prototype : win.HTMLTextAreaElement.prototype;
     const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
     if (setter) setter.call(el, text);
@@ -237,4 +259,3 @@ export function writeInPage(input: { backendKey: string; text: string }): boolea
   }
   return false;
 }
-

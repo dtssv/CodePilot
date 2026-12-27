@@ -73,9 +73,18 @@ describe("spawnDetachedSubagent machinery (stub children)", () => {
       // A child that never exits on its own and never consumes the mailbox:
       // the parent-side write must land verbatim, stronger evidence than a
       // consuming child allows.
-      launch: { command: process.execPath, args: ["-e", "setInterval(() => {}, 1000)"] },
+      launch: {
+        command: process.execPath,
+        args: ["-e", "setInterval(() => {}, 1000)"],
+      },
     });
-    cleanups.push(() => { try { process.kill(spawned.pid, "SIGKILL"); } catch { /* reaped */ } });
+    cleanups.push(() => {
+      try {
+        process.kill(spawned.pid, "SIGKILL");
+      } catch {
+        /* reaped */
+      }
+    });
     await spawned.steer("please also check the cache layer");
     // The write is fire-and-forget by design; poll briefly for the line.
     const deadline = Date.now() + 5_000;

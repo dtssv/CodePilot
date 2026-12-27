@@ -83,10 +83,12 @@ describe("verifyManifest pure checks", () => {
 describe("verifyCatalogBytes", () => {
   it("accepts exact bytes and refuses one-byte differences", () => {
     const bytes = JSON.stringify({ data: [1, 2, 3] });
-    const body = buildManifestBody("2026-12-20", { "model-costs": { file: "model-costs.json", bytes } });
+    const body = buildManifestBody("2026-12-20", {
+      "model-costs": { file: "model-costs.json", bytes },
+    });
     const signed = signManifest(body, "test-key-1", keypair.privateKeyBase64);
     expect(verifyCatalogBytes("model-costs", bytes, signed).ok).toBe(true);
-    expect(verifyCatalogBytes("model-costs", bytes + " ", signed).ok).toBe(false);
+    expect(verifyCatalogBytes("model-costs", `${bytes} `, signed).ok).toBe(false);
     expect(verifyCatalogBytes("connectors", bytes, signed).ok).toBe(false);
   });
 });
@@ -131,14 +133,18 @@ describe("loadCatalogDocument through the signed channel", () => {
   });
 
   function serveSignedCatalog(opts?: { updatedAt?: string; tamperCatalog?: boolean; tamperKey?: boolean }): void {
-    const catalogBytes = JSON.stringify({ version: 1, wires: {}, models: [{ id: "m" }] });
+    const catalogBytes = JSON.stringify({
+      version: 1,
+      wires: {},
+      models: [{ id: "m" }],
+    });
     const body = buildManifestBody(opts?.updatedAt ?? "2026-12-20", {
       "model-reasoning": { file: "model-reasoning.json", bytes: catalogBytes },
     });
     const key = opts?.tamperKey ? mintKeypair() : keypair;
     const signed = signManifest(body, "test-key-1", key.privateKeyBase64);
     servedFiles["manifest.json"] = JSON.stringify(signed);
-    servedFiles["model-reasoning.json"] = opts?.tamperCatalog ? catalogBytes + " " : catalogBytes;
+    servedFiles["model-reasoning.json"] = opts?.tamperCatalog ? `${catalogBytes} ` : catalogBytes;
   }
 
   it("positive path: a validly signed update is accepted and served as remote", async () => {
@@ -150,13 +156,17 @@ describe("loadCatalogDocument through the signed channel", () => {
 
   it("a catalog whose bytes drift one byte from the signed hash is refused", async () => {
     serveSignedCatalog({ tamperCatalog: true });
-    const result = await loadCatalogDocument<unknown>("model-reasoning", { force: true });
+    const result = await loadCatalogDocument<unknown>("model-reasoning", {
+      force: true,
+    });
     expect(result.source).not.toBe("remote");
   });
 
   it("a manifest signed by a substituted key is refused", async () => {
     serveSignedCatalog({ tamperKey: true });
-    const result = await loadCatalogDocument<unknown>("model-reasoning", { force: true });
+    const result = await loadCatalogDocument<unknown>("model-reasoning", {
+      force: true,
+    });
     expect(result.source).not.toBe("remote");
   });
 
@@ -167,7 +177,9 @@ describe("loadCatalogDocument through the signed channel", () => {
     });
     servedFiles["manifest.json"] = JSON.stringify(body); // no signature field
     servedFiles["model-reasoning.json"] = catalogBytes;
-    const result = await loadCatalogDocument<unknown>("model-reasoning", { force: true });
+    const result = await loadCatalogDocument<unknown>("model-reasoning", {
+      force: true,
+    });
     expect(result.source).not.toBe("remote");
     expect(result.data).toBeTruthy();
   });
@@ -175,14 +187,24 @@ describe("loadCatalogDocument through the signed channel", () => {
   it("rollback: a validly signed but older manifest never replaces newer verified content", async () => {
     // First update at the newer date lands in cache...
     serveSignedCatalog({ updatedAt: "2026-12-20" });
-    const first = await loadCatalogDocument<unknown>("model-reasoning", { force: true });
+    const first = await loadCatalogDocument<unknown>("model-reasoning", {
+      force: true,
+    });
     expect(first.source).toBe("remote");
     // ...then the origin replays a validly signed older manifest: refused.
     serveSignedCatalog({ updatedAt: "2026-11-01" });
     resetCatalogMemoryForTests();
-    const second = await loadCatalogDocument<unknown>("model-reasoning", { force: true });
+    const second = await loadCatalogDocument<unknown>("model-reasoning", {
+      force: true,
+    });
     // Cache still serves (source reads back as cache/memory, not a fresh remote fetch).
     expect(second.source).not.toBe("remote");
     expect(second.data).toBeTruthy();
+    resetCatalogMemoryForTests();
+    const third = await loadCatalogDocument<unknown>("model-reasoning", {
+      force: true,
+    });
+    expect(third.source).not.toBe("remote");
+    expect(third.data).toBeTruthy();
   });
 });

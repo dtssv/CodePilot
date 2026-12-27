@@ -22,6 +22,7 @@ const BASELINE = join(root, "scripts", "arch-drift-baseline.json");
 const DOC = join(root, "AGENTS.md");
 
 const CLAIM_RE = /`(packages|apps)\/([A-Za-z0-9._-]+)`/g;
+const PATH_CLAIM_RE = /`((?:packages|apps|scripts|docs)\/[^`\s*]+)`/g;
 
 function claimedDirs(docText) {
   const claims = new Set();
@@ -44,12 +45,23 @@ function diskDirs(baseDir) {
   return out;
 }
 
+function claimedPaths(docText) {
+  const claims = new Set();
+  for (const m of docText.matchAll(PATH_CLAIM_RE)) {
+    claims.add(m[1].replace(/[.,;:]+$/, ""));
+  }
+  return claims;
+}
+
 function evaluate(baseDir, docText) {
   const claims = claimedDirs(docText);
   const disk = diskDirs(baseDir);
   const staleClaims = [...claims].filter((c) => !existsSync(join(baseDir, c))).sort();
+  const stalePaths = [...claimedPaths(docText)]
+    .filter((p) => !existsSync(join(baseDir, p)))
+    .sort();
   const undocumented = disk.filter((d) => !claims.has(d)).sort();
-  return { staleClaims, undocumented };
+  return { staleClaims, stalePaths, undocumented };
 }
 
 function selfTest() {
@@ -65,8 +77,13 @@ function selfTest() {
     if (r.undocumented.join() !== "packages/undocumented-pkg") {
       throw new Error(`undocumented detection wrong: ${r.undocumented}`);
     }
-    const clean = evaluate(fix, "see `packages/real-pkg` and `packages/undocumented-pkg`");
-    if (clean.staleClaims.length || clean.undocumented.length) {
+    mkdirSync(join(fix, "packages", "real-pkg", "src"), { recursive: true });
+    const stalePath = evaluate(fix, "see `packages/real-pkg/src` and `packages/real-pkg/src/ghost.ts`");
+    if (stalePath.stalePaths.join() !== "packages/real-pkg/src/ghost.ts") {
+      throw new Error(`stale path-claim detection wrong: ${stalePath.stalePaths}`);
+    }
+    const clean = evaluate(fix, "see `packages/real-pkg` and `packages/undocumented-pkg` and `packages/real-pkg/src`");
+    if (clean.staleClaims.length || clean.stalePaths.length || clean.undocumented.length) {
       throw new Error("clean fixture produced findings — gate would cry wolf");
     }
   } finally {
@@ -78,13 +95,18 @@ selfTest();
 
 const UPDATE = process.argv.includes("--update");
 const docText = readFileSync(DOC, "utf-8");
-const { staleClaims, undocumented } = evaluate(root, docText);
+const { staleClaims, stalePaths, undocumented } = evaluate(root, docText);
 
 let failed = false;
 if (staleClaims.length > 0) {
   console.error(`arch-drift: ${staleClaims.length} AGENTS.md claim(s) point at directories that do not exist:`);
   for (const c of staleClaims) console.error(`  ${c}`);
   console.error("Update or remove the stale claims — agents navigate by this document.");
+  failed = true;
+}
+if (stalePaths.length > 0) {
+  console.error(`arch-drift: ${stalePaths.length} AGENTS.md path claim(s) do not exist:`);
+  for (const p of stalePaths) console.error(`  ${p}`);
   failed = true;
 }
 

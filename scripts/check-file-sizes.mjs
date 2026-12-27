@@ -2,7 +2,7 @@
 // Large-file whitelist gate. Files over LARGE_FILE_LINES in any package src/
 // tree must be explicitly whitelisted in scripts/large-files-whitelist.json;
 // the whitelist is a plain set of paths — not a line-count ratchet, so a
-// whitelisted file may grow or shrink freely. The anti-regression signal is:
+// whitelisted file may grow or shrink freely. The growth signal is:
 //   1. a NEW file crossing the threshold fails the gate until deliberately
 //      whitelisted (splitting is the intended response, whitelisting the
 //      documented exception);

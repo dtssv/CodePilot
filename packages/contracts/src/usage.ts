@@ -10,12 +10,12 @@ import type { UsageInfo } from "./blocks.js";
  * order. */
 export interface UsageAttribution {
   kind: "subagent";
-  parentToolCallId?: string;
-  subagentSessionId?: string;
-  agentType?: string;
-  model?: string;
-  teamRole?: string;
-  teamMember?: string;
+  parentToolCallId?: string | undefined;
+  subagentSessionId?: string | undefined;
+  agentType?: string | undefined;
+  model?: string | undefined;
+  teamRole?: string | undefined;
+  teamMember?: string | undefined;
 }
 
 /** Provider token/cost consumption. Rollup rows are terminal child totals
@@ -26,11 +26,11 @@ export interface UsageEvent {
   /** True when this event rolls sub-agent tokens into the parent after
    * the child finished. Must not update last-provider-input heuristics
    * used for auto-compaction (it is a sum, not a single request size). */
-  rollup?: boolean;
+  rollup?: boolean | undefined;
   /** Model whose usage this row measures. Direct rows use the serving
    * model; rollup rows use the child's effective model when known. */
-  model?: string;
+  model?: string | undefined;
   /** Delegated execution that consumed these tokens. Absent on direct
    * parent-model usage. */
-  attribution?: UsageAttribution;
+  attribution?: UsageAttribution | undefined;
 }

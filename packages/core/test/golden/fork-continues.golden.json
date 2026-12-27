@@ -1,0 +1,155 @@
+[
+  {
+    "type": "format",
+    "version": 1,
+    "forkedFrom": {
+      "sessionId": "<id0>",
+      "atEventIndex": 12,
+      "atByteOffset": "<bytes>",
+      "atEventSeq": 12
+    }
+  },
+  {
+    "type": "context_injection",
+    "channel": "runtime",
+    "hash": "849d03366f0715c2",
+    "text": "<runtime>\nsession_id: test_golden_fork-child\nscratch_dir: <project-state>/scratch/test_golden_fork-child\ntoday: <today>\nmode: agent\npermission: yolo\noutput_style: concise\ndelivery_roots: <cwd>\n</runtime>",
+    "ts": "<ts>",
+    "parentId": "<id1>",
+    "nodeId": "<id2>",
+    "treeParent": "n_test_golden_fork-continues_12",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "message",
+    "id": "<id3>",
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "and in the fork?"
+      }
+    ],
+    "ts": "<ts>",
+    "turnStart": true,
+    "inboxItemId": "<id4>",
+    "parentId": "<id1>",
+    "nodeId": "<id5>",
+    "treeParent": "n_test_golden_fork-child_13",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "claim": {
+      "executionId": "<id6>",
+      "turn": 2,
+      "model": "mock",
+      "fingerprint": "14:<id3>",
+      "startedAt": "<ts>",
+      "lastSeq": 14,
+      "phase": "sampling"
+    },
+    "ts": "<ts>",
+    "parentId": "<id3>",
+    "nodeId": "<id7>",
+    "treeParent": "n_test_golden_fork-child_14",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "ts": "<ts>",
+    "parentId": "<id3>",
+    "nodeId": "<id8>",
+    "treeParent": "n_test_golden_fork-child_15",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "request_input",
+    "inputFingerprint": "072aa5a6f35b0aa3",
+    "wireMessagesHash": "7f5247abd3c7ae49",
+    "baseMessagesHash": "bb6e386b2af28ea5",
+    "systemPromptHash": "e26de0f9a8a57a0d",
+    "toolsHash": "037fed4c2067ff16",
+    "controlsHash": "ed3bf70e861e370d",
+    "systemPromptArtifactRef": "<art0>",
+    "toolsArtifactRef": "<art1>",
+    "controlsArtifactRef": "<art2>",
+    "generatedSuffixArtifactRef": "<art>",
+    "providerConfigArtifactRef": "<art4>",
+    "promptCompositionArtifactRef": "<art5>",
+    "contextTransform": "absent",
+    "transcriptProjection": "live",
+    "runtimeContext": "generated",
+    "trailingUser": "absent",
+    "nativePrefixState": "absent",
+    "providerOnlyTrailingCount": 0,
+    "messageCount": 4,
+    "toolCount": 13,
+    "systemPromptBlockCount": 2,
+    "ts": "<ts>",
+    "parentId": "<id3>",
+    "nodeId": "<id9>",
+    "treeParent": "n_test_golden_fork-child_16",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "request",
+    "startedAt": "<ts>",
+    "finishedAt": "<ts>",
+    "durationMs": "<ts>",
+    "ttftMs": "<ts>",
+    "model": "mock",
+    "ok": true,
+    "inputFingerprint": "072aa5a6f35b0aa3",
+    "ts": "<ts>",
+    "parentId": "<id3>",
+    "nodeId": "<id10>",
+    "treeParent": "n_test_golden_fork-child_17",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "message",
+    "id": "<id11>",
+    "role": "assistant",
+    "content": [
+      {
+        "type": "text",
+        "text": "Child answer."
+      }
+    ],
+    "model": "mock",
+    "provider": "scripted",
+    "ts": "<ts>",
+    "parentId": "<id12>",
+    "nodeId": "<id13>",
+    "treeParent": "n_test_golden_fork-child_18",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "idle",
+    "ts": "<ts>",
+    "parentId": "<id11>",
+    "nodeId": "<id14>",
+    "treeParent": "n_test_golden_fork-child_19",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  }
+]

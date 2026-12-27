@@ -15,30 +15,30 @@ export interface VideoGenEndpoint {
 interface VideoGenRequest {
   prompt: string;
   /** Duration in seconds — passed as a string because the API expects one. */
-  seconds?: number;
+  seconds?: number | undefined;
   /** WxH or aspect-style size string, passed through verbatim. */
-  size?: string;
+  size?: string | undefined;
   /** Visible-watermark switch for endpoints that support it (seedance-family
    * and most relays take a boolean `watermark`; some watermark by default, so
    * callers pass false explicitly rather than omitting the field). Strict
    * endpoints reject unknown parameters — those are retried without the
    * field automatically, same contract as the image adapter. */
-  watermark?: boolean;
+  watermark?: boolean | undefined;
   /** Base64 (no data-URL prefix) first-frame image for image-to-video. */
-  startImage?: string;
+  startImage?: string | undefined;
   /** Base64 final frame — models that support end anchors interpolate to it. */
-  endImage?: string;
+  endImage?: string | undefined;
   /** Base64 reference media guiding subject/style/motion without appearing as-is. */
-  references?: string[];
-  signal?: AbortSignal;
+  references?: string[] | undefined;
+  signal?: AbortSignal | undefined;
   /** Status poll cadence override — short clips and tests need faster than 5s. */
-  pollIntervalMs?: number;
+  pollIntervalMs?: number | undefined;
 }
 
 interface VideoJob {
   id: string;
   status: "queued" | "in_progress" | "completed" | "failed" | string;
-  error?: { message?: string };
+  error?: { message?: string | undefined } | undefined;
 }
 
 function joinUrl(base: string, path: string): string {
@@ -63,11 +63,7 @@ async function safeText(res: Response): Promise<string> {
  * the field. Kept identical in shape to the image adapter's rule.
  */
 function isUnknownWatermarkError(status: number, text: string): boolean {
-  return (
-    status === 400 &&
-    /watermark/i.test(text) &&
-    /unknown|unrecognized|unsupported|not\s+permitted|unexpected/i.test(text)
-  );
+  return status === 400 && /watermark/i.test(text) && /unknown|unrecognized|unsupported|not\s+permitted|unexpected/i.test(text);
 }
 
 async function createVideoJob(endpoint: VideoGenEndpoint, req: VideoGenRequest): Promise<string> {
@@ -96,7 +92,12 @@ async function createVideoJob(endpoint: VideoGenEndpoint, req: VideoGenRequest):
   const post = (withWatermark: boolean) =>
     fetchWithRetry(
       joinUrl(endpoint.baseURL, "videos"),
-      { method: "POST", headers: headers(endpoint.apiKey), body: buildForm(withWatermark), signal: req.signal },
+      {
+        method: "POST",
+        headers: headers(endpoint.apiKey),
+        body: buildForm(withWatermark),
+        ...(req.signal ? { signal: req.signal } : {}),
+      },
       { signal: req.signal },
     );
   let res = await post(true);
@@ -115,24 +116,16 @@ async function createVideoJob(endpoint: VideoGenEndpoint, req: VideoGenRequest):
 }
 
 async function pollVideoJob(endpoint: VideoGenEndpoint, id: string, signal?: AbortSignal): Promise<VideoJob> {
-  const res = await fetchWithRetry(
-    joinUrl(endpoint.baseURL, `videos/${id}`),
-    { headers: headers(endpoint.apiKey), signal },
-    { signal },
-  );
+  const res = await fetchWithRetry(joinUrl(endpoint.baseURL, `videos/${id}`), { headers: headers(endpoint.apiKey), ...(signal ? { signal } : {}) }, { signal });
   if (!res.ok) throw new Error(`HTTP ${res.status}: ${await safeText(res)}`);
   return (await res.json()) as VideoJob;
 }
 
 /** Download the finished video bytes. */
-async function downloadVideo(
-  endpoint: VideoGenEndpoint,
-  id: string,
-  signal?: AbortSignal,
-): Promise<{ bytes: Buffer; mediaType: string }> {
+async function downloadVideo(endpoint: VideoGenEndpoint, id: string, signal?: AbortSignal): Promise<{ bytes: Buffer; mediaType: string }> {
   const res = await fetchWithRetry(
     joinUrl(endpoint.baseURL, `videos/${id}/content`),
-    { headers: headers(endpoint.apiKey), signal },
+    { headers: headers(endpoint.apiKey), ...(signal ? { signal } : {}) },
     { signal },
   );
   if (!res.ok) throw new Error(`HTTP ${res.status}: ${await safeText(res)}`);
@@ -149,10 +142,7 @@ const POLL_TIMEOUT_MS = 30 * 60 * 1000;
 
 /** Generate a video end-to-end: create the server job, poll to terminal,
  * download the bytes. Throws on server-side failure or timeout. */
-export async function generateVideo(
-  endpoint: VideoGenEndpoint,
-  req: VideoGenRequest,
-): Promise<{ bytes: Buffer; mediaType: string }> {
+export async function generateVideo(endpoint: VideoGenEndpoint, req: VideoGenRequest): Promise<{ bytes: Buffer; mediaType: string }> {
   const id = await createVideoJob(endpoint, req);
   const deadline = Date.now() + POLL_TIMEOUT_MS;
   let polls = 0;

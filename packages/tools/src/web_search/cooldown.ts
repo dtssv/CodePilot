@@ -6,8 +6,8 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { mkdir } from "node:fs/promises";
-import { atomicWriteFile } from "@codepilot/paths/atomicWrite.js";
-import { projectStatePath } from "@codepilot/paths/projectState.js";
+import { atomicWriteFile } from "@codepilot/platform/atomicWrite.js";
+import { projectStatePath } from "@codepilot/platform/projectState.js";
 import { classifySearchError, SearchProviderError, type SearchErrorKind } from "./types.js";
 import { searchBackendHosts, type ResolvedSearchBackend } from "./backend.js";
 
@@ -18,24 +18,16 @@ import { searchBackendHosts, type ResolvedSearchBackend } from "./backend.js";
  * — exhausted free allowance without a key, most often exhausted credits
  * with one — so it cools down as exhaustion/quota instead of looping back
  * onto the same lane at the 5xx backoff cadence. */
-export function classifyBackendSearchError(
-  backend: ResolvedSearchBackend,
-  err: unknown,
-): ReturnType<typeof classifySearchError> {
+export function classifyBackendSearchError(backend: ResolvedSearchBackend, err: unknown): ReturnType<typeof classifySearchError> {
   const classified = classifySearchError(err);
-  if (
-    !backend.apiKey &&
-    (classified.kind === "auth" ||
-      (backend.provider === "duckduckgo" && classified.kind === "unknown"))
-  ) {
+  if (!backend.apiKey && (classified.kind === "auth" || (backend.provider === "duckduckgo" && classified.kind === "unknown"))) {
     return { ...classified, kind: "keyless-exhaustion" };
   }
-  if (
-    err instanceof SearchProviderError &&
-    err.mcpToolError === true &&
-    (classified.kind === "server" || classified.kind === "unknown")
-  ) {
-    return { ...classified, kind: backend.apiKey ? "quota" : "keyless-exhaustion" };
+  if (err instanceof SearchProviderError && err.mcpToolError === true && (classified.kind === "server" || classified.kind === "unknown")) {
+    return {
+      ...classified,
+      kind: backend.apiKey ? "quota" : "keyless-exhaustion",
+    };
   }
   return classified;
 }
@@ -119,12 +111,7 @@ function cooldownMs(kind: SearchErrorKind, retryAfterMs: number | undefined, fai
 
 /** Record an auto-mode failure. Config/unknown tool errors do not create a
  * cooldown: they are deterministic input/configuration faults, not provider health. */
-export async function recordSearchFailure(
-  cwd: string,
-  backend: ResolvedSearchBackend,
-  err: unknown,
-  now = Date.now(),
-): Promise<void> {
+export async function recordSearchFailure(cwd: string, backend: ResolvedSearchBackend, err: unknown, now = Date.now()): Promise<void> {
   const cls = classifyBackendSearchError(backend, err);
   const key = searchBackendKey(backend);
   const ledger = await readLedger(cwd);

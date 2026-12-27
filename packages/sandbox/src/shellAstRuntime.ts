@@ -25,10 +25,7 @@ type WasmImports = Record<string, Record<string, unknown>>;
 type WasmInstance = object;
 type WasmModule = object;
 declare const WebAssembly: {
-  instantiate(
-    bytes: Uint8Array,
-    imports?: WasmImports,
-  ): Promise<{ instance: WasmInstance; module: WasmModule }>;
+  instantiate(bytes: Uint8Array, imports?: WasmImports): Promise<{ instance: WasmInstance; module: WasmModule }>;
   Module: new (bytes: Uint8Array) => object;
   Instance: new (module: object, imports?: WasmImports) => object;
 };
@@ -37,7 +34,7 @@ function packageRoot(requireFn: NodeRequire, name: string): string {
   let dir = dirname(requireFn.resolve(name));
   for (let guard = 0; guard < 12; guard++) {
     try {
-      const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf-8")) as { name?: string };
+      const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf-8")) as { name?: string | undefined };
       if (pkg.name === name) return dir;
     } catch {
       /* keep walking up */
@@ -91,9 +88,7 @@ void shellAstReady.then((ready) => {
  * can evaluate commands synchronously. */
 export function parseBash(src: string): Tree {
   if (!cached) {
-    throw new Error(
-      "shell AST runtime not initialized — await shellAstReady before evaluating commands",
-    );
+    throw new Error("shell AST runtime not initialized — await shellAstReady before evaluating commands");
   }
   const tree = cached.parser.parse(src);
   if (!tree) throw new Error("tree-sitter returned no parse tree");

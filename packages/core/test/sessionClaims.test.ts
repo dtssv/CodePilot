@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  countResume,
-  interruptedClaimResumeNote,
-} from "../src/session/session-claims.js";
+import { countResume, interruptedClaimResumeNote } from "@codepilot/session/sessionClaims.js";
 import type { Event } from "../src/types.js";
 
 describe("session claims helpers", () => {

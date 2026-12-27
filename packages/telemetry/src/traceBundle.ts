@@ -24,8 +24,8 @@ export interface TraceToolSpan {
   name: string;
   toolCallId: string;
   startTs: number;
-  endTs?: number;
-  durationMs?: number;
+  endTs?: number | undefined;
+  durationMs?: number | undefined;
   outcome: "ok" | "error" | "open";
 }
 
@@ -33,16 +33,16 @@ export interface TraceAttempt {
   turn: number;
   attemptIndex: number;
   outcome: string;
-  failureKind?: string;
-  ts?: number;
+  failureKind?: string | undefined;
+  ts?: number | undefined;
 }
 
 export interface TraceBundle {
   format: "codepilot-trace/1";
   session: {
     eventCount: number;
-    firstTs?: number;
-    lastTs?: number;
+    firstTs?: number | undefined;
+    lastTs?: number | undefined;
   };
   spans: TraceToolSpan[];
   attempts: TraceAttempt[];
@@ -53,8 +53,8 @@ export interface TraceBundle {
 }
 
 interface FrameLike {
-  type?: unknown;
-  ts?: unknown;
+  type?: unknown | undefined;
+  ts?: unknown | undefined;
   [key: string]: unknown;
 }
 

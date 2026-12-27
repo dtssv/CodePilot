@@ -2,16 +2,11 @@ import { describe, expect, it } from "vitest";
 import { redactSecrets } from "@codepilot/trust/redact.js";
 import { z } from "zod";
 import { ToolScheduler } from "@codepilot/agentloop/toolScheduler.js";
-import { runOneTool } from "@codepilot/agentloop/agent-tools.js";
-import type { AgentDeps } from "@codepilot/agentkernel/types.js";
+import { runOneTool } from "@codepilot/agentloop/agentTools.js";
+import type { AgentDeps } from "@codepilot/kernel/agentTypes.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
-import { bashTool, writeFileTool } from "../src/tools/index.js";
-import {
-  DEFAULT_TOOL_INTERRUPT_GRACE_MS,
-  effectiveToolInterrupt,
-  ToolRegistry,
-  type ToolDef,
-} from "@codepilot/toolkernel/types.js";
+import { bashTool, writeFileTool } from "@codepilot/session/tools/index.js";
+import { DEFAULT_TOOL_INTERRUPT_GRACE_MS, effectiveToolInterrupt, ToolRegistry, type ToolDef } from "@codepilot/kernel/types.js";
 import type { ToolUseBlock } from "../src/types.js";
 
 function tc(id: string, name: string): ToolUseBlock {
@@ -57,7 +52,10 @@ describe("tool interrupt contract", () => {
       graceMs: DEFAULT_TOOL_INTERRUPT_GRACE_MS,
     });
     const externalDefault = { source: "mcp", interrupt: undefined } as const;
-    const pluginBlock = { source: "plugin", interrupt: { behavior: "block" as const } } as const;
+    const pluginBlock = {
+      source: "plugin",
+      interrupt: { behavior: "block" as const },
+    } as const;
     expect(effectiveToolInterrupt(externalDefault).behavior).toBe("cancel");
     expect(effectiveToolInterrupt(pluginBlock).behavior).toBe("block");
   });

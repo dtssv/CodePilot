@@ -11,12 +11,21 @@ export function clipSearchSnippet(text: string, maxChars = 600): string {
 
 /** Semantic keyless providers do not expose strict locale filters. Carry the
  * caller's intent in their objective field instead of silently dropping it. */
-export function searchObjective(query: string, locale: { language?: string; region?: string; freshness?: string }): string {
+export function searchObjective(
+  query: string,
+  locale: {
+    language?: string | undefined;
+    region?: string | undefined;
+    freshness?: string | undefined;
+  },
+): string {
   const guidance: string[] = [];
   if (locale.language || locale.region) {
     guidance.push(`prefer results in ${locale.language ?? "the query language"} for ${locale.region ?? "the query's region"}`);
   }
   if (locale.freshness) guidance.push(`restrict results to publications from the past ${locale.freshness}`);
-  return guidance.length > 0 ? `${query}
-Search guidance: ${guidance.join("; ")}.` : query;
+  return guidance.length > 0
+    ? `${query}
+Search guidance: ${guidance.join("; ")}.`
+    : query;
 }

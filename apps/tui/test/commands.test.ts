@@ -14,15 +14,24 @@ describe("/cost, /usage and /tree commands", () => {
     expect(runCommand("/fork", ctx)).toEqual({ kind: "fork" });
     expect(runCommand("/clone", ctx)).toEqual({ kind: "clone" });
     expect(runCommand("/logout", ctx)).toEqual({ kind: "logout" });
-    expect(runCommand("/branch", ctx)).toEqual({ kind: "branch", index: undefined });
+    expect(runCommand("/branch", ctx)).toEqual({
+      kind: "branch",
+      index: undefined,
+    });
     expect(runCommand("/branch 3", ctx)).toEqual({ kind: "branch", index: 3 });
     expect(runCommand("/label", ctx)).toEqual({ kind: "label" });
-    expect(runCommand("/label 2 checkpoint", ctx)).toEqual({ kind: "label", index: 2, text: "checkpoint" });
+    expect(runCommand("/label 2 checkpoint", ctx)).toEqual({
+      kind: "label",
+      index: 2,
+      text: "checkpoint",
+    });
     expect(runCommand("/label 2", ctx)).toEqual({ kind: "label", index: 2 });
-    expect(runCommand("/label bookmark here", ctx)).toEqual({ kind: "label", text: "bookmark here" });
+    expect(runCommand("/label bookmark here", ctx)).toEqual({
+      kind: "label",
+      text: "bookmark here",
+    });
   });
 });
-
 
 describe("export command parsing", () => {
   it("accepts the invocation ledger export format", () => {
@@ -39,11 +48,14 @@ describe("export command parsing", () => {
   });
 });
 
-
 describe("invocations command parsing", () => {
   it("accepts diagnostics filters", () => {
-    expect(runCommand("/invocations", ctx)).toEqual({ kind: "show-invocations" });
-    expect(runCommand("/invocation-ledger", ctx)).toEqual({ kind: "show-invocations" });
+    expect(runCommand("/invocations", ctx)).toEqual({
+      kind: "show-invocations",
+    });
+    expect(runCommand("/invocation-ledger", ctx)).toEqual({
+      kind: "show-invocations",
+    });
     expect(runCommand("/invocations --interrupted write_file", ctx)).toEqual({
       kind: "show-invocations",
       args: "--interrupted write_file",
@@ -51,13 +63,11 @@ describe("invocations command parsing", () => {
   });
 });
 
-
 describe("tasks command parsing", () => {
   it("opens the background task center", () => {
     expect(runCommand("/tasks", ctx)).toEqual({ kind: "show-tasks" });
   });
 });
-
 
 describe("plugins command parsing", () => {
   it("lists without arguments", () => {
@@ -67,7 +77,12 @@ describe("plugins command parsing", () => {
   it("parses a userConfig set with a multi-word value", () => {
     expect(runCommand("/plugins set my-plugin region us east", ctx)).toEqual({
       kind: "show-plugins",
-      configOp: { action: "set", plugin: "my-plugin", key: "region", value: "us east" },
+      configOp: {
+        action: "set",
+        plugin: "my-plugin",
+        key: "region",
+        value: "us east",
+      },
     });
   });
 
@@ -79,7 +94,9 @@ describe("plugins command parsing", () => {
   });
 
   it("incomplete config operations fall back to listing", () => {
-    expect(runCommand("/plugins set only-name", ctx)).toEqual({ kind: "show-plugins" });
+    expect(runCommand("/plugins set only-name", ctx)).toEqual({
+      kind: "show-plugins",
+    });
     expect(runCommand("/plugins reset", ctx)).toEqual({ kind: "show-plugins" });
   });
 });
@@ -114,11 +131,18 @@ describe("bang shell escape parsing", () => {
   });
 });
 
-
 describe("shared command argument grammar", () => {
   it("parses rewind counts and file preservation consistently", () => {
-    expect(runCommand("/rewind", ctx)).toEqual({ kind: "rewind", count: 0, files: true });
-    expect(runCommand("/rewind 3 --keep-files", ctx)).toEqual({ kind: "rewind", count: 3, files: false });
+    expect(runCommand("/rewind", ctx)).toEqual({
+      kind: "rewind",
+      count: 0,
+      files: true,
+    });
+    expect(runCommand("/rewind 3 --keep-files", ctx)).toEqual({
+      kind: "rewind",
+      count: 3,
+      files: false,
+    });
   });
 
   it("accepts case-insensitive export formats and the json alias", () => {
@@ -150,8 +174,14 @@ describe("/browser task command", () => {
   });
 
   it("routes a direct verb to user-driven browser control", () => {
-    expect(runCommand("/browser open example.com", ctx)).toEqual({ kind: "browser-direct", line: "open example.com" });
-    expect(runCommand("/browser snapshot", ctx)).toEqual({ kind: "browser-direct", line: "snapshot" });
+    expect(runCommand("/browser open example.com", ctx)).toEqual({
+      kind: "browser-direct",
+      line: "open example.com",
+    });
+    expect(runCommand("/browser snapshot", ctx)).toEqual({
+      kind: "browser-direct",
+      line: "snapshot",
+    });
   });
 
   it("keeps the typed command as the display form of an expanded task", () => {

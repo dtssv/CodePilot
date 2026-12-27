@@ -1,12 +1,12 @@
-import type { ToolContext } from "@codepilot/toolkernel/types.js";
-import { htmlToText } from "../../web_fetch.js";
+import type { ToolContext } from "@codepilot/kernel/types.js";
+import { htmlToText } from "../../webFetch.js";
 import { serperTbs } from "../backend.js";
 import { httpSearchError, type SearchHit, type SearchLocale } from "../types.js";
 
 export async function serperSearch(
   query: string,
   max: number,
-  backend: { apiKey?: string; endpoint?: string },
+  backend: { apiKey?: string | undefined; endpoint?: string | undefined },
   locale: SearchLocale,
   signal: AbortSignal,
   _ctx: ToolContext,
@@ -21,12 +21,21 @@ export async function serperSearch(
   const res = await fetch(base, {
     method: "POST",
     signal,
-    headers: { "content-type": "application/json", "x-api-key": backend.apiKey },
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": backend.apiKey,
+    },
     body: JSON.stringify(body),
   });
   if (!res.ok) throw httpSearchError(res);
   const json = (await res.json()) as {
-    organic?: Array<{ title?: string; link?: string; snippet?: string }>;
+    organic?:
+      | Array<{
+          title?: string | undefined;
+          link?: string | undefined;
+          snippet?: string | undefined;
+        }>
+      | undefined;
   };
   return (json.organic ?? []).map((r) => ({
     title: htmlToText(r.title ?? ""),

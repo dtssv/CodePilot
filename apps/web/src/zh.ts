@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: literal template placeholders are fixture, seed, or config data
 /**
  * Chinese UI string table. Keys are English phrases so a missing translation
  * degrades to readable English. Split from i18n.ts —
@@ -16,10 +17,10 @@ export const ZH: Record<string, string> = {
   "generating input": "正在生成输入",
 
   // Browser settings panel
-  "Browser": "浏览器",
+  Browser: "浏览器",
   "Agent is controlling this browser": "Agent 正在操控此浏览器",
   "Stop the agent's browser — further actions fail until it is re-offered": "停止 agent 的浏览器——之后的操作会失败直到重新附着",
-  "Stop": "停止",
+  Stop: "停止",
   "Enter a URL": "输入网址",
   "No page yet — the agent opens one when browsing": "还没有页面——agent 浏览时会自动打开",
   "Enable browser control": "启用浏览器控制",
@@ -29,10 +30,10 @@ export const ZH: Record<string, string> = {
   "Auto (prefer desktop visible browser)": "自动（优先桌面可见浏览器）",
   "Playwright (controlled Chromium)": "Playwright（受控 Chromium）",
   "Desktop (visible, in-app panel)": "桌面（可见，应用内面板）",
-  "Headless": "无头模式",
+  Headless: "无头模式",
   "Visible windows let you watch every action the agent or /browser commands take": "可见窗口让你直视 agent 或 /browser 命令的每一步操作",
   "Visible window": "可见窗口",
-  "Profile": "用户档案",
+  Profile: "用户档案",
   "Isolated (throwaway)": "隔离（用完即弃）",
   "Persistent (keeps login state)": "持久（保留登录态）",
   "Persistent reuses cookies and login state across sessions": "持久档案跨会话复用 cookie 与登录态",
@@ -41,13 +42,15 @@ export const ZH: Record<string, string> = {
   "Network tunnel": "网络隧道",
   "Route browser egress through the daemon host network": "浏览器流量经 daemon 所在主机网络出口",
   "Import sign-in state": "导入登录态",
-  "Imported cookies are encrypted at rest. macOS asks for keychain access once and requires Full Disk Access for the browser profile.": "导入的 cookie 加密落盘。macOS 会请求一次钥匙串授权,且需要完全磁盘访问权限才能读取浏览器数据。",
+  "Imported cookies are encrypted at rest. macOS asks for keychain access once and requires Full Disk Access for the browser profile.":
+    "导入的 cookie 加密落盘。macOS 会请求一次钥匙串授权,且需要完全磁盘访问权限才能读取浏览器数据。",
   "Importing…": "导入中…",
   "Import from {name}": "从{name}导入",
   "Imported {n} cookies from {source} — new browser sessions inherit them": "已从{source}导入 {n} 个 cookie——新的浏览器会话将继承登录态",
-  "Extensions": "扩展",
-  "Unpacked extension directories loaded into the controlled browser, one absolute path per line. Loading an extension grants it its declared permissions inside the controlled browser.": "加载到受控浏览器中的已解压扩展目录,每行一个绝对路径。加载扩展即授予其在受控浏览器内声明的权限。",
-  "Advanced": "高级",
+  Extensions: "扩展",
+  "Unpacked extension directories loaded into the controlled browser, one absolute path per line. Loading an extension grants it its declared permissions inside the controlled browser.":
+    "加载到受控浏览器中的已解压扩展目录,每行一个绝对路径。加载扩展即授予其在受控浏览器内声明的权限。",
+  Advanced: "高级",
   "Unpacked extensions loaded into the controlled browser": "加载到受控浏览器中的已解压扩展",
   "Remove extension": "移除扩展",
   "Choosing…": "选择中…",
@@ -56,7 +59,8 @@ export const ZH: Record<string, string> = {
   "Where transcript links open": "对话中链接的打开位置",
   "In-app browser panel": "应用内浏览器面板",
   "System browser": "系统浏览器",
-  "Changes apply to sessions started after saving; restart the session (or the app) to pick them up everywhere.": "改动对保存后新启动的会话生效；重启会话（或应用）可全面生效。",
+  "Changes apply to sessions started after saving; restart the session (or the app) to pick them up everywhere.":
+    "改动对保存后新启动的会话生效；重启会话（或应用）可全面生效。",
 
   unsandboxed: "脱沙箱",
   rule: "规则",
@@ -75,10 +79,8 @@ export const ZH: Record<string, string> = {
     "规则决定哪些操作无需询问即可执行。会话授权随会话结束失效；仓库与用户规则持久保存。",
   "Always-grants made in this session. Never persisted; unsandboxed entries run outside the OS jail when reused.":
     "本会话中“总是允许”产生的授权，永不持久化；标为脱沙箱的命令再次执行时将在 OS 沙箱之外运行。",
-  "Persisted in the project config; apply to every session in this repo.":
-    "持久化在项目配置中，对本仓库的所有会话生效。",
-  "Persisted in your global config; apply everywhere.":
-    "持久化在全局配置中，对所有项目生效。",
+  "Persisted in the project config; apply to every session in this repo.": "持久化在项目配置中，对本仓库的所有会话生效。",
+  "Persisted in your global config; apply everywhere.": "持久化在全局配置中，对所有项目生效。",
   Light: "浅色",
   Dark: "深色",
   System: "跟随系统",
@@ -115,11 +117,9 @@ export const ZH: Record<string, string> = {
   "Restart CodePilot after updating the engine.": "升级引擎后请重启 CodePilot。",
   "Engine updates apply to the CLI/daemon (~/.codepilot). Extension updates are separate.":
     "引擎升级作用于 CLI/守护进程（~/.codepilot）；插件升级是另一条通道。",
-  "Cannot auto-apply here (not a prefix install). Run: codepilot update":
-    "当前无法自动升级（非 ~/.codepilot 安装）。请运行：codepilot update",
+  "Cannot auto-apply here (not a prefix install). Run: codepilot update": "当前无法自动升级（非 ~/.codepilot 安装）。请运行：codepilot update",
   "Open releases": "打开 Releases",
-  "Extension updates install via VSIX / IDE marketplace — not via the engine updater.":
-    "插件通过 VSIX / IDE 市场安装升级，不走引擎自动更新。",
+  "Extension updates install via VSIX / IDE marketplace — not via the engine updater.": "插件通过 VSIX / IDE 市场安装升级，不走引擎自动更新。",
   Model: "模型",
   Models: "模型",
   Connectors: "连接器",
@@ -127,8 +127,7 @@ export const ZH: Record<string, string> = {
   "Skills · Connectors": "技能 · 连接器",
   "MCP marketplace": "MCP 市场",
   "Custom connectors": "自定义连接器",
-  "Manage MCP servers — paste JSON, enable or disable installed ones.":
-    "管理 MCP 服务：粘贴 JSON 安装，启停已安装项。",
+  "Manage MCP servers — paste JSON, enable or disable installed ones.": "管理 MCP 服务：粘贴 JSON 安装，启停已安装项。",
   "MCP service manager": "MCP 服务管理",
   "+ Add MCP": "+ 添加 MCP",
   "Search MCP": "搜索MCP",
@@ -162,8 +161,7 @@ export const ZH: Record<string, string> = {
   "Full access (YOLO)": "完全访问（YOLO）",
   "Default mode": "默认模式",
   "Permission mode saved — applies on next connect.": "权限模式已保存 — 下次连接时生效。",
-  "Language applies immediately and is remembered on this device.":
-    "语言立即生效，并保存在本设备。",
+  "Language applies immediately and is remembered on this device.": "语言立即生效，并保存在本设备。",
   Remote: "远程控制",
   Schedule: "定时/闲时",
   Install: "安装",
@@ -176,8 +174,7 @@ export const ZH: Record<string, string> = {
   Installed: "已安装",
   "Not installed": "未安装",
   "Leave blank to keep current value": "留空则保留原值",
-  "Installed connectors can be edited or disabled. Others can be installed.":
-    "已安装的连接器可修改或停用；未安装的可以安装。",
+  "Installed connectors can be edited or disabled. Others can be installed.": "已安装的连接器可修改或停用；未安装的可以安装。",
   "Search connectors…": "搜索连接器…",
   "Search skills…": "搜索技能…",
   Search: "搜索",
@@ -193,18 +190,14 @@ export const ZH: Record<string, string> = {
   "Waiting for authorization…": "等待授权…",
   "Authorization complete.": "授权完成。",
   "Open the URL if the browser did not.": "若浏览器未打开，请点击链接。",
-  "This MCP needs authorization. Click Authorize, then refresh.":
-    "该 MCP 需要授权。点击「授权」并刷新。",
+  "This MCP needs authorization. Click Authorize, then refresh.": "该 MCP 需要授权。点击「授权」并刷新。",
   "Filter tools…": "筛选工具…",
-  "Skills guide the agent. Install catalog skills, or enable/disable installed ones.":
-    "技能用于指导智能体的行为。可安装目录中的技能，或启用/停用已有技能。",
+  "Skills guide the agent. Install catalog skills, or enable/disable installed ones.": "技能用于指导智能体的行为。可安装目录中的技能，或启用/停用已有技能。",
   "Create skill": "创建技能",
-  "Builtin skill — saving creates a user copy you can edit.":
-    "内置技能 — 保存将写入用户副本，之后可继续修改。",
+  "Builtin skill — saving creates a user copy you can edit.": "内置技能 — 保存将写入用户副本，之后可继续修改。",
   "Add file": "添加文件",
   Create: "创建",
-  "Enter a relative path such as templates/example.md":
-    "请输入相对路径，例如 templates/example.md",
+  "Enter a relative path such as templates/example.md": "请输入相对路径，例如 templates/example.md",
   "Invalid file path": "文件路径无效",
   Edit: "修改",
   "No skills found.": "暂无技能。",
@@ -218,12 +211,9 @@ export const ZH: Record<string, string> = {
   "Loading marketplaces…": "正在加载市场链接…",
   "Paste connector JSON": "粘贴连接器 JSON",
   "Install from JSON": "从 JSON 安装",
-  "QR uses your LAN IP (not 127.0.0.1) so the phone can reach this machine":
-    "二维码使用局域网 IP（不是 127.0.0.1）以供手机访问本机",
-  "Serve must listen on 0.0.0.0 — otherwise the phone cannot connect":
-    "服务以 --host 0.0.0.0 监听以供手机连接",
-  "Scoped grant: prompt / cancel / follow only — not config or updates":
-    "授权范围仅限发消息/取消/跟随 — 不含改配置或升级",
+  "QR uses your LAN IP (not 127.0.0.1) so the phone can reach this machine": "二维码使用局域网 IP（不是 127.0.0.1）以供手机访问本机",
+  "Serve must listen on 0.0.0.0 — otherwise the phone cannot connect": "服务以 --host 0.0.0.0 监听以供手机连接",
+  "Scoped grant: prompt / cancel / follow only — not config or updates": "授权范围仅限发消息/取消/跟随 — 不含改配置或升级",
   "Generate one-time QR": "生成一次性二维码",
   Code: "配对码",
   Expires: "过期时间",
@@ -232,17 +222,14 @@ export const ZH: Record<string, string> = {
   "Workspaces to authorize": "授权给手机的工作区",
   active: "当前",
   "Allow phone access (same Wi‑Fi)": "允许手机访问（同一 Wi‑Fi）",
-  "LAN access on — the engine restarted. Generate a fresh QR to pair your phone.":
-    "已开启局域网访问 — 引擎已重启。请生成新的二维码来配对手机。",
-  "LAN access off — the engine now accepts loopback connections only.":
-    "已关闭局域网访问 — 引擎现在仅接受本机连接。",
+  "LAN access on — the engine restarted. Generate a fresh QR to pair your phone.": "已开启局域网访问 — 引擎已重启。请生成新的二维码来配对手机。",
+  "LAN access off — the engine now accepts loopback connections only.": "已关闭局域网访问 — 引擎现在仅接受本机连接。",
   Applying: "应用中",
   On: "开",
   Off: "关",
   Title: "标题",
   Prompt: "任务内容",
-  "e.g. Summarize unread Feishu docs and draft a status update":
-    "例如：汇总未读飞书文档并起草状态更新",
+  "e.g. Summarize unread Feishu docs and draft a status update": "例如：汇总未读飞书文档并起草状态更新",
   "Add idle task": "添加闲时任务",
   "Add scheduled task": "添加定时任务",
   "New scheduled task": "新建定时任务",
@@ -270,7 +257,8 @@ export const ZH: Record<string, string> = {
   "Ask anything about your code. Mention files with @path.": "问任何关于代码的问题，可用 @路径 引用文件。",
   "Waiting for the CodePilot engine…": "正在等待 CodePilot 引擎…",
   "Organize a folder": "整理文件夹",
-  "Sort the files in this folder into sensible subfolders and give me a summary of what moved.": "把这个目录里的文件按类别整理到合适的子目录中，并告诉我移动了哪些文件。",
+  "Sort the files in this folder into sensible subfolders and give me a summary of what moved.":
+    "把这个目录里的文件按类别整理到合适的子目录中，并告诉我移动了哪些文件。",
   "Write a weekly report": "写一份周报",
   "Read the git log of the last 7 days and write a concise weekly report grouped by theme.": "阅读最近 7 天的 git 提交记录，按主题写一份简洁的周报。",
   "Analyze data": "分析数据",
@@ -290,11 +278,11 @@ export const ZH: Record<string, string> = {
   Created: "新建",
   Edited: "修改",
   Deleted: "删除",
-  "Read": "读取",
-  "Searched": "搜索",
+  Read: "读取",
+  Searched: "搜索",
   "Ran command": "运行命令",
-  "Fetched": "抓取",
-  "Delegated": "委派子任务",
+  Fetched: "抓取",
+  Delegated: "委派子任务",
   "Waited for subtask": "等待子任务",
   "Interrupted subtask": "中断子任务",
   "Listed subtasks": "列出子任务",
@@ -313,7 +301,7 @@ export const ZH: Record<string, string> = {
   "Updated plan": "更新计划",
   "Asked you": "向你提问",
   Listed: "列出",
-  "Called": "调用",
+  Called: "调用",
   tokens: "tokens",
   "1 image": "1 张图片",
   "File not found — it may have been moved or deleted since it was referenced.": "文件不存在——可能在被引用之后已被移动或删除。",
@@ -355,14 +343,15 @@ export const ZH: Record<string, string> = {
   "Read model is legacy: file reads outside the sensitive-path blacklist are not confined.": "读模型为 legacy：敏感路径黑名单之外的文件读取不受沙箱限制。",
   "enforcement unknown": "执行状态未知",
   "Network egress is not OS-restricted.": "网络出站不受操作系统沙箱限制。",
-  "Missing": "缺失",
+  Missing: "缺失",
   "network namespace": "网络命名空间",
   "unverified filesystem write confinement": "未验证的文件系统写隔离",
   "unverified sensitive-read blocking": "未验证的敏感读取阻断",
   "OS sandbox": "操作系统沙箱",
   "OS-enforced network proxy": "由操作系统强制执行的网络代理",
   "No OS sandbox backend is available; bash will refuse to run (fail-closed).": "没有可用的操作系统沙箱后端；bash 将拒绝运行（失败即关闭）。",
-  "No OS sandbox backend is enforcing commands; filesystem and network restrictions are not enforced.": "没有操作系统沙箱后端在执行命令隔离；文件系统和网络限制不会被执行。",
+  "No OS sandbox backend is enforcing commands; filesystem and network restrictions are not enforced.":
+    "没有操作系统沙箱后端在执行命令隔离；文件系统和网络限制不会被执行。",
   "network blocked": "网络已阻断",
   "network unrestricted": "网络不受限制",
   "network proxy cooperative": "网络代理仅为协作式",
@@ -391,6 +380,9 @@ export const ZH: Record<string, string> = {
   "names may be incomplete": "名称可能不完整",
   "Registers custom tools (names may be incomplete)": "注册自定义工具（名称可能不完整）",
   "Replaces the agent loop (runtime)": "替换 agent 循环（runtime）",
+  "Replaces the agent loop (runtime, isolated worker)": "替换 agent 循环（runtime，隔离 worker）",
+  "Replaces the agent loop (runtime, in-process — no worker sandbox)": "替换 agent 循环（runtime，进程内 — 无 worker 沙箱隔离）",
+  "Inspect the plugin before installing.": "安装前请先检查插件。",
   "Adds MCP servers": "添加 MCP server",
   Hooks: "钩子",
   skills: "技能",
@@ -468,8 +460,12 @@ export const ZH: Record<string, string> = {
   "Discard unsaved changes?": "放弃未保存的更改？",
   "Save changes to this file?": "保存对该文件的更改？",
   // Diff block
-  "This tool's payload is not rendered as a diff; see the raw input below.":
-    "该工具的内容无法渲染为差异，请查看下方的原始输入。",
+  "This tool's payload is not rendered as a diff; see the raw input below.": "该工具的内容无法渲染为差异，请查看下方的原始输入。",
+  "Diff view": "差异视图",
+  Unified: "统一视图",
+  "Side by side": "并排视图",
+  "Previous file": "上一个文件",
+  "Next file": "下一个文件",
   // Command palette
   "Command palette": "命令面板",
   "Search commands, sessions, workspaces…": "搜索命令、会话、工作区…",
@@ -517,10 +513,8 @@ export const ZH: Record<string, string> = {
   "1 day": "1 天",
   days: "天",
   "From your configured providers": "来自已配置的提供商",
-  "No models configured yet. Add a provider under Models and it appears here.":
-    "还没有配置模型。在「模型」里添加提供商后，模型会自动出现在这里。",
-  "No tokens. A loopback-only gateway may run without one.":
-    "还没有令牌。仅监听本机的网关可以不设令牌。",
+  "No models configured yet. Add a provider under Models and it appears here.": "还没有配置模型。在「模型」里添加提供商后，模型会自动出现在这里。",
+  "No tokens. A loopback-only gateway may run without one.": "还没有令牌。仅监听本机的网关可以不设令牌。",
   "Copy this token now — it is shown only once.": "请立即复制该令牌——它只显示这一次。",
   "Any dialect": "任意协议",
   "Never expires": "永不过期",
@@ -529,8 +523,7 @@ export const ZH: Record<string, string> = {
   "Search models…": "搜索模型…",
   "No matches.": "没有匹配项。",
   "Copy model id": "复制模型 ID",
-  "Tokens are stored encrypted and can be copied at any time.":
-    "令牌加密保存，随时可以复制。",
+  "Tokens are stored encrypted and can be copied at any time.": "令牌加密保存，随时可以复制。",
   "Re-mint to copy": "重新生成后才能复制",
   "last N days": "最近 N 天",
   ok: "成功",
@@ -558,16 +551,14 @@ export const ZH: Record<string, string> = {
   "Save auto-accept mode suggestions to the global user config": "把自动接受模式建议写入全局用户配置",
   "Save {rule} to the global permissions.allow": "把 {rule} 存入全局 permissions.allow",
   "Save {rule} to the global user config for future sessions": "把 {rule} 存入全局用户配置，供以后的会话使用",
-  "Save this rule to the global user config so it applies in every project":
-    "把这条规则写入全局用户配置，所有项目同样生效",
+  "Save this rule to the global user config so it applies in every project": "把这条规则写入全局用户配置，所有项目同样生效",
   "Always allow {host} (global)": "总是允许 {host}",
   "Deny & stop": "拒绝并停止",
   "Deny with feedback": "拒绝并说明原因",
   "Deny and tell the model what to do instead": "拒绝，并告诉模型该怎么做",
   "Refuse this call and stop the whole turn": "拒绝这次调用并终止整个回合",
   "Send feedback": "发送反馈",
-  "Save this rule to the project config so it applies in future sessions":
-    "把这条规则写入项目配置，后续会话同样生效",
+  "Save this rule to the project config so it applies in future sessions": "把这条规则写入项目配置，后续会话同样生效",
   "e.g. don't edit that file, edit src/app.ts instead": "例如：不要改那个文件，改 src/app.ts",
   // Settings — general / models / schedule fields
   "API key (fills ${ENV} when unset)": "API 密钥（未填时用 ${ENV} 补）",
@@ -586,10 +577,8 @@ export const ZH: Record<string, string> = {
   "Custom search URL is required": "自定义搜索 URL 不能为空",
   "Sandbox OFF — tool commands and file writes run WITHOUT OS confinement. Only use on trusted machines.":
     "沙箱已关闭——工具命令与文件写入不再受操作系统隔离，仅在可信机器上使用。",
-  "Sandbox set to read-only — the agent cannot write files or run mutating commands.":
-    "沙箱已设为只读——智能体无法写文件或执行变更类命令。",
-  "Sandbox set to workspace-write — writes are confined to the workspace.":
-    "沙箱已设为工作区写入——写入仅限当前工作区。",
+  "Sandbox set to read-only — the agent cannot write files or run mutating commands.": "沙箱已设为只读——智能体无法写文件或执行变更类命令。",
+  "Sandbox set to workspace-write — writes are confined to the workspace.": "沙箱已设为工作区写入——写入仅限当前工作区。",
   "Scheduled task": "定时任务",
   "Install from git URL or archive URL…": "从 git 地址或压缩包地址安装…",
   Cron: "Cron",
@@ -604,8 +593,8 @@ export const ZH: Record<string, string> = {
   Thu: "周四",
   Fri: "周五",
   Sat: "周六",
-  "Connected": "已连接",
-  "Provider": "服务商",
+  Connected: "已连接",
+  Provider: "服务商",
   "Provider attempt": "服务商请求尝试",
   "attempt $1: $2": "第 $1 次尝试：$2",
   "attempt outcome retry": "重试",
@@ -620,7 +609,7 @@ export const ZH: Record<string, string> = {
   rejected: "已拒绝",
   unknown_outcome: "结果未知",
   incomplete: "未完成",
-  "Invocations": "调用记录",
+  Invocations: "调用记录",
   "Recovery attention": "需要恢复关注",
   "safe to retry": "可安全重试",
   "verify before replay": "重放前需核实",
@@ -628,36 +617,34 @@ export const ZH: Record<string, string> = {
   "Loading invocations…": "正在加载调用记录…",
   "No invocation selected.": "未选择调用记录。",
   "No matching invocations.": "没有匹配的调用记录。",
-  "Filter: --interrupted write_file · --limit 50 · --all":
-    "筛选：--interrupted write_file · --limit 50 · --all",
+  "Filter: --interrupted write_file · --limit 50 · --all": "筛选：--interrupted write_file · --limit 50 · --all",
   "Causal lifecycle metadata only — tool inputs are never shown. Filters keep unmatched ancestors as context; click a selected parent again to fold its subtree.":
     "仅展示因果生命周期元数据——从不显示工具输入。筛选会保留未匹配的祖先作为上下文；再次点击已选中的父节点可折叠其子树。",
   "Loading diff…": "正在加载差异…",
   "Diff truncated by server.": "差异已被服务端截断。",
-  "modified": "已修改",
+  modified: "已修改",
   "changed externally": "已被外部修改",
-  "staged": "已暂存",
-  "unstaged": "未暂存",
+  staged: "已暂存",
+  unstaged: "未暂存",
   "(truncated — read-only)": "（已截断——只读）",
-  "No $1 diff (untracked files have no Git patch).":
-    "没有$1差异（未跟踪文件没有 Git 补丁）。",
+  "No $1 diff (untracked files have no Git patch).": "没有$1差异（未跟踪文件没有 Git 补丁）。",
   "Sending no answers is treated as 'not approved'": "不作答将被视为「未批准」",
   "sandbox: reading $1 is blocked (sensitive path). Ask the user to provide the needed information directly.":
     "沙箱：读取 $1 被阻止（敏感路径）。请让用户直接提供所需信息。",
-  "sandbox: mode is read-only; writing $1 is not allowed.":
-    "沙箱：当前为只读模式，不允许写入 $1。",
+  "sandbox: mode is read-only; writing $1 is not allowed.": "沙箱：当前为只读模式，不允许写入 $1。",
   'sandbox: writing $1 is outside the writable roots ($2). Add it to sandbox.writablePaths or sandbox.mode="off" to allow.':
-    "沙箱：写入 $1 超出可写根目录（$2）。请将其加入 sandbox.writablePaths，或将 sandbox.mode 设为 \"off\" 以允许。",
+    '沙箱：写入 $1 超出可写根目录（$2）。请将其加入 sandbox.writablePaths，或将 sandbox.mode 设为 "off" 以允许。',
   "Background job": "后台任务",
   "Waiting for your approval": "等待你的审批",
   "Waiting for your answer": "等待你的回答",
   "Other — type your own answer": "其他——输入你自己的回答",
-  "Previous": "上一步",
-  "Next": "下一题",
-  "Question": "问题",
+  Previous: "上一步",
+  Next: "下一题",
+  Question: "问题",
   "(no answer)": "（未作答）",
   "Repetition detected — the model was reminded to use the results it already has and move on": "检测到重复操作——已提醒模型利用已有结果继续推进",
-  "This call never ran: an earlier write in the same batch failed, so the remaining calls were cancelled for safety. The agent has been told to re-issue what still matters.": "此调用未执行：同批中前一个写入操作失败，其余调用出于安全被取消。已告知代理重新发起仍然必要的操作。",
+  "This call never ran: an earlier write in the same batch failed, so the remaining calls were cancelled for safety. The agent has been told to re-issue what still matters.":
+    "此调用未执行：同批中前一个写入操作失败，其余调用出于安全被取消。已告知代理重新发起仍然必要的操作。",
 
   "Sandbox permission request": "沙箱权限请求",
   // Invocation ledger detail labels (InvocationsSection).
@@ -701,16 +688,14 @@ export const ZH: Record<string, string> = {
   "writing — {chars} chars so far": "正在写入——已 {chars} 字符",
 
   // Turn-event rows (ui-kit turnEventCopy templates; untranslated combinations degrade to English)
-  "Reply hit the length limit — retrying with a smaller request; completed work is kept":
-    "回复触及长度上限——正在以更小的请求重试；已完成的工作已保留",
+  "Reply hit the length limit — retrying with a smaller request; completed work is kept": "回复触及长度上限——正在以更小的请求重试；已完成的工作已保留",
   "Reply hit the length limit — retrying with a smaller request": "回复触及长度上限——正在以更小的请求重试",
   "Reply hit the length limit — retrying": "回复触及长度上限——正在重试",
   "Connection dropped — retrying": "连接中断——正在重试",
   "Connection dropped — retrying with a smaller request": "连接中断——正在以更小的请求重试",
   "Connection dropped — continuing; completed work is kept": "连接中断——继续；已完成的工作已保留",
   "The request was too large — retrying with a smaller request": "请求过大——正在以更小的请求重试",
-  "The conversation is too large for the model — retrying with a smaller request":
-    "对话超出模型上下文——正在以更小的请求重试",
+  "The conversation is too large for the model — retrying with a smaller request": "对话超出模型上下文——正在以更小的请求重试",
   "The reply was malformed — retrying": "回复格式损坏——正在重试",
   "The provider failed — retrying": "provider 出错——正在重试",
   "The request failed — retrying": "请求失败——正在重试",
@@ -724,8 +709,8 @@ export const ZH: Record<string, string> = {
   "Retrying ({n} of {max})": "正在重试（第 {n}/{max} 次）",
 
   // Mention menu categories
-  "Files": "文件",
-  "Folders": "文件夹",
+  Files: "文件",
+  Folders: "文件夹",
   "reference a file": "引用一个文件",
   "reference a directory": "引用一个目录",
   "a changed file": "一个改动的文件",
@@ -735,9 +720,8 @@ export const ZH: Record<string, string> = {
   "More matches — keep typing or open a folder": "还有更多匹配——继续输入或打开文件夹",
   "Undo this turn's file edits": "撤销本轮的文件修改",
   "Turn file edits reverted": "本轮文件修改已撤销",
-  "consumed": "已消耗",
-  "Edit this message — continue in a copy, original untouched":
-    "编辑此消息——在副本中继续，原会话不受影响",
+  consumed: "已消耗",
+  "Edit this message — continue in a copy, original untouched": "编辑此消息——在副本中继续，原会话不受影响",
   "Ran in {d}": "已在 {d} 内运行",
   "exit code {n}": "退出代码 {n}",
   "Run these commands?": "运行这些命令？",

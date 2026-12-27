@@ -1,0 +1,38 @@
+name: mutation-nightly
+
+# Every curated mutation, once a day: pull requests only run the ones they
+# touch, so this is what notices a test that lost its teeth indirectly.
+
+on:
+  schedule:
+    - cron: "43 3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: mutation-nightly
+  cancel-in-progress: false
+
+jobs:
+  mutations:
+    name: all mutations
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Install Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          node scripts/rebuild-whitelisted.mjs
+
+      - name: Run every mutation
+        run: node scripts/mutation-check.mjs

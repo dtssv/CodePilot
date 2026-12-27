@@ -64,7 +64,9 @@ function extensionDir(html?: string): string {
 function setup(html?: string) {
   const engine = new FakeEngine();
   const errors: string[] = [];
-  const ctx = { extensionUri: vscode.Uri.file(extensionDir(html)) } as unknown as vscode.ExtensionContext;
+  const ctx = {
+    extensionUri: vscode.Uri.file(extensionDir(html)),
+  } as unknown as vscode.ExtensionContext;
   const provider = new ChatViewProvider(ctx, {
     engine: engine as unknown as Engine,
     cwd: () => "/work",
@@ -123,7 +125,12 @@ describe("relay", () => {
     webview.receive({ type: "ready" });
     expect(engine.starts).toBe(1);
     expect(types()).toEqual(["host/init", "host/engine", "host/engine"]);
-    expect(webview.posted[0]).toMatchObject({ cwd: "/work", theme: "dark", locale: "en", surface: "vscode" });
+    expect(webview.posted[0]).toMatchObject({
+      cwd: "/work",
+      theme: "dark",
+      locale: "en",
+      surface: "vscode",
+    });
     expect(webview.posted[2]).toEqual({ type: "host/engine", state: "ready" });
   });
 
@@ -140,7 +147,10 @@ describe("relay", () => {
     webview.receive({ type: "rpc", line: '{"id":1}' });
     expect(engine.written).toEqual(['{"id":1}']);
     engine.emit("line", '{"id":1,"result":{}}');
-    expect(webview.posted.at(-1)).toEqual({ type: "rpc", line: '{"id":1,"result":{}}' });
+    expect(webview.posted.at(-1)).toEqual({
+      type: "rpc",
+      line: '{"id":1,"result":{}}',
+    });
   });
 
   it("reports engine exit and start failures", () => {
@@ -148,13 +158,21 @@ describe("relay", () => {
     engine.failStart = "spawn codepilot ENOENT";
     webview.receive({ type: "ready" });
     expect(errors).toEqual(["spawn codepilot ENOENT"]);
-    expect(webview.posted.at(-1)).toEqual({ type: "host/engine", state: "stopped", error: "spawn codepilot ENOENT" });
+    expect(webview.posted.at(-1)).toEqual({
+      type: "host/engine",
+      state: "stopped",
+      error: "spawn codepilot ENOENT",
+    });
 
     engine.failStart = null;
     webview.receive({ type: "restart" });
     expect(engine.running).toBe(true);
     engine.emit("exit", "engine exited (code=1)");
-    expect(webview.posted.at(-1)).toEqual({ type: "host/engine", state: "stopped", error: "engine exited (code=1)" });
+    expect(webview.posted.at(-1)).toEqual({
+      type: "host/engine",
+      state: "stopped",
+      error: "engine exited (code=1)",
+    });
   });
 
   it("restart stops and respawns", () => {
@@ -198,7 +216,10 @@ describe("relay", () => {
     });
     const view = { webview: new FakeWebview() };
     provider.resolveWebviewView(view as never);
-    view.webview.receive({ type: "prefs/set", prefs: { theme: "light", locale: "zh" } });
+    view.webview.receive({
+      type: "prefs/set",
+      prefs: { theme: "light", locale: "zh" },
+    });
     expect(seen).toEqual([{ theme: "light", locale: "zh" }]);
     provider.applyUiPrefs({ theme: "light", locale: "zh" });
     expect(view.webview.posted.at(-1)).toEqual({

@@ -14,7 +14,7 @@ session.subscribe((e) => events.push(e));
 
 // Pre-decide permission requests so the prompt can complete.
 bridge.onPending((req) => {
- // Auto-allow
+  // Auto-allow
   setTimeout(() => bridge.resolve(req.requestId, "allow"), 0);
 });
 

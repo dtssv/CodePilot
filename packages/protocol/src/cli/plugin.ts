@@ -30,13 +30,10 @@ Exit codes:
 `;
 }
 
-export async function cmdPlugin(
-  positional: string[],
-  flags: Record<string, string | boolean>,
-): Promise<number> {
+export async function cmdPlugin(positional: string[], flags: Record<string, string | boolean>): Promise<number> {
   const sub = positional[0];
   if (!sub || sub === "help" || sub === "--help") {
-    process.stdout.write(pluginHelp() + "\n");
+    process.stdout.write(`${pluginHelp()}\n`);
     return sub ? 0 : 2;
   }
   switch (sub) {
@@ -47,7 +44,7 @@ export async function cmdPlugin(
         return 2;
       }
       const report = await validatePlugin(resolve(target));
-      if (flags["load"] === true) {
+      if (flags.load === true) {
         // The load probe needs the manifest; when the static scan already
         // failed to parse it, there is nothing to load and the scan's error
         // carries the report.
@@ -55,17 +52,17 @@ export async function cmdPlugin(
           const manifestText = await readFile(join(resolve(target), "plugin.json"), "utf-8");
           const parsed = parsePluginManifest(manifestText);
           if (parsed.ok) {
-            report.issues.push(...await validatePluginLoad(resolve(target), parsed.manifest));
+            report.issues.push(...(await validatePluginLoad(resolve(target), parsed.manifest)));
             report.ok = !report.issues.some((i) => i.severity === "error");
           }
         } catch {
           /* unreadable manifest already errored in the static scan */
         }
       }
-      if (flags["json"] === true) {
-        process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+      if (flags.json === true) {
+        process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
       } else {
-        process.stdout.write(formatValidationReport(report) + "\n");
+        process.stdout.write(`${formatValidationReport(report)}\n`);
       }
       const hasError = report.issues.some((i) => i.severity === "error");
       if (hasError) return 2;

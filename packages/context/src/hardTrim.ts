@@ -1,28 +1,12 @@
 // Summarisation, transcript views, and hard-trim compaction pipeline.
 
-import { projectContextEdits } from "./contextTransform.js";
 import { assembleCompactionPrefix, carriedPins } from "./handoffContract.js";
-import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
 import { normalizePlanStepStatus, type PlanStep } from "@codepilot/contracts/blocks.js";
 import { type Event } from "@codepilot/contracts/events.js";
 import { extractFileLedger, type FileLedger, formatFileLedger, mergeFileLedgers } from "./fileLedger.js";
-import {
-  type CompactionResult,
-  defaultKeepRecentTokens,
-  findCutoff,
-  foldToolResults,
-  MIN_KEEP_RECENT_MESSAGES,
-} from "./fold.js";
-import type { CompactionOptions } from "./geometry.js";
-import {
-  estimateEventTokens,
-  FORCED_SHRINK_RATIO,
-  shouldCompact,
-} from "./geometry.js";
-import { applyToolResultPruneOverlays } from "./prune.js";
-import { estimateTokens as defaultTokenEstimator, estimateMessagesTokens } from "./tokens.js";
-import { truncateToolCallInput } from "./toolInput.js";
-
+import { findCutoff } from "./fold.js";
+import { estimateEventTokens } from "./geometry.js";
+import { estimateTokens as defaultTokenEstimator } from "./tokens.js";
 
 /** Internal helper used by session — extract the most recent plan. */
 export function extractPlan(events: readonly Event[]): PlanStep[] | undefined {
@@ -39,11 +23,7 @@ export function extractPlan(events: readonly Event[]): PlanStep[] | undefined {
   return undefined;
 }
 
-
-export function buildLocalHandoffSummary(
-  dropped: Event[],
-  maxChars: number = HANDOFF_MAX_CHARS,
-): string {
+export function buildLocalHandoffSummary(dropped: Event[], maxChars: number = HANDOFF_MAX_CHARS): string {
   const userAsks: string[] = [];
   const errors: string[] = [];
   const decisions: string[] = [];
@@ -91,36 +71,18 @@ export function buildLocalHandoffSummary(
   const plan = extractPlan(dropped);
   // Preserve the initial user goal plus the most recent asks so early
   // constraints do not roll off in long sessions.
-  const keptAsks =
-    userAsks.length <= 5
-      ? userAsks
-      : [userAsks[0]!, ...userAsks.slice(-4)];
-  const objective =
-    keptAsks.length > 0
-      ? keptAsks.map((u) => `- ${u}`).join("\n")
-      : "- (none)";
+  const keptAsks = userAsks.length <= 5 ? userAsks : [userAsks[0]!, ...userAsks.slice(-4)];
+  const objective = keptAsks.length > 0 ? keptAsks.map((u) => `- ${u}`).join("\n") : "- (none)";
   const details: string[] = [];
   for (const d of decisions.slice(-8)) details.push(`- ${d}`);
   if (details.length === 0) details.push("- (none)");
 
-  const fmtStep = (s: { status: string; id: string; title: string }) =>
-    `- [${s.status}] ${s.id} — ${s.title}`;
-  const completed =
-    plan && plan.length > 0
-      ? plan.filter((s) => s.status === "completed").map(fmtStep)
-      : [];
-  const inProgress =
-    plan && plan.length > 0
-      ? plan.filter((s) => s.status === "in_progress").map(fmtStep)
-      : [];
-  const pending =
-    plan && plan.length > 0
-      ? plan.filter((s) => s.status === "pending").map(fmtStep)
-      : [];
+  const fmtStep = (s: { status: string; id: string; title: string }) => `- [${s.status}] ${s.id} — ${s.title}`;
+  const completed = plan && plan.length > 0 ? plan.filter((s) => s.status === "completed").map(fmtStep) : [];
+  const inProgress = plan && plan.length > 0 ? plan.filter((s) => s.status === "in_progress").map(fmtStep) : [];
+  const pending = plan && plan.length > 0 ? plan.filter((s) => s.status === "pending").map(fmtStep) : [];
   const errorLines = errors.slice(-6).map((err) => `- ${err}`);
-  const nextPlan =
-    plan?.find((s) => s.status === "in_progress") ??
-    plan?.find((s) => s.status === "pending");
+  const nextPlan = plan?.find((s) => s.status === "in_progress") ?? plan?.find((s) => s.status === "pending");
 
   const sections = [
     "## Goals",
@@ -131,10 +93,7 @@ export function buildLocalHandoffSummary(
     "",
     "## Key files",
     ...(ledger.modified.length > 0 || ledger.read.length > 0
-      ? [
-          ...ledger.modified.slice(-15).map((p) => `- \`${p}\` — modified`),
-          ...ledger.read.slice(-15).map((p) => `- \`${p}\` — read`),
-        ]
+      ? [...ledger.modified.slice(-15).map((p) => `- \`${p}\` — modified`), ...ledger.read.slice(-15).map((p) => `- \`${p}\` — read`)]
       : ["- (none)"]),
     "",
     "## Errors",
@@ -170,11 +129,7 @@ export function buildLocalHandoffSummary(
  * Shrink oversized payloads until under budget. Prefer tool dumps; never
  * truncate the latest user message or plan events.
  */
-function truncateOversizedPayloads(
-  events: Event[],
-  budget: number,
-  est: (s: string) => number,
-): { events: Event[]; changed: boolean } {
+function truncateOversizedPayloads(events: Event[], budget: number, est: (s: string) => number): { events: Event[]; changed: boolean } {
   const working = events.slice();
   let changed = false;
   let guard = 0;
@@ -213,19 +168,14 @@ function truncateOversizedPayloads(
         changed = true;
         continue;
       }
-      const refHint = e.artifactRef
-        ? ` Full text: read_artifact ${e.artifactRef}.`
-        : " Re-run only if you still need the omitted bytes.";
+      const refHint = e.artifactRef ? ` Full text: read_artifact ${e.artifactRef}.` : " Re-run only if you still need the omitted bytes.";
       const notice = `\n… [truncated to fit context window.]${refHint}\n`;
       const bodyBudget = Math.max(40, keepChars - notice.length);
       const head = Math.floor(bodyBudget * 0.7);
       const tail = Math.max(0, bodyBudget - head);
       working[bestIdx] = {
         ...e,
-        content:
-          e.content.slice(0, head) +
-          notice +
-          (tail > 0 ? e.content.slice(-tail) : ""),
+        content: e.content.slice(0, head) + notice + (tail > 0 ? e.content.slice(-tail) : ""),
       };
       changed = true;
     } else if (e.type === "message" && e.role === "assistant") {
@@ -235,9 +185,7 @@ function truncateOversizedPayloads(
           b.type === "text" && b.text.length > keepChars
             ? {
                 ...b,
-                text:
-                  b.text.slice(0, keepChars) +
-                  `\n… [assistant text truncated to fit context window]`,
+                text: `${b.text.slice(0, keepChars)}\n… [assistant text truncated to fit context window]`,
               }
             : b,
         ),
@@ -247,9 +195,7 @@ function truncateOversizedPayloads(
       // Keep the head (Goals / Pending / Current / files) — drop the tail first.
       working[bestIdx] = {
         ...e,
-        summary:
-          capText(e.summary, keepChars).replace(/…$/, "") +
-          "\n… [handoff truncated; recent turns below are authoritative]",
+        summary: `${capText(e.summary, keepChars).replace(/…$/, "")}\n… [handoff truncated; recent turns below are authoritative]`,
       };
       changed = true;
     } else if (e.type === "message" && e.role === "user" && iIsOldUser(bestIdx, lastUser)) {
@@ -260,9 +206,7 @@ function truncateOversizedPayloads(
           b.type === "text" && b.text.length > keepChars
             ? {
                 ...b,
-                text:
-                  b.text.slice(0, keepChars) +
-                  `\n… [earlier user message truncated — see HANDOFF Goals]`,
+                text: `${b.text.slice(0, keepChars)}\n… [earlier user message truncated — see HANDOFF Goals]`,
               }
             : b,
         ),
@@ -310,10 +254,7 @@ function truncationPriority(e: Event, idx: number, lastUser: number): number {
 }
 
 /** Drop image attachments on events before the recent cutoff (text remains). */
-function stripOlderImages(
-  events: Event[],
-  keepMessages: number,
-): { events: Event[]; removed: number } {
+function stripOlderImages(events: Event[], keepMessages: number): { events: Event[]; removed: number } {
   const cutoff = findCutoff(events, keepMessages);
   if (cutoff <= 0) return { events, removed: 0 };
   let removed = 0;
@@ -339,24 +280,20 @@ export function trimEventsToBudget(
   events: Event[],
   budget: number,
   opts: {
-    keepRecentMessages?: number;
+    keepRecentMessages?: number | undefined;
     /** Token tail kept verbatim (primary criterion, `keepRecentMessages` is
-     * then a floor). Capped at half the budget and halved on every escalation
-     * step, so it can never stop the trim from fitting. Unset → legacy
-     * count-only ladder. */
-    keepRecentTokens?: number;
-    estimateTokens?: (text: string) => number;
+     * then a floor). Halved on every escalation step so it can never stop
+     * the trim from fitting. Unset → legacy count-only ladder. */
+    keepRecentTokens?: number | undefined;
+    estimateTokens?: ((text: string) => number) | undefined;
   } = {},
 ): { events: Event[]; trimmed: boolean; foldedCount: number } {
   const est = opts.estimateTokens ?? defaultTokenEstimator;
   const initialKeep = opts.keepRecentMessages ?? 8;
   if (budget <= 0) return { events: events.slice(), trimmed: false, foldedCount: 0 };
-  const baseKeepTokens =
-    opts.keepRecentTokens !== undefined && opts.keepRecentTokens > 0
-      ? Math.min(opts.keepRecentTokens, Math.floor(budget / 2))
-      : undefined;
+  const baseKeepTokens = opts.keepRecentTokens !== undefined && opts.keepRecentTokens > 0 ? opts.keepRecentTokens : undefined;
 
-  let foldedCount = 0;
+  const foldedCount = 0;
   let trimmed = false;
   let working = events;
   const over = (): boolean => estimateEventTokens(working, est) > budget;
@@ -368,19 +305,9 @@ export function trimEventsToBudget(
     const keep = ladder[step]!;
     if (!over()) break;
     const cutOpts = {
-      keepRecentTokens:
-        baseKeepTokens === undefined ? undefined : Math.floor(baseKeepTokens / 2 ** step),
+      keepRecentTokens: baseKeepTokens === undefined ? undefined : Math.floor(baseKeepTokens / 2 ** step),
       estimateTokens: est,
     };
-    const folded = foldToolResults(working, {
-      keepRecentMessages: keep,
-      minChars: keep <= 4 ? 80 : 160,
-      ...cutOpts,
-    });
-    working = folded.events;
-    foldedCount += folded.foldedCount;
-    if (folded.foldedCount > 0) trimmed = true;
-
     let guard = 0;
     while (over() && guard++ < 32) {
       let rawCutoff = findCutoff(working, keep, cutOpts);
@@ -391,33 +318,27 @@ export function trimEventsToBudget(
       }
       const lastUser = findLastUserMessageIndex(working);
       // Do not cut into the last user turn (or anything after it).
-      const cutoff =
-        lastUser >= 0 ? Math.min(rawCutoff, lastUser) : rawCutoff;
+      const cutoff = lastUser >= 0 ? Math.min(rawCutoff, lastUser) : rawCutoff;
       if (cutoff <= 0) break;
       const drop = working.slice(0, cutoff);
       const recent = working.slice(cutoff);
-      const priorSummary =
-        working[0]?.type === "compaction" && working[0].kind === "summary"
-          ? working[0].summary
-          : undefined;
+      const priorSummary = working[0]?.type === "compaction" && working[0].kind === "summary" ? working[0].summary : undefined;
       // Exclude prior compaction blobs from re-extraction — they'd explode the
       // stub. Semantics come from a capped merge of prior head + fresh handoff.
       const dropSansCompaction = drop.filter((e) => e.type !== "compaction");
       // Cap the stub relative to the remaining budget so the handoff itself
       // cannot consume the whole window (esp. tiny test / small-model budgets).
-      const stubCharCap = Math.min(
-        HANDOFF_MAX_CHARS,
-        Math.max(500, Math.floor(budget * 2)),
-      );
+      const stubCharCap = Math.min(HANDOFF_MAX_CHARS, Math.max(500, Math.floor(budget * 2)));
+      const priorGeneration = working[0]?.type === "compaction" && working[0].kind === "summary" ? working[0].generation : undefined;
       const stub: Event = {
         type: "compaction",
         kind: "summary",
         summary: buildTrimStub(priorSummary, dropSansCompaction, stubCharCap),
+        ...(typeof priorGeneration === "number" ? { generation: priorGeneration } : {}),
       };
       const plan = extractPlan(drop) ?? extractPlan(recent);
       const recentHasPlan = recent.some((e) => e.type === "plan");
-      const recentClean =
-        recent[0]?.type === "compaction" ? recent.slice(1) : recent;
+      const recentClean = recent[0]?.type === "compaction" ? recent.slice(1) : recent;
       const ledgerEv = ledgerFromDropped(drop);
       working = [
         ...assembleCompactionPrefix({
@@ -439,17 +360,6 @@ export function trimEventsToBudget(
         trimmed = true;
       }
     }
-  }
-
-  if (over()) {
-    // Still over: fold even inside the protected tail (tool dumps only).
-    const folded = foldToolResults(working, {
-      keepRecentMessages: 1,
-      minChars: 80,
-    });
-    working = folded.events;
-    foldedCount += folded.foldedCount;
-    if (folded.foldedCount > 0) trimmed = true;
   }
 
   if (over()) {
@@ -485,11 +395,7 @@ function capText(s: string, max: number): string {
 
 /** Merge a prior summary head with a fresh handoff, hard-capped so repeated
  * trims cannot explode the stub (that itself would defeat compression). */
-function buildTrimStub(
-  prior: string | undefined,
-  dropped: Event[],
-  maxChars: number = HANDOFF_MAX_CHARS,
-): string {
+function buildTrimStub(prior: string | undefined, dropped: Event[], maxChars: number = HANDOFF_MAX_CHARS): string {
   const handoff = buildLocalHandoffSummary(dropped, maxChars);
   if (!prior?.trim()) return handoff;
   const priorHead = capText(prior.trim(), Math.min(PRIOR_HANDOFF_HEAD, Math.floor(maxChars / 3)));

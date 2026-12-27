@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Session } from "../src/session/session.js";
+import { Session } from "@codepilot/session/session.js";
 import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 
@@ -82,13 +82,20 @@ describe("poisoned preparation input", () => {
   }
 
   function userTexts(s: Session): string[] {
-    return s.history.getEvents()
+    return s.history
+      .getEvents()
       .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
-      .map((e) => e.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+      .map((e) =>
+        e.content
+          .filter((b) => b.type === "text")
+          .map((b) => b.text)
+          .join(""),
+      );
   }
 
   function errorMessages(s: Session): string[] {
-    return s.history.getEvents()
+    return s.history
+      .getEvents()
       .filter((e): e is Extract<Event, { type: "error" }> => e.type === "error")
       .map((e) => e.message);
   }
@@ -96,26 +103,27 @@ describe("poisoned preparation input", () => {
   it("a permanently failing queued input is consumed after its retry instead of starving the FIFO", async () => {
     const harness = countingProvider();
     const s = await makeSession(harness.provider);
-    const internals = s as unknown as { cancelController: AbortController | null };
-    internals.cancelController = new AbortController();
+    const internals = s as unknown as {
+      cancelController: AbortController | null;
+      setCancelController(value: AbortController | null): void;
+    };
+    internals.setCancelController(new AbortController());
     poison.failuresRemaining = 100;
 
-    expect(await s.turns.prompt(
-      "poison input",
-      undefined,
-      [{ name: "poison.txt", mediaType: "text/plain", base64: "aGVsbG8=" }],
-      { delivery: "queue" },
-    )).toBe("queued");
+    expect(await s.turns.prompt("poison input", undefined, [{ name: "poison.txt", mediaType: "text/plain", base64: "aGVsbG8=" }], { delivery: "queue" })).toBe(
+      "queued",
+    );
     // The admission-time preparation failure parked the raw input with its
     // retry budget half spent.
-    expect(s.followups.listFollowUps().map((x) => [x.text, x.preparationFailed === true])).toEqual([[
-      "poison input",
-      true,
-    ]]);
-    expect(await s.turns.prompt("behind poison", undefined, undefined, { delivery: "queue" })).toBe("queued");
+    expect(s.followups.listFollowUps().map((x) => [x.text, x.preparationFailed === true])).toEqual([["poison input", true]]);
+    expect(
+      await s.turns.prompt("behind poison", undefined, undefined, {
+        delivery: "queue",
+      }),
+    ).toBe("queued");
     expect(s.followups.listFollowUps()).toHaveLength(2);
 
-    internals.cancelController = null;
+    internals.setCancelController(null);
     await s.meta.setTitle("test");
     await (s as unknown as { drainFollowUps(): Promise<void> }).drainFollowUps();
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -132,21 +140,32 @@ describe("poisoned preparation input", () => {
   it("a transiently failing queued input executes on its retry", async () => {
     const harness = countingProvider();
     const s = await makeSession(harness.provider);
-    const internals = s as unknown as { cancelController: AbortController | null };
-    internals.cancelController = new AbortController();
+    const internals = s as unknown as {
+      cancelController: AbortController | null;
+      setCancelController(value: AbortController | null): void;
+    };
+    internals.setCancelController(new AbortController());
     // One injected failure: the admission-time attempt. The execution-time
     // retry succeeds, so the input must survive and run normally.
     poison.failuresRemaining = 1;
 
-    expect(await s.turns.prompt(
-      "flaky input",
-      undefined,
-      [{ name: "poison-flaky.txt", mediaType: "text/plain", base64: "aGVsbG8=" }],
-      { delivery: "queue" },
-    )).toBe("queued");
+    expect(
+      await s.turns.prompt(
+        "flaky input",
+        undefined,
+        [
+          {
+            name: "poison-flaky.txt",
+            mediaType: "text/plain",
+            base64: "aGVsbG8=",
+          },
+        ],
+        { delivery: "queue" },
+      ),
+    ).toBe("queued");
     expect(s.followups.listFollowUps()[0]?.preparationFailed).toBe(true);
 
-    internals.cancelController = null;
+    internals.setCancelController(null);
     await s.meta.setTitle("test");
     await (s as unknown as { drainFollowUps(): Promise<void> }).drainFollowUps();
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -154,9 +173,7 @@ describe("poisoned preparation input", () => {
     expect(userTexts(s)).toEqual(["flaky input"]);
     expect(errorMessages(s)).toEqual([]);
     expect(harness.calls()).toBe(1);
-    const userEvent = s.history.getEvents().find((e): e is Extract<Event, { type: "message" }> =>
-      e.type === "message" && e.role === "user",
-    );
+    const userEvent = s.history.getEvents().find((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user");
     expect(userEvent?.files?.length).toBe(1);
   });
 
@@ -169,16 +186,17 @@ describe("poisoned preparation input", () => {
     // Idle direct input: preparation runs inside the execution path. The first
     // failure parks the input with budget remaining (unlike admission-failed
     // items, a direct input has not used any attempt yet).
-    expect(await s.turns.prompt(
-      "direct poison",
-      undefined,
-      [{ name: "poison-direct.txt", mediaType: "text/plain", base64: "aGVsbG8=" }],
-    )).toBe("started");
+    expect(
+      await s.turns.prompt("direct poison", undefined, [
+        {
+          name: "poison-direct.txt",
+          mediaType: "text/plain",
+          base64: "aGVsbG8=",
+        },
+      ]),
+    ).toBe("started");
     await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(s.followups.listFollowUps().map((x) => [x.text, x.preparationFailed === true])).toEqual([[
-      "direct poison",
-      true,
-    ]]);
+    expect(s.followups.listFollowUps().map((x) => [x.text, x.preparationFailed === true])).toEqual([["direct poison", true]]);
     expect(errorMessages(s).some((m) => m.includes("will retry once"))).toBe(true);
     expect(harness.calls()).toBe(0);
 

@@ -12,11 +12,7 @@
 
 import type { GatewayProtocol } from "@codepilot/core";
 
-const GATEWAY_DIALECTS: readonly GatewayProtocol[] = [
-  "openai-chat",
-  "anthropic",
-  "openai-responses",
-];
+const GATEWAY_DIALECTS: readonly GatewayProtocol[] = ["openai-chat", "anthropic", "openai-responses"];
 
 export function isDialect(v: unknown): v is GatewayProtocol {
   return typeof v === "string" && (GATEWAY_DIALECTS as readonly string[]).includes(v);
@@ -55,7 +51,7 @@ interface DetectInput {
   /** Lower-cased header lookup; values are the raw header strings. */
   headers: Record<string, string | string[] | undefined>;
   /** `?dialect=` override, already validated by the caller. */
-  explicit?: string;
+  explicit?: string | undefined;
 }
 
 function headerString(headers: DetectInput["headers"], name: string): string | undefined {
@@ -77,10 +73,7 @@ export function detectDialect(input: DetectInput): GatewayProtocol | undefined {
 
   // 1. Explicit override (curl debugging, and the escape hatch for genuinely
   //    ambiguous bodies).
-  const explicit =
-    input.explicit ??
-    headerString(headers, "x-codepilot-dialect") ??
-    undefined;
+  const explicit = input.explicit ?? headerString(headers, "x-codepilot-dialect") ?? undefined;
   if (isDialect(explicit)) return explicit;
 
   if (!isObject(body)) return undefined;
@@ -108,9 +101,7 @@ export function detectDialect(input: DetectInput): GatewayProtocol | undefined {
   ) {
     return "openai-chat";
   }
-  if (
-    allToolsMatch(body.tools, (t) => t.type === "function" && t.function === undefined)
-  ) {
+  if (allToolsMatch(body.tools, (t) => t.type === "function" && t.function === undefined)) {
     return "openai-responses";
   }
 
@@ -120,10 +111,7 @@ export function detectDialect(input: DetectInput): GatewayProtocol | undefined {
 
   // 7. No structural signal: fall back to headers, then to the most common
   //    dialect.
-  if (
-    headerString(headers, "anthropic-version") !== undefined ||
-    headerString(headers, "x-api-key") !== undefined
-  ) {
+  if (headerString(headers, "anthropic-version") !== undefined || headerString(headers, "x-api-key") !== undefined) {
     return "anthropic";
   }
   return "openai-chat";

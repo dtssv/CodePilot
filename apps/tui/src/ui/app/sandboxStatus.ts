@@ -1,4 +1,5 @@
 import type { SandboxStatus } from "@codepilot/core";
+import { t } from "../../i18n.js";
 
 function sandboxMissingLabel(missing: string): string {
   switch (missing) {
@@ -9,9 +10,9 @@ function sandboxMissingLabel(missing: string): string {
     case "sensitive-read-floor-unverified":
       return "unverified sensitive-read blocking";
     case "os-sandbox":
-      return "OS sandbox";
+      return t("OS sandbox");
     case "network-proxy-os-enforcement":
-      return "OS-enforced network proxy";
+      return t("OS-enforced network proxy");
     default:
       return missing;
   }
@@ -29,19 +30,20 @@ function networkLabel(status: SandboxStatus): string | null {
 }
 
 function cooperativeNetworkWarning(status: SandboxStatus): string | null {
+  if (status.network?.reason) return status.network.reason;
   if (status.network?.mode !== "proxy") return null;
   if (status.network.enforcement === "best-effort") {
-    return "Network proxy is cooperative; raw sockets can bypass it.";
+    return t("Network proxy is cooperative; raw sockets can bypass it.");
   }
   if (status.network.enforcement === "unavailable") {
-    return "Network proxy cannot be enforced; sandboxed bash commands will be refused.";
+    return t("Network proxy cannot be enforced; sandboxed bash commands will be refused.");
   }
   return null;
 }
 
 function legacyReadModelWarning(status: SandboxStatus): string | null {
   if (status.readModel !== "legacy") return null;
-  return "Read model is legacy: file reads outside the sensitive-path blacklist are not confined.";
+  return t("Read model is legacy: file reads outside the sensitive-path blacklist are not confined.");
 }
 
 /** One-line user notice for incomplete OS sandbox enforcement. */
@@ -53,15 +55,11 @@ export function sandboxStatusNotice(status: SandboxStatus): string | null {
     return [readWarning, networkWarning].filter(Boolean).join(" ") || null;
   }
   if (status.enforcement === "unavailable") {
-    const consequence = status.unavailable
-      ? "bash commands will be refused (fail-closed)"
-      : "filesystem and network restrictions are not enforced";
+    const consequence = status.unavailable ? "bash commands will be refused (fail-closed)" : "filesystem and network restrictions are not enforced";
     return `OS sandbox unavailable (${status.backend}) — ${consequence}.${status.reason?.hint ? ` ${status.reason.hint}` : ""}`;
   }
   const missing = status.missing.length > 0 ? ` Missing: ${status.missing.map(sandboxMissingLabel).join(", ")}.` : "";
-  const network = status.missing.includes("network-namespace")
-    ? " Network egress is not restricted by the OS sandbox."
-    : "";
+  const network = status.missing.includes("network-namespace") ? ` ${t("Network egress is not restricted by the OS sandbox.")}` : "";
   const net = networkLabel(status) ? ` Network: ${networkLabel(status)}.` : "";
   const read = readWarning ? ` ${readWarning}` : "";
   return `OS sandbox enforcement is partial (backend ${status.backend}).${missing}${network}${net}${read}${networkWarning ? ` ${networkWarning}` : ""}`;

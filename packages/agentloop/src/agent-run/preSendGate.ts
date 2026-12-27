@@ -3,14 +3,9 @@
 // StepOutcomeSummary construction handed to every policy hook.
 
 import type { Event } from "@codepilot/contracts/events.js";
-import type {
-  AttributedPolicyVerdict,
-  PolicyContext,
-  StepOutcomeSummary,
-  StepPolicy,
-} from "../stepPolicy.js";
+import type { AttributedPolicyVerdict, PolicyContext, StepOutcomeSummary, StepPolicy } from "../stepPolicy.js";
 import { defaultStepPolicies } from "../stepPolicies.js";
-import type { AgentRunResult } from "@codepilot/agentkernel/types.js";
+import type { AgentRunResult } from "@codepilot/kernel/agentTypes.js";
 import { drainTurnSteering } from "./drainTurnSteering.js";
 import type { TurnProgressFacts } from "./executeTurnTools.js";
 import type { StepContext } from "./stepRunner.js";
@@ -50,18 +45,31 @@ export async function evaluatePreSendGate(args: {
   for (const policy of policies) {
     for (const verdict of policy.beforeSend?.(policyCtx) ?? []) {
       attributedVerdicts.push({ policy: policy.name, verdict });
-      await emitAux({ type: "policy_verdict", turn, policy: policy.name, verdict: verdict.kind });
+      await emitAux({
+        type: "policy_verdict",
+        turn,
+        policy: policy.name,
+        verdict: verdict.kind,
+      });
     }
   }
 
   let lockToolsThisTurn = false;
   let wrapUpTrailingUser: string | undefined;
   let budgetWarning = false;
-  for (const { verdict } of attributedVerdicts) {
+  const policyNotices: AttributedPolicyVerdict[] = [];
+  for (const attributed of attributedVerdicts) {
+    const { verdict } = attributed;
     if (verdict.budgetWarning === true) budgetWarning = true;
-    if (verdict.kind === "notice") systemSteerNotices.push(verdict.text);
+    if (verdict.kind === "notice") policyNotices.push(attributed);
     else if (verdict.kind === "lockTools") lockToolsThisTurn = true;
     else wrapUpTrailingUser = verdict.text;
+  }
+  // Stall/budget detectors only emit signals; this gate is the notice arbiter
+  // and keeps at most one policy notice on a step. A lock suppresses notices.
+  if (!lockToolsThisTurn && policyNotices.length > 0) {
+    const chosen = policyNotices.find((item) => item.policy === "doomLoop") ?? policyNotices.find((item) => item.policy === "planStall") ?? policyNotices[0]!;
+    if (chosen.verdict.kind === "notice") systemSteerNotices.push(chosen.verdict.text);
   }
   return {
     steeringDrain,

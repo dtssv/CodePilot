@@ -4,11 +4,7 @@
 
 import type { StreamChatOptions } from "@codepilot/contracts/chatProvider.js";
 import { fingerprintProviderCalls, fingerprintRequestValue } from "./requestFingerprint.js";
-import {
-  reconstructAnthropicCacheBreakpoints,
-  type AnthropicCacheBreakpointReconstruction,
-  type AnthropicCachePlacementConfig,
-} from "./anthropicCache.js";
+import { reconstructAnthropicCacheBreakpoints, type AnthropicCacheBreakpointReconstruction, type AnthropicCachePlacementConfig } from "./anthropicCache.js";
 
 export const WIRE_VISIBLE_STREAM_OPTION_KEYS = [
   "model",
@@ -24,26 +20,12 @@ export const WIRE_VISIBLE_STREAM_OPTION_KEYS = [
   "reasoningWire",
   "responseFormat",
   "toolChoice",
-  "contextManagement",
   "nativePrefix",
 ] as const;
 
-export const HOST_ONLY_STREAM_OPTION_KEYS = [
-  "signal",
-  "auxiliary",
-  "onRetry",
-  "onRateLimit",
-  "inputFit",
-  "retryBudget",
-] as const;
+export const HOST_ONLY_STREAM_OPTION_KEYS = ["signal", "auxiliary", "onRetry", "onRateLimit", "inputFit", "retryBudget"] as const;
 
-export const WIRE_CONTENT_STREAM_OPTION_KEYS = [
-  "messages",
-  "tools",
-  "systemPrompt",
-  "systemPromptBlocks",
-  "nativePrefix",
-] as const;
+export const WIRE_CONTENT_STREAM_OPTION_KEYS = ["messages", "tools", "systemPrompt", "systemPromptBlocks", "nativePrefix"] as const;
 
 export const WIRE_CONTROL_STREAM_OPTION_KEYS = [
   "model",
@@ -55,7 +37,6 @@ export const WIRE_CONTROL_STREAM_OPTION_KEYS = [
   "reasoningWire",
   "responseFormat",
   "toolChoice",
-  "contextManagement",
 ] as const;
 
 export type WireVisibleStreamOptionKey = (typeof WIRE_VISIBLE_STREAM_OPTION_KEYS)[number];
@@ -63,7 +44,7 @@ export type HostOnlyStreamOptionKey = (typeof HOST_ONLY_STREAM_OPTION_KEYS)[numb
 export type WireContentStreamOptionKey = (typeof WIRE_CONTENT_STREAM_OPTION_KEYS)[number];
 export type WireControlStreamOptionKey = (typeof WIRE_CONTROL_STREAM_OPTION_KEYS)[number];
 
-function assertNever<T extends never>(): void {}
+function assertNever<_T extends never>(): void {}
 assertNever<Exclude<keyof StreamChatOptions, WireVisibleStreamOptionKey | HostOnlyStreamOptionKey>>();
 assertNever<WireVisibleStreamOptionKey & HostOnlyStreamOptionKey>();
 assertNever<Exclude<WireVisibleStreamOptionKey, WireContentStreamOptionKey | WireControlStreamOptionKey>>();
@@ -73,11 +54,11 @@ assertNever<WireContentStreamOptionKey & WireControlStreamOptionKey>();
 export type ProviderRequestWireSnapshot = Partial<Pick<StreamChatOptions, WireVisibleStreamOptionKey>>;
 
 export interface ProviderRequestComponentFingerprints {
-  systemPrompt?: string;
+  systemPrompt?: string | undefined;
   messages: string;
-  tools?: string;
+  tools?: string | undefined;
   controls: string;
-  nativePrefix?: string;
+  nativePrefix?: string | undefined;
 }
 
 export function snapshotProviderRequestControls(call: StreamChatOptions): Partial<Pick<StreamChatOptions, WireControlStreamOptionKey>> {
@@ -91,18 +72,13 @@ export function snapshotProviderRequestControls(call: StreamChatOptions): Partia
 
 /** Fingerprint the semantic request channels independently so a durable
  * manifest can say WHICH part drifted, not only THAT the full input drifted. */
-export function fingerprintProviderRequestComponents(
-  call: StreamChatOptions,
-  cwd = "",
-): ProviderRequestComponentFingerprints {
+export function fingerprintProviderRequestComponents(call: StreamChatOptions, cwd = ""): ProviderRequestComponentFingerprints {
   const systemValue = {
     ...(call.systemPrompt !== undefined ? { systemPrompt: call.systemPrompt } : {}),
     ...(call.systemPromptBlocks !== undefined ? { systemPromptBlocks: call.systemPromptBlocks } : {}),
   };
   return {
-    ...(call.systemPrompt !== undefined || call.systemPromptBlocks !== undefined
-      ? { systemPrompt: fingerprintRequestValue(systemValue, cwd) }
-      : {}),
+    ...(call.systemPrompt !== undefined || call.systemPromptBlocks !== undefined ? { systemPrompt: fingerprintRequestValue(systemValue, cwd) } : {}),
     messages: fingerprintRequestValue(call.messages, cwd),
     ...(call.tools !== undefined ? { tools: fingerprintRequestValue(call.tools, cwd) } : {}),
     controls: fingerprintRequestValue(snapshotProviderRequestControls(call), cwd),
@@ -130,39 +106,41 @@ export type ComponentFingerprintStatus = "match" | "drift" | "absent" | "missing
 export interface ProviderRequestInputManifestLike {
   inputFingerprint: string;
   wireMessagesHash: string;
-  baseMessagesHash?: string;
-  systemPromptHash?: string;
-  toolsHash?: string;
+  baseMessagesHash?: string | undefined;
+  systemPromptHash?: string | undefined;
+  toolsHash?: string | undefined;
   controlsHash: string;
-  nativePrefixHash?: string;
-  systemPromptArtifactRef?: string;
-  toolsArtifactRef?: string;
-  controlsArtifactRef?: string;
-  messagesArtifactRef?: string;
-  generatedSuffixArtifactRef?: string;
-  nativePrefixArtifactRef?: string;
-  providerConfigArtifactRef?: string;
-  promptCompositionArtifactRef?: string;
-  contextTransform?: "absent" | "unchanged" | "rewritten";
-  transcriptProjection?: "live" | "full-history-fork-raw";
-  runtimeContext?: "absent" | "generated";
-  trailingUser?: "absent" | "generated";
-  nativePrefixState?: "absent" | "adopted-opaque";
-  providerOnlyTrailingCount?: number;
-  outputBudget?: {
-    provider: string;
-    requestedMaxTokens?: number;
-    hardMaxOutputTokens?: number;
-    requestedThinkingBudget: number;
-    effectiveMaxTokens?: number;
-    effectiveThinkingBudget: number;
-    thinkingEnabled: boolean;
-    answerHeadroom: number;
-    maxTokensClampedToHardCap: boolean;
-    thinkingBudgetClamped: boolean;
-    thinkingDisabledForAnswerRoom: boolean;
-    reasons: string[];
-  };
+  nativePrefixHash?: string | undefined;
+  systemPromptArtifactRef?: string | undefined;
+  toolsArtifactRef?: string | undefined;
+  controlsArtifactRef?: string | undefined;
+  messagesArtifactRef?: string | undefined;
+  generatedSuffixArtifactRef?: string | undefined;
+  nativePrefixArtifactRef?: string | undefined;
+  providerConfigArtifactRef?: string | undefined;
+  promptCompositionArtifactRef?: string | undefined;
+  contextTransform?: "absent" | "unchanged" | "rewritten" | undefined;
+  transcriptProjection?: "live" | "full-history-fork-raw" | undefined;
+  runtimeContext?: "absent" | "generated" | undefined;
+  trailingUser?: "absent" | "generated" | undefined;
+  nativePrefixState?: "absent" | "adopted-opaque" | undefined;
+  providerOnlyTrailingCount?: number | undefined;
+  outputBudget?:
+    | {
+        provider: string;
+        requestedMaxTokens?: number | undefined;
+        hardMaxOutputTokens?: number | undefined;
+        requestedThinkingBudget: number;
+        effectiveMaxTokens?: number | undefined;
+        effectiveThinkingBudget: number;
+        thinkingEnabled: boolean;
+        answerHeadroom: number;
+        maxTokensClampedToHardCap: boolean;
+        thinkingBudgetClamped: boolean;
+        thinkingDisabledForAnswerRoom: boolean;
+        reasons: string[];
+      }
+    | undefined;
 }
 
 function componentStatus(actual: string | undefined, expected: string | undefined): ComponentFingerprintStatus {
@@ -182,11 +160,11 @@ export interface ProviderRequestComponentComparison {
 export interface ProviderRequestInspection {
   callIndex: number;
   fingerprint: string;
-  originalFingerprint?: string;
+  originalFingerprint?: string | undefined;
   fingerprintStatus: ReplayRequestFingerprintStatus;
-  components?: ProviderRequestComponentComparison;
-  originalInputManifest?: ProviderRequestInputManifestLike;
-  anthropicCacheBreakpoints?: AnthropicCacheBreakpointReconstruction;
+  components?: ProviderRequestComponentComparison | undefined;
+  originalInputManifest?: ProviderRequestInputManifestLike | undefined;
+  anthropicCacheBreakpoints?: AnthropicCacheBreakpointReconstruction | undefined;
   shape: {
     model: string;
     messageCount: number;
@@ -197,7 +175,6 @@ export interface ProviderRequestInspection {
     trailingUserMessageCount: number;
     toolChoice: "auto" | "none";
     usesNativePrefix: boolean;
-    usesServerContextManagement: boolean;
     hasPromptCacheKey: boolean;
   };
   presentWireKeys: WireVisibleStreamOptionKey[];
@@ -207,11 +184,11 @@ export interface ProviderRequestInspection {
 export interface ProviderRequestExportEntry {
   callIndex: number;
   fingerprint: string;
-  originalFingerprint?: string;
+  originalFingerprint?: string | undefined;
   fingerprintStatus: ReplayRequestFingerprintStatus;
-  components?: ProviderRequestComponentComparison;
-  originalInputManifest?: ProviderRequestInputManifestLike;
-  anthropicCacheBreakpoints?: AnthropicCacheBreakpointReconstruction;
+  components?: ProviderRequestComponentComparison | undefined;
+  originalInputManifest?: ProviderRequestInputManifestLike | undefined;
+  anthropicCacheBreakpoints?: AnthropicCacheBreakpointReconstruction | undefined;
   wire: ProviderRequestWireSnapshot;
 }
 
@@ -239,10 +216,10 @@ function trailingUserMessageCount(messages: readonly { role: string }[]): number
 export function inspectProviderRequests(
   calls: readonly StreamChatOptions[],
   args: {
-    cwd?: string;
+    cwd?: string | undefined;
     originalFingerprints?: readonly (string | undefined)[];
-    originalInputManifests?: readonly ProviderRequestInputManifestLike[];
-    anthropicCache?: AnthropicCachePlacementConfig;
+    originalInputManifests?: readonly ProviderRequestInputManifestLike[] | undefined;
+    anthropicCache?: AnthropicCachePlacementConfig | undefined;
   } = {},
 ): ProviderRequestInspection[] {
   return calls.map((call, callIndex) => {
@@ -261,9 +238,7 @@ export function inspectProviderRequests(
           nativePrefix: componentStatus(actualComponents.nativePrefix, manifest.nativePrefixHash),
         }
       : undefined;
-    const anthropicCacheBreakpoints = args.anthropicCache
-      ? reconstructAnthropicCacheBreakpoints(call, args.anthropicCache)
-      : undefined;
+    const anthropicCacheBreakpoints = args.anthropicCache ? reconstructAnthropicCacheBreakpoints(call, args.anthropicCache) : undefined;
     return {
       callIndex,
       fingerprint,
@@ -282,7 +257,6 @@ export function inspectProviderRequests(
         trailingUserMessageCount: trailingUserMessageCount(call.messages),
         toolChoice: call.toolChoice ?? "auto",
         usesNativePrefix: call.nativePrefix !== undefined,
-        usesServerContextManagement: call.contextManagement !== undefined,
         hasPromptCacheKey: call.promptCacheKey !== undefined,
       },
       presentWireKeys: WIRE_VISIBLE_STREAM_OPTION_KEYS.filter((key) => call[key] !== undefined),
@@ -295,10 +269,10 @@ export function inspectProviderRequests(
 export function buildProviderRequestExport(
   calls: readonly StreamChatOptions[],
   args: {
-    cwd?: string;
+    cwd?: string | undefined;
     originalFingerprints?: readonly (string | undefined)[];
-    originalInputManifests?: readonly ProviderRequestInputManifestLike[];
-    anthropicCache?: AnthropicCachePlacementConfig;
+    originalInputManifests?: readonly ProviderRequestInputManifestLike[] | undefined;
+    anthropicCache?: AnthropicCachePlacementConfig | undefined;
   } = {},
 ): ProviderRequestExport {
   const inspections = inspectProviderRequests(calls, args);

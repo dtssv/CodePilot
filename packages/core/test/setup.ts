@@ -27,3 +27,9 @@ fc.configureGlobal({ seed: 20261209 });
 // runtime is usable — production command evaluation is always event-loop
 // turns after process startup, but tests are not.
 await import("@codepilot/sandbox/shellAstRuntime.js").then((m) => m.shellAstReady);
+
+const { afterEach } = await import("vitest");
+afterEach(async () => {
+  const { releaseControlPlaceholders } = await import("@codepilot/sandbox/wrap.js");
+  releaseControlPlaceholders();
+});

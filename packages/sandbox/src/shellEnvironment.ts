@@ -12,10 +12,10 @@ export function formatShellEnvironment(opts: {
   platform: NodeJS.Platform;
   /** User-configured shell binary; replaces the platform default when no
    * backend supplies its own launcher. */
-  configuredShell?: string;
+  configuredShell?: string | undefined;
   /** Probed facts about the WSL distro. Absent or null → the conditional lines
    * stay out rather than claiming unprobed capabilities. */
-  wsl?: { interop: boolean; missingTools: readonly string[] } | null;
+  wsl?: { interop: boolean; missingTools: readonly string[] } | null | undefined;
 }): string {
   if (opts.backend === "wsl-bwrap") {
     const lines = [
@@ -26,14 +26,9 @@ export function formatShellEnvironment(opts: {
       lines.push("Windows executables run as <name>.exe and take Windows-form paths.");
     }
     if (opts.wsl && opts.wsl.missingTools.length > 0) {
-      lines.push(
-        `Missing in WSL: ${opts.wsl.missingTools.join(", ")}` +
-          (opts.wsl.interop ? " — use the Windows <name>.exe." : "."),
-      );
+      lines.push(`Missing in WSL: ${opts.wsl.missingTools.join(", ")}${opts.wsl.interop ? " — use the Windows <name>.exe." : "."}`);
     }
-    lines.push(
-      "escalate_sandbox runs that one command in native cmd.exe: use cmd syntax and Windows paths.",
-    );
+    lines.push("escalate_sandbox runs that one command in native cmd.exe: use cmd syntax and Windows paths.");
     return lines.join("\n");
   }
   if (opts.platform !== "win32") return "";
@@ -56,10 +51,7 @@ export async function shellEnvironmentNote(configuredShell?: string): Promise<st
 
 /** Volatile note for mode=off. On Windows, turning the sandbox off also swaps
  * the shell, so the note has to override the cached shell facts. */
-export function formatSandboxOffNote(opts: {
-  backend: string;
-  configuredShell?: string;
-}): string {
+export function formatSandboxOffNote(opts: { backend: string; configuredShell?: string | undefined }): string {
   const base = "Sandbox: mode=off (no OS confinement).";
   if (opts.backend !== "wsl-bwrap") return base;
   const shell = opts.configuredShell?.trim();

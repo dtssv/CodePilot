@@ -7,10 +7,7 @@ import type { MemoryContents } from "@codepilot/memory/memory.js";
 import { skillsPromptSection } from "@codepilot/skills/skills.js";
 import { renderPlanBlock } from "@codepilot/context/planRender.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
-import {
-  defaultEnvironmentProvider,
-  type EnvironmentSnapshot,
-} from "@codepilot/environment/env.js";
+import { defaultEnvironmentProvider, type EnvironmentSnapshot } from "@codepilot/platform/env.js";
 import type { OutputStyle, SystemPromptCompositionEntry, SystemPromptContext } from "./types.js";
 
 type HarnessMode = "parent" | "subagent";
@@ -28,7 +25,11 @@ export interface VolatileSection {
 
 export async function buildHarnessSuffix(
   ctx: SystemPromptContext,
-  opts: { mode: HarnessMode; modeGuidance?: string; outputStyleGuidance?: string },
+  opts: {
+    mode: HarnessMode;
+    modeGuidance?: string | undefined;
+    outputStyleGuidance?: string | undefined;
+  },
 ): Promise<{
   stable: string;
   volatile: string;
@@ -40,8 +41,7 @@ export async function buildHarnessSuffix(
 
   const stableOut: SystemPromptCompositionEntry[] = [];
   // The default surface carries no information; name only a real embedding.
-  const hostSurface =
-    ctx.hostSurface && ctx.hostSurface !== "cli" ? `\nhost_surface: ${ctx.hostSurface}` : "";
+  const hostSurface = ctx.hostSurface && ctx.hostSurface !== "cli" ? `\nhost_surface: ${ctx.hostSurface}` : "";
   // `env.shell` is the login shell. When `bash` runs somewhere else, naming it
   // would contradict <shell_environment>.
   const shellEnvironment = ctx.toolNames.includes("bash") ? ctx.shellEnvironment?.trim() : undefined;
@@ -53,12 +53,10 @@ export async function buildHarnessSuffix(
     name: "environment",
     text: `<environment>
 provider: ${ctx.provider ?? "auto"}
-model: ${ctx.model ?? "(default)"}
-session_id: ${ctx.sessionId ?? "(unknown)"}${hostSurface}
+model: ${ctx.model ?? "(default)"}${hostSurface}
 os: ${env.os}${loginShell}
 cwd: ${env.cwd}
 workspace_root: ${env.workspaceRoot ?? env.cwd}
-scratch_dir: ${ctx.scratchDir ?? "(unset)"}
 project_state_dir: ${ctx.projectStateDir ?? "(unset)"}
 timezone: ${env.timezone}
 </environment>`,
@@ -79,10 +77,6 @@ timezone: ${env.timezone}
   if (opts.mode === "parent") {
     const memoryBlock = renderMemoryBlock(ctx.memory);
     if (memoryBlock) stableOut.push({ name: "memory", text: memoryBlock });
-    if (ctx.skills && ctx.skills.length > 0) {
-      const section = skillsPromptSection(ctx.skills);
-      if (section) stableOut.push({ name: "skills", text: section });
-    }
   }
 
   const volatileSections = await buildVolatileSections(ctx, opts, env);
@@ -113,7 +107,11 @@ function volatileSectionName(text: string, index: number): string {
  */
 export async function buildVolatileHarness(
   ctx: SystemPromptContext,
-  opts: { mode: HarnessMode; modeGuidance?: string; outputStyleGuidance?: string },
+  opts: {
+    mode: HarnessMode;
+    modeGuidance?: string | undefined;
+    outputStyleGuidance?: string | undefined;
+  },
   envSnapshot?: EnvironmentSnapshot,
 ): Promise<string> {
   const sections = await buildVolatileSections(ctx, opts, envSnapshot);
@@ -125,36 +123,34 @@ export async function buildVolatileHarness(
  * content cannot silently join the tail. */
 export async function buildVolatileSections(
   ctx: SystemPromptContext,
-  opts: { mode: HarnessMode; modeGuidance?: string; outputStyleGuidance?: string },
+  opts: {
+    mode: HarnessMode;
+    modeGuidance?: string | undefined;
+    outputStyleGuidance?: string | undefined;
+  },
   envSnapshot?: EnvironmentSnapshot,
 ): Promise<VolatileSection[]> {
   const provider = ctx.environmentProvider ?? defaultEnvironmentProvider;
   const env = envSnapshot ?? (await provider.snapshot(ctx.cwd));
   const volatileOut: VolatileSection[] = [];
-  // Parent keeps `now:` (second-precision session clock, refreshed each user
-  // turn). Sub-agents omit it: a runtime_context merged into the task user
-  // turn on turn 1 would bust prefix cache for the rest of the child run.
-  // Mode/profile are stable for the whole sub-agent dispatch.
-  const deliveryRoots =
-    ctx.deliveryRoots && ctx.deliveryRoots.length > 0
-      ? ctx.deliveryRoots.join(", ")
-      : env.cwd;
-  const runtimeLines: string[] = [];
-  if (opts.mode !== "subagent") runtimeLines.push(`now: ${env.now}`);
-  runtimeLines.push(
+  // Session id and scratch path are session-specific, so they ride the
+  // volatile tail. A fork can then reuse the parent's cached prefix.
+  const deliveryRoots = ctx.deliveryRoots && ctx.deliveryRoots.length > 0 ? ctx.deliveryRoots.join(", ") : env.cwd;
+  const today = (env.now ?? "").slice(0, 10);
+  const runtimeLines: string[] = [
+    `session_id: ${ctx.sessionId ?? "(unknown)"}`,
+    `scratch_dir: ${ctx.scratchDir ?? "(unset)"}`,
+    ...(today.length === 10 ? [`today: ${today}`] : []),
     `mode: ${ctx.mode ?? "agent"}`,
     `permission: ${ctx.permissionMode ?? "ask"}`,
     `output_style: ${ctx.outputStyle ?? "concise"}`,
     `delivery_roots: ${deliveryRoots}`,
-  );
+  ];
   if (opts.mode === "subagent") {
-    runtimeLines.push(
-      "role: subagent",
-      `profile: ${ctx.subagentProfile ?? "explore"}`,
-    );
+    runtimeLines.push("role: subagent", `profile: ${ctx.subagentProfile ?? "explore"}`);
   }
   volatileOut.push({
-    reason: "permission tier, collaboration mode, delivery roots, and the session clock all change mid-session",
+    reason: "permission tier, collaboration mode, delivery roots, session identity, and the calendar date all change mid-session",
     text: `<runtime>\n${runtimeLines.join("\n")}\n</runtime>`,
   });
 
@@ -192,13 +188,34 @@ ${opts.outputStyleGuidance ?? ""}`.trim(),
     });
   }
 
+  if (ctx.pathTriggeredSkills && ctx.pathTriggeredSkills.trim().length > 0) {
+    volatileOut.push({
+      reason: "path-triggered skills activate when a matching file is touched",
+      text: `<path_triggered_skills>\n${ctx.pathTriggeredSkills.trim()}\n</path_triggered_skills>`,
+    });
+  }
+
+  if (opts.mode === "parent" && ctx.relevantMemories && ctx.relevantMemories.trim().length > 0) {
+    volatileOut.push({
+      reason: "query-time recall selects a different note set each turn",
+      text: ctx.relevantMemories.trim(),
+    });
+  }
+
+  if (opts.mode === "parent" && ctx.skills && ctx.skills.length > 0) {
+    const section = skillsPromptSection(ctx.skills);
+    if (section) {
+      volatileOut.push({
+        reason: "the skill catalog changes when skill directories are added, edited, or reloaded",
+        text: section,
+      });
+    }
+  }
+
   if (opts.mode === "parent" && ctx.mcpInstructions && ctx.mcpInstructions.length > 0) {
     const parts = ctx.mcpInstructions
       .filter((i) => i.instructions.trim().length > 0)
-      .map(
-        (i) =>
-          `<mcp_server name="${i.server}">\n${i.instructions.trim()}\n</mcp_server>`,
-      );
+      .map((i) => `<mcp_server name="${i.server}">\n${i.instructions.trim()}\n</mcp_server>`);
     if (parts.length > 0) {
       volatileOut.push({
         reason: "MCP server instructions can change on reconnect",

@@ -1,7 +1,8 @@
 // Long-horizon goal mode: drive the agent until it reports done, blocked, or
 // hits maxRounds. The session owns plan + memory state; the goal loop keeps
-// prompting with a structured per-round nudge. Per-round checkpoints are
-// appended to the session's checkpoint file.
+// prompting with a structured per-round nudge. Each goal gets persistent
+// identity; its per-round state is appended to the session checkpoint file and
+// as structured goal_progress events on the session JSONL for replay.
 
 /** Narrow session surface the goal loop needs. Consumer-held interface: the
  * composition root passes a real session; subagent never imports session modules. */
@@ -13,7 +14,9 @@ interface GoalSession {
       text: string,
       images?: unknown,
       files?: unknown,
-      opts?: { delivery?: import("@codepilot/contracts/session.js").PromptDelivery },
+      opts?: {
+        delivery?: import("@codepilot/contracts/session.js").PromptDelivery | undefined;
+      },
     ): Promise<unknown>;
   };
   lifecycle: {
@@ -22,18 +25,23 @@ interface GoalSession {
   };
   history: {
     getEvents(): import("@codepilot/contracts/events.js").Event[];
+    /** Full persisted branch when available (untrimmed by compaction), so
+     * replay of goal events is not cut off by a compaction summary. */
+    getHistory?(): import("@codepilot/contracts/events.js").Event[];
   };
   meta: {
-    getConfig(): { specDirectory?: string };
+    getConfig(): { specDirectory?: string | undefined };
   };
 }
 
+import { randomUUID } from "node:crypto";
 import type { Event } from "@codepilot/contracts/events.js";
 import type { GoalRunOptions, GoalRunResult } from "@codepilot/contracts/session.js";
 import {
   appendCheckpointRound,
   checkpointPath,
-  lastCheckpointRound,
+  lastCheckpointRoundForGoal,
+  lastCheckpointStatusForGoal,
   readCheckpoint,
 } from "@codepilot/session-store/checkpointFile.js";
 import { listSpecFeatures } from "@codepilot/workspace/specs.js";
@@ -43,10 +51,7 @@ import { DEFAULT_MODEL_GOAL_ROUNDS } from "./subagentPrimitives.js";
  * The two goal-completion markers the loop scans the final assistant text
  * for. They are part of the public prompt contract — see `goalPromptBody`.
  */
-export const COMPLETION_MARKERS = [
-  /<goal_status>completed<\/goal_status>/i,
-  /<goal_status>blocked<\/goal_status>/i,
-] as const;
+export const COMPLETION_MARKERS = [/<goal_status>completed<\/goal_status>/i, /<goal_status>blocked<\/goal_status>/i] as const;
 
 const DEFAULT_MAX_ROUNDS = DEFAULT_MODEL_GOAL_ROUNDS;
 
@@ -58,34 +63,123 @@ const DEFAULT_MAX_ROUNDS = DEFAULT_MODEL_GOAL_ROUNDS;
 const DEFAULT_MAX_STALLS = 3;
 
 /** Tools whose successful call counts as forward progress in a goal round. */
-const PROGRESS_WRITE_TOOLS = new Set([
-  "write_file",
-  "edit_file",
-  "apply_patch",
-  "notebook_edit",
-]);
+const PROGRESS_WRITE_TOOLS = new Set(["write_file", "edit_file", "apply_patch", "notebook_edit"]);
 const PROGRESS_SHELL_TOOLS = new Set(["bash", "shell"]);
 
-/** Structured data passed to `onCheckpoint` after each round. */
+/** Status a goal round/checkpoint can report. */
+export type GoalProgressStatus = "running" | "completed" | "blocked" | "round_limit";
+
+/** Structured data passed to `onCheckpoint` for each round lifecycle update.
+ * `progress`/`stalls` are filled after the round is judged; `objective` and
+ * limits ride along so hosts can persist a self-contained goal_progress event
+ * that replays without consulting the checkpoint file. */
 export interface GoalCheckpointInfo {
+  goalId: string;
+  objective: string;
   round: number;
-  status: "running" | "completed" | "blocked" | "round_limit";
-  reason?: string;
-  blockedReason?: string;
+  status: GoalProgressStatus;
+  maxRounds: number;
+  maxStalls: number;
+  stalls: number;
+  progress?: boolean | undefined;
+  reason?: string | undefined;
+  blockedReason?: string | undefined;
   path: string;
+}
+
+/** Replayable state of one goal, reconstructed from persisted events. */
+export interface GoalState {
+  goalId: string;
+  objective: string;
+  maxRounds?: number | undefined;
+  maxStalls?: number | undefined;
+  round: number;
+  status: GoalProgressStatus;
+  stalls: number;
+  progress?: boolean | undefined;
+  reason?: string | undefined;
+  blockedReason?: string | undefined;
+}
+
+/** Generate a persistent id for a new goal loop. */
+export function createGoalId(): string {
+  return `goal_${randomUUID()}`;
+}
+
+/**
+ * Rebuild the state of every goal recorded in a session event log, in first-
+ * appearance order. Rounds/stalls are keyed by goalId, so a previous goal
+ * (completed, blocked, or crashed mid-run) cannot leak its counters into a
+ * newer objective.
+ */
+export function reconstructGoalStates(events: readonly Event[]): GoalState[] {
+  const byId = new Map<string, GoalState>();
+  let latestId: string | undefined;
+  const ensure = (goalId: string): GoalState => {
+    let state = byId.get(goalId);
+    if (!state) {
+      state = { goalId, objective: "", round: 0, status: "running", stalls: 0 };
+      byId.set(goalId, state);
+    }
+    latestId = goalId;
+    return state;
+  };
+  for (const e of events) {
+    if (e.type === "goal_request") {
+      if (!e.goalId) continue;
+      const state = ensure(e.goalId);
+      state.objective = e.objective;
+      if (e.maxRounds !== undefined) state.maxRounds = e.maxRounds;
+      continue;
+    }
+    if (e.type === "goal_progress") {
+      if (!e.goalId) continue;
+      const state = ensure(e.goalId);
+      if (e.objective !== undefined && e.objective.length > 0) state.objective = e.objective;
+      if (e.maxRounds !== undefined) state.maxRounds = e.maxRounds;
+      if (e.maxStalls !== undefined) state.maxStalls = e.maxStalls;
+      state.round = Math.max(state.round, e.round);
+      state.status = e.status;
+      if (e.stalls !== undefined) state.stalls = e.stalls;
+      if (e.progress !== undefined) state.progress = e.progress;
+      if (e.reason !== undefined) state.reason = e.reason;
+      else if (e.status === "running") state.reason = undefined;
+      if (e.blockedReason !== undefined) state.blockedReason = e.blockedReason;
+      else if (e.status === "running") state.blockedReason = undefined;
+      continue;
+    }
+    if (e.type === "goal_status") {
+      const target = e.goalId ? byId.get(e.goalId) : latestId ? byId.get(latestId) : undefined;
+      if (!target || target.status !== "running") continue;
+      target.status = e.status;
+      target.reason = e.reason;
+    }
+  }
+  return [...byId.values()];
+}
+
+/** Latest goal with a matching id (or the most recently updated goal). */
+export function reconstructGoalState(events: readonly Event[], goalId?: string): GoalState | undefined {
+  const states = reconstructGoalStates(events);
+  if (goalId !== undefined) return states.find((s) => s.goalId === goalId);
+  return states.at(-1);
 }
 
 /**
  * Extension surface for `runGoal`. GoalRunOptions (in types.ts) is fixed;
- * this shape extends it with the new optional `onCheckpoint` callback
- * without forcing a types.ts change. Callers can pass either shape.
+ * this shape extends it with host callbacks and resumable goal identity.
  */
 interface GoalRunOptionsEx extends GoalRunOptions {
-  onCheckpoint?: (info: GoalCheckpointInfo) => void | Promise<void>;
+  /** Persistent id for this goal run. When omitted a fresh id is minted, so a
+   * new goal always starts at round 1 with zero stalls. */
+  goalId?: string | undefined;
+  /** Prior round/stall counters for resuming the same goal after a restart. */
+  resumeFrom?: { round: number; stalls: number } | undefined;
+  onCheckpoint?: ((info: GoalCheckpointInfo) => void | Promise<void>) | undefined;
   /** Fired once per no-progress round with the current consecutive-stall count
    * and the configured limit, so a host can surface "idle" progress. The loop
    * forces `blocked` when the count reaches the limit. */
-  onStall?: (info: { round: number; stalls: number; limit: number }) => void | Promise<void>;
+  onStall?: ((info: { round: number; stalls: number; limit: number }) => void | Promise<void>) | undefined;
 }
 
 /**
@@ -122,10 +216,7 @@ The loop will continue until you report a status or it hits the round cap.`;
  */
 const goalSpecClause = `\n\nThis project has a spec (a \`.codepilot/specs/<feature>/\` folder with requirements/design/tasks). Treat the acceptance criteria (\`AC-x.y\`) and each task's \`verify:<command> → AC-x.y\` line as the source of truth for "done": run the named verify command and treat an \`AC\` as satisfied only when its command passes. Do not emit \`completed\` for the OBJECTIVE while any acceptance criterion is still unmet.`;
 
-export async function runGoal(
-  opts: GoalRunOptionsEx,
-  createSessionFn: (opts: GoalRunOptionsEx) => Promise<GoalSession>,
-): Promise<GoalRunResult> {
+export async function runGoal(opts: GoalRunOptionsEx, createSessionFn: (opts: GoalRunOptionsEx) => Promise<GoalSession>): Promise<GoalRunResult> {
   const session = await createSessionFn(opts);
   try {
     return await driveGoalRounds(session, opts);
@@ -143,24 +234,44 @@ export async function runGoal(
  */
 export async function driveGoalRounds(
   session: GoalSession,
-  opts: Pick<GoalRunOptionsEx, "objective" | "maxRounds" | "maxStalls" | "onRound" | "onCheckpoint" | "onStall">
-): Promise<GoalRunResult> {
+  opts: Pick<GoalRunOptionsEx, "objective" | "maxRounds" | "maxStalls" | "goalId" | "resumeFrom" | "onRound" | "onCheckpoint" | "onStall">,
+): Promise<GoalRunResult & { goalId: string }> {
   const maxRounds = opts.maxRounds ?? DEFAULT_MAX_ROUNDS;
   const maxStalls = opts.maxStalls ?? DEFAULT_MAX_STALLS;
-  let round = 0;
-  let status: "completed" | "blocked" | "round_limit" = "round_limit";
-  let reason: string | undefined;
-  let blockedReason: string | undefined;
-  let stalls = 0;
+  const goalId = opts.goalId ?? createGoalId();
   const sessionId = session.id;
   const cwd = session.cwd;
   const checkpoint = checkpointPath(cwd, sessionId);
-  // A previous goal run on this session may have been interrupted: continue
-  // its round numbering (and stay inside the same total budget) instead of
-  // replaying rounds 1..N into the same checkpoint file.
-  const priorRound = await readCheckpoint(cwd, sessionId)
-    .then((t) => (t ? lastCheckpointRound(t) : 0))
-    .catch(() => 0);
+
+  // Scope round and stall counters to this goal id. A new goal always starts
+  // at round 1 even if an earlier goal on this session crashed mid-run; only
+  // an explicit resume of the same goal carries its prior counters forward.
+  let priorRound = 0;
+  let priorStalls = 0;
+  if (opts.resumeFrom) {
+    priorRound = Math.max(0, opts.resumeFrom.round);
+    priorStalls = Math.max(0, opts.resumeFrom.stalls);
+  } else {
+    const persisted = session.history.getHistory?.() ?? session.history.getEvents();
+    const priorState = reconstructGoalState(persisted, goalId);
+    if (priorState && priorState.status === "running") {
+      priorRound = priorState.round;
+      priorStalls = priorState.stalls;
+    } else {
+      // Legacy checkpoint fallback: only rounds tagged with this goal id count.
+      const checkpointText = await readCheckpoint(cwd, sessionId).catch(() => null);
+      if (checkpointText && lastCheckpointStatusForGoal(checkpointText, goalId) === "running") {
+        priorRound = lastCheckpointRoundForGoal(checkpointText, goalId);
+      }
+    }
+  }
+
+  let round = priorRound;
+  let status: "completed" | "blocked" | "round_limit" = "round_limit";
+  let reason: string | undefined;
+  let blockedReason: string | undefined;
+  let stalls = priorStalls;
+  let lastProgress: boolean | undefined;
   // Lazy spec awareness: only when this project actually has spec artifacts do
   // we bind the goal loop's "done" to acceptance criteria. No specs → [] → the
   // extra clause is never injected, so non-spec projects are unaffected.
@@ -170,42 +281,55 @@ export async function driveGoalRounds(
     .then((f) => f.length > 0)
     .catch(() => false);
 
- // Helper: fire the per-round checkpoint (file + optional callback).
+  // Helper: persist the checkpoint block and notify the host callback. The
+  // callback receives enough structured detail (goalId, objective, limits,
+  // stalls, progress) for the session to append a replayable goal_progress
+  // event to the JSONL.
   const fireCheckpoint = async (
     roundIndex: number,
-    s: "running" | "completed" | "blocked" | "round_limit",
-    r?: string,
-    br?: string
+    s: GoalProgressStatus,
+    r: string | undefined,
+    br: string | undefined,
+    extra: { progress?: boolean | undefined; stalls?: number | undefined } = {},
+    writeFile = true,
   ): Promise<void> => {
-    try {
-      await appendCheckpointRound(cwd, sessionId, roundIndex, s, r, br);
-    } catch (err) {
-      process.stderr.write(
-        `[goal] checkpoint append failed: ${(err as Error).message}\n`
-      );
+    if (writeFile) {
+      try {
+        await appendCheckpointRound(cwd, sessionId, roundIndex, s, r, br, goalId);
+      } catch (err) {
+        process.stderr.write(`[goal] checkpoint append failed: ${(err as Error).message}\n`);
+      }
     }
     if (opts.onCheckpoint) {
       try {
         await opts.onCheckpoint({
+          goalId,
+          objective: opts.objective,
           round: roundIndex,
           status: s,
+          maxRounds,
+          maxStalls,
+          stalls: extra.stalls ?? stalls,
+          ...(extra.progress !== undefined ? { progress: extra.progress } : {}),
           reason: r,
           blockedReason: br,
           path: checkpoint,
         });
       } catch {
- /* listener errors are not fatal */
+        /* listener errors are not fatal */
       }
     }
   };
 
-  for (round = priorRound + 1; round <= maxRounds; round++) {
+  for (let candidate = priorRound + 1; candidate <= maxRounds; candidate++) {
+    round = candidate;
     opts.onRound?.(round, "running");
-    await fireCheckpoint(round, "running");
+    await fireCheckpoint(round, "running", undefined, undefined);
     // Watermark the transcript so we can judge THIS round's progress from only
     // the events it appends (writes, successful shell, plan advancement).
-    const beforeCount = session.history.getEvents().length;
-    const completedBefore = completedStepCount(session.history.getEvents());
+    const eventsBefore = session.history.getEvents();
+    const beforeCount = eventsBefore.length;
+    const completedBefore = completedStepCount(eventsBefore);
     const userText = renderRoundPrompt(round, opts.objective, hasSpec);
     const delivery = await session.turns.prompt(userText, undefined, undefined, { delivery: "queue" });
     // Goal rounds are next-turn work, not mid-run corrections, so they use the
@@ -224,20 +348,19 @@ export async function driveGoalRounds(
     // present (the tool already carries its own reason).
     const structured = lastStructuredStatus(roundEvents);
     const found = structured?.status ?? (lastAssistant ? scanForStatus(lastAssistant) : null);
+    const madeProgress = roundMadeProgress(roundEvents, completedBefore);
+    lastProgress = madeProgress;
     if (found === "completed") {
       status = "completed";
-      reason =
-        structured?.reason ??
-        extractCompletedReason(lastAssistant) ??
-        "model reported completed";
-      await fireCheckpoint(round, "completed", reason);
+      reason = structured?.reason ?? extractCompletedReason(lastAssistant) ?? "model reported completed";
+      await fireCheckpoint(round, "completed", reason, undefined, { progress: madeProgress, stalls });
       break;
     }
     if (found === "blocked") {
       status = "blocked";
       blockedReason = structured?.reason ?? extractBlockedReason(lastAssistant);
       reason = blockedReason ?? "model reported blocked";
-      await fireCheckpoint(round, "blocked", reason, blockedReason);
+      await fireCheckpoint(round, "blocked", reason, blockedReason, { progress: madeProgress, stalls });
       break;
     }
 
@@ -247,7 +370,7 @@ export async function driveGoalRounds(
     // consecutive idle rounds, force `blocked` rather than silently burning the
     // remaining rounds — the loop is making no headway on its own.
     if (maxStalls > 0) {
-      if (roundMadeProgress(roundEvents, completedBefore)) {
+      if (madeProgress) {
         stalls = 0;
       } else {
         stalls++;
@@ -265,20 +388,26 @@ export async function driveGoalRounds(
             `(no file writes, successful shell, or plan advancement) — stopping ` +
             `rather than burning the remaining rounds`;
           reason = blockedReason;
-          await fireCheckpoint(round, "blocked", reason, blockedReason);
+          await fireCheckpoint(round, "blocked", reason, blockedReason, { progress: madeProgress, stalls });
           break;
         }
       }
     }
+    // Persist this round's judged progress/stalls as structured progress so
+    // replay reconstructs the counter even without the checkpoint file.
+    await fireCheckpoint(round, "running", undefined, undefined, { progress: madeProgress, stalls }, false);
   }
 
   if (status === "round_limit") {
     reason = `reached maxRounds=${maxRounds} without a status marker`;
-    await fireCheckpoint(round, "round_limit", reason);
+    await fireCheckpoint(Math.max(1, round), "round_limit", reason, undefined, {
+      ...(lastProgress !== undefined ? { progress: lastProgress } : {}),
+      stalls,
+    });
   }
-  const result: GoalRunResult = { status, reason };
+  const result: GoalRunResult & { goalId: string } = { status, reason, goalId };
   if (blockedReason) {
-    (result as GoalRunResult & { blockedReason?: string }).blockedReason = blockedReason;
+    (result as GoalRunResult & { blockedReason?: string | undefined; goalId: string }).blockedReason = blockedReason;
   }
   return result;
 }
@@ -345,9 +474,7 @@ function completedStepCount(events: Event[]): number {
 
 /** The most recent structured `goal_status` event in this round's events, or
  * null when none. Preferred over scanning assistant text for the markers. */
-function lastStructuredStatus(
-  roundEvents: Event[]
-): { status: "completed" | "blocked"; reason?: string } | null {
+function lastStructuredStatus(roundEvents: Event[]): { status: "completed" | "blocked"; reason?: string | undefined } | null {
   for (let i = roundEvents.length - 1; i >= 0; i--) {
     const e = roundEvents[i]!;
     if (e.type === "goal_status") {
@@ -357,7 +484,8 @@ function lastStructuredStatus(
   return null;
 }
 
-function lastAssistantText(events: Event[]): string {  for (let i = events.length - 1; i >= 0; i--) {
+function lastAssistantText(events: Event[]): string {
+  for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]!;
     if (e.type === "message" && e.role === "assistant") {
       return e.content
@@ -382,10 +510,13 @@ function scanForStatus(text: string): "completed" | "blocked" | null {
 function extractBlockedReason(text: string): string | undefined {
   const m = /<goal_blocked_reason>([\s\S]*?)<\/goal_blocked_reason>/i.exec(text);
   if (m && m[1]) return m[1].trim();
- // Fallback: text after the blocked marker, first non-empty line.
+  // Fallback: text after the blocked marker, first non-empty line.
   const fb = /<goal_status>blocked<\/goal_status>([\s\S]*)/i.exec(text);
   if (fb && fb[1]) {
-    const first = fb[1].split("\n").map((l) => l.trim()).find((l) => l.length > 0);
+    const first = fb[1]
+      .split("\n")
+      .map((l) => l.trim())
+      .find((l) => l.length > 0);
     if (first) return first;
   }
   return undefined;

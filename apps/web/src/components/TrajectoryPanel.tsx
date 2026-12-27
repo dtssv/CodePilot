@@ -1,17 +1,10 @@
+// biome-ignore-all lint/suspicious/noArrayIndexKey: positional rendered rows have no stable id; index preserves display order
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { Event, PlanStep, UsageInfo } from "@codepilot/core";
 import { attemptRowCopy, formatCopy } from "@codepilot/ui-kit";
 import type { Row, ToolRow } from "../state/rows.js";
-import {
-  assistantTtftMs,
-  deriveUsageMetrics,
-  formatCacheRatio,
-  toolTarget,
-  toolVerb,
-  sessionTouchedFiles,
-  type TouchedFile,
-} from "../state/selectors.js";
+import { assistantTtftMs, deriveUsageMetrics, formatCacheRatio, toolTarget, toolVerb, sessionTouchedFiles, type TouchedFile } from "../state/selectors.js";
 import { t } from "../i18n.js";
 import { formatToolResultForDisplay } from "../state/toolResultDisplay.js";
 import { formatInput } from "./transcript/Steps.js";
@@ -39,10 +32,7 @@ export function TrajectoryPanel({
   filesTouched?: import("@codepilot/filechange/touchedFiles.js").TouchedFile[];
 }): React.ReactElement {
   const steps = useMemo(() => buildSteps(rows), [rows]);
-  const deliverables = useMemo(
-    () => sessionTouchedFiles(filesTouched, rows),
-    [filesTouched, rows],
-  );
+  const deliverables = useMemo(() => sessionTouchedFiles(filesTouched, rows), [filesTouched, rows]);
   const scroller = useRef<HTMLDivElement>(null);
   const prevLen = useRef(0);
   // Two independent views in one panel: the chronological request trajectory
@@ -66,9 +56,7 @@ export function TrajectoryPanel({
       <div className="flex h-12 min-w-0 shrink-0 items-center gap-2 overflow-hidden border-b border-[var(--color-edge-subtle)] px-3">
         <ListIcon className="h-4 w-4 shrink-0 text-[var(--color-ink-dim)]" />
         <span className="shrink-0 text-[13px] font-semibold text-[var(--color-ink)]">{t("Trajectory")}</span>
-        <span className="min-w-0 truncate font-mono text-[11px] text-[var(--color-ink-faint)]">
-          {sessionId.slice(0, 8)}
-        </span>
+        <span className="min-w-0 truncate font-mono text-[11px] text-[var(--color-ink-faint)]">{sessionId.slice(0, 8)}</span>
         <button type="button" className="cp-icon-btn ml-auto" title={t("Close")} onClick={onClose}>
           <XIcon className="h-4 w-4" />
         </button>
@@ -81,26 +69,14 @@ export function TrajectoryPanel({
 
       {/* Tabs: request trajectory ↔ changed files. */}
       <div className="flex shrink-0 border-b border-[var(--color-edge-subtle)] text-[12px]">
-        <TabButton
-          active={tab === "steps"}
-          onClick={() => setTab("steps")}
-          label={t("Trajectory")}
-          count={steps.length}
-        />
-        <TabButton
-          active={tab === "files"}
-          onClick={() => setTab("files")}
-          label={t("Changed files")}
-          count={deliverables.length}
-        />
+        <TabButton active={tab === "steps"} onClick={() => setTab("steps")} label={t("Trajectory")} count={steps.length} />
+        <TabButton active={tab === "files"} onClick={() => setTab("files")} label={t("Changed files")} count={deliverables.length} />
       </div>
 
       {tab === "files" ? (
         <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-3 py-3">
           {deliverables.length === 0 ? (
-            <div className="text-[12px] leading-5 text-[var(--color-ink-faint)]">
-              {t("No files changed yet this session.")}
-            </div>
+            <div className="text-[12px] leading-5 text-[var(--color-ink-faint)]">{t("No files changed yet this session.")}</div>
           ) : (
             <ul className="-mx-1 space-y-0.5">
               {deliverables.map((f) => (
@@ -131,17 +107,7 @@ export function TrajectoryPanel({
 }
 
 /** One tab header with a live count badge. */
-function TabButton({
-  active,
-  onClick,
-  label,
-  count,
-}: {
-  active: boolean;
-  onClick(): void;
-  label: string;
-  count: number;
-}): React.ReactElement {
+function TabButton({ active, onClick, label, count }: { active: boolean; onClick(): void; label: string; count: number }): React.ReactElement {
   return (
     <button
       type="button"
@@ -200,14 +166,45 @@ type Step =
     }
   | { kind: "tool"; id: string; at: number; tool: ToolRow }
   | { kind: "usage"; id: string; at: number; usage: UsageInfo }
-  | { kind: "error"; id: string; at: number; message: string; recoverable: boolean }
+  | {
+      kind: "error";
+      id: string;
+      at: number;
+      message: string;
+      recoverable: boolean;
+    }
   | { kind: "plan"; id: string; at: number; steps: PlanStep[] }
   | { kind: "compaction"; id: string; at: number; summary: string }
   | { kind: "mode"; id: string; at: number; mode: string }
-  | { kind: "system_notice"; id: string; at: number; noticeKind: string; text: string }
-  | { kind: "retry"; id: string; at: number; attempt: number; maxAttempts: number; reason: string }
-  | { kind: "attempt"; id: string; at: number; attempt: Extract<Event, { type: "attempt" }> }
-  | { kind: "team"; id: string; at: number; from: string; to: string; text: string };
+  | {
+      kind: "system_notice";
+      id: string;
+      at: number;
+      noticeKind: string;
+      text: string;
+    }
+  | {
+      kind: "retry";
+      id: string;
+      at: number;
+      attempt: number;
+      maxAttempts: number;
+      reason: string;
+    }
+  | {
+      kind: "attempt";
+      id: string;
+      at: number;
+      attempt: Extract<Event, { type: "attempt" }>;
+    }
+  | {
+      kind: "team";
+      id: string;
+      at: number;
+      from: string;
+      to: string;
+      text: string;
+    };
 
 function buildSteps(rows: Row[]): Step[] {
   const steps: Step[] = [];
@@ -316,12 +313,7 @@ function StepCard({ step, index }: { step: Step; index: number }): React.ReactEl
   switch (step.kind) {
     case "user":
       return (
-        <Block
-          index={index}
-          label={t("Request")}
-          tone="info"
-          right={formatClock(step.at)}
-        >
+        <Block index={index} label={t("Request")} tone="info" right={formatClock(step.at)}>
           <ClipText text={step.text || "(empty)"} />
         </Block>
       );
@@ -332,13 +324,9 @@ function StepCard({ step, index }: { step: Step; index: number }): React.ReactEl
           index={index}
           label={t("Response")}
           tone={step.streaming ? "running" : "ok"}
-          right={[formatClock(step.at), ttft !== undefined ? `TTFT ${formatMs(ttft)}` : ""]
-            .filter(Boolean)
-            .join(" · ")}
+          right={[formatClock(step.at), ttft !== undefined ? `TTFT ${formatMs(ttft)}` : ""].filter(Boolean).join(" · ")}
         >
-          {step.model && (
-            <div className="mb-1 font-mono text-[11px] text-[var(--color-ink-faint)]">{step.model}</div>
-          )}
+          {step.model && <div className="mb-1 font-mono text-[11px] text-[var(--color-ink-faint)]">{step.model}</div>}
           <ClipText text={step.text || (step.streaming ? "…" : "(empty)")} />
         </Block>
       );
@@ -353,18 +341,18 @@ function StepCard({ step, index }: { step: Step; index: number }): React.ReactEl
       );
     case "error":
       return (
-        <Block
-          index={index}
-          label={step.recoverable ? t("Error (recoverable)") : t("Error")}
-          tone="error"
-          right={formatClock(step.at)}
-        >
+        <Block index={index} label={step.recoverable ? t("Error (recoverable)") : t("Error")} tone="error" right={formatClock(step.at)}>
           <ClipText text={step.message} />
         </Block>
       );
     case "system_notice":
       return (
-        <Block index={index} label={step.noticeKind === "background_subagent_completion" ? t("Background sub-agent") : t("System notice")} tone="info" right={formatClock(step.at)}>
+        <Block
+          index={index}
+          label={step.noticeKind === "background_subagent_completion" ? t("Background sub-agent") : t("System notice")}
+          tone="info"
+          right={formatClock(step.at)}
+        >
           <ClipText text={step.text} />
         </Block>
       );
@@ -402,17 +390,9 @@ function StepCard({ step, index }: { step: Step; index: number }): React.ReactEl
     }
     case "retry": {
       const showReason =
-        step.reason.trim() !== "" &&
-        !/\b429\b|rate.?limit|too many requests|overloaded|\b529\b|tokens?\s*limit|访问限制|tpm/i.test(
-          step.reason,
-        );
+        step.reason.trim() !== "" && !/\b429\b|rate.?limit|too many requests|overloaded|\b529\b|tokens?\s*limit|访问限制|tpm/i.test(step.reason);
       return (
-        <Block
-          index={index}
-          label={`${t("Retry")} ${step.attempt}/${step.maxAttempts}`}
-          tone="running"
-          right={formatClock(step.at)}
-        >
+        <Block index={index} label={`${t("Retry")} ${step.attempt}/${step.maxAttempts}`} tone="running" right={formatClock(step.at)}>
           {showReason ? (
             <ClipText text={step.reason} tone="dim" />
           ) : (
@@ -423,12 +403,7 @@ function StepCard({ step, index }: { step: Step; index: number }): React.ReactEl
     }
     case "team":
       return (
-        <Block
-          index={index}
-          label={`${step.from} → ${step.to}`}
-          tone="info"
-          right={formatClock(step.at)}
-        >
+        <Block index={index} label={`${step.from} → ${step.to}`} tone="info" right={formatClock(step.at)}>
           <ClipText text={step.text} />
         </Block>
       );
@@ -438,21 +413,14 @@ function StepCard({ step, index }: { step: Step; index: number }): React.ReactEl
 function ToolStep({ index, tool, at }: { index: number; tool: ToolRow; at: number }): React.ReactElement {
   const [showResult, setShowResult] = useState(false);
   const target = toolTarget(tool.input, tool.name);
-  const dur =
-    tool.startedAt && tool.finishedAt ? tool.finishedAt - tool.startedAt : undefined;
+  const dur = tool.startedAt && tool.finishedAt ? tool.finishedAt - tool.startedAt : undefined;
   const display = formatToolResultForDisplay(tool.result, {
     status: tool.status,
     translate: t,
     toolName: tool.name,
   });
   const interrupted = display.kind === "interrupted";
-  const tone = interrupted
-    ? "info"
-    : tool.status === "error"
-      ? "error"
-      : tool.status === "running" || tool.status === "streaming"
-        ? "running"
-        : "ok";
+  const tone = interrupted ? "info" : tool.status === "error" ? "error" : tool.status === "running" || tool.status === "streaming" ? "running" : "ok";
   // Errors / interrupts always show their message; success stays behind a toggle.
   const resultOpen = tool.status === "error" || showResult;
   // formatInput appends timeout/cwd/path meta when present — prefer it over a bare target.
@@ -466,19 +434,12 @@ function ToolStep({ index, tool, at }: { index: number; tool: ToolRow; at: numbe
       index={index}
       label={t(toolVerb(tool.name, tool.input))}
       tone={tone}
-      right={[
-        formatClock(tool.startedAt ?? at),
-        dur !== undefined ? formatMs(dur) : tool.status === "running" ? "…" : "",
-      ]
-        .filter(Boolean)
-        .join(" · ")}
+      right={[formatClock(tool.startedAt ?? at), dur !== undefined ? formatMs(dur) : tool.status === "running" ? "…" : ""].filter(Boolean).join(" · ")}
     >
       <ClipText text={primary} />
       {tool.input !== undefined && !showingFormatted && (
         <details className="mt-1">
-          <summary className="cursor-pointer text-[11px] text-[var(--color-ink-faint)]">
-            {t("Input")}
-          </summary>
+          <summary className="cursor-pointer text-[11px] text-[var(--color-ink-faint)]">{t("Input")}</summary>
           <ClipText text={formatInput(tool.input)} tone="dim" />
         </details>
       )}
@@ -492,9 +453,7 @@ function ToolStep({ index, tool, at }: { index: number; tool: ToolRow; at: numbe
               ? t("writing — {lines} lines so far").replace("{lines}", String(tool.inputStream.content.lines))
               : t("writing — {chars} chars so far").replace("{chars}", tool.inputStream.bytes.toLocaleString())}
           </div>
-          {tool.inputStream.content && tool.inputStream.content.tail.trim().length > 0 && (
-            <ClipText text={tool.inputStream.content.tail} tone="dim" />
-          )}
+          {tool.inputStream.content && tool.inputStream.content.tail.trim().length > 0 && <ClipText text={tool.inputStream.content.tail} tone="dim" />}
         </div>
       )}
       {tool.status === "running" && tool.liveOutput && tool.liveOutput.tail.trim().length > 0 && (
@@ -503,8 +462,7 @@ function ToolStep({ index, tool, at }: { index: number; tool: ToolRow; at: numbe
         // authoritative result supersedes it on completion.
         <ClipText
           text={
-            (tool.liveOutput.truncated ? "(output truncated — showing end)\n" : "") +
-            tool.liveOutput.tail.replace(/\n+$/, "").split("\n").slice(-12).join("\n")
+            (tool.liveOutput.truncated ? "(output truncated — showing end)\n" : "") + tool.liveOutput.tail.replace(/\n+$/, "").split("\n").slice(-12).join("\n")
           }
           tone="dim"
         />
@@ -512,11 +470,7 @@ function ToolStep({ index, tool, at }: { index: number; tool: ToolRow; at: numbe
       {tool.result !== undefined && (
         <div className="mt-1">
           {tool.status !== "error" && (
-            <button
-              type="button"
-              className="text-[11px] text-[var(--color-ink-dim)] hover:underline"
-              onClick={() => setShowResult((v) => !v)}
-            >
+            <button type="button" className="text-[11px] text-[var(--color-ink-dim)] hover:underline" onClick={() => setShowResult((v) => !v)}>
               {showResult ? t("Hide result") : t("Show result")}
               {` (${tool.result.length} chars)`}
             </button>
@@ -530,12 +484,7 @@ function ToolStep({ index, tool, at }: { index: number; tool: ToolRow; at: numbe
               {t(display.labelKey)}
             </div>
           )}
-          {resultOpen && (
-            <ClipText
-              text={display.text}
-              tone={tool.status === "error" && !interrupted ? "error" : "dim"}
-            />
-          )}
+          {resultOpen && <ClipText text={display.text} tone={tool.status === "error" && !interrupted ? "error" : "dim"} />}
         </div>
       )}
     </Block>
@@ -566,14 +515,10 @@ function Block({
   return (
     <div className="min-w-0 overflow-hidden border-b border-[var(--color-edge-subtle)] py-2">
       <div className="mb-1 flex min-w-0 items-center gap-1.5">
-        <span className="w-5 shrink-0 text-right font-mono text-[11px] text-[var(--color-ink-faint)]">
-          {index}
-        </span>
+        <span className="w-5 shrink-0 text-right font-mono text-[11px] text-[var(--color-ink-faint)]">{index}</span>
         <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
         <span className="min-w-0 truncate text-[11px] font-medium text-[var(--color-ink-dim)]">{label}</span>
-        {right && (
-          <span className="ml-auto shrink-0 font-mono text-[11px] text-[var(--color-ink-faint)]">{right}</span>
-        )}
+        {right && <span className="ml-auto shrink-0 font-mono text-[11px] text-[var(--color-ink-faint)]">{right}</span>}
       </div>
       <div className="min-w-0 pl-6">{children}</div>
     </div>
@@ -582,21 +527,10 @@ function Block({
 
 /** Keep long commands and paths inside the panel. Collapsed rows show the
  * opening lines; Expand reveals the rest inside the same clipped column. */
-function ClipText({
-  text,
-  tone = "ink",
-}: {
-  text: string;
-  tone?: "ink" | "dim" | "error";
-}): React.ReactElement {
+function ClipText({ text, tone = "ink" }: { text: string; tone?: "ink" | "dim" | "error" }): React.ReactElement {
   const [open, setOpen] = useState(false);
   const long = text.length > 220 || text.split("\n").length > 4;
-  const color =
-    tone === "error"
-      ? "text-[var(--color-remove)]"
-      : tone === "dim"
-        ? "text-[var(--color-ink-dim)]"
-        : "text-[var(--color-ink)]";
+  const color = tone === "error" ? "text-[var(--color-remove)]" : tone === "dim" ? "text-[var(--color-ink-dim)]" : "text-[var(--color-ink)]";
   return (
     <div className="min-w-0 max-w-full">
       <pre
@@ -607,11 +541,7 @@ function ClipText({
         {text}
       </pre>
       {long ? (
-        <button
-          type="button"
-          className="mt-0.5 text-[11px] text-[var(--color-ink-faint)] hover:text-[var(--color-ink)]"
-          onClick={() => setOpen((v) => !v)}
-        >
+        <button type="button" className="mt-0.5 text-[11px] text-[var(--color-ink-faint)] hover:text-[var(--color-ink)]" onClick={() => setOpen((v) => !v)}>
           {open ? t("Show less") : t("Expand")}
         </button>
       ) : null}
@@ -636,9 +566,7 @@ function TokenGrid({ usage }: { usage: UsageInfo }): React.ReactElement {
       {(usage.cacheWrite ?? 0) > 0 && (
         <>
           <span>{t("Cache write")}</span>
-          <span className="text-right text-[var(--color-ink)]">
-            {(usage.cacheWrite ?? 0).toLocaleString()}
-          </span>
+          <span className="text-right text-[var(--color-ink)]">{(usage.cacheWrite ?? 0).toLocaleString()}</span>
         </>
       )}
       {usage.costUSD !== undefined && (
@@ -655,9 +583,7 @@ function formatClock(ts: number): string {
   const d = new Date(ts);
   const pad = (n: number): string => String(n).padStart(2, "0");
   const time = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-  return d.toDateString() === new Date().toDateString()
-    ? time
-    : `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${time}`;
+  return d.toDateString() === new Date().toDateString() ? time : `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${time}`;
 }
 
 function formatMs(ms: number): string {

@@ -30,8 +30,7 @@ describe("sanitizeUntrustedMcpText", () => {
   });
 
   it("strips zero-width and directional format controls (Cf)", () => {
-    const input =
-      "abc\u200B\u200C\u200D\uFEFFdef\u202E\u2066reversed\u2069";
+    const input = "abc\u200B\u200C\u200D\uFEFFdef\u202E\u2066reversed\u2069";
     // Zero-width space/joiner/non-joiner, BOM, and bidi overrides all removed.
     expect(sanitizeUntrustedMcpText(input)).toBe("abcdefreversed");
   });

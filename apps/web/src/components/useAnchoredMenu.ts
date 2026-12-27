@@ -66,8 +66,7 @@ export function useAnchoredMenu(options: AnchoredMenuOptions = {}) {
     // composer without firing `resize`. A ResizeObserver on the composer (and
     // the button) keeps the menu pinned inside the shrunken input box.
     const composer = btnRef.current?.closest("[data-cp-composer]") ?? null;
-    const ro =
-      typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => updatePos()) : null;
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => updatePos()) : null;
     if (ro) {
       if (composer) ro.observe(composer);
       if (btnRef.current) ro.observe(btnRef.current);

@@ -1,24 +1,25 @@
 import QRCode from "qrcode";
-import {
-  mintRemotePairing,
-  redeemRemotePairing,
-  revokeAllRemoteControl,
-} from "@codepilot/core";
+import { mintRemotePairing, redeemRemotePairing, revokeAllRemoteControl } from "@codepilot/core";
 import { ErrorCode, RpcError } from "../../rpc.js";
 import { assertInitialized, type ServerContext } from "../context.js";
 
 export async function handleRemotePairMint(
   ctx: ServerContext,
-  params: { serveUrl: string; cwd?: string; cwds?: string[]; sessionId?: string },
+  params: {
+    serveUrl: string;
+    cwd?: string | undefined;
+    cwds?: string[] | undefined;
+    sessionId?: string | undefined;
+  },
 ): Promise<{
   code: string;
   url: string;
   qrPayload: string;
   expiresAt: number;
   qrDataUrl: string;
-  rewritten?: boolean;
-  warning?: string;
-  lanIp?: string;
+  rewritten?: boolean | undefined;
+  warning?: string | undefined;
+  lanIp?: string | undefined;
 }> {
   assertInitialized(ctx);
   if (!params?.serveUrl || typeof params.serveUrl !== "string") {
@@ -47,9 +48,12 @@ export async function handleRemotePairMint(
   };
 }
 
-export async function handleRemotePairRedeem(
-  params: { code: string; secret: string },
-): Promise<{ token: string; cwd: string; sessionId?: string; caps: string[] }> {
+export async function handleRemotePairRedeem(params: { code: string; secret: string }): Promise<{
+  token: string;
+  cwd: string;
+  sessionId?: string | undefined;
+  caps: string[];
+}> {
   if (!params?.code || !params?.secret) {
     throw new RpcError(ErrorCode.InvalidParams, "code and secret required");
   }

@@ -5,19 +5,18 @@
 // this surface is for embedding agents, and additions are easier than
 // retractions.
 
+import { normalizePermissionResolution } from "@codepilot/contracts/permissionResolution.js";
+import type { PermissionResolution } from "@codepilot/contracts/permissions.js";
 import { Peer, PROTOCOL_VERSION } from "@codepilot/protocol/rpc";
-import { WebSocketTransport } from "@codepilot/protocol/ws";
 import { WireClient } from "@codepilot/protocol/wire-client";
 import type { InitializeResult } from "@codepilot/protocol/wire-types";
+import { installClientWireValidation } from "@codepilot/protocol/wire-validation";
+import { WebSocketTransport } from "@codepilot/protocol/ws";
 
 /** Params/results derive from the generated wire client itself, so a schema
  * drift that changes a payload breaks THIS package's compile — never a
  * consumer at runtime. */
-type WireMethod<K extends keyof WireClient> = WireClient[K] extends (
-  params: infer P,
-) => infer R
-  ? (params: P) => R
-  : never;
+type WireMethod<K extends keyof WireClient> = WireClient[K] extends (params: infer P) => infer R ? (params: P) => R : never;
 type ParamsOf<K extends keyof WireClient> = Parameters<WireMethod<K>>[0];
 type ResultOf<K extends keyof WireClient> = Awaited<ReturnType<WireMethod<K>>>;
 
@@ -35,8 +34,7 @@ export interface PermissionWireRequest {
   preview?: string;
 }
 
-export type PermissionResolution =
-  | { decision: "once" | "always" | "decline" | "abort"; feedback?: string };
+export type { PermissionResolution };
 
 export interface RpcClientOptions {
   /** Reverse permission requests. Default: decline everything — a daemon must
@@ -65,16 +63,24 @@ export class RpcClient {
   private readonly closeTransport: () => void;
   private readonly eventHandlers = new Map<string, Set<EventHandler>>();
   private initResult: InitializeResult | undefined;
+  private eventCursors = new Map<string, { instanceId: string; seq: number }>();
 
   private constructor(peer: Peer, closeTransport: () => void) {
     this.peer = peer;
     this.closeTransport = closeTransport;
     this.wire = new WireClient({
-      request: <TParams, TResult>(method: string, params: TParams): Promise<TResult> =>
-        peer.request<TParams, TResult>(method, params),
+      request: <TParams, TResult>(method: string, params: TParams): Promise<TResult> => peer.request<TParams, TResult>(method, params),
     });
     peer.onNotification("event", (p: unknown) => {
-      const { sessionId, event } = p as { sessionId: string; event: unknown };
+      const { sessionId, event, seq, instanceId } = p as {
+        sessionId: string;
+        event: unknown;
+        seq?: number;
+        instanceId?: string;
+      };
+      if (typeof seq === "number" && typeof instanceId === "string" && instanceId.length > 0) {
+        this.eventCursors.set(sessionId, { instanceId, seq });
+      }
       for (const h of this.eventHandlers.get(sessionId) ?? []) h(event);
     });
   }
@@ -82,7 +88,12 @@ export class RpcClient {
   static async connect(opts: RpcClientOptions & { peerFactory: RpcPeerFactory }): Promise<RpcClient>;
   static async connect(opts: RpcClientOptions & { url: string; token?: string; cwd?: string }): Promise<RpcClient>;
   static async connect(
-    opts: RpcClientOptions & { url?: string; token?: string; cwd?: string; peerFactory?: RpcPeerFactory },
+    opts: RpcClientOptions & {
+      url?: string;
+      token?: string;
+      cwd?: string;
+      peerFactory?: RpcPeerFactory;
+    },
   ): Promise<RpcClient> {
     let peer: Peer;
     let closeTransport: () => void;
@@ -103,22 +114,29 @@ export class RpcClient {
       peer = new Peer({ transport: new WebSocketTransport(socket) });
       closeTransport = () => socket.close();
     }
+    installClientWireValidation(peer);
     const client = new RpcClient(peer, closeTransport);
     client.installReverseHandlers(opts);
     client.initResult = await client.wire.initialize({
       protocolVersion: PROTOCOL_VERSION,
       cwd: opts.cwd,
       clientInfo: opts.clientInfo ?? { name: "codepilot-sdk", version: "1" },
-      clientCapabilities: { interactivePrompts: opts.interactivePrompts ?? Boolean(opts.onAskUser) },
+      clientCapabilities: {
+        interactivePrompts: opts.interactivePrompts ?? Boolean(opts.onAskUser),
+      },
     } as never);
     return client;
   }
 
   private installReverseHandlers(opts: RpcClientOptions): void {
     this.peer.onRequest("permission/request", async (p: unknown) => {
-      if (!opts.onPermissionRequest) return { decision: "decline" };
-      const resolution = await opts.onPermissionRequest(p as PermissionWireRequest);
-      return { decision: resolution.decision, feedback: resolution.feedback };
+      if (!opts.onPermissionRequest) return { decision: "deny" };
+      const answer = normalizePermissionResolution(await opts.onPermissionRequest(p as PermissionWireRequest));
+      if (answer.abortTurn) return { decision: "abort" };
+      return {
+        decision: answer.decision,
+        ...(answer.feedback !== undefined ? { feedback: answer.feedback } : {}),
+      };
     });
     this.peer.onRequest("question/request", async (p: unknown) => {
       if (!opts.onAskUser) return { answers: null };
@@ -160,7 +178,17 @@ export class RpcClient {
     return this.wire.sessionHistory(params);
   }
   sessionEventsSince(params: ParamsOf<"sessionEventsSince">): Promise<ResultOf<"sessionEventsSince">> {
-    return this.wire.sessionEventsSince(params);
+    return this.wire.sessionEventsSince(params).then((res) => {
+      this.eventCursors.set(params.sessionId, {
+        instanceId: res.instanceId,
+        seq: res.currentSeq,
+      });
+      return res;
+    });
+  }
+
+  eventCursor(sessionId: string): { instanceId: string; seq: number } | undefined {
+    return this.eventCursors.get(sessionId);
   }
   sessionExport(params: ParamsOf<"sessionExport">): Promise<ResultOf<"sessionExport">> {
     return this.wire.sessionExport(params);

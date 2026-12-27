@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
-import { Session } from "../src/session/session.js";
-import { SESSIONS_DIR, sessionPath } from "../src/session/session-utils.js";
-import { clearSessionInbox } from "../src/session/session-inbox.js";
+import { Session } from "@codepilot/session/session.js";
+import { SESSIONS_DIR, sessionPath } from "@codepilot/session/sessionUtils.js";
+import { clearSessionInbox } from "@codepilot/session/sessionInbox.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 
@@ -135,7 +135,11 @@ describe("durable system notices", () => {
       };
     };
     let finish!: (value: { conclusion: string; steps: number; ok: boolean }) => void;
-    const done = new Promise<{ conclusion: string; steps: number; ok: boolean }>((resolve) => {
+    const done = new Promise<{
+      conclusion: string;
+      steps: number;
+      ok: boolean;
+    }>((resolve) => {
       finish = resolve;
     });
     internals.backgroundSubagents.register({
@@ -153,6 +157,7 @@ describe("durable system notices", () => {
     const notice = s.history.getEvents().find((e): e is Extract<Event, { type: "system_notice" }> => e.type === "system_notice");
     expect(notice).toMatchObject({
       kind: "background_subagent_completion",
+      id: "bg_7_sub_live",
     });
     expect(notice?.text).toContain("background sub-agent sub_live finished");
     expect(notice?.text).toContain("objective: inspect the tree");
@@ -164,7 +169,11 @@ describe("durable system notices", () => {
     const id = `notice_race_${randomUUID().slice(0, 8)}`;
     ids.push(id);
     let finish!: (value: { conclusion: string; steps: number; ok: boolean }) => void;
-    const done = new Promise<{ conclusion: string; steps: number; ok: boolean }>((resolve) => {
+    const done = new Promise<{
+      conclusion: string;
+      steps: number;
+      ok: boolean;
+    }>((resolve) => {
       finish = resolve;
     });
     const provider = new CaptureProvider(undefined, (callIndex) => {
@@ -193,8 +202,7 @@ describe("durable system notices", () => {
     await s.turns.prompt("continue");
 
     expect(provider.calls.length).toBeGreaterThanOrEqual(2);
-    const secondText = provider.calls[1]!.messages
-      .flatMap((message) => message.content)
+    const secondText = provider.calls[1]!.messages.flatMap((message) => message.content)
       .filter((block): block is { type: "text"; text: string } => block.type === "text")
       .map((block) => block.text)
       .join("\n");
@@ -251,10 +259,12 @@ describe("durable system notices", () => {
     expect(sentText(firstProvider)).toContain("<system_notice>");
     expect(sentText(firstProvider)).toContain("background sub-agent sub_test finished");
     expect(sentText(firstProvider)).toContain("result body");
-    const transcriptUserNotice = first.history.getEvents().some((e) =>
-      e.type === "message" && e.role === "user" &&
-      e.content.some((b) => b.type === "text" && b.text.includes("background sub-agent sub_test finished")),
-    );
+    const transcriptUserNotice = first.history
+      .getEvents()
+      .some(
+        (e) =>
+          e.type === "message" && e.role === "user" && e.content.some((b) => b.type === "text" && b.text.includes("background sub-agent sub_test finished")),
+      );
     expect(transcriptUserNotice).toBe(false);
     const firstRequests = persisted(id).filter((e): e is Extract<Event, { type: "request" }> => e.type === "request");
     expect(firstRequests.at(-1)?.ok).toBe(true);

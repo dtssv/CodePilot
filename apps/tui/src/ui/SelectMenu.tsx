@@ -1,11 +1,14 @@
+// biome-ignore-all lint/suspicious/noControlCharactersInRegex: matching ANSI/control bytes is the purpose
 /**
  * Generic ↑/↓ + Enter picker used by /mode, /agent, /provider, /resume, etc.
  */
-import React from "react";
+
 import { Box, useInput } from "ink";
+import React from "react";
+import { t } from "../i18n.js";
+import { isCancel } from "./keys.js";
 import { Text } from "./safeText.js";
 import { color as palette } from "./theme.js";
-import { isCancel } from "./keys.js";
 
 export interface SelectOption {
   value: string;
@@ -32,12 +35,12 @@ export interface SelectMenuSearch {
 export interface SelectMenuProps {
   title: string;
   options: readonly SelectOption[];
- /** Currently active value (shown with *). */
+  /** Currently active value (shown with *). */
   current?: string;
   emptyText?: string;
   actions?: readonly SelectAction[];
- /** When present, printable keystrokes edit the query instead of triggering
-  * digit-select; filtering itself is the caller's job (controlled). */
+  /** When present, printable keystrokes edit the query instead of triggering
+   * digit-select; filtering itself is the caller's job (controlled). */
   search?: SelectMenuSearch;
   onPick: (value: string) => void;
   onCancel: () => void;
@@ -73,7 +76,6 @@ export function SelectMenu(props: SelectMenuProps): React.ReactElement {
       // Bare printable characters (space included) extend the query; control
       // chords reach navigation/actions, and control bytes like \r or \t
       // must never land in the query — enter still picks.
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: excluding control bytes from query input is the purpose
       if (!key.ctrl && !key.meta && input.length >= 1 && !/[\x00-\x1f\x7f]/.test(input)) {
         search.onQuery(search.query + input);
         return;
@@ -99,10 +101,7 @@ export function SelectMenu(props: SelectMenuProps): React.ReactElement {
   });
 
   const window = 14;
-  const start = Math.max(
-    0,
-    Math.min(cursor - Math.floor(window / 2), options.length - window),
-  );
+  const start = Math.max(0, Math.min(cursor - Math.floor(window / 2), options.length - window));
   const end = Math.min(options.length, start + window);
   const visible = options.slice(start, end);
 
@@ -113,20 +112,18 @@ export function SelectMenu(props: SelectMenuProps): React.ReactElement {
           {title}{" "}
         </Text>
         <Box flexGrow={1} />
-        <Text dimColor>
-          ↑↓ · ↵{actions?.length ? ` · ${actions.map((a) => a.hint).join(" · ")}` : ""} · Esc
-        </Text>
+        <Text dimColor>↑↓ · ↵{actions?.length ? ` · ${actions.map((a) => a.hint).join(" · ")}` : ""} · Esc</Text>
       </Box>
       {search ? (
         <Box>
           <Text color={palette.accent}>{"/ "}</Text>
           <Text>{search.query}</Text>
-          <Text dimColor>{search.query ? "" : (search.placeholder ?? "type to filter…")}</Text>
+          <Text dimColor>{search.query ? "" : (search.placeholder ?? t("type to filter…"))}</Text>
         </Box>
       ) : null}
       {options.length === 0 ? (
         <Box marginTop={1}>
-          <Text dimColor>{emptyText ?? "Nothing to choose."}</Text>
+          <Text dimColor>{emptyText ?? t("Nothing to choose.")}</Text>
         </Box>
       ) : (
         <Box flexDirection="column" marginTop={1}>
@@ -135,11 +132,7 @@ export function SelectMenu(props: SelectMenuProps): React.ReactElement {
             const selected = i === cursor;
             const active = opt.value === current;
             return (
-              <Text
-                key={opt.value}
-                backgroundColor={selected ? palette.selection : undefined}
-                color={active && !selected ? palette.add : undefined}
-              >
+              <Text key={opt.value} backgroundColor={selected ? palette.selection : undefined} color={active && !selected ? palette.add : undefined}>
                 {selected ? "▶ " : "  "}
                 {active ? "* " : "  "}
                 {opt.label}
@@ -202,9 +195,7 @@ export function TextPrompt(props: {
         <Text dimColor>↵ submit · Esc cancel</Text>
       </Box>
       <Box marginTop={1}>
-        <Text>
-          › {value.length === 0 ? <Text dimColor>{placeholder ?? ""}</Text> : value}
-        </Text>
+        <Text>› {value.length === 0 ? <Text dimColor>{placeholder ?? ""}</Text> : value}</Text>
       </Box>
     </Box>
   );

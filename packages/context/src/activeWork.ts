@@ -13,9 +13,7 @@ function oneLine(text: string): string {
 
 function capped(text: string): string {
   const clean = oneLine(text);
-  return clean.length <= ACTIVE_WORK_TEXT_CHARS
-    ? clean
-    : `${clean.slice(0, ACTIVE_WORK_TEXT_CHARS - 1)}…`;
+  return clean.length <= ACTIVE_WORK_TEXT_CHARS ? clean : `${clean.slice(0, ACTIVE_WORK_TEXT_CHARS - 1)}…`;
 }
 
 /** Render the checkpoint manifest as deterministic provider-visible context.
@@ -32,8 +30,7 @@ export function formatCompactionActiveWork(activeWork: CompactionActiveWork | un
     lines.push(`- subagent ${subagent.sessionId}${run}: ${capped(subagent.objective)}`);
   }
   if (lines.length === 0) return "";
-  return [
-    "Active side-effect owners still running at this checkpoint (do not restart them; their completion will be reported separately):",
-    ...lines,
-  ].join("\n");
+  return ["Active side-effect owners still running at this checkpoint (do not restart them; their completion will be reported separately):", ...lines].join(
+    "\n",
+  );
 }

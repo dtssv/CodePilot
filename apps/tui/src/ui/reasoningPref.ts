@@ -12,11 +12,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import {
-  REASONING_EFFORTS,
-  type ReasoningEffort,
-  type ReasoningEffortChoice,
-} from "@codepilot/core";
+import { REASONING_EFFORTS, type ReasoningEffort, type ReasoningEffortChoice } from "@codepilot/config/reasoningEffort.js";
 
 /** Reserved slot for the global default: per-model keys always contain `::`. */
 const DEFAULT_KEY = "#default";
@@ -57,9 +53,7 @@ function writeRaw(path: string, map: Record<string, unknown>): void {
 }
 
 /** Per-model map, fail-soft (a corrupt or unreadable file reads as empty). */
-export function loadReasoningPrefs(
-  path: string = defaultReasoningPrefPath(),
-): Record<string, ReasoningEffortChoice> {
+export function loadReasoningPrefs(path: string = defaultReasoningPrefPath()): Record<string, ReasoningEffortChoice> {
   const out: Record<string, ReasoningEffortChoice> = {};
   for (const [k, v] of Object.entries(readRaw(path))) {
     if (k !== DEFAULT_KEY && isChoice(v)) out[k] = v;
@@ -68,17 +62,12 @@ export function loadReasoningPrefs(
 }
 
 /** Intensity every model without its own entry follows. */
-export function loadDefaultReasoningPref(
-  path: string = defaultReasoningPrefPath(),
-): ReasoningEffort | undefined {
+export function loadDefaultReasoningPref(path: string = defaultReasoningPrefPath()): ReasoningEffort | undefined {
   const v = readRaw(path)[DEFAULT_KEY];
   return typeof v === "string" && EFFORT_SET.has(v) ? (v as ReasoningEffort) : undefined;
 }
 
-export function saveDefaultReasoningPref(
-  effort: ReasoningEffort | undefined,
-  path: string = defaultReasoningPrefPath(),
-): void {
+export function saveDefaultReasoningPref(effort: ReasoningEffort | undefined, path: string = defaultReasoningPrefPath()): void {
   const map = readRaw(path);
   if (effort) map[DEFAULT_KEY] = effort;
   else delete map[DEFAULT_KEY];
@@ -89,27 +78,15 @@ export function saveDefaultReasoningPref(
  * A model's own entry: `"off"`, an explicit tier, or `undefined` when it has no
  * opinion and should follow the default.
  */
-export function loadReasoningPrefChoice(
-  model: string,
-  providerId?: string,
-  path: string = defaultReasoningPrefPath(),
-): ReasoningEffortChoice | undefined {
+export function loadReasoningPrefChoice(model: string, providerId?: string, path: string = defaultReasoningPrefPath()): ReasoningEffortChoice | undefined {
   if (!model.trim()) return undefined;
   return loadReasoningPrefs(path)[mapKey(model, providerId)];
 }
 
 /** Intensity in force: the model's own entry, else the default, else `off`. */
-export function loadReasoningPref(
-  model: string,
-  providerId?: string,
-  path: string = defaultReasoningPrefPath(),
-): ReasoningEffortChoice {
+export function loadReasoningPref(model: string, providerId?: string, path: string = defaultReasoningPrefPath()): ReasoningEffortChoice {
   if (!model.trim()) return "off";
-  return (
-    loadReasoningPrefChoice(model, providerId, path) ??
-    loadDefaultReasoningPref(path) ??
-    "off"
-  );
+  return loadReasoningPrefChoice(model, providerId, path) ?? loadDefaultReasoningPref(path) ?? "off";
 }
 
 /**

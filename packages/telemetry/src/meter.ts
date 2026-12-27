@@ -13,18 +13,16 @@ import { hostname } from "node:os";
 
 export interface MeterConfig {
   /** OTLP/HTTP base endpoint. Metrics go to `/v1/metrics` under it. */
-  endpoint?: string;
-  serviceName?: string;
+  endpoint?: string | undefined;
+  serviceName?: string | undefined;
   /** Extra resource attributes stamped on every export. */
-  resourceAttributes?: Record<string, string>;
+  resourceAttributes?: Record<string, string> | undefined;
   /** Explicit kill switch independent of endpoint presence. */
-  enabled?: boolean;
+  enabled?: boolean | undefined;
 }
 
 /** Load meter config from the same env family as the tracer. */
-export function loadMeterConfig(
-  env: Record<string, string | undefined> = process.env,
-): MeterConfig & { enabled: boolean } {
+export function loadMeterConfig(env: Record<string, string | undefined> = process.env): MeterConfig & { enabled: boolean } {
   const endpoint = env.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT?.trim() || env.OTEL_EXPORTER_OTLP_ENDPOINT?.trim();
   const exporter = env.OTEL_METRICS_EXPORTER ?? "otlp";
   return {
@@ -41,20 +39,20 @@ type Attrs = Record<string, string | number | boolean>;
 function seriesKey(name: string, attrs: Attrs | undefined): string {
   if (!attrs) return name;
   const pairs = Object.entries(attrs).sort(([a], [b]) => (a < b ? -1 : 1));
-  return name + "" + pairs.map(([k, v]) => `${k}=${String(v)}`).join("");
+  return `${name}${pairs.map(([k, v]) => `${k}=${String(v)}`).join("")}`;
 }
 
 interface CounterSeries {
   kind: "counter";
   name: string;
-  attrs?: Attrs;
+  attrs?: Attrs | undefined;
   value: number;
 }
 
 interface HistogramSeries {
   kind: "histogram";
   name: string;
-  attrs?: Attrs;
+  attrs?: Attrs | undefined;
   count: number;
   sum: number;
   /** Fixed bucket upper bounds — tight enough for tool latency without a
@@ -73,9 +71,13 @@ export class Meter {
   private readonly startTimeNano = nowNano();
   private dirty = false;
 
-  constructor(config?: MeterConfig & { enabled?: boolean }) {
+  constructor(config?: MeterConfig & { enabled?: boolean | undefined }) {
     const loaded = loadMeterConfig();
-    this.config = { ...loaded, ...(config ?? {}), enabled: config?.enabled ?? loaded.enabled };
+    this.config = {
+      ...loaded,
+      ...(config ?? {}),
+      enabled: config?.enabled ?? loaded.enabled,
+    };
   }
 
   get enabled(): boolean {
@@ -102,7 +104,15 @@ export class Meter {
     const key = seriesKey(name, attrs);
     let s = this.series.get(key);
     if (!s) {
-      s = { kind: "histogram", name, attrs, count: 0, sum: 0, buckets: DEFAULT_BUCKETS_MS, counts: DEFAULT_BUCKETS_MS.map(() => 0) };
+      s = {
+        kind: "histogram",
+        name,
+        attrs,
+        count: 0,
+        sum: 0,
+        buckets: DEFAULT_BUCKETS_MS,
+        counts: DEFAULT_BUCKETS_MS.map(() => 0),
+      };
       this.series.set(key, s);
     }
     if (s.kind !== "histogram") return;
@@ -116,7 +126,10 @@ export class Meter {
 
   /** Point-in-time snapshot for local consumers and tests — the same numbers
    * the next OTLP flush would carry. */
-  snapshot(): { counters: Record<string, number>; histograms: Record<string, { count: number; sum: number }> } {
+  snapshot(): {
+    counters: Record<string, number>;
+    histograms: Record<string, { count: number; sum: number }>;
+  } {
     const counters: Record<string, number> = {};
     const histograms: Record<string, { count: number; sum: number }> = {};
     for (const s of this.series.values()) {

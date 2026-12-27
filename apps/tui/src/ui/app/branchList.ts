@@ -45,7 +45,13 @@ export function rowsFromLocalTree(tree: LocalTree, cap = 30): BranchListRow[] {
  * monotonic — navigation uses it the same way regardless of branch shape. */
 export function rowsFromRpcPayload(
   payload: {
-    nodes: Array<{ id: string; index: number; category: string; text: string; userLabel?: string }>;
+    nodes: Array<{
+      id: string;
+      index: number;
+      category: string;
+      text: string;
+      userLabel?: string;
+    }>;
   },
   cap = 30,
 ): BranchListRow[] {
@@ -63,7 +69,13 @@ type SessionShape = {
     getLeafNodeId?: () => string | undefined;
   };
   branchNodes?: () => Promise<{
-    nodes: Array<{ id: string; index: number; category: string; text: string; userLabel?: string }>;
+    nodes: Array<{
+      id: string;
+      index: number;
+      category: string;
+      text: string;
+      userLabel?: string;
+    }>;
     leafId?: string;
   }>;
 };
@@ -91,7 +103,10 @@ export async function resolveBranchRows(session: unknown): Promise<BranchListing
     try {
       const payload = await s.branchNodes();
       const rows = rowsFromRpcPayload(payload);
-      return { rows, ...(payload.leafId !== undefined ? { leafId: payload.leafId } : {}) };
+      return {
+        rows,
+        ...(payload.leafId !== undefined ? { leafId: payload.leafId } : {}),
+      };
     } catch {
       return null;
     }
@@ -106,9 +121,7 @@ export async function resolveBookmarks(session: unknown): Promise<Array<{ id: st
   if (typeof s.history?.getBranchTree === "function") {
     try {
       const tree = await s.history.getBranchTree();
-      return [...tree.nodes.values()]
-        .filter((n) => n.label)
-        .map((n) => ({ id: n.id, label: n.label! }));
+      return [...tree.nodes.values()].filter((n) => n.label).map((n) => ({ id: n.id, label: n.label! }));
     } catch {
       /* fall through */
     }
@@ -116,9 +129,7 @@ export async function resolveBookmarks(session: unknown): Promise<Array<{ id: st
   if (typeof s.branchNodes === "function") {
     try {
       const payload = await s.branchNodes();
-      return payload.nodes
-        .filter((n) => n.userLabel)
-        .map((n) => ({ id: n.id, label: n.userLabel! }));
+      return payload.nodes.filter((n) => n.userLabel).map((n) => ({ id: n.id, label: n.userLabel! }));
     } catch {
       return null;
     }

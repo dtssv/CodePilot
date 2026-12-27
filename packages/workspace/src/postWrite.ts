@@ -20,13 +20,9 @@ import type { Diagnostic } from "@codepilot/contracts/diagnostics.js";
  * structurally, so workspace never imports the tools folder for it. */
 interface PostWriteContext {
   cwd: string;
-  sandbox?: ResolvedSandbox;
-  signal?: AbortSignal;
-  reobserveFile?: (
-    absPath: string,
-    stat: { mtimeMs: number; size: number },
-    contentHash?: string,
-  ) => void;
+  sandbox?: ResolvedSandbox | undefined;
+  signal?: AbortSignal | undefined;
+  reobserveFile?: ((absPath: string, stat: { mtimeMs: number; size: number }, contentHash?: string) => void) | undefined;
 }
 
 interface FormatterEntry {
@@ -35,14 +31,14 @@ interface FormatterEntry {
   command: string[];
   /** Extensions this formatter handles, with the dot (e.g. ".ts"). */
   extensions: string[];
-  disabled?: boolean;
-  environment?: Record<string, string>;
+  disabled?: boolean | undefined;
+  environment?: Record<string, string> | undefined;
 }
 
 interface PostWriteOptions {
-  formatters?: Record<string, FormatterEntry>;
+  formatters?: Record<string, FormatterEntry> | undefined;
   /** Fresh diagnostics for `absPath` after a write; null when unavailable. */
-  diagnostics?: (absPath: string, cwd: string) => Promise<Diagnostic[] | null>;
+  diagnostics?: ((absPath: string, cwd: string) => Promise<Diagnostic[] | null>) | undefined;
 }
 
 /** Returns a note to append to the tool result ("" when there is nothing to say). */
@@ -81,7 +77,10 @@ function runFormatter(entry: FormatterEntry, file: string, ctx: PostWriteContext
       },
       (err, _stdout, stderr) => {
         if (!err) return resolveRun(null);
-        const detail = String(stderr || err.message).trim().split("\n")[0] ?? "";
+        const detail =
+          String(stderr || err.message)
+            .trim()
+            .split("\n")[0] ?? "";
         resolveRun(detail.slice(0, 200) || "failed");
       },
     );
@@ -89,13 +88,13 @@ function runFormatter(entry: FormatterEntry, file: string, ctx: PostWriteContext
 }
 
 export function createPostWrite(opts: PostWriteOptions): PostWrite {
-  const formatters = Object.entries(opts.formatters ?? {}).filter(
-    ([, f]) => !f.disabled && f.command.length > 0,
-  );
+  const formatters = Object.entries(opts.formatters ?? {}).filter(([, f]) => !f.disabled && f.command.length > 0);
   // A configured entry with `disabled: true` suppresses the same-named
   // builtin, so a project can opt out of detection without replacing it.
   const suppressed = new Set(
-    Object.entries(opts.formatters ?? {}).filter(([, f]) => f.disabled).map(([name]) => name),
+    Object.entries(opts.formatters ?? {})
+      .filter(([, f]) => f.disabled)
+      .map(([name]) => name),
   );
   const builtins = builtinFormatters().filter((b) => !suppressed.has(b.name));
   // Positive detections memoize per formatter+directory; negatives do not —
@@ -158,10 +157,7 @@ export function createPostWrite(opts: PostWriteOptions): PostWrite {
       } catch {
         /* best-effort */
       }
-      notes.push(
-        `${relative(ctx.cwd, file)} was reformatted by ${ran.join(", ")}; ` +
-          `re-read it before editing text you have not seen since.`,
-      );
+      notes.push(`${relative(ctx.cwd, file)} was reformatted by ${ran.join(", ")}; re-read it before editing text you have not seen since.`);
     }
     return notes;
   };
@@ -190,8 +186,8 @@ export function createPostWrite(opts: PostWriteOptions): PostWrite {
       }
       fresh.sort((a, b) => a.line - b.line || (a.column ?? 0) - (b.column ?? 0));
       for (const d of fresh.slice(0, MAX_ERRORS_PER_FILE)) {
-        const src = d.source ? ` [${d.source}${d.code !== undefined ? ":" + d.code : ""}]` : "";
-        out.push(`${rel}:${d.line}${d.column ? ":" + d.column : ""} error${src} ${d.message}`);
+        const src = d.source ? ` [${d.source}${d.code !== undefined ? `:${d.code}` : ""}]` : "";
+        out.push(`${rel}:${d.line}${d.column ? `:${d.column}` : ""} error${src} ${d.message}`);
       }
       if (fresh.length > MAX_ERRORS_PER_FILE) {
         out.push(`${rel}: …and ${fresh.length - MAX_ERRORS_PER_FILE} more new error(s)`);

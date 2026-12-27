@@ -4,7 +4,25 @@
  */
 
 import { z } from "zod";
-import { AgentModeSchema, PermissionDecisionSchema, PermissionModeSchema, PermissionRuleEffectSchema, PermissionRuleScopeSchema, PromptDeliverySchema, PromptResumeDeliveryResultSchema, PromptSendDeliveryResultSchema, ReasoningEffortSchema, ServerChannelSchema, SessionId, zEvent, zQuestionSpecs, zRichSessionSummary, zToolInvocationLedgerEntry, zUsageInfo } from "./wireSchemaPrims.js";
+import {
+  AgentModeSchema,
+  PermissionDecisionSchema,
+  PermissionModeSchema,
+  PermissionRuleEffectSchema,
+  PermissionRuleScopeSchema,
+  PromptDeliverySchema,
+  PromptResumeDeliveryResultSchema,
+  PromptSendDeliveryResultSchema,
+  PolicyProvenanceSchema,
+  ReasoningEffortSchema,
+  ServerChannelSchema,
+  SessionId,
+  zEvent,
+  zQuestionSpecs,
+  zRichSessionSummary,
+  zToolInvocationLedgerEntry,
+  zUsageInfo,
+} from "./wireSchemaPrims.js";
 import { BackgroundSubagentJobSchema } from "./wireSchemaSystem.js";
 import { SandboxStatusWireSchema } from "./wireSchemaWorkspace.js";
 
@@ -15,6 +33,9 @@ export const EventParamsSchema = z.object({
   // from servers predating the cursor — clients must treat a missing seq as
   // "cursor unknown" and fall back to full history on reconnect.
   seq: z.number().int().positive().optional(),
+  // Live-registration identity. A reconnecting client presents this with seq;
+  // a mismatch means the previous instance is gone and the client must snapshot.
+  instanceId: z.string().min(1).optional(),
 });
 
 export type EventParams = z.infer<typeof EventParamsSchema>;
@@ -29,6 +50,7 @@ export type UsageParams = z.infer<typeof UsageParamsSchema>;
 export const SessionEventsSinceParamsSchema = z.object({
   sessionId: SessionId,
   sinceSeq: z.number().int().nonnegative(),
+  instanceId: z.string().min(1).optional(),
 });
 
 export type SessionEventsSinceParams = z.infer<typeof SessionEventsSinceParamsSchema>;
@@ -37,6 +59,7 @@ export const SessionEventsSinceResultSchema = z.object({
   events: z.array(z.object({ seq: z.number().int().positive(), event: zEvent })),
   currentSeq: z.number().int().nonnegative(),
   reset: z.boolean(),
+  instanceId: z.string(),
 });
 
 export type SessionEventsSinceResult = z.infer<typeof SessionEventsSinceResultSchema>;
@@ -104,9 +127,7 @@ export const SessionSetReasoningEffortParamsSchema = z.object({
   reasoningEffort: ReasoningEffortSchema.nullable(),
 });
 
-export type SessionSetReasoningEffortParams = z.infer<
-  typeof SessionSetReasoningEffortParamsSchema
->;
+export type SessionSetReasoningEffortParams = z.infer<typeof SessionSetReasoningEffortParamsSchema>;
 
 export const SessionNewParamsSchema = z.object({
   cwd: z.string().optional(),
@@ -129,9 +150,19 @@ export const SessionResumeParamsSchema = z.object({
 
 export type SessionResumeParams = z.infer<typeof SessionResumeParamsSchema>;
 
+export const SessionNewResultSchema = z.object({
+  sessionId: SessionId,
+  instanceId: z.string().min(1),
+  currentSeq: z.number().int().nonnegative(),
+});
+
+export type SessionNewResult = z.infer<typeof SessionNewResultSchema>;
+
 export const SessionResumeResultSchema = z.object({
   sessionId: SessionId,
   events: z.array(zEvent),
+  instanceId: z.string().optional(),
+  currentSeq: z.number().int().nonnegative().optional(),
   readOnly: z.boolean().optional(),
   historyTruncated: z.boolean().optional(),
   historyBefore: z.number().int().optional(),
@@ -140,15 +171,19 @@ export const SessionResumeResultSchema = z.object({
   // resume where the full event list is already in memory. The replay tail is
   // a slice — rows-derived file lists miss everything older than it until the
   // user scrolls, which read as "earlier changes vanished after a restart".
-  filesTouched: z.array(z.object({
-    path: z.string(),
-    kind: z.enum(["written", "edited"]),
-    edits: z.number().int(),
-    added: z.number(),
-    removed: z.number(),
-    lastAt: z.number(),
-    wholeFile: z.boolean().optional(),
-  })).optional(),
+  filesTouched: z
+    .array(
+      z.object({
+        path: z.string(),
+        kind: z.enum(["written", "edited"]),
+        edits: z.number().int(),
+        added: z.number(),
+        removed: z.number(),
+        lastAt: z.number(),
+        wholeFile: z.boolean().optional(),
+      }),
+    )
+    .optional(),
 });
 
 export type SessionResumeResult = z.infer<typeof SessionResumeResultSchema>;
@@ -169,7 +204,9 @@ export const SessionHistoryResultSchema = z.object({
 
 export type SessionHistoryResult = z.infer<typeof SessionHistoryResultSchema>;
 
-export const SessionInvocationLedgerParamsSchema = z.object({ sessionId: SessionId });
+export const SessionInvocationLedgerParamsSchema = z.object({
+  sessionId: SessionId,
+});
 
 export type SessionInvocationLedgerParams = z.infer<typeof SessionInvocationLedgerParamsSchema>;
 
@@ -179,7 +216,9 @@ export const SessionInvocationLedgerResultSchema = z.object({
 
 export type SessionInvocationLedgerResult = z.infer<typeof SessionInvocationLedgerResultSchema>;
 
-export const SessionSubagentListParamsSchema = z.object({ sessionId: SessionId });
+export const SessionSubagentListParamsSchema = z.object({
+  sessionId: SessionId,
+});
 
 export type SessionSubagentListParams = z.infer<typeof SessionSubagentListParamsSchema>;
 
@@ -209,8 +248,31 @@ export const SessionSubagentInterruptResultSchema = z.object({
 
 export type SessionSubagentInterruptResult = z.infer<typeof SessionSubagentInterruptResultSchema>;
 
+export const SessionListParamsSchema = z
+  .object({
+    cwd: z.string().optional(),
+    limit: z.number().int().positive().optional(),
+    cursor: z.string().optional(),
+  })
+  .strict()
+  .optional();
+
+export type SessionListParams = z.infer<typeof SessionListParamsSchema>;
+
+export const SessionSearchParamsSchema = z
+  .object({
+    query: z.string(),
+    cwd: z.string().optional(),
+    limit: z.number().int().positive().optional(),
+    cursor: z.string().optional(),
+  })
+  .strict();
+
+export type SessionSearchParams = z.infer<typeof SessionSearchParamsSchema>;
+
 export const SessionListResultSchema = z.object({
   sessions: z.array(zRichSessionSummary),
+  nextCursor: z.string().optional(),
 });
 
 export type SessionListResult = z.infer<typeof SessionListResultSchema>;
@@ -218,9 +280,7 @@ export type SessionListResult = z.infer<typeof SessionListResultSchema>;
 export const PromptSendParamsSchema = z.object({
   sessionId: SessionId,
   text: z.string(),
-  images: z
-    .array(z.object({ mediaType: z.string(), base64: z.string() }))
-    .optional(),
+  images: z.array(z.object({ mediaType: z.string(), base64: z.string() })).optional(),
   files: z
     .array(
       z.object({
@@ -290,10 +350,7 @@ export const PermissionRespondParamsSchema = z.object({
 
 export type PermissionRespondParams = z.infer<typeof PermissionRespondParamsSchema>;
 
-const QuestionAnswersSchema = z.record(
-  z.string(),
-  z.union([z.string(), z.array(z.string())]),
-);
+const QuestionAnswersSchema = z.record(z.string(), z.union([z.string(), z.array(z.string())]));
 
 export const QuestionRespondParamsSchema = z.object({
   requestId: z.string(),
@@ -378,7 +435,16 @@ export const PermissionProfileWireSchema = z.object({
   sandboxMode: z.enum(["off", "workspace-write", "read-only"]),
   backend: z.enum(["seatbelt", "bwrap", "landlock", "wsl-bwrap", "win32-acl", "win32-jobobject", "none"]),
   enforcement: z.enum(["full", "partial", "unavailable"]),
-  missing: z.array(z.enum(["os-sandbox", "network-namespace", "network-proxy-os-enforcement", "filesystem-write", "filesystem-write-unverified", "sensitive-read-floor-unverified"])),
+  missing: z.array(
+    z.enum([
+      "os-sandbox",
+      "network-namespace",
+      "network-proxy-os-enforcement",
+      "filesystem-write",
+      "filesystem-write-unverified",
+      "sensitive-read-floor-unverified",
+    ]),
+  ),
   network: z.object({
     mode: z.enum(["off", "full", "proxy"]),
     allowCount: z.number().int().nonnegative(),
@@ -399,6 +465,18 @@ export const PermissionProfileWireSchema = z.object({
 
 export type PermissionProfileWire = z.infer<typeof PermissionProfileWireSchema>;
 
+export const SandboxEscalationScopeSchema = z.object({
+  denialKind: z.enum(["network", "read", "write", "other"]),
+  target: z.string().optional(),
+  network: z.boolean().optional(),
+  hosts: z.array(z.string()).optional(),
+  read: z.boolean().optional(),
+  paths: z.array(z.string()).optional(),
+  fullHostAccess: z.boolean().optional(),
+});
+
+export type SandboxEscalationScope = z.infer<typeof SandboxEscalationScopeSchema>;
+
 export const PermissionRequestParamsSchema = z.object({
   sessionId: SessionId,
   requestId: z.string(),
@@ -407,6 +485,9 @@ export const PermissionRequestParamsSchema = z.object({
   reason: z.string(),
   sandboxExpand: z.object({ path: z.string() }).optional(),
   sandboxEscalation: z.literal(true).optional(),
+  /** Concrete fence the escalation retry widens (network hosts / host reads /
+   * write paths), carried so remote clients render the real scope. */
+  sandboxEscalationScope: SandboxEscalationScopeSchema.optional(),
   preview: z.string().optional(),
   /** Domain-gated network call (web_fetch / web_search): the UI labels the
    * choices "allow once" / "allow <host> this session" / "save to project";
@@ -415,13 +496,14 @@ export const PermissionRequestParamsSchema = z.object({
     .object({
       host: z.string(),
       hosts: z.array(z.string()),
-      kind: z.enum(["fetch", "search"]),
+      kind: z.enum(["fetch", "search", "bash"]),
       rule: z.string(),
     })
     .optional(),
   // Plugin origin attribution (core PermissionRequest.pluginName) — lets the
   // approval UI say which plugin is asking, not just what.
   pluginName: z.string().optional(),
+  provenance: PolicyProvenanceSchema.optional(),
   /** Server-computed "always" grant shape — exactly the rules the grant
    * records. ABSENT means no always-grant can settle this ask and the buttons
    * must not render (hard floor, invisible-payload execution). */
@@ -443,6 +525,12 @@ export const QuestionRequestParamsSchema = z.object({
   sessionId: SessionId,
   requestId: z.string(),
   questions: zQuestionSpecs,
+  source: z
+    .object({
+      kind: z.literal("mcp"),
+      server: z.string(),
+    })
+    .optional(),
 });
 
 export type QuestionRequestParams = z.infer<typeof QuestionRequestParamsSchema>;
@@ -454,16 +542,21 @@ export const PromptResolvedParamsSchema = z.object({
 
 export type PromptResolvedParams = z.infer<typeof PromptResolvedParamsSchema>;
 
-
-export const SessionGetPermissionProfileParamsSchema = z.object({ sessionId: SessionId });
+export const SessionGetPermissionProfileParamsSchema = z.object({
+  sessionId: SessionId,
+});
 
 export type SessionGetPermissionProfileParams = z.infer<typeof SessionGetPermissionProfileParamsSchema>;
 
-export const SessionGetPermissionProfileResultSchema = z.object({ profile: PermissionProfileWireSchema });
+export const SessionGetPermissionProfileResultSchema = z.object({
+  profile: PermissionProfileWireSchema,
+});
 
 export type SessionGetPermissionProfileResult = z.infer<typeof SessionGetPermissionProfileResultSchema>;
 
-export const SessionGetEnvironmentParamsSchema = z.object({ sessionId: SessionId });
+export const SessionGetEnvironmentParamsSchema = z.object({
+  sessionId: SessionId,
+});
 
 export type SessionGetEnvironmentParams = z.infer<typeof SessionGetEnvironmentParamsSchema>;
 
@@ -485,10 +578,14 @@ export const SessionGetEnvironmentResultSchema = z.object({
 
 export type SessionGetEnvironmentResult = z.infer<typeof SessionGetEnvironmentResultSchema>;
 
-export const SessionGetSandboxStatusParamsSchema = z.object({ sessionId: SessionId });
+export const SessionGetSandboxStatusParamsSchema = z.object({
+  sessionId: SessionId,
+});
 
 export type SessionGetSandboxStatusParams = z.infer<typeof SessionGetSandboxStatusParamsSchema>;
 
-export const SessionGetSandboxStatusResultSchema = z.object({ sandbox: SandboxStatusWireSchema });
+export const SessionGetSandboxStatusResultSchema = z.object({
+  sandbox: SandboxStatusWireSchema,
+});
 
 export type SessionGetSandboxStatusResult = z.infer<typeof SessionGetSandboxStatusResultSchema>;

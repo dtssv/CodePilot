@@ -34,20 +34,20 @@ export interface GatewayUsageRecord {
   /** Upstream model id. */
   m: string;
   /** Prompt tokens billed at the normal rate. */
-  i?: number;
+  i?: number | undefined;
   /** Completion tokens. */
-  o?: number;
+  o?: number | undefined;
   /** Prompt tokens served from cache. */
-  cr?: number;
+  cr?: number | undefined;
   /** Prompt tokens written to cache. */
-  cw?: number;
+  cw?: number | undefined;
   /** False when the request ended in an error (auth, upstream 5xx, abort). */
   ok: boolean;
   /** Coarse error class only (`auth`, `rate_limit`, `upstream`, `aborted`,
    * `bad_request`). Never an upstream message — those can echo prompts. */
-  err?: string;
+  err?: string | undefined;
   /** Wall-clock ms from accept to last byte written. */
-  ms?: number;
+  ms?: number | undefined;
 }
 
 /** Aggregated counters for one day × provider × model. */
@@ -164,15 +164,19 @@ type MutableBucket = Omit<GatewayStatsBucket, "successRate" | "cacheHitRate">;
  * numbers/ids are tolerated (a bad line must never blank out the whole view). */
 export function summarize(
   records: readonly GatewayUsageRecord[],
-  opts: { days?: number; now?: number; tzOffsetMinutes?: number } = {},
+  opts: {
+    days?: number | undefined;
+    now?: number | undefined;
+    tzOffsetMinutes?: number | undefined;
+  } = {},
 ): GatewayStatsSummary {
   const days = clampDays(opts.days);
   const now = opts.now ?? Date.now();
   const off = opts.tzOffsetMinutes ?? -new Date(now).getTimezoneOffset();
   const list = dayList(now, days, off);
   const window = new Set(list);
-  const firstDay = list[0];
-  const lastDay = list[list.length - 1];
+  const firstDay = list[0] ?? dayKey(now, off);
+  const lastDay = list[list.length - 1] ?? firstDay;
 
   const buckets = new Map<string, MutableBucket>();
   const endpoints = new Map<string, { endpoint: string; requests: number; failed: number; totalTokens: number }>();
@@ -246,13 +250,7 @@ export function summarize(
     }))
     // Newest day first, then busiest, then stable id order — a stable sort is
     // what keeps the UI from reshuffling rows between refreshes.
-    .sort(
-      (a, b) =>
-        b.day.localeCompare(a.day) ||
-        b.requests - a.requests ||
-        a.provider.localeCompare(b.provider) ||
-        a.model.localeCompare(b.model),
-    );
+    .sort((a, b) => b.day.localeCompare(a.day) || b.requests - a.requests || a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model));
 
   const outEndpoints: GatewayStatsEndpoint[] = [...endpoints.values()]
     .map((e) => ({
@@ -294,10 +292,7 @@ let lastPruneAt = 0;
 
 /** Append one record. Never throws: accounting must not fail a gateway
  * request, and a read-only home directory is a valid (if degraded) setup. */
-export async function appendUsage(
-  rec: GatewayUsageRecord,
-  opts: { dir?: string; now?: number } = {},
-): Promise<void> {
+export async function appendUsage(rec: GatewayUsageRecord, opts: { dir?: string | undefined; now?: number | undefined } = {}): Promise<void> {
   const dir = opts.dir ?? statsDir();
   try {
     await mkdir(dir, { recursive: true });
@@ -317,7 +312,7 @@ export async function appendUsage(
 /** Read every record inside the retention window. Malformed lines are skipped
  * individually — one corrupt append must not hide the rest of the history. */
 export async function readUsage(
-  opts: { dir?: string; now?: number; retentionDays?: number } = {},
+  opts: { dir?: string | undefined; now?: number | undefined; retentionDays?: number | undefined } = {},
 ): Promise<GatewayUsageRecord[]> {
   const dir = opts.dir ?? statsDir();
   const now = opts.now ?? Date.now();
@@ -347,7 +342,7 @@ export async function readUsage(
 /** Rewrite the log without lines older than `days`. Atomic: write a sibling
  * temp file, then rename over the original. */
 export async function pruneUsage(
-  opts: { dir?: string; now?: number; days?: number } = {},
+  opts: { dir?: string | undefined; now?: number | undefined; days?: number | undefined } = {},
 ): Promise<{ kept: number; dropped: number }> {
   const dir = opts.dir ?? statsDir();
   const now = opts.now ?? Date.now();
@@ -381,9 +376,13 @@ export async function pruneUsage(
 
 /** Read + aggregate in one call — the shape the RPC handler returns. */
 export async function loadStats(
-  opts: { dir?: string; days?: number; now?: number; tzOffsetMinutes?: number } = {},
+  opts: { dir?: string | undefined; days?: number | undefined; now?: number | undefined; tzOffsetMinutes?: number | undefined } = {},
 ): Promise<GatewayStatsSummary> {
   const now = opts.now ?? Date.now();
   const records = await readUsage({ dir: opts.dir, now });
-  return summarize(records, { days: opts.days, now, tzOffsetMinutes: opts.tzOffsetMinutes });
+  return summarize(records, {
+    days: opts.days,
+    now,
+    tzOffsetMinutes: opts.tzOffsetMinutes,
+  });
 }

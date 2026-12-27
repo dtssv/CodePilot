@@ -1,4 +1,4 @@
-// Performance regression tripwires for session IO. Budgets are deliberately
+// Performance budgets for session IO. Budgets are deliberately
 // generous (roughly 5–10x a quiet dev machine) — they exist to catch
 // algorithmic regressions (a quadratic merge, accidental per-line re-reads),
 // not micro-performance noise, and the margin absorbs shared-runner variance.
@@ -19,26 +19,38 @@ function synthesizeSession(events: number): string {
   for (let i = 0; i < events; i++) {
     const nodeId = `n${i}`;
     if (i % 10 === 0) {
-      lines.push(JSON.stringify({
-        type: "message", role: "user", nodeId,
-        content: `turn ${i}: please refactor the parser and add tests for the edge cases`,
-        ts: 1700000000000 + i,
-      }));
+      lines.push(
+        JSON.stringify({
+          type: "message",
+          role: "user",
+          nodeId,
+          content: `turn ${i}: please refactor the parser and add tests for the edge cases`,
+          ts: 1700000000000 + i,
+        }),
+      );
     } else if (i % 10 === 5) {
-      lines.push(JSON.stringify({
-        type: "tool_result", nodeId, toolName: "read_file",
-        content: "x".repeat(2048),
-        ts: 1700000000000 + i,
-      }));
+      lines.push(
+        JSON.stringify({
+          type: "tool_result",
+          nodeId,
+          toolName: "read_file",
+          content: "x".repeat(2048),
+          ts: 1700000000000 + i,
+        }),
+      );
     } else {
-      lines.push(JSON.stringify({
-        type: "message", role: "assistant", nodeId,
-        content: `working on step ${i} — examining the code and applying the change`,
-        ts: 1700000000000 + i,
-      }));
+      lines.push(
+        JSON.stringify({
+          type: "message",
+          role: "assistant",
+          nodeId,
+          content: `working on step ${i} — examining the code and applying the change`,
+          ts: 1700000000000 + i,
+        }),
+      );
     }
   }
-  return lines.join("\n") + "\n";
+  return `${lines.join("\n")}\n`;
 }
 
 function withSession<T>(events: number, compressed: boolean, fn: (dir: string, id: string) => T): T {

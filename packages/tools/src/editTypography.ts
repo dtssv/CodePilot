@@ -3,11 +3,7 @@
 // dashes or non-breaking spaces. Pure functions; line-ending primitives come
 // from editMatch (one-way dependency).
 
-import {
-  detectLineEnding,
-  withRegionEndings,
-  type EditOutcome,
-} from "./editMatch.js";
+import { detectLineEnding, withRegionEndings, type EditOutcome } from "./editMatch.js";
 
 function normaliseTypographicCharacters(s: string): string {
   return s
@@ -61,10 +57,7 @@ export function normaliseTypography(s: string): string {
     .replace(/[\t ]+/g, " ")
     .replace(/^\s+|\s+$/g, "");
 }
-export function findTypographicRanges(
-  source: string,
-  search: string,
-): { ranges: { start: number; end: number }[]; occurrences: number } {
+export function findTypographicRanges(source: string, search: string): { ranges: { start: number; end: number }[]; occurrences: number } {
   const view = source.replace(/\r\n/g, "\n");
   // Typographic chars are 1:1 width, so they can fold before the width-aware
   // pass without disturbing offsets; the compat pass then owns the mapping.
@@ -77,8 +70,7 @@ export function findTypographicRanges(
   for (const m of source.matchAll(/\r\n/g)) {
     removed.push(m.index! - removed.length);
   }
-  const toSource = (lfOffset: number): number =>
-    lfOffset + removed.filter((at) => at < lfOffset).length;
+  const toSource = (lfOffset: number): number => lfOffset + removed.filter((at) => at < lfOffset).length;
   // Folded offset -> LF-view offset through the expansion map; match
   // boundaries align to whole folds because both sides fold identically.
   const toLf = (foldedOffset: number): number => foldedView.map[foldedOffset]!;
@@ -88,14 +80,21 @@ export function findTypographicRanges(
   while (pos <= normalizedView.length) {
     const idx = normalizedView.indexOf(normalizedSearch, pos);
     if (idx < 0) break;
-    ranges.push({ start: toSource(toLf(idx)), end: toSource(toLf(idx + normalizedSearch.length)) });
+    ranges.push({
+      start: toSource(toLf(idx)),
+      end: toSource(toLf(idx + normalizedSearch.length)),
+    });
     pos = idx + normalizedSearch.length;
   }
   return { ranges, occurrences: ranges.length };
 }
 export function applyTypographicReplacement(
   original: string,
-  args: { search: string; replace: string; global_replace?: boolean },
+  args: {
+    search: string;
+    replace: string;
+    global_replace?: boolean | undefined;
+  },
 ): EditOutcome | null {
   const found = findTypographicRanges(original, args.search);
   if (found.occurrences === 0) return null;
@@ -116,11 +115,7 @@ export function applyTypographicReplacement(
   for (let i = selected.length - 1; i >= 0; i--) {
     const range = selected[i]!;
     const region = original.slice(range.start, range.end);
-    const replacement = withRegionEndings(
-      region,
-      replaceLf,
-      detectLineEnding(region) || fileEol,
-    );
+    const replacement = withRegionEndings(region, replaceLf, detectLineEnding(region) || fileEol);
     out = out.slice(0, range.start) + replacement + out.slice(range.end);
   }
   return {

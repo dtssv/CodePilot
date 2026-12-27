@@ -81,7 +81,7 @@ function makeTransportPair(): {
 }
 
 async function settled() {
- // Yield twice so queued microtasks (handleLine) drain.
+  // Yield twice so queued microtasks (handleLine) drain.
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
 }
@@ -94,7 +94,9 @@ describe("rpc / Peer", () => {
 
     b.onRequest("echo", (params: { v: number }) => ({ doubled: params.v * 2 }));
 
-    const res = await a.request<{ v: number }, { doubled: number }>("echo", { v: 21 });
+    const res = await a.request<{ v: number }, { doubled: number }>("echo", {
+      v: 21,
+    });
     expect(res).toEqual({ doubled: 42 });
 
     await a.close();
@@ -152,13 +154,13 @@ describe("rpc / Peer", () => {
 
   it("supports server→client reverse requests", async () => {
     const { aToB, bToA } = makeTransportPair();
- // a acts as "server", b as "client" for this round-trip.
+    // a acts as "server", b as "client" for this round-trip.
     const a = new Peer({ transport: aToB, debug: false });
     const b = new Peer({ transport: bToA, debug: false });
 
- // Client (b) responds to the reverse request.
+    // Client (b) responds to the reverse request.
     b.onRequest<{ q: string }, string>("ask", ({ q }) => `answer:${q}`);
- // Server (a) issues it.
+    // Server (a) issues it.
     const ans = await a.request<{ q: string }, string>("ask", { q: "hi" });
     expect(ans).toBe("answer:hi");
 
@@ -177,11 +179,7 @@ describe("rpc / Peer", () => {
       return { ok: true, v: params.v };
     });
 
-    const results = await Promise.all(
-      [1, 2, 3, 4, 5].map((v) =>
-        a.request<{ v: number }, { ok: boolean; v: number }>("id", { v }),
-      ),
-    );
+    const results = await Promise.all([1, 2, 3, 4, 5].map((v) => a.request<{ v: number }, { ok: boolean; v: number }>("id", { v })));
     expect(results.map((r) => r.v)).toEqual([1, 2, 3, 4, 5]);
     await a.close();
     await b.close();
@@ -204,7 +202,9 @@ describe("rpc / Peer", () => {
     });
 
     const requests = Array.from({ length: 65 }, () => a.request("slow"));
-    const busy = expect(requests[64]!).rejects.toMatchObject({ code: ErrorCode.ServerBusy });
+    const busy = expect(requests[64]!).rejects.toMatchObject({
+      code: ErrorCode.ServerBusy,
+    });
     await settled();
     expect(active).toBe(64);
     await busy;
@@ -248,17 +248,17 @@ describe("rpc / Peer", () => {
 
   it("rejects parse errors with code -32700", async () => {
     const { aToB, bToA } = makeTransportPair();
- // Only construct the *server-side* peer; the test injects a malformed
- // line directly into its incoming buffer and reads the resulting error
- // envelope. We don't construct the client peer so we don't race with its
- // reader.
+    // Only construct the *server-side* peer; the test injects a malformed
+    // line directly into its incoming buffer and reads the resulting error
+    // envelope. We don't construct the client peer so we don't race with its
+    // reader.
     const b = new Peer({ transport: bToA, debug: false });
 
- // Push a malformed line into b's read side (aToB.write → bBuffer).
+    // Push a malformed line into b's read side (aToB.write → bBuffer).
     aToB.write("not json at all\n");
     await settled();
- // The peer emits a parse-error envelope via bToA.write → aBuffer. Read
- // from a's incoming side (aToB.readLine → aBuffer).
+    // The peer emits a parse-error envelope via bToA.write → aBuffer. Read
+    // from a's incoming side (aToB.readLine → aBuffer).
     const reply = await aToB.readLine();
     const parsed = JSON.parse(reply!);
     expect(parsed.jsonrpc).toBe("2.0");
@@ -270,17 +270,17 @@ describe("rpc / Peer", () => {
 
   it("rejects all pending requests when the peer closes", async () => {
     const { aToB, bToA } = makeTransportPair();
- // Only construct peer a; nobody on the other side will ever read, so the
- // pending request can never get a response — exactly the "remote died
- // mid-request" condition we want to exercise.
+    // Only construct peer a; nobody on the other side will ever read, so the
+    // pending request can never get a response — exactly the "remote died
+    // mid-request" condition we want to exercise.
     const a = new Peer({ transport: aToB, debug: false });
- // Eat any incoming lines on bToA so they don't pile up; do not start a
- // peer on the other side.
+    // Eat any incoming lines on bToA so they don't pile up; do not start a
+    // peer on the other side.
     void bToA;
 
     const req = a.request("noop");
     await settled();
- // Closing a must reject the still-outstanding request.
+    // Closing a must reject the still-outstanding request.
     await a.close();
     await expect(req).rejects.toMatchObject({ code: ErrorCode.InternalError });
   });
@@ -290,9 +290,10 @@ describe("rpc / Peer", () => {
     let resolveRead: ((line: string | null) => void) | null = null;
     const transport: RpcTransport = {
       write: () => Promise.reject(new Error("wire full")),
-      readLine: () => new Promise((resolve) => {
-        resolveRead = resolve;
-      }),
+      readLine: () =>
+        new Promise((resolve) => {
+          resolveRead = resolve;
+        }),
       close: () => {
         closed = true;
         resolveRead?.(null);
@@ -308,10 +309,10 @@ describe("rpc / Peer", () => {
 
   it("rejects pending requests when the transport returns null (peer disconnected)", async () => {
     const { aToB, bToA } = makeTransportPair();
- // Same one-sided setup. We never start a peer on b's side, so the
- // request sits in flight. Closing a's incoming socket means the read loop
- // resolves null on its next readLine, triggering transport-closed
- // rejection.
+    // Same one-sided setup. We never start a peer on b's side, so the
+    // request sits in flight. Closing a's incoming socket means the read loop
+    // resolves null on its next readLine, triggering transport-closed
+    // rejection.
     const a = new Peer({ transport: aToB, debug: false });
     void bToA;
 

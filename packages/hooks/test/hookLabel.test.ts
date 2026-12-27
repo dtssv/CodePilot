@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { hookLabel } from "@codepilot/hooks/hookEvents.js";
+import { hookLabel } from "../src/hookEvents.js";
 
 describe("hookLabel", () => {
   it("bare handler without provenance renders just the command", () => {
@@ -22,7 +22,10 @@ describe("hookLabel", () => {
 
   it("plugin provenance attributes the plugin name", () => {
     expect(
-      hookLabel({ command: "x", provenance: { kind: "plugin", name: "team-tools" } } as never),
+      hookLabel({
+        command: "x",
+        provenance: { kind: "plugin", name: "team-tools" },
+      } as never),
     ).toBe("x [plugin team-tools]");
   });
 
@@ -32,7 +35,10 @@ describe("hookLabel", () => {
 
   it("config provenance attributes the layer", () => {
     expect(
-      hookLabel({ command: "x", provenance: { kind: "config", layer: "project" } } as never),
+      hookLabel({
+        command: "x",
+        provenance: { kind: "config", layer: "project" },
+      } as never),
     ).toBe("x [config project]");
   });
 

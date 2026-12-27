@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { estimateEventTokens, userBashWireText } from "@codepilot/context/geometry.js";
-import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agent-messages.js";
+import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agentMessages.js";
 import type { Event } from "../src/types.js";
 
 function bashEv(over: Partial<Extract<Event, { type: "user_bash" }>> = {}): Event {
@@ -34,9 +34,7 @@ describe("userBashWireText", () => {
 
   it("notes non-zero exit and cancellation", () => {
     expect(userBashWireText(bashEv({ exitCode: 3 }) as never)).toContain("(exit code 3)");
-    expect(userBashWireText(bashEv({ cancelled: true, exitCode: null }) as never)).toContain(
-      "(command cancelled)",
-    );
+    expect(userBashWireText(bashEv({ cancelled: true, exitCode: null }) as never)).toContain("(command cancelled)");
   });
 });
 

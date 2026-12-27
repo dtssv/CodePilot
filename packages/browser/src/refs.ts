@@ -22,9 +22,7 @@ export interface RefRecord extends RefNode {
   generation: number;
 }
 
-export type RefResolution =
-  | { ok: true; record: RefRecord }
-  | { ok: false; error: "stale_ref" | "no_such_ref" };
+export type RefResolution = { ok: true; record: RefRecord } | { ok: false; error: "stale_ref" | "no_such_ref" };
 
 export class RefTable {
   private counter = 0;
@@ -35,7 +33,11 @@ export class RefTable {
   assign(generation: number, nodes: RefNode[]): RefRecord[] {
     return nodes.map((node) => {
       this.counter += 1;
-      const record: RefRecord = { ...node, ref: `e${this.counter}`, generation };
+      const record: RefRecord = {
+        ...node,
+        ref: `e${this.counter}`,
+        generation,
+      };
       this.records.set(record.ref, record);
       return record;
     });

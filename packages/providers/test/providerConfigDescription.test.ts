@@ -32,10 +32,16 @@ describe("provider configuration description", () => {
   });
 
   it("wrap descriptions preserve the inner adapter and composition order", () => {
-    const inner = new GeminiProvider({ apiKey: "secret", defaultModel: "gemini-main" });
+    const inner = new GeminiProvider({
+      apiKey: "secret",
+      defaultModel: "gemini-main",
+    });
     const wrapped = withProviderErrorTaxonomy(withProviderCapabilities(inner, { provider: "gemini" }));
     const description = wrapped.describeConfiguration?.();
-    expect(description).toMatchObject({ provider: "gemini", defaultModel: "gemini-main" });
+    expect(description).toMatchObject({
+      provider: "gemini",
+      defaultModel: "gemini-main",
+    });
     expect(description?.wrappers).toEqual(["capabilities", "error-taxonomy"]);
     expect(JSON.stringify(description)).not.toContain("secret");
   });
@@ -45,8 +51,14 @@ describe("provider configuration description", () => {
     const b = new AnthropicProvider({ apiKey: "b", defaultModel: "claude-b" });
     const fallback = new FallbackProvider([a, b], undefined, "next");
     const description = fallback.describeConfiguration();
-    expect(description).toMatchObject({ provider: "fallback", onQuota: "next" });
-    const chain = description.chain as Array<{ provider?: string; defaultModel?: string }>;
+    expect(description).toMatchObject({
+      provider: "fallback",
+      onQuota: "next",
+    });
+    const chain = description.chain as Array<{
+      provider?: string;
+      defaultModel?: string;
+    }>;
     expect(chain.map((entry) => entry.provider)).toEqual(["gemini", "anthropic"]);
     expect(chain.map((entry) => entry.defaultModel)).toEqual(["gemini-a", "claude-b"]);
     expect(JSON.stringify(description)).not.toContain('"a"');

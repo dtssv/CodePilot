@@ -42,9 +42,6 @@ importers:
         specifier: workspace:*
         version: link:../../packages/protocol
     devDependencies:
-      '@codepilot/web':
-        specifier: workspace:*
-        version: link:../web
       '@types/node':
         specifier: ^22.10.0
         version: 22.20.1
@@ -72,12 +69,27 @@ importers:
 
   apps/tui:
     dependencies:
+      '@codepilot/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      '@codepilot/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@codepilot/core':
         specifier: workspace:*
         version: link:../../packages/core
       '@codepilot/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
+      '@codepilot/providers':
+        specifier: workspace:*
+        version: link:../../packages/providers
+      '@codepilot/session':
+        specifier: workspace:*
+        version: link:../../packages/session
+      '@codepilot/skills':
+        specifier: workspace:*
+        version: link:../../packages/skills
       '@codepilot/ui-kit':
         specifier: workspace:*
         version: link:../../packages/ui-kit
@@ -106,6 +118,9 @@ importers:
       '@vitest/coverage-v8':
         specifier: ^2.1.8
         version: 2.1.9(vitest@2.1.9(@types/node@22.20.1)(lightningcss@1.32.0))
+      node-pty:
+        specifier: ^1.1.0
+        version: 1.1.0
       tsx:
         specifier: ^4.19.2
         version: 4.23.13
@@ -203,6 +218,9 @@ importers:
       '@codemirror/view':
         specifier: ^6.43.15
         version: 6.43.15
+      '@codepilot/config':
+        specifier: workspace:*
+        version: link:../../packages/config
       '@codepilot/contracts':
         specifier: workspace:^
         version: link:../../packages/contracts
@@ -215,6 +233,9 @@ importers:
       '@codepilot/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
+      '@codepilot/session':
+        specifier: workspace:*
+        version: link:../../packages/session
       '@codepilot/ui-kit':
         specifier: workspace:*
         version: link:../../packages/ui-kit
@@ -271,29 +292,8 @@ importers:
         specifier: ^2.1.8
         version: 2.1.9(@types/node@22.20.1)(lightningcss@1.32.0)
 
-  packages/agentkernel:
-    dependencies:
-      '@codepilot/contracts':
-        specifier: workspace:*
-        version: link:../contracts
-      '@codepilot/hooks':
-        specifier: workspace:*
-        version: link:../hooks
-      '@codepilot/permissions':
-        specifier: workspace:*
-        version: link:../permissions
-      '@codepilot/toolkernel':
-        specifier: workspace:*
-        version: link:../toolkernel
-      '@codepilot/workspace':
-        specifier: workspace:*
-        version: link:../workspace
-
   packages/agentloop:
     dependencies:
-      '@codepilot/agentkernel':
-        specifier: workspace:*
-        version: link:../agentkernel
       '@codepilot/context':
         specifier: workspace:*
         version: link:../context
@@ -306,6 +306,9 @@ importers:
       '@codepilot/jsonstream':
         specifier: workspace:*
         version: link:../jsonstream
+      '@codepilot/kernel':
+        specifier: workspace:*
+        version: link:../kernel
       '@codepilot/permissions':
         specifier: workspace:*
         version: link:../permissions
@@ -315,9 +318,6 @@ importers:
       '@codepilot/telemetry':
         specifier: workspace:*
         version: link:../telemetry
-      '@codepilot/toolkernel':
-        specifier: workspace:*
-        version: link:../toolkernel
       zod:
         specifier: ^3.23.8
         version: 3.25.76
@@ -327,12 +327,15 @@ importers:
       '@codepilot/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@codepilot/kernel':
+        specifier: workspace:*
+        version: link:../kernel
       '@codepilot/mcp':
         specifier: workspace:*
         version: link:../mcp
-      '@codepilot/toolkernel':
+      '@codepilot/workspace':
         specifier: workspace:*
-        version: link:../toolkernel
+        version: link:../workspace
       playwright-core:
         specifier: 1.66.0
         version: 1.66.0
@@ -340,14 +343,56 @@ importers:
         specifier: ^3.23.8
         version: 3.25.76
 
+  packages/config:
+    dependencies:
+      '@codepilot/browser':
+        specifier: workspace:*
+        version: link:../browser
+      '@codepilot/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@codepilot/hooks':
+        specifier: workspace:*
+        version: link:../hooks
+      '@codepilot/mcp':
+        specifier: workspace:*
+        version: link:../mcp
+      '@codepilot/permissions':
+        specifier: workspace:*
+        version: link:../permissions
+      '@codepilot/platform':
+        specifier: workspace:*
+        version: link:../platform
+      '@codepilot/providers':
+        specifier: workspace:*
+        version: link:../providers
+      '@codepilot/sandbox':
+        specifier: workspace:*
+        version: link:../sandbox
+      '@codepilot/subagent':
+        specifier: workspace:*
+        version: link:../subagent
+      '@codepilot/tools':
+        specifier: workspace:*
+        version: link:../tools
+      '@codepilot/trust':
+        specifier: workspace:*
+        version: link:../trust
+      zod:
+        specifier: ^3.23.8
+        version: 3.25.76
+      zod-to-json-schema:
+        specifier: ^3.25.2
+        version: 3.25.2(zod@3.25.76)
+
   packages/context:
     dependencies:
       '@codepilot/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@codepilot/paths':
+      '@codepilot/platform':
         specifier: workspace:*
-        version: link:../paths
+        version: link:../platform
       '@codepilot/providers':
         specifier: workspace:*
         version: link:../providers
@@ -362,42 +407,36 @@ importers:
 
   packages/core:
     dependencies:
-      '@codepilot/agentkernel':
-        specifier: workspace:*
-        version: link:../agentkernel
       '@codepilot/agentloop':
         specifier: workspace:*
         version: link:../agentloop
-      '@codepilot/browser':
+      '@codepilot/config':
         specifier: workspace:*
-        version: link:../browser
+        version: link:../config
       '@codepilot/context':
         specifier: workspace:*
         version: link:../context
       '@codepilot/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@codepilot/environment':
-        specifier: workspace:*
-        version: link:../environment
-      '@codepilot/gitops':
-        specifier: workspace:*
-        version: link:../gitops
       '@codepilot/hooks':
         specifier: workspace:*
         version: link:../hooks
+      '@codepilot/kernel':
+        specifier: workspace:*
+        version: link:../kernel
       '@codepilot/mcp':
         specifier: workspace:*
         version: link:../mcp
       '@codepilot/memory':
         specifier: workspace:*
         version: link:../memory
-      '@codepilot/paths':
-        specifier: workspace:*
-        version: link:../paths
       '@codepilot/permissions':
         specifier: workspace:*
         version: link:../permissions
+      '@codepilot/platform':
+        specifier: workspace:*
+        version: link:../platform
       '@codepilot/plugins':
         specifier: workspace:*
         version: link:../plugins
@@ -407,6 +446,9 @@ importers:
       '@codepilot/sandbox':
         specifier: workspace:*
         version: link:../sandbox
+      '@codepilot/session':
+        specifier: workspace:*
+        version: link:../session
       '@codepilot/session-store':
         specifier: workspace:*
         version: link:../session-store
@@ -422,9 +464,6 @@ importers:
       '@codepilot/telemetry':
         specifier: workspace:*
         version: link:../telemetry
-      '@codepilot/toolkernel':
-        specifier: workspace:*
-        version: link:../toolkernel
       '@codepilot/tools':
         specifier: workspace:*
         version: link:../tools
@@ -478,13 +517,38 @@ importers:
         specifier: ^2.1.8
         version: 2.1.9(@types/node@22.20.1)(lightningcss@1.32.0)
 
-  packages/environment: {}
-
   packages/evals:
     dependencies:
+      '@codepilot/agentloop':
+        specifier: workspace:*
+        version: link:../agentloop
+      '@codepilot/browser':
+        specifier: workspace:*
+        version: link:../browser
+      '@codepilot/context':
+        specifier: workspace:*
+        version: link:../context
       '@codepilot/core':
         specifier: workspace:*
         version: link:../core
+      '@codepilot/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@codepilot/memory':
+        specifier: workspace:*
+        version: link:../memory
+      '@codepilot/sandbox':
+        specifier: workspace:*
+        version: link:../sandbox
+      '@codepilot/session':
+        specifier: workspace:*
+        version: link:../session
+      '@codepilot/skills':
+        specifier: workspace:*
+        version: link:../skills
+      '@codepilot/system-prompt':
+        specifier: workspace:*
+        version: link:../system-prompt
     devDependencies:
       '@types/node':
         specifier: ^22.10.0
@@ -504,11 +568,9 @@ importers:
       '@codepilot/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@codepilot/paths':
+      '@codepilot/platform':
         specifier: workspace:*
-        version: link:../paths
-
-  packages/gitops: {}
+        version: link:../platform
 
   packages/hooks:
     dependencies:
@@ -524,14 +586,48 @@ importers:
 
   packages/jsonstream: {}
 
+  packages/kernel:
+    dependencies:
+      '@codepilot/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@codepilot/hooks':
+        specifier: workspace:*
+        version: link:../hooks
+      '@codepilot/permissions':
+        specifier: workspace:*
+        version: link:../permissions
+      '@codepilot/providers':
+        specifier: workspace:*
+        version: link:../providers
+      '@codepilot/telemetry':
+        specifier: workspace:*
+        version: link:../telemetry
+      '@codepilot/workspace':
+        specifier: workspace:*
+        version: link:../workspace
+      zod:
+        specifier: ^3.23.8
+        version: 3.25.76
+      zod-to-json-schema:
+        specifier: ^3.25.2
+        version: 3.25.2(zod@3.25.76)
+    devDependencies:
+      '@codepilot/platform':
+        specifier: workspace:*
+        version: link:../platform
+      '@codepilot/sandbox':
+        specifier: workspace:*
+        version: link:../sandbox
+
   packages/mcp:
     dependencies:
       '@codepilot/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@codepilot/paths':
+      '@codepilot/platform':
         specifier: workspace:*
-        version: link:../paths
+        version: link:../platform
       '@codepilot/sandbox':
         specifier: workspace:*
         version: link:../sandbox
@@ -547,26 +643,21 @@ importers:
       '@codepilot/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@codepilot/gitops':
+      '@codepilot/platform':
         specifier: workspace:*
-        version: link:../gitops
-      '@codepilot/paths':
-        specifier: workspace:*
-        version: link:../paths
+        version: link:../platform
       '@codepilot/trust':
         specifier: workspace:*
         version: link:../trust
-
-  packages/paths: {}
 
   packages/permissions:
     dependencies:
       '@codepilot/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@codepilot/paths':
+      '@codepilot/platform':
         specifier: workspace:*
-        version: link:../paths
+        version: link:../platform
       '@codepilot/sandbox':
         specifier: workspace:*
         version: link:../sandbox
@@ -580,27 +671,35 @@ importers:
       '@types/proper-lockfile':
         specifier: 4.1.4
         version: 4.1.4
+      fast-check:
+        specifier: 3.23.2
+        version: 3.23.2
+
+  packages/platform: {}
 
   packages/plugins:
     dependencies:
-      '@codepilot/agentkernel':
-        specifier: workspace:*
-        version: link:../agentkernel
       '@codepilot/contracts':
         specifier: workspace:*
         version: link:../contracts
       '@codepilot/hooks':
         specifier: workspace:*
         version: link:../hooks
+      '@codepilot/kernel':
+        specifier: workspace:*
+        version: link:../kernel
       '@codepilot/mcp':
         specifier: workspace:*
         version: link:../mcp
+      '@codepilot/platform':
+        specifier: workspace:*
+        version: link:../platform
+      '@codepilot/sandbox':
+        specifier: workspace:*
+        version: link:../sandbox
       '@codepilot/session-store':
         specifier: workspace:*
         version: link:../session-store
-      '@codepilot/toolkernel':
-        specifier: workspace:*
-        version: link:../toolkernel
       '@codepilot/trust':
         specifier: workspace:*
         version: link:../trust
@@ -622,6 +721,12 @@ importers:
       '@codepilot/filechange':
         specifier: workspace:*
         version: link:../filechange
+      '@codepilot/providers':
+        specifier: workspace:*
+        version: link:../providers
+      '@codepilot/sandbox':
+        specifier: workspace:*
+        version: link:../sandbox
       '@codepilot/telemetry':
         specifier: workspace:^
         version: link:../telemetry
@@ -665,27 +770,31 @@ importers:
       '@codepilot/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@codepilot/paths':
+      '@codepilot/platform':
         specifier: workspace:*
-        version: link:../paths
+        version: link:../platform
       '@codepilot/trust':
         specifier: workspace:*
         version: link:../trust
+      ws:
+        specifier: ^8.21.3
+        version: 8.21.3
       zod:
         specifier: ^3.23.8
         version: 3.25.76
+    devDependencies:
+      '@types/ws':
+        specifier: ^8.18.1
+        version: 8.18.1
 
   packages/sandbox:
     dependencies:
       '@codepilot/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@codepilot/paths':
+      '@codepilot/platform':
         specifier: workspace:*
-        version: link:../paths
-      '@codepilot/trust':
-        specifier: workspace:*
-        version: link:../trust
+        version: link:../platform
       tree-sitter-bash:
         specifier: 0.25.1
         version: 0.25.1
@@ -698,12 +807,18 @@ importers:
 
   packages/sdk:
     dependencies:
+      '@codepilot/contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@codepilot/core':
         specifier: workspace:*
         version: link:../core
       '@codepilot/protocol':
         specifier: workspace:*
         version: link:../protocol
+      '@codepilot/sandbox':
+        specifier: workspace:*
+        version: link:../sandbox
       ws:
         specifier: ^8.18.0
         version: 8.21.3
@@ -724,14 +839,87 @@ importers:
         specifier: ^2.1.8
         version: 2.1.9(@types/node@22.20.1)(lightningcss@1.32.0)
 
+  packages/session:
+    dependencies:
+      '@codepilot/agentloop':
+        specifier: workspace:*
+        version: link:../agentloop
+      '@codepilot/browser':
+        specifier: workspace:*
+        version: link:../browser
+      '@codepilot/config':
+        specifier: workspace:*
+        version: link:../config
+      '@codepilot/context':
+        specifier: workspace:*
+        version: link:../context
+      '@codepilot/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@codepilot/hooks':
+        specifier: workspace:*
+        version: link:../hooks
+      '@codepilot/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@codepilot/mcp':
+        specifier: workspace:*
+        version: link:../mcp
+      '@codepilot/memory':
+        specifier: workspace:*
+        version: link:../memory
+      '@codepilot/permissions':
+        specifier: workspace:*
+        version: link:../permissions
+      '@codepilot/platform':
+        specifier: workspace:*
+        version: link:../platform
+      '@codepilot/plugins':
+        specifier: workspace:*
+        version: link:../plugins
+      '@codepilot/providers':
+        specifier: workspace:*
+        version: link:../providers
+      '@codepilot/sandbox':
+        specifier: workspace:*
+        version: link:../sandbox
+      '@codepilot/session-store':
+        specifier: workspace:*
+        version: link:../session-store
+      '@codepilot/skills':
+        specifier: workspace:*
+        version: link:../skills
+      '@codepilot/subagent':
+        specifier: workspace:*
+        version: link:../subagent
+      '@codepilot/system-prompt':
+        specifier: workspace:*
+        version: link:../system-prompt
+      '@codepilot/telemetry':
+        specifier: workspace:*
+        version: link:../telemetry
+      '@codepilot/tools':
+        specifier: workspace:*
+        version: link:../tools
+      '@codepilot/trust':
+        specifier: workspace:*
+        version: link:../trust
+      '@codepilot/workspace':
+        specifier: workspace:*
+        version: link:../workspace
+    devDependencies:
+      zod:
+        specifier: ^3.23.8
+        version: 3.25.76
+
   packages/session-store:
     dependencies:
       '@codepilot/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@codepilot/paths':
+      '@codepilot/platform':
         specifier: workspace:*
-        version: link:../paths
+        version: link:../platform
       '@codepilot/telemetry':
         specifier: workspace:*
         version: link:../telemetry
@@ -748,9 +936,9 @@ importers:
       '@codepilot/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@codepilot/paths':
+      '@codepilot/platform':
         specifier: workspace:*
-        version: link:../paths
+        version: link:../platform
       '@codepilot/providers':
         specifier: workspace:*
         version: link:../providers
@@ -772,21 +960,21 @@ importers:
       '@codepilot/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@codepilot/gitops':
-        specifier: workspace:*
-        version: link:../gitops
       '@codepilot/hooks':
         specifier: workspace:*
         version: link:../hooks
+      '@codepilot/kernel':
+        specifier: workspace:*
+        version: link:../kernel
       '@codepilot/memory':
         specifier: workspace:*
         version: link:../memory
-      '@codepilot/paths':
-        specifier: workspace:*
-        version: link:../paths
       '@codepilot/permissions':
         specifier: workspace:*
         version: link:../permissions
+      '@codepilot/platform':
+        specifier: workspace:*
+        version: link:../platform
       '@codepilot/providers':
         specifier: workspace:*
         version: link:../providers
@@ -802,9 +990,6 @@ importers:
       '@codepilot/telemetry':
         specifier: workspace:*
         version: link:../telemetry
-      '@codepilot/toolkernel':
-        specifier: workspace:*
-        version: link:../toolkernel
       '@codepilot/tools':
         specifier: workspace:*
         version: link:../tools
@@ -826,12 +1011,12 @@ importers:
       '@codepilot/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@codepilot/environment':
-        specifier: workspace:*
-        version: link:../environment
       '@codepilot/memory':
         specifier: workspace:*
         version: link:../memory
+      '@codepilot/platform':
+        specifier: workspace:*
+        version: link:../platform
       '@codepilot/skills':
         specifier: workspace:*
         version: link:../skills
@@ -841,66 +1026,33 @@ importers:
       '@codepilot/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@codepilot/platform':
+        specifier: workspace:*
+        version: link:../platform
       '@codepilot/trust':
         specifier: workspace:*
         version: link:../trust
-
-  packages/toolkernel:
-    dependencies:
-      '@codepilot/contracts':
-        specifier: workspace:*
-        version: link:../contracts
-      '@codepilot/hooks':
-        specifier: workspace:*
-        version: link:../hooks
-      '@codepilot/mcp':
-        specifier: workspace:*
-        version: link:../mcp
-      '@codepilot/paths':
-        specifier: workspace:*
-        version: link:../paths
-      '@codepilot/permissions':
-        specifier: workspace:*
-        version: link:../permissions
-      '@codepilot/providers':
-        specifier: workspace:*
-        version: link:../providers
-      '@codepilot/sandbox':
-        specifier: workspace:*
-        version: link:../sandbox
-      '@codepilot/telemetry':
-        specifier: workspace:*
-        version: link:../telemetry
-      '@codepilot/workspace':
-        specifier: workspace:*
-        version: link:../workspace
-      zod:
-        specifier: ^3.23.8
-        version: 3.25.76
-      zod-to-json-schema:
-        specifier: ^3.25.2
-        version: 3.25.2(zod@3.25.76)
 
   packages/tools:
     dependencies:
       '@codepilot/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@codepilot/hooks':
+      '@codepilot/kernel':
         specifier: workspace:*
-        version: link:../hooks
+        version: link:../kernel
       '@codepilot/mcp':
         specifier: workspace:*
         version: link:../mcp
       '@codepilot/memory':
         specifier: workspace:*
         version: link:../memory
-      '@codepilot/paths':
-        specifier: workspace:*
-        version: link:../paths
       '@codepilot/permissions':
         specifier: workspace:*
         version: link:../permissions
+      '@codepilot/platform':
+        specifier: workspace:*
+        version: link:../platform
       '@codepilot/providers':
         specifier: workspace:*
         version: link:../providers
@@ -913,12 +1065,6 @@ importers:
       '@codepilot/skills':
         specifier: workspace:*
         version: link:../skills
-      '@codepilot/toolkernel':
-        specifier: workspace:*
-        version: link:../toolkernel
-      '@codepilot/trust':
-        specifier: workspace:*
-        version: link:../trust
       '@codepilot/workspace':
         specifier: workspace:*
         version: link:../workspace
@@ -931,6 +1077,9 @@ importers:
       node-pty:
         specifier: ^1.1.0
         version: 1.1.0
+      quickjs-emscripten:
+        specifier: ^0.32.0
+        version: 0.32.0
       turndown:
         specifier: ^7.2.5
         version: 7.2.5
@@ -944,12 +1093,18 @@ importers:
       '@types/turndown':
         specifier: ^5.0.6
         version: 5.0.6
+      fast-check:
+        specifier: 3.23.2
+        version: 3.23.2
 
   packages/trust:
     dependencies:
       '@codepilot/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@codepilot/platform':
+        specifier: workspace:*
+        version: link:../platform
 
   packages/ui-kit:
     dependencies:
@@ -972,9 +1127,9 @@ importers:
       '@codepilot/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@codepilot/paths':
+      '@codepilot/platform':
         specifier: workspace:*
-        version: link:../paths
+        version: link:../platform
       '@codepilot/sandbox':
         specifier: workspace:*
         version: link:../sandbox
@@ -1165,28 +1320,24 @@ packages:
     engines: {node: '>=14.21.3'}
     cpu: [arm64]
     os: [linux]
-    libc: [musl]
 
   '@biomejs/cli-linux-arm64@2.5.12':
     resolution: {integrity: sha512-2gp8aVwXYKdAtmBfRFCUuyDMcfN1ahHqUkGfLYrZlNRFmryMATLVvJgWKvyA8wu4Rwn5OSxM1UcUmOuOFNGeBQ==}
     engines: {node: '>=14.21.3'}
     cpu: [arm64]
     os: [linux]
-    libc: [glibc]
 
   '@biomejs/cli-linux-x64-musl@2.5.12':
     resolution: {integrity: sha512-8A0oDW58/w9f/PQNYuq0sGUZtGtGrkNF4Z6n0PUoXpLCshi85vtKTv1XSznQawhdE4MXJ8ufpzHXyLFe87M/+w==}
     engines: {node: '>=14.21.3'}
     cpu: [x64]
     os: [linux]
-    libc: [musl]
 
   '@biomejs/cli-linux-x64@2.5.12':
     resolution: {integrity: sha512-SnvOs3TSTiuia4SQOUNe1aWC9RT4+YkjcKnOhL/nsKOV0k5ycgBkDzF0lUxKn1V7Q8CLTRq6iV23ZAivHomRoA==}
     engines: {node: '>=14.21.3'}
     cpu: [x64]
     os: [linux]
-    libc: [glibc]
 
   '@biomejs/cli-win32-arm64@2.5.12':
     resolution: {integrity: sha512-b9vtoZFsuZt1pdjNwJvXl0f+BpayRzV008uS2+JpmwIKdSE2qdu4A/l04FESwLoou5g2E/Qlec0xwJydZplH+A==}
@@ -1750,6 +1901,21 @@ packages:
     resolution: {integrity: sha512-+Sg6GCR/wy1oSmQDFq4LQDAhm3ETKnorxN+y5nbLULOR3P0c14f2Wurzj3/xqPXtasLFfHd5iRFQ7AJt4KH2cw==}
     engines: {node: '>=8'}
 
+  '@jitl/quickjs-ffi-types@0.32.0':
+    resolution: {integrity: sha512-v9T+GQpmk43VDJ7d72sf0Nexhk+ArvtUihW27dy7lqAl0zBObFKtSBBIm5RBjwIhE8VwsPPm9PNuvPvNqLWUEg==}
+
+  '@jitl/quickjs-wasmfile-debug-asyncify@0.32.0':
+    resolution: {integrity: sha512-EX8zbXwGqCgAE764M+qvkHtyXDi/FUoMBea0JnES7vCM3P7a2+EOZOjGv85wtZ2sJhI1oJ+nekmqpOODFDY+hw==}
+
+  '@jitl/quickjs-wasmfile-debug-sync@0.32.0':
+    resolution: {integrity: sha512-LeYWrPGC1uNCTBWvibo3ZLJj0CSVNYUXvJpXMCmuQ5Sap2cCACc3uvGvYV4homHHBAzfw5akoTqMMS4YFRtw+Q==}
+
+  '@jitl/quickjs-wasmfile-release-asyncify@0.32.0':
+    resolution: {integrity: sha512-3oSwPfja12ICz4aIblB58cuY8JlEq5Txt8Cut4VLo+LH47QN+mzCnSgnbB03hWzg1LBcc+VyyI9UOag7a1NF+Q==}
+
+  '@jitl/quickjs-wasmfile-release-sync@0.32.0':
+    resolution: {integrity: sha512-BKNDI/TPBfGlLNGYpLrhcDGXmIk4xHm4MRAisOBnOzpXVn9HZWsfmMAc9WMBrAHjvvds6HOikKeaOBKdPdpVrg==}
+
   '@joplin/turndown-plugin-gfm@1.0.71':
     resolution: {integrity: sha512-lzquxBhjG9ad6ykVsUYjs+lQc4Xmh3ob0n+oOUL5cvdQ2xUO0tsAAvIJ8Wm/+Pf59/4NNpmRa/zlbKeYP4XBrw==}
 
@@ -1827,7 +1993,6 @@ packages:
     engines: {node: ^22.20 || ^24.12 || >=25}
     cpu: [x64]
     os: [linux]
-    libc: [glibc]
 
   '@nodelib/fs.scandir@2.1.5':
     resolution: {integrity: sha512-vq24Bq3ym5HEQm2NKCr3yXDwjc7vTsEThRDnkp2DK9p1uqLR+DHurm/NOTo0KG7HYHU7eppKZj3MyqYuMBf62g==}
@@ -1895,79 +2060,66 @@ packages:
     resolution: {integrity: sha512-YDUNvVM85TI3g/1OpnqKP1h4NeW/j64DfWMf+G3M809xNk1bJSnpFp4sh83NpmVE5DXnkh8ULor4LTVZKoYLHw==}
     cpu: [arm]
     os: [linux]
-    libc: [glibc]
 
   '@rollup/rollup-linux-arm-musleabihf@4.63.1':
     resolution: {integrity: sha512-7Mcn71p9ZuQFAj+h+dhQXy/yeLePRS2yKRnmW1DijA9thKO5qap0GNOIQK4yQ6iP3SU0Mrb/yWo8h8vgRba8lw==}
     cpu: [arm]
     os: [linux]
-    libc: [musl]
 
   '@rollup/rollup-linux-arm64-gnu@4.63.1':
     resolution: {integrity: sha512-4YiLQTX6U4CSl0L9cluep9A9W6UmTfqBDc2/CH6wlu54pl4E7Jn3cOD8oxzvBDEGk/JMKgJ47C8g+radF7mwvg==}
     cpu: [arm64]
     os: [linux]
-    libc: [glibc]
 
   '@rollup/rollup-linux-arm64-musl@4.63.1':
     resolution: {integrity: sha512-2ra8F7w8OquwZN9z2/fKFnli69wa8PLwaVzRMIPGb13ByMJwC28Fbp8YcVGoUhlYMTt7j5j9bNgpysrN2UM+vw==}
     cpu: [arm64]
     os: [linux]
-    libc: [musl]
 
   '@rollup/rollup-linux-loong64-gnu@4.63.1':
     resolution: {integrity: sha512-Sy20ncyhjmBP0Ml+UvQbimjlk6VFgjW5uNP+qqwHB00mTE8Bl2C1TuHTlRwK2YoXeZbee5lP2XevBWVkAQAtSQ==}
     cpu: [loong64]
     os: [linux]
-    libc: [glibc]
 
   '@rollup/rollup-linux-loong64-musl@4.63.1':
     resolution: {integrity: sha512-noITLp8oNjYliPnGWmLyelIHwULGqbHloQHGw1rtxbWhTuWooRpnZarZQJ1y9EUC4szuCusCc+HEpUtxpIwYvA==}
     cpu: [loong64]
     os: [linux]
-    libc: [musl]
 
   '@rollup/rollup-linux-ppc64-gnu@4.63.1':
     resolution: {integrity: sha512-hlxxXd+F1mWiAcaFR7Sv9ZQT6m6UfI8+Vy/kFJzztq2pDMU/0wZ9sish0iszNZvsQDo8Gc0i5yuFEOz5dDf6fA==}
     cpu: [ppc64]
     os: [linux]
-    libc: [glibc]
 
   '@rollup/rollup-linux-ppc64-musl@4.63.1':
     resolution: {integrity: sha512-EF7OpqQTQ/BvGqLzUi4rEHuagCV9MugAUXSHemwPW5vxZ75RR+jxO/2j95Ph2dalMpFHSVECjRoioHZgA9zOYA==}
     cpu: [ppc64]
     os: [linux]
-    libc: [musl]
 
   '@rollup/rollup-linux-riscv64-gnu@4.63.1':
     resolution: {integrity: sha512-wQO3JesW9PRkwlabQ27y7sPfVOOTLRG73I4F2UYHG5PXun3J9U3y+b7ezVKSYbsvSKGQ1k1cq8Qlun4C9kLt3w==}
     cpu: [riscv64]
     os: [linux]
-    libc: [glibc]
 
   '@rollup/rollup-linux-riscv64-musl@4.63.1':
     resolution: {integrity: sha512-ouAGwhO6wHRXdnOVCOsB0tRFkA7nhNB2Nwax6oECXN0YiN8EYUTBAOudADOB1PI+yDL61TeNx/u7MVCzksNbkQ==}
     cpu: [riscv64]
     os: [linux]
-    libc: [musl]
 
   '@rollup/rollup-linux-s390x-gnu@4.63.1':
     resolution: {integrity: sha512-q2R38Sn+1J8RxhfJ+T54wSWmyKXWec+9jgDfqO2AtArEqHO5R2aeayp5H5OYLr5UYDVGsVaZPEFUooMhYCdz5A==}
     cpu: [s390x]
     os: [linux]
-    libc: [glibc]
 
   '@rollup/rollup-linux-x64-gnu@4.63.1':
     resolution: {integrity: sha512-gfI5T24WLLuFfSKw7Go/zDXjAAV0fny0swTaDv+WjK7vqcw4cRhFfdsyKL1n+ukI+ooBxn3bVQnyrn06WpI50w==}
     cpu: [x64]
     os: [linux]
-    libc: [glibc]
 
   '@rollup/rollup-linux-x64-musl@4.63.1':
     resolution: {integrity: sha512-4h6XqthmB4Hspji84wvgk+ElodTsGj+dbZqHJHHtKxj4mYq0ANSEEPX9ys3moJueqsRjwpaJYH7874Itwnj2ow==}
     cpu: [x64]
     os: [linux]
-    libc: [musl]
 
   '@rollup/rollup-openbsd-x64@4.63.1':
     resolution: {integrity: sha512-dlfCOa87o1VAYegLQ9EKilx2JCeRofiyPGhTCmqnuXZ6bMPiycO1rq1+sKoulAp7pGLIsTIw+1x5R+zgh5LhhA==}
@@ -2125,28 +2277,24 @@ packages:
     engines: {node: '>= 20'}
     cpu: [arm64]
     os: [linux]
-    libc: [glibc]
 
   '@tailwindcss/oxide-linux-arm64-musl@4.3.3':
     resolution: {integrity: sha512-Md44bD6veX/PC5iyF8cDVnw4HBIANZepRZZ7a8DQOvkfo5WUBwcp6iAuCUz23u+4SUkhJlD3eL7hNdW8ezd/kA==}
     engines: {node: '>= 20'}
     cpu: [arm64]
     os: [linux]
-    libc: [musl]
 
   '@tailwindcss/oxide-linux-x64-gnu@4.3.3':
     resolution: {integrity: sha512-tx7us1muwOKAKWao2v/GaafFeQboE6aj88vC6ziN2NCGcRm8gWUhwjzg+YdVB1e4boAtdtma4L43onunI6NS4w==}
     engines: {node: '>= 20'}
     cpu: [x64]
     os: [linux]
-    libc: [glibc]
 
   '@tailwindcss/oxide-linux-x64-musl@4.3.3':
     resolution: {integrity: sha512-SJxX60smvHgasZoBy11dX6YRjXJFovwWBoedhbQPOBzgFWBHGB+TVPWB9BxzR7TTxU8FQZAI2AyiNCMzFm8Img==}
     engines: {node: '>= 20'}
     cpu: [x64]
     os: [linux]
-    libc: [musl]
 
   '@tailwindcss/oxide-wasm32-wasi@4.3.3':
     resolution: {integrity: sha512-jx1+rPhY/5Ympkktd656HBWEBLxP7dH06losBLjjf5vgCODXvi9KhtftWcMIwTFIDqBr7cRnQkdLnAG+IOlGvQ==}
@@ -3409,12 +3557,12 @@ packages:
 
   glob@7.2.3:
     resolution: {integrity: sha512-nFR0zLpU2YCaRxwoCJvL6UvCH2JFyFVIvwTLsIf21AuHlMskA1hhTdk+LlYJtOlYt9v6dvszD2BGRqBL+iQK9Q==}
-    deprecated: Glob versions prior to v9 are no longer supported
+    deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
 
   glob@8.1.0:
     resolution: {integrity: sha512-r8hpEjiQEYlF2QU0df3dS+nxxSIreXQS1qRhMJM0Q5NDdR386C7jb7Hwwod8Fgiuex+k0GFjgft18yvxm5XoCQ==}
     engines: {node: '>=12'}
-    deprecated: Glob versions prior to v9 are no longer supported
+    deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
 
   global-agent@3.0.0:
     resolution: {integrity: sha512-PT6XReJ+D07JvGoxQMkT6qji/jVNfX/h364XHZOWeRzy64sSFr+xJ5OX7LI3b4MPQzdL4H8Y8M0xzPpsVMwA8Q==}
@@ -3798,28 +3946,24 @@ packages:
     engines: {node: '>= 12.0.0'}
     cpu: [arm64]
     os: [linux]
-    libc: [glibc]
 
   lightningcss-linux-arm64-musl@1.32.0:
     resolution: {integrity: sha512-UpQkoenr4UJEzgVIYpI80lDFvRmPVg6oqboNHfoH4CQIfNA+HOrZ7Mo7KZP02dC6LjghPQJeBsvXhJod/wnIBg==}
     engines: {node: '>= 12.0.0'}
     cpu: [arm64]
     os: [linux]
-    libc: [musl]
 
   lightningcss-linux-x64-gnu@1.32.0:
     resolution: {integrity: sha512-V7Qr52IhZmdKPVr+Vtw8o+WLsQJYCTd8loIfpDaMRWGUZfBOYEJeyJIkqGIDMZPwPx24pUMfwSxxI8phr/MbOA==}
     engines: {node: '>= 12.0.0'}
     cpu: [x64]
     os: [linux]
-    libc: [glibc]
 
   lightningcss-linux-x64-musl@1.32.0:
     resolution: {integrity: sha512-bYcLp+Vb0awsiXg/80uCRezCYHNg1/l3mt0gzHnWV9XP1W5sKa5/TCdGWaR/zBM2PeF/HbsQv/j2URNOiVuxWg==}
     engines: {node: '>= 12.0.0'}
     cpu: [x64]
     os: [linux]
-    libc: [musl]
 
   lightningcss-win32-arm64-msvc@1.32.0:
     resolution: {integrity: sha512-8SbC8BR40pS6baCM8sbtYDSwEVQd4JlFTOlaD3gWGHfThTcABnNDBda6eTZeqbofalIJhFx0qKzgHJmcPTnGdw==}
@@ -4377,6 +4521,13 @@ packages:
   quick-lru@5.1.1:
     resolution: {integrity: sha512-WuyALRjWPDGtt/wzJiadO5AXY+8hZ80hVpe6MyivgraREW751X3SbhRvG3eLKOYN+8VEvqLcf3wdnt44Z4S4SA==}
     engines: {node: '>=10'}
+
+  quickjs-emscripten-core@0.32.0:
+    resolution: {integrity: sha512-QFnPfjFey8EqknSrSxe1hZrf1/8z7/6s1QzGOmKo6++02r7QRRX7ZoyNaZh7JuVjWsVW87KnQrbZqnHkOAzUyg==}
+
+  quickjs-emscripten@0.32.0:
+    resolution: {integrity: sha512-So0Sqw869y/S2oE3Nuc0uT3Dhqgvsj8FSrwBdsuTosVsG8ME5/OcudU1GxsrIFdFABgy17GHnTVO9TYV/bLQcA==}
+    engines: {node: '>=16.0.0'}
 
   rc-config-loader@4.1.4:
     resolution: {integrity: sha512-3GiwEzklkbXTDp52UR5nT8iXgYAx1V9ZG/kDZT7p60u2GCv2XTwQq4NzinMoMpNtXhmt3WkhYXcj6HH8HdwCEQ==}
@@ -5911,6 +6062,24 @@ snapshots:
       minipass: 7.1.3
 
   '@istanbuljs/schema@0.1.6': {}
+
+  '@jitl/quickjs-ffi-types@0.32.0': {}
+
+  '@jitl/quickjs-wasmfile-debug-asyncify@0.32.0':
+    dependencies:
+      '@jitl/quickjs-ffi-types': 0.32.0
+
+  '@jitl/quickjs-wasmfile-debug-sync@0.32.0':
+    dependencies:
+      '@jitl/quickjs-ffi-types': 0.32.0
+
+  '@jitl/quickjs-wasmfile-release-asyncify@0.32.0':
+    dependencies:
+      '@jitl/quickjs-ffi-types': 0.32.0
+
+  '@jitl/quickjs-wasmfile-release-sync@0.32.0':
+    dependencies:
+      '@jitl/quickjs-ffi-types': 0.32.0
 
   '@joplin/turndown-plugin-gfm@1.0.71': {}
 
@@ -8821,6 +8990,18 @@ snapshots:
   queue-microtask@1.2.3: {}
 
   quick-lru@5.1.1: {}
+
+  quickjs-emscripten-core@0.32.0:
+    dependencies:
+      '@jitl/quickjs-ffi-types': 0.32.0
+
+  quickjs-emscripten@0.32.0:
+    dependencies:
+      '@jitl/quickjs-wasmfile-debug-asyncify': 0.32.0
+      '@jitl/quickjs-wasmfile-debug-sync': 0.32.0
+      '@jitl/quickjs-wasmfile-release-asyncify': 0.32.0
+      '@jitl/quickjs-wasmfile-release-sync': 0.32.0
+      quickjs-emscripten-core: 0.32.0
 
   rc-config-loader@4.1.4:
     dependencies:

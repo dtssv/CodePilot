@@ -6,7 +6,7 @@
  * Everything drops at the seal, when the authoritative input replaces it.
  */
 
-import { RootStringTracker, StreamingJsonParser, type JsonChange } from "@codepilot/jsonstream";
+import { RootStringTracker, StreamingJsonParser } from "@codepilot/jsonstream";
 
 /** Parse machinery of one input stream. Mutated by `feedToolInputStream`;
  * never read by renderers. */
@@ -33,10 +33,10 @@ export interface ToolInputStreamState {
   readonly bytes: number;
   /** The root `path` member once its string has closed — never a partial
    * value, so a half-read path can neither render nor authorize anything. */
-  readonly path?: string;
+  readonly path?: string | undefined;
   /** Preview of the largest string member, once it is big enough to be
    * interesting. */
-  readonly content?: ToolInputStreamContentPreview;
+  readonly content?: ToolInputStreamContentPreview | undefined;
 }
 
 const TAIL_LINES = 4;
@@ -46,7 +46,11 @@ const CONTENT_MIN_CHARS = 80;
 
 export function createToolInputStream(): ToolInputStreamState {
   return {
-    machine: { parser: new StreamingJsonParser(), tracker: new RootStringTracker(), lines: new Map() },
+    machine: {
+      parser: new StreamingJsonParser(),
+      tracker: new RootStringTracker(),
+      lines: new Map(),
+    },
     bytes: 0,
   };
 }
@@ -72,10 +76,7 @@ function tailOf(text: string): string {
 
 /** Fold one piece of partial JSON into the stream state. Returns a fresh
  * state object; the machine identity is stable. */
-export function feedToolInputStream(
-  state: ToolInputStreamState,
-  partialJson: string,
-): ToolInputStreamState {
+export function feedToolInputStream(state: ToolInputStreamState, partialJson: string): ToolInputStreamState {
   const { machine } = state;
   const changes = machine.parser.append(partialJson);
   machine.tracker.apply(changes);

@@ -1,32 +1,41 @@
 // Public barrel — re-exports the permissions surface.
 
 export {
-  PermissionEngine,
-  type PermissionCheckResult,
-  type RuleEffect,
-  type RuleBuckets,
-} from "./permissionEngine.js";
-
-export {
-  stripLeadingCd,
-  normalizeBashPrimary,
-  suggestBashRule,
-  isSandboxEscalation,
   bashSensitiveReadHit,
-  primaryArgOf,
+  isSandboxEscalation,
+  literalRule,
   matchRule,
+  normalizeBashPrimary,
+  primaryArgOf,
+  stripLeadingCd,
 } from "./bashRules.js";
-
-export { persistRule, removePersistedRule, listPersistedRules } from "./persist.js";
+export {
+  describeSandboxEscalationScope,
+  escalationScopeFor,
+  escalationScopeFromInput,
+  normalizeSandboxEscalationScope,
+} from "./escalationScope.js";
+export {
+  type PermissionCheckResult,
+  PermissionEngine,
+  type RuleBuckets,
+  type RuleEffect,
+} from "./permissionEngine.js";
+export { buildPermissionRequest, sandboxEscalationPermissionInput } from "./permissionRequestBuilder.js";
+export {
+  listPersistedRules,
+  persistRule,
+  removePersistedRule,
+} from "./persist.js";
 export {
   evaluatePermissionPolicy,
-  permissionDenialContent,
   evaluatePermissionPolicyDetailed,
-  PREFLIGHT_POLICY_MATRIX_STEPS,
-  type PreflightPolicyMatrixStep,
   type PolicyDecisionDetailed,
   type PolicyDecisionInput,
   type PolicyDecisionResult,
   type PolicyDecisionRules,
   type PolicyProvenance,
+  PREFLIGHT_POLICY_MATRIX_STEPS,
+  type PreflightPolicyMatrixStep,
+  permissionDenialContent,
 } from "./policyDecision.js";

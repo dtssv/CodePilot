@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createSession } from "../src/session/session.js";
+import { createSession } from "@codepilot/session/session.js";
 import type { Event } from "../src/types.js";
 
 const FAKE_LSP = fileURLToPath(new URL("./fixtures/fake-lsp.cjs", import.meta.url));
@@ -18,7 +18,10 @@ const FAKE_LSP = fileURLToPath(new URL("./fixtures/fake-lsp.cjs", import.meta.ur
 /** Turn 1: write_file a.ts; turn 2: diagnostics on it; then "done". */
 function fakeModel(): Promise<{ server: Server; url: string }> {
   const calls = [
-    { name: "write_file", arguments: { path: "a.ts", content: "ok    spaced\nERR here\n" } },
+    {
+      name: "write_file",
+      arguments: { path: "a.ts", content: "ok    spaced\nERR here\n" },
+    },
     { name: "diagnostics", arguments: { path: "a.ts" } },
   ];
   const server = createServer((req, res) => {
@@ -34,16 +37,31 @@ function fakeModel(): Promise<{ server: Server; url: string }> {
       if (call) {
         const tc = {
           role: "assistant",
-          tool_calls: [{ index: 0, id: `c${done}`, type: "function", function: { name: call.name, arguments: JSON.stringify(call.arguments) } }],
+          tool_calls: [
+            {
+              index: 0,
+              id: `c${done}`,
+              type: "function",
+              function: {
+                name: call.name,
+                arguments: JSON.stringify(call.arguments),
+              },
+            },
+          ],
         };
-        res.end(chunk(tc, null) + chunk({}, "tool_calls") + "data: [DONE]\n\n");
+        res.end(`${chunk(tc, null) + chunk({}, "tool_calls")}data: [DONE]\n\n`);
       } else {
-        res.end(chunk({ role: "assistant", content: "done" }, null) + chunk({}, "stop") + "data: [DONE]\n\n");
+        res.end(`${chunk({ role: "assistant", content: "done" }, null) + chunk({}, "stop")}data: [DONE]\n\n`);
       }
     });
   });
   return new Promise((ready) =>
-    server.listen(0, "127.0.0.1", () => ready({ server, url: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1` })),
+    server.listen(0, "127.0.0.1", () =>
+      ready({
+        server,
+        url: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`,
+      }),
+    ),
   );
 }
 
@@ -74,8 +92,24 @@ describe("session post-write", () => {
     const config = {
       sandbox: { mode: "off" },
       permissionMode: "yolo",
-      providers: { fake: { provider: "openai", baseURL: url, apiKey: "x", model: "fake", models: ["fake"] } },
-      lsp: { servers: [{ command: process.execPath, args: [FAKE_LSP, "pull"], languages: ["typescript"] }] },
+      providers: {
+        fake: {
+          provider: "openai",
+          baseURL: url,
+          apiKey: "x",
+          model: "fake",
+          models: ["fake"],
+        },
+      },
+      lsp: {
+        servers: [
+          {
+            command: process.execPath,
+            args: [FAKE_LSP, "pull"],
+            languages: ["typescript"],
+          },
+        ],
+      },
       formatter: {
         squash: {
           command: [
@@ -88,7 +122,12 @@ describe("session post-write", () => {
         },
       },
     } as never;
-    const s = await createSession({ cwd: dir, sessionId: `pw-${Math.random().toString(36).slice(2, 8)}`, model: "fake", config });
+    const s = await createSession({
+      cwd: dir,
+      sessionId: `pw-${Math.random().toString(36).slice(2, 8)}`,
+      model: "fake",
+      config,
+    });
     try {
       await s.turns.prompt("write it");
       expect(readFileSync(join(dir, "a.ts"), "utf-8")).toBe("ok spaced\nERR here\n");

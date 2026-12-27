@@ -3,9 +3,9 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
-import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agent-messages.js";
+import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agentMessages.js";
 import { registryFor } from "@codepilot/tools/bashJobs.js";
-import { createSession, getSessionsDir } from "../src/session/session.js";
+import { createSession, getSessionsDir } from "@codepilot/session/session.js";
 import type { Event } from "../src/types.js";
 
 let workDir: string;
@@ -27,7 +27,11 @@ function summaryProvider(): ChatProvider {
     defaultModel: "m",
     smallModel: "m",
     async *stream() {
-      yield { kind: "text_delta", messageId: "s", text: SUMMARY_TEXT } as StreamEvent;
+      yield {
+        kind: "text_delta",
+        messageId: "s",
+        text: SUMMARY_TEXT,
+      } as StreamEvent;
       yield { kind: "done", finishReason: "stop" } as StreamEvent;
     },
   } as ChatProvider;
@@ -36,18 +40,26 @@ function summaryProvider(): ChatProvider {
 function seedHistory(id: string): void {
   const lines: string[] = [];
   for (let i = 0; i < 30; i++) {
-    lines.push(JSON.stringify({
-      type: "message", id: `u${i}`, role: "user",
-      content: [{ type: "text", text: `turn ${i} ${"word ".repeat(50)}` }],
-    }));
-    lines.push(JSON.stringify({
-      type: "message", id: `a${i}`, role: "assistant",
-      content: [{ type: "text", text: `answer ${i} ${"word ".repeat(50)}` }],
-    }));
+    lines.push(
+      JSON.stringify({
+        type: "message",
+        id: `u${i}`,
+        role: "user",
+        content: [{ type: "text", text: `turn ${i} ${"word ".repeat(50)}` }],
+      }),
+    );
+    lines.push(
+      JSON.stringify({
+        type: "message",
+        id: `a${i}`,
+        role: "assistant",
+        content: [{ type: "text", text: `answer ${i} ${"word ".repeat(50)}` }],
+      }),
+    );
   }
   const dir = getSessionsDir();
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, `${id}.jsonl`), lines.join("\n") + "\n", "utf-8");
+  writeFileSync(join(dir, `${id}.jsonl`), `${lines.join("\n")}\n`, "utf-8");
 }
 
 describe("compaction active-work checkpoint", () => {
@@ -73,13 +85,7 @@ describe("compaction active-work checkpoint", () => {
       events: Event[];
       maybeCompact(o?: { force?: boolean }): Promise<void>;
       backgroundSubagents: {
-        register(args: {
-          sessionId: string;
-          objective: string;
-          runSeq: number;
-          controller: AbortController;
-          done: Promise<never>;
-        }): void;
+        register(args: { sessionId: string; objective: string; runSeq: number; controller: AbortController; done: Promise<never> }): void;
         interruptAll(): void;
       };
     };
@@ -101,7 +107,11 @@ describe("compaction active-work checkpoint", () => {
       metaPath: join(workDir, "job_active.json"),
     } as never);
     registryFor(workDir).jobs.set("job_other_session", {
-      meta: { ...jobMeta, id: "job_other_session", ownerSessionId: "other-session" },
+      meta: {
+        ...jobMeta,
+        id: "job_other_session",
+        ownerSessionId: "other-session",
+      },
       logPath: join(workDir, "other.log"),
       metaPath: join(workDir, "other.json"),
     } as never);
@@ -132,7 +142,11 @@ describe("compaction active-work checkpoint", () => {
       objective: "already finished",
       runSeq: 8,
       controller: new AbortController(),
-      done: Promise.resolve({ conclusion: "done", steps: 1, ok: true } as never),
+      done: Promise.resolve({
+        conclusion: "done",
+        steps: 1,
+        ok: true,
+      } as never),
     });
     internal.backgroundSubagents.interruptAll();
     // interruptAll is terminal evidence for the first registration too, so
@@ -154,8 +168,16 @@ describe("compaction active-work checkpoint", () => {
     const boundary = internal.events.find((e) => e.type === "compaction") as
       | (Extract<Event, { type: "compaction" }> & {
           activeWork?: {
-            backgroundJobs?: Array<{ id: string; command: string; ownerSessionId?: string }>;
-            subagents?: Array<{ sessionId: string; objective: string; runSeq?: number }>;
+            backgroundJobs?: Array<{
+              id: string;
+              command: string;
+              ownerSessionId?: string;
+            }>;
+            subagents?: Array<{
+              sessionId: string;
+              objective: string;
+              runSeq?: number;
+            }>;
           };
         })
       | undefined;

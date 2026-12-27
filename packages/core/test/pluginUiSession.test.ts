@@ -9,18 +9,14 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 
 import { runtimeRegistry } from "@codepilot/agentloop/runtime.js";
-import { createSession } from "../src/session/session-utils.js";
+import { createSession } from "@codepilot/session/sessionUtils.js";
 import type { Event } from "../src/types.js";
 
 let base: string;
 
 const APPROVE_ALL = { isTrusted: () => true };
 
-function writePlugin(
-  name: string,
-  manifest: Record<string, unknown>,
-  files: Record<string, string> = {},
-): void {
+function writePlugin(name: string, manifest: Record<string, unknown>, files: Record<string, string> = {}): void {
   const dir = join(base, ".codepilot", "plugins", name);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "plugin.json"), JSON.stringify(manifest), "utf-8");
@@ -87,7 +83,11 @@ function plant(name: string, permissions: string[]): void {
       description: "d",
       version: "1.0.0",
       permissions,
-      runtime: { module: "./runtime.mjs", name: "ui-session-runtime", default: true },
+      runtime: {
+        module: "./runtime.mjs",
+        name: "ui-session-runtime",
+        default: true,
+      },
     },
     { "runtime.mjs": UI_MODULE },
   );
@@ -108,11 +108,17 @@ describe("session plugin-UI wiring", () => {
     // Runtime resolution happens lazily — force it, which runs the plugin's
     // create() and with it the render call.
     expect(session.introspection.getRuntimeName()).toBe("ui-session-runtime");
-    session.introspection.getRuntime();
+    const rt = session.introspection.getRuntime() as { ready?: Promise<void> };
+    if (rt.ready) await rt.ready;
 
     const renderEvents = seen.filter((e) => e.type === "plugin_ui");
     expect(renderEvents.length).toBeGreaterThan(0);
-    expect(renderEvents[0]).toMatchObject({ type: "plugin_ui", plugin: "uiplug", panelId: "main", op: "render" });
+    expect(renderEvents[0]).toMatchObject({
+      type: "plugin_ui",
+      plugin: "uiplug",
+      panelId: "main",
+      op: "render",
+    });
 
     // The late-joiner mirror carries the same frame.
     const mirror = session.pluginUiFrames();
@@ -124,11 +130,17 @@ describe("session plugin-UI wiring", () => {
     expect(session.events.filter((e) => e.type === "plugin_ui")).toHaveLength(0);
     expect(session.persisted.filter((e) => e.type === "plugin_ui")).toHaveLength(0);
 
-    // Interaction round trip, synchronous in-process: press → handler →
-    // worker-computed update frame.
-    const refusal = session.deliverPluginUiEvent("uiplug", "main", { type: "press", key: "go" });
+    // Interaction round trip: press → handler → worker-computed update frame.
+    const refusal = session.deliverPluginUiEvent("uiplug", "main", {
+      type: "press",
+      key: "go",
+    });
     expect(refusal).toBeNull();
-    const update = seen.find((e) => e.type === "plugin_ui" && e.op === "update");
+    let update = seen.find((e) => e.type === "plugin_ui" && e.op === "update");
+    for (let i = 0; i < 40 && !update; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      update = seen.find((e) => e.type === "plugin_ui" && e.op === "update");
+    }
     expect(update).toBeDefined();
     const frame = (update as { frame?: { root?: { children?: Array<{ text?: string }> } } }).frame;
     expect(frame?.root?.children?.[0]?.text).toBe("after-go");
@@ -144,21 +156,20 @@ describe("session plugin-UI wiring", () => {
       pluginTrust: APPROVE_ALL,
     });
 
-    session.introspection.getRuntime();
+    const deniedRt = session.introspection.getRuntime() as {
+      ready?: Promise<void>;
+    };
+    if (deniedRt.ready) await deniedRt.ready;
 
     // No frame anywhere: not live, not mirrored, not persisted.
     expect(session.pluginUiFrames()).toHaveLength(0);
     expect(session.events.filter((e) => e.type === "plugin_ui")).toHaveLength(0);
 
-    const denials = session.events.filter(
-      (e) => e.type === "extension_audit" && e.kind === "capability_denied",
-    );
+    const denials = session.events.filter((e) => e.type === "extension_audit" && e.kind === "capability_denied");
     expect(denials.length).toBeGreaterThan(0);
     expect((denials[0] as { detail?: string }).detail).toContain("ui");
     // Audit is a security fact — it must be durable, unlike the frames.
-    expect(
-      session.persisted.filter((e) => e.type === "extension_audit" && e.kind === "capability_denied").length,
-    ).toBeGreaterThan(0);
+    expect(session.persisted.filter((e) => e.type === "extension_audit" && e.kind === "capability_denied").length).toBeGreaterThan(0);
 
     await session.lifecycle.dispose();
   });

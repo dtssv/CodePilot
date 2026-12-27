@@ -16,7 +16,7 @@ import {
   type UsageInfo,
 } from "../src/index.js";
 
-function makeSession(events: Event[], opts: { throwOnPrompt?: string; usage?: UsageInfo } = {}): HeadlessSession {
+function makeSession(events: Event[], opts: { throwOnPrompt?: string; usage?: UsageInfo; stopReason?: string } = {}): HeadlessSession {
   let listener: ((ev: Event) => void) | null = null;
   return {
     id: "sess_abc123",
@@ -32,6 +32,7 @@ function makeSession(events: Event[], opts: { throwOnPrompt?: string; usage?: Us
         if (opts.throwOnPrompt) throw new Error(opts.throwOnPrompt);
         return undefined;
       },
+      lastStopReason: () => opts.stopReason,
     },
     introspection: {
       getUsage() {
@@ -43,12 +44,27 @@ function makeSession(events: Event[], opts: { throwOnPrompt?: string; usage?: Us
 }
 
 function assistantMsg(text: string): Event {
-  return { type: "message", id: `m_${text}`, role: "assistant", content: [{ type: "text", text }] } as Event;
+  return {
+    type: "message",
+    id: `m_${text}`,
+    role: "assistant",
+    content: [{ type: "text", text }],
+  } as Event;
 }
 function userMsg(text: string): Event {
-  return { type: "message", id: `u_${text}`, role: "user", content: [{ type: "text", text }] } as Event;
+  return {
+    type: "message",
+    id: `u_${text}`,
+    role: "user",
+    content: [{ type: "text", text }],
+  } as Event;
 }
-const toolCall: Event = { type: "tool_call", id: "t1", name: "read_file", input: {} } as Event;
+const toolCall: Event = {
+  type: "tool_call",
+  id: "t1",
+  name: "read_file",
+  input: {},
+} as Event;
 
 function capture() {
   const lines: string[] = [];
@@ -82,7 +98,12 @@ describe("runHeadless — text", () => {
   it("emits only the final assistant text", async () => {
     const sink = capture();
     const session = makeSession([userMsg("q"), assistantMsg("the answer")]);
-    const r = await runHeadless({ session, prompt: "q", format: "text", write: sink.write });
+    const r = await runHeadless({
+      session,
+      prompt: "q",
+      format: "text",
+      write: sink.write,
+    });
     expect(sink.lines).toEqual(["the answer\n"]);
     expect(r.subtype).toBe("success");
   });
@@ -90,7 +111,12 @@ describe("runHeadless — text", () => {
   it("emits the error message on a prompt throw", async () => {
     const sink = capture();
     const session = makeSession([], { throwOnPrompt: "boom" });
-    const r = await runHeadless({ session, prompt: "q", format: "text", write: sink.write });
+    const r = await runHeadless({
+      session,
+      prompt: "q",
+      format: "text",
+      write: sink.write,
+    });
     expect(sink.lines).toEqual(["boom\n"]);
     expect(r.subtype).toBe("error");
   });
@@ -100,7 +126,12 @@ describe("runHeadless — json", () => {
   it("emits exactly one rich result object", async () => {
     const sink = capture();
     const session = makeSession([userMsg("q"), toolCall, assistantMsg("done")]);
-    const r = await runHeadless({ session, prompt: "q", format: "json", write: sink.write });
+    const r = await runHeadless({
+      session,
+      prompt: "q",
+      format: "json",
+      write: sink.write,
+    });
     expect(sink.lines.length).toBe(1);
     const obj = JSON.parse(sink.lines[0]!) as HeadlessResult;
     expect(obj.type).toBe("result");
@@ -118,12 +149,47 @@ describe("runHeadless — json", () => {
 
   it("recoverable error events are collected but keep subtype success", async () => {
     const sink = capture();
-    const errEvent = { type: "error", message: "transient", recoverable: true } as Event;
+    const errEvent = {
+      type: "error",
+      message: "transient",
+      recoverable: true,
+    } as Event;
     const session = makeSession([errEvent, assistantMsg("recovered")]);
-    const r = await runHeadless({ session, prompt: "q", format: "json", write: sink.write });
+    const r = await runHeadless({
+      session,
+      prompt: "q",
+      format: "json",
+      write: sink.write,
+    });
     expect(r.subtype).toBe("success");
     expect(r.errors).toEqual(["transient"]);
     expect(r.result).toBe("recovered");
+  });
+
+  it("maps each terminal stopReason onto the exit-code table", async () => {
+    const cases: Array<[string, number]> = [
+      ["completed", 0],
+      ["user_stop", 130],
+      ["turn_budget", 3],
+      ["cost_budget", 3],
+      ["token_budget", 3],
+      ["content_policy", 5],
+      ["certificate", 5],
+      ["retry_exhausted", 5],
+      ["error", 1],
+    ];
+    for (const [stopReason, exit] of cases) {
+      const sink = capture();
+      const session = makeSession([assistantMsg("done")], { stopReason });
+      const r = await runHeadless({
+        session,
+        prompt: "q",
+        format: "json",
+        write: sink.write,
+      });
+      expect(r.exit_code, stopReason).toBe(exit);
+      expect(JSON.parse(sink.lines[0]!).exit_code).toBe(exit);
+    }
   });
 });
 
@@ -132,15 +198,16 @@ describe("runHeadless — stream-json", () => {
     const sink = capture();
     const events = [userMsg("q"), toolCall, assistantMsg("done")];
     const session = makeSession(events);
-    await runHeadless({ session, prompt: "q", format: "stream-json", write: sink.write });
+    await runHeadless({
+      session,
+      prompt: "q",
+      format: "stream-json",
+      write: sink.write,
+    });
     // N event lines + 1 result line, every line valid JSON.
     expect(sink.lines.length).toBe(events.length + 1);
     const parsed = sink.lines.map((l) => JSON.parse(l) as { type: string });
-    expect(parsed.slice(0, events.length).map((p) => p.type)).toEqual([
-      "message",
-      "tool_call",
-      "message",
-    ]);
+    expect(parsed.slice(0, events.length).map((p) => p.type)).toEqual(["message", "tool_call", "message"]);
     const last = parsed[parsed.length - 1] as HeadlessResult;
     expect(last.type).toBe("result");
     expect(last.subtype).toBe("success");
@@ -150,7 +217,12 @@ describe("runHeadless — stream-json", () => {
   it("closing result has subtype error on a prompt throw", async () => {
     const sink = capture();
     const session = makeSession([userMsg("q")], { throwOnPrompt: "nope" });
-    await runHeadless({ session, prompt: "q", format: "stream-json", write: sink.write });
+    await runHeadless({
+      session,
+      prompt: "q",
+      format: "stream-json",
+      write: sink.write,
+    });
     const last = JSON.parse(sink.lines[sink.lines.length - 1]!) as HeadlessResult;
     expect(last.subtype).toBe("error");
     expect(last.result).toBe("nope");

@@ -3,12 +3,7 @@ import { registerCredentialRefresher, registerProviderCatalogAuth } from "./prov
 import { AnthropicProvider } from "./anthropic.js";
 import { createAwsSigV4Fetch } from "./awsSigV4.js";
 import { withProviderCapabilities } from "./capabilities.js";
-import {
-  COPILOT_BASE_URL,
-  COPILOT_HEADERS,
-  CopilotProvider,
-  exchangeCopilotToken,
-} from "./copilot.js";
+import { COPILOT_BASE_URL, COPILOT_HEADERS, CopilotProvider, exchangeCopilotToken } from "./copilot.js";
 import { refreshChatGptIfExpiring, subscriptionFamilyFor, subscriptionTokenResolver } from "./chatgptRefresh.js";
 import { withProviderErrorTaxonomy } from "./errorTaxonomy.js";
 import { assertVirtualModelConfig, isVirtualModelId, resolveWireModel } from "./virtualModels.js";
@@ -19,11 +14,7 @@ import type { ChatProvider, PreparedProviderCall, ProviderCallPurpose } from "@c
 import type { ModelCapabilities } from "@codepilot/contracts/modelCapabilities.js";
 import type { ReasoningWire } from "@codepilot/contracts/modelReasoning.js";
 import { resolveConfiguredModelCapabilities } from "./activeProvider.js";
-import {
-  isVertexAnthropicBaseURL,
-  isVertexGeminiBaseURL,
-  resolveVertexAccessToken,
-} from "./vertexAuth.js";
+import { isVertexAnthropicBaseURL, isVertexGeminiBaseURL, resolveVertexAccessToken } from "./vertexAuth.js";
 
 registerProviderCatalogAuth({
   createBedrockSignedFetch: createAwsSigV4Fetch,
@@ -94,18 +85,12 @@ function retryStreamParams(config: CodepilotConfig) {
 
 function bedrockFactory(config: CodepilotConfig): ChatProvider {
   const region = bedrockRegion(config.baseURL);
-  const baseURL =
-    config.baseURL ??
-    (region ? `https://bedrock-runtime.${region}.amazonaws.com/openai/v1` : undefined);
+  const baseURL = config.baseURL ?? (region ? `https://bedrock-runtime.${region}.amazonaws.com/openai/v1` : undefined);
   if (!baseURL || !region) {
-    throw new Error(
-      "Bedrock: set baseURL (https://bedrock-runtime.<region>.amazonaws.com/openai/v1) " +
-        "or AWS_REGION/AWS_DEFAULT_REGION.",
-    );
+    throw new Error("Bedrock: set baseURL (https://bedrock-runtime.<region>.amazonaws.com/openai/v1) " + "or AWS_REGION/AWS_DEFAULT_REGION.");
   }
   if (config.bedrockApi === "messages") {
-    const runtimeURL =
-      config.baseURL ?? `https://bedrock-runtime.${region}.amazonaws.com`;
+    const runtimeURL = config.baseURL ?? `https://bedrock-runtime.${region}.amazonaws.com`;
     return new AnthropicProvider({
       apiKey: config.apiKey,
       baseURL: runtimeURL,
@@ -146,9 +131,7 @@ const PROVIDER_REGISTRY: Record<string, (config: CodepilotConfig) => ChatProvide
       // Non-subscription presets never carry a bundle, so the resolver is a
       // no-op and the static key stands.
       ...(() => {
-        const family = subscriptionFamilyFor(
-          (config as { activeProvider?: string }).activeProvider,
-        );
+        const family = subscriptionFamilyFor((config as { activeProvider?: string | undefined }).activeProvider);
         return family ? { resolveApiKey: subscriptionTokenResolver(family) } : {};
       })(),
       apiKey: config.apiKey,
@@ -215,17 +198,13 @@ export function buildSingleProvider(config: CodepilotConfig): ChatProvider {
     // Fail loud, never silently construct the wrong vendor: a typo'd provider
     // falling through to Anthropic meant auth failures surfaces as billing
     // errors against the wrong account.
-    throw new Error(
-      `unknown provider "${provider}" — registered: ${Object.keys(PROVIDER_REGISTRY).sort().join(", ")}`,
-    );
+    throw new Error(`unknown provider "${provider}" — registered: ${Object.keys(PROVIDER_REGISTRY).sort().join(", ")}`);
   }
   return factory(config);
 }
 
 export function buildSmallProvider(config: CodepilotConfig) {
-  const smallConfig = config.smallModel
-    ? { ...config, model: config.smallModel }
-    : config;
+  const smallConfig = config.smallModel ? { ...config, model: config.smallModel } : config;
   return withProviderErrorTaxonomy(withProviderCapabilities(buildSingleProvider(smallConfig), smallConfig));
 }
 
@@ -240,23 +219,19 @@ export function prepareCall(
     resolveReasoningWire?: (wireModel: string) => ReasoningWire | undefined;
   } = {},
 ): PreparedProviderCall {
-  const effectiveConfig = purpose === "small" && config.smallModel
-    ? { ...config, model: config.smallModel }
-    : config;
+  const effectiveConfig = purpose === "small" && config.smallModel ? { ...config, model: config.smallModel } : config;
   const adapter = purpose === "small" ? buildSmallProvider(effectiveConfig) : buildProvider(effectiveConfig);
   const model = effectiveConfig.model ?? adapter.defaultModel;
   const wireModel = resolveWireModel(effectiveConfig, adapter.defaultModel);
   const capabilities = resolveConfiguredModelCapabilities<ModelCapabilities>(effectiveConfig, wireModel);
-  const configuredWindow = typeof effectiveConfig.contextWindow === "number" && effectiveConfig.contextWindow > 0
-    ? effectiveConfig.contextWindow
-    : undefined;
+  const configuredWindow = typeof effectiveConfig.contextWindow === "number" && effectiveConfig.contextWindow > 0 ? effectiveConfig.contextWindow : undefined;
   const contextWindow = configuredWindow ?? capabilities?.contextWindow;
   const defaults: {
-    maxTokens?: number;
-    maxOutputTokens?: number;
-    reasoningEffort?: CodepilotConfig["reasoningEffort"];
-    thinkingBudget?: number;
-    reasoningWire?: ReasoningWire;
+    maxTokens?: number | undefined;
+    maxOutputTokens?: number | undefined;
+    reasoningEffort?: CodepilotConfig["reasoningEffort"] | undefined;
+    thinkingBudget?: number | undefined;
+    reasoningWire?: ReasoningWire | undefined;
   } = {};
   if (effectiveConfig.maxTokens !== undefined) defaults.maxTokens = effectiveConfig.maxTokens;
   if (capabilities?.maxOutputTokens !== undefined) defaults.maxOutputTokens = capabilities.maxOutputTokens;

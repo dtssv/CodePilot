@@ -5,7 +5,7 @@
 export default [
   {
     name: "human-mode-gate-inverted",
-    file: "packages/core/src/session/autoResume.ts",
+    file: "packages/session/src/autoResume.ts",
     find: "if (!UNATTENDED_SAFE_PERMISSION_MODES.includes(input.permissionMode)) {",
     replace: "if (UNATTENDED_SAFE_PERMISSION_MODES.includes(input.permissionMode)) {",
     test: "packages/core/test/autoResume.test.ts",
@@ -13,7 +13,7 @@ export default [
   },
   {
     name: "crash-loop-guard-ignored",
-    file: "packages/core/src/session/autoResume.ts",
+    file: "packages/session/src/autoResume.ts",
     find: "if (input.restartLimited === true) return { ok: false, reason: \"restart-limited\" };",
     replace: "if (false) return { ok: false, reason: \"restart-limited\" };",
     test: "packages/core/test/autoResume.test.ts",
@@ -21,7 +21,7 @@ export default [
   },
   {
     name: "opt-in-requirement-ignored",
-    file: "packages/core/src/session/autoResume.ts",
+    file: "packages/session/src/autoResume.ts",
     find: "if (input.resumeOnRestart !== true) return { ok: false, reason: \"opted-out\" };",
     replace: "if (false) return { ok: false, reason: \"opted-out\" };",
     test: "packages/core/test/autoResume.test.ts",
@@ -29,7 +29,7 @@ export default [
   },
   {
     name: "posture-scan-first-wins-instead-of-last",
-    file: "packages/core/src/session/autoResume.ts",
+    file: "packages/session/src/autoResume.ts",
     find: "for (let i = events.length - 1; i >= 0; i--) {",
     replace: "for (let i = 0; i < events.length; i++) {",
     test: "packages/core/test/autoResume.test.ts",
@@ -41,7 +41,7 @@ export default [
     // fires, so the unsuppressed sweep both loses the seal report and
     // re-enters turns with nobody present and no posture gate at all.
     name: "sweep-auto-continue-bypass-open",
-    file: "packages/core/src/session/sessionFactory.ts",
+    file: "packages/session/src/sessionRecovery.ts",
     find: "config: { ...opts?.config, resumeInterruptedTurns: false },",
     replace: "config: { ...opts?.config },",
     test: "packages/core/test/autoResume.test.ts",

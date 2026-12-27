@@ -34,9 +34,20 @@ async function fakeOpenAiText(text: string): Promise<string> {
         sse({
           id: "final",
           object: "chat.completion.chunk",
-          choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: "stop" }],
+          choices: [
+            {
+              index: 0,
+              delta: { role: "assistant", content: text },
+              finish_reason: "stop",
+            },
+          ],
         }) +
-          sse({ id: "u", object: "chat.completion.chunk", choices: [], usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 } }) +
+          sse({
+            id: "u",
+            object: "chat.completion.chunk",
+            choices: [],
+            usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+          }) +
           "data: [DONE]\n\n",
       );
     });
@@ -72,7 +83,10 @@ const originalStdin = process.stdin;
 
 function captureErr(): { err: () => string } {
   const errChunks: string[] = [];
-  process.stderr.write = ((c: string | Uint8Array) => { errChunks.push(String(c)); return true; }) as never;
+  process.stderr.write = ((c: string | Uint8Array) => {
+    errChunks.push(String(c));
+    return true;
+  }) as never;
   return { err: () => errChunks.join("") };
 }
 
@@ -85,7 +99,7 @@ function feedStdinWhenReady(lines: string[], ready: () => string): PassThrough {
   const timer = setInterval(() => {
     if (!ready().includes("›")) return;
     clearInterval(timer);
-    for (const l of lines) input.write(l + "\n");
+    for (const l of lines) input.write(`${l}\n`);
     input.end();
   }, 20);
   return input;
@@ -93,7 +107,10 @@ function feedStdinWhenReady(lines: string[], ready: () => string): PassThrough {
 
 function restoreAll() {
   process.stderr.write = originalErr;
-  Object.defineProperty(process, "stdin", { value: originalStdin, configurable: true });
+  Object.defineProperty(process, "stdin", {
+    value: originalStdin,
+    configurable: true,
+  });
 }
 
 describe("cmdRepl scripted stdin", () => {
@@ -104,15 +121,10 @@ describe("cmdRepl scripted stdin", () => {
     feedStdinWhenReady([], eof.err);
     let code: number;
     try {
-      code = await Promise.race([
-        cmdRepl([], { local: true, cwd }),
-        new Promise<number>((_, rej) => setTimeout(() => rej(new Error("repl hung")), 20000)),
-      ]);
+      code = await Promise.race([cmdRepl([], { local: true, cwd }), new Promise<number>((_, rej) => setTimeout(() => rej(new Error("repl hung")), 20000))]);
     } finally {
       restoreAll();
     }
     expect(code).toBe(0);
   }, 30000);
-
-
 });

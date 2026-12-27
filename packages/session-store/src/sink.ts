@@ -19,9 +19,9 @@ export interface SessionEventSink {
 /** Options for {@link BoundedSinkQueue}. */
 interface BoundedSinkQueueOptions {
   /** Max pending lines before the oldest is dropped. Default 1000. */
-  maxQueue?: number;
+  maxQueue?: number | undefined;
   /** Called (fail-soft) when the sink throws or a line is dropped. */
-  onError?: (err: Error) => void;
+  onError?: ((err: Error) => void) | undefined;
 }
 
 /**
@@ -32,7 +32,7 @@ interface BoundedSinkQueueOptions {
 export class BoundedSinkQueue {
   private readonly sink: SessionEventSink;
   private readonly maxQueue: number;
-  private readonly onError?: (err: Error) => void;
+  private readonly onError?: ((err: Error) => void) | undefined;
   private queue: Array<{ sessionId: string; line: string }> = [];
   private draining = false;
   private closed = false;

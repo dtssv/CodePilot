@@ -6,12 +6,7 @@ import { describe, expect, it } from "vitest";
 import { analyzeBudgetUsage } from "@codepilot/context/budgetStats.js";
 import type { Event } from "../src/types.js";
 
-const offload = (
-  target: "tool_result" | "image" | "tool_call_input",
-  bytes: number,
-  tool?: string,
-  artifactRef = "art_aaaaaaaaaaaaaaaa",
-): Event =>
+const offload = (target: "tool_result" | "image" | "tool_call_input", bytes: number, tool?: string, artifactRef = "art_aaaaaaaaaaaaaaaa"): Event =>
   ({
     type: "content_replacement",
     ownerId: "x",
@@ -63,9 +58,19 @@ describe("analyzeBudgetUsage", () => {
 
   it("ignores non-offload events interleaved in the stream", () => {
     const r = analyzeBudgetUsage([
-      { type: "message", id: "m1", role: "user", content: [] } as unknown as Event,
+      {
+        type: "message",
+        id: "m1",
+        role: "user",
+        content: [],
+      } as unknown as Event,
       offload("tool_result", 9_000, "bash"),
-      { type: "tool_call", id: "t1", name: "bash", input: {} } as unknown as Event,
+      {
+        type: "tool_call",
+        id: "t1",
+        name: "bash",
+        input: {},
+      } as unknown as Event,
     ]);
     expect(r.offloadCount).toBe(1);
     expect(r.totalBytes).toBe(9_000);

@@ -13,16 +13,12 @@ export interface RemoteGenerationMirror {
   mode: AgentMode;
 }
 
-export function createRemoteModelDomain(opts: {
-  sessionId: () => string;
-  wire: WireClient;
-  mirror: RemoteGenerationMirror;
-}): SessionModelDomain {
+export function createRemoteModelDomain(opts: { sessionId: () => string; wire: WireClient; mirror: RemoteGenerationMirror }): SessionModelDomain {
   const { wire, mirror } = opts;
   const sessionId = opts.sessionId;
   return {
     getModel: () => mirror.model,
-    async setModel(model, providerId, ) {
+    async setModel(model, providerId) {
       const res = await wire.sessionModelsSet({
         sessionId: sessionId(),
         model,
@@ -40,7 +36,11 @@ export function createRemoteModelDomain(opts: {
           providerId,
           model: model ?? mirror.model,
         })
-        .catch(() => ({ model: model ?? mirror.model, providerId, reasoningEffort: undefined }));
+        .catch(() => ({
+          model: model ?? mirror.model,
+          providerId,
+          reasoningEffort: undefined,
+        }));
       mirror.model = res.model ?? model ?? mirror.model;
       mirror.providerId = res.providerId ?? providerId;
     },
@@ -72,11 +72,7 @@ export function createRemoteModelDomain(opts: {
   };
 }
 
-export function createRemoteModesDomain(opts: {
-  sessionId: () => string;
-  wire: WireClient;
-  mirror: RemoteGenerationMirror;
-}): SessionModesDomain {
+export function createRemoteModesDomain(opts: { sessionId: () => string; wire: WireClient; mirror: RemoteGenerationMirror }): SessionModesDomain {
   const { wire, mirror } = opts;
   const sessionId = opts.sessionId;
   let outputStyle: OutputStyle = "concise";

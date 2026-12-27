@@ -2,26 +2,28 @@ import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  forkChainStampSync,
-  forkParentIdSync,
-  readSessionHeaderLineSync,
-} from "../src/forkChain.js";
+import { forkChainStampSync, forkParentIdSync, readSessionHeaderLineSync } from "../src/forkChain.js";
 
 function writeSession(dir: string, id: string, parentId: string | undefined, bodyLines: number): void {
   const header = parentId
-    ? JSON.stringify({ type: "format", version: 1, forkedFrom: { sessionId: parentId } })
+    ? JSON.stringify({
+        type: "format",
+        version: 1,
+        forkedFrom: { sessionId: parentId },
+      })
     : JSON.stringify({ type: "format", version: 1 });
   const lines = [header];
   for (let i = 0; i < bodyLines; i++) {
-    lines.push(JSON.stringify({
-      type: "message",
-      id: `m${i}`,
-      role: "assistant",
-      content: [{ type: "text", text: "x".repeat(200) }],
-    }));
+    lines.push(
+      JSON.stringify({
+        type: "message",
+        id: `m${i}`,
+        role: "assistant",
+        content: [{ type: "text", text: "x".repeat(200) }],
+      }),
+    );
   }
-  writeFileSync(join(dir, `${id}.jsonl`), lines.join("\n") + "\n", "utf-8");
+  writeFileSync(join(dir, `${id}.jsonl`), `${lines.join("\n")}\n`, "utf-8");
 }
 
 describe("fork header reads", () => {
@@ -30,7 +32,7 @@ describe("fork header reads", () => {
     try {
       writeSession(dir, "root", undefined, 40);
       writeSession(dir, "child", "root", 40);
-      expect(readSessionHeaderLineSync(dir, "child")).toContain("\"forkedFrom\"");
+      expect(readSessionHeaderLineSync(dir, "child")).toContain('"forkedFrom"');
       expect(forkParentIdSync(dir, "root")).toBeUndefined();
       expect(forkParentIdSync(dir, "child")).toBe("root");
     } finally {

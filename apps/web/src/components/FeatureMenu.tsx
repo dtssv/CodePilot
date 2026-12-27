@@ -57,14 +57,7 @@ export function FeatureMenu({ disabled }: { disabled?: boolean }): React.ReactEl
   return (
     <div className="space-y-0.5 px-2 pb-2">
       {FEATURE_ENTRIES.map(({ id, label, Icon, run }) => (
-        <button
-          key={id}
-          type="button"
-          className={ROW}
-          disabled={disabled}
-          title={t(label)}
-          onClick={run}
-        >
+        <button key={id} type="button" className={ROW} disabled={disabled} title={t(label)} onClick={run}>
           <Icon className="h-4 w-4 shrink-0 text-[var(--color-ink-faint)]" />
           <span className="truncate">{t(label)}</span>
         </button>

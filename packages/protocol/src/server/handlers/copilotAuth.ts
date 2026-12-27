@@ -1,26 +1,20 @@
 import {
+  clearChatGptCredential,
+  clearKimiCredential,
   clearProviderCredential,
+  clearXaiCredential,
   listProviderTemplates,
+  type ProviderPreset,
   readUserConfigFile,
   templateToPreset,
   upsertUserProvider,
-  type ProviderPreset,
 } from "@codepilot/core";
-import { RpcError, ErrorCode } from "../../rpc.js";
+import { ErrorCode, RpcError } from "../../rpc.js";
+import { cancelChatGptAuth, getChatGptAuthSnapshot, startChatGptAuth, submitChatGptAuthInput } from "../chatgptOauth.js";
 import { assertInitialized, type ServerContext } from "../context.js";
-import {
-  cancelCopilotAuth,
-  getCopilotAuthSnapshot,
-  startCopilotAuth,
-  type CopilotAuthSnapshot,
-} from "../copilotOauth.js";
-import {
-  cancelDeviceAuth,
-  getDeviceAuthSnapshot,
-  isDeviceFlowProvider,
-  startDeviceAuth,
-  type DeviceAuthSnapshot,
-} from "../deviceOauth.js";
+import { type CopilotAuthSnapshot, cancelCopilotAuth, getCopilotAuthSnapshot, startCopilotAuth } from "../copilotOauth.js";
+import { cancelDeviceAuth, type DeviceAuthSnapshot, getDeviceAuthSnapshot, isDeviceFlowProvider, startDeviceAuth } from "../deviceOauth.js";
+import type { ChatGptAuthSnapshot } from "../wireTypes.js";
 
 const COPILOT_ID = "copilot";
 
@@ -29,11 +23,7 @@ const COPILOT_ID = "copilot";
  * is what `CopilotProvider` reads as `githubToken`. Keeps every other field of
  * an existing preset (model choice, capabilities) intact.
  */
-async function persistCopilotToken(
-  ctx: ServerContext,
-  accessToken: string,
-  providerId = COPILOT_ID,
-): Promise<void> {
+async function persistCopilotToken(_ctx: ServerContext, accessToken: string, providerId = COPILOT_ID): Promise<void> {
   let preset: ProviderPreset | undefined;
   try {
     const { raw } = await readUserConfigFile();
@@ -42,9 +32,10 @@ async function persistCopilotToken(
     /* fall through to the catalog template */
   }
   if (!preset) {
-    const tmpl = (await listProviderTemplates()).find((t) => t.id === COPILOT_ID);
+    const templates = await listProviderTemplates();
+    const tmpl = templates.find((t) => t.id === providerId) ?? templates.find((t) => t.provider === providerId) ?? templates.find((t) => t.id === COPILOT_ID);
     if (!tmpl) {
-      throw new RpcError(ErrorCode.InternalError, "copilot provider template is missing");
+      throw new RpcError(ErrorCode.InternalError, `provider template for "${providerId}" is missing`);
     }
     preset = templateToPreset(tmpl);
   }
@@ -54,7 +45,10 @@ async function persistCopilotToken(
 /** Begin the GitHub device flow; resolves once the user code is available. */
 export async function handleCopilotAuthStart(
   ctx: ServerContext,
-  params: { clientId?: string; providerId?: string } = {},
+  params: {
+    clientId?: string | undefined;
+    providerId?: string | undefined;
+  } = {},
 ): Promise<CopilotAuthSnapshot> {
   assertInitialized(ctx);
   const providerId = params?.providerId?.trim() || COPILOT_ID;
@@ -79,10 +73,7 @@ export function handleCopilotAuthCancel(ctx: ServerContext): CopilotAuthSnapshot
 /** Begin the generic device flow for one provider (kimi/xai). The access
  * token persists as the preset apiKey through the same template-fallback
  * path as Copilot; the OAuth bundle save is the flow host's own step. */
-export async function handleDeviceAuthStart(
-  ctx: ServerContext,
-  params: { providerId?: string } = {},
-): Promise<DeviceAuthSnapshot> {
+export async function handleDeviceAuthStart(ctx: ServerContext, params: { providerId?: string | undefined } = {}): Promise<DeviceAuthSnapshot> {
   assertInitialized(ctx);
   const providerId = params?.providerId?.trim() ?? "";
   if (!isDeviceFlowProvider(providerId)) {
@@ -95,30 +86,56 @@ export async function handleDeviceAuthStart(
 }
 
 /** Poll one provider's device-flow state. */
-export function handleDeviceAuthStatus(
-  ctx: ServerContext,
-  params: { providerId?: string } = {},
-): DeviceAuthSnapshot {
+export function handleDeviceAuthStatus(ctx: ServerContext, params: { providerId?: string | undefined } = {}): DeviceAuthSnapshot {
   assertInitialized(ctx);
   return getDeviceAuthSnapshot(params?.providerId?.trim() ?? "");
 }
 
 /** Abort one provider's pending flow. */
-export function handleDeviceAuthCancel(
-  ctx: ServerContext,
-  params: { providerId?: string } = {},
-): DeviceAuthSnapshot {
+export function handleDeviceAuthCancel(ctx: ServerContext, params: { providerId?: string | undefined } = {}): DeviceAuthSnapshot {
   assertInitialized(ctx);
   return cancelDeviceAuth(params?.providerId?.trim() ?? "");
 }
 
+/** Begin the ChatGPT browser PKCE flow on the server host. The authorization
+ * URL and terminal state surface through the status snapshot. */
+export async function handleChatGptAuthStart(ctx: ServerContext): Promise<ChatGptAuthSnapshot> {
+  assertInitialized(ctx);
+  return startChatGptAuth({
+    onToken: (token) => persistCopilotToken(ctx, token, "openai"),
+  });
+}
+
+export function handleChatGptAuthStatus(ctx: ServerContext): ChatGptAuthSnapshot {
+  assertInitialized(ctx);
+  return getChatGptAuthSnapshot();
+}
+
+export function handleChatGptAuthSubmit(ctx: ServerContext, params: { input: string }): ChatGptAuthSnapshot {
+  assertInitialized(ctx);
+  return submitChatGptAuthInput(params.input);
+}
+
+export function handleChatGptAuthCancel(ctx: ServerContext): ChatGptAuthSnapshot {
+  assertInitialized(ctx);
+  return cancelChatGptAuth();
+}
+
 /** Remove the provider's stored credential server-side — sign-out needs no
- * user interaction, so remote sessions round-trip it fully. */
-export async function handleProviderLogout(
-  ctx: ServerContext,
-  params: { providerId?: string } = {},
-): Promise<{ removed: boolean }> {
+ * user interaction, so remote sessions round-trip it fully. Subscription
+ * providers also drop their persisted OAuth bundle (refresh token included),
+ * so sign-out fully detaches the account rather than just the access key. */
+export async function handleProviderLogout(ctx: ServerContext, params: { providerId?: string | undefined } = {}): Promise<{ removed: boolean }> {
   assertInitialized(ctx);
   const providerId = params?.providerId?.trim() || COPILOT_ID;
-  return { removed: await clearProviderCredential(providerId) };
+  let bundleRemoved = false;
+  if (providerId === "openai" || providerId === "chatgpt") {
+    bundleRemoved = await clearChatGptCredential();
+  } else if (providerId === "kimi") {
+    bundleRemoved = await clearKimiCredential();
+  } else if (providerId === "xai") {
+    bundleRemoved = await clearXaiCredential();
+  }
+  const keyRemoved = await clearProviderCredential(providerId);
+  return { removed: keyRemoved || bundleRemoved };
 }

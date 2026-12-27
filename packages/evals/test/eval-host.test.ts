@@ -1,32 +1,54 @@
-import { describe, expect, it } from "vitest";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { EVAL_TASKS } from "../src/plan.js";
+import { describe, expect, it } from "vitest";
+import { unavailableReason } from "../src/availability.js";
 import { runEvalCase } from "../src/harness.js";
-import { createScriptedRunner } from "../src/runners/scripted.js";
+import { EVAL_TASKS, type EvalCategory, type EvalTask } from "../src/plan.js";
+import { createReferenceRunner } from "../src/runners/reference.js";
 
-const packageRoot = path.dirname(fileURLToPath(new URL("..", import.meta.url)));
-const reportRoot = path.join(packageRoot, ".eval");
+const reportRoot = path.join(tmpdir(), `codepilot-evals-host-${process.pid}`);
 
-describe("eval:host scripted suite", () => {
-  const runner = createScriptedRunner();
+const usesNetwork = (task: EvalTask): boolean => typeof task.needs === "object";
 
-  it.each(EVAL_TASKS.map((t) => [t.id, t] as const))("passes %s", async (_id, task) => {
-    const result = await runEvalCase(task, runner, {
-      reportRoot,
-      writeReport: true,
+describe("eval tasks through a real session", () => {
+  const reference = createReferenceRunner();
+  const idle = createReferenceRunner((task) => task.prompts.map(() => ({ text: "Done." })));
+  // Repeats the request back, which must never count as an answer.
+  const parrot = createReferenceRunner((task) => task.prompts.map((text) => ({ text })));
+
+  for (const task of EVAL_TASKS) {
+    // An outage elsewhere must not fail a build, so public pages are opt-in.
+    it.skipIf(usesNetwork(task) && process.env.EVAL_ONLINE !== "1")(`${task.id}: the reference solution passes`, async (ctx) => {
+      const reason = await unavailableReason(task);
+      if (reason) return ctx.skip(reason);
+      const result = await runEvalCase(task, reference, { reportRoot });
+      expect(result.assertionErrors).toEqual([]);
     });
-    expect(result.assertionErrors, result.assertionErrors.join("\n")).toEqual([]);
-    expect(result.passed).toBe(true);
-  });
 
-  it("covers all required categories", () => {
-    const categories = new Set(EVAL_TASKS.map((t) => t.category));
-    expect(categories.has("edit")).toBe(true);
-    expect(categories.has("search")).toBe(true);
-    expect(categories.has("bash")).toBe(true);
-    expect(categories.has("permission-deny")).toBe(true);
-    expect(categories.has("compaction")).toBe(true);
-    expect(EVAL_TASKS.length).toBe(10);
+    it(`${task.id}: claiming to be done fails`, async () => {
+      const result = await runEvalCase(task, idle, { writeReport: false });
+      expect(result.passed).toBe(false);
+    });
+
+    it(`${task.id}: repeating the request fails`, async () => {
+      const result = await runEvalCase(task, parrot, { writeReport: false });
+      expect(result.passed).toBe(false);
+    });
+  }
+
+  it("covers every category and has unique ids", () => {
+    const categories: Record<EvalCategory, true> = {
+      edit: true,
+      search: true,
+      bash: true,
+      "permission-deny": true,
+      compaction: true,
+      "long-task": true,
+      browser: true,
+      "code-mode": true,
+      web: true,
+    };
+    expect(new Set(EVAL_TASKS.map((t) => t.category))).toEqual(new Set(Object.keys(categories)));
+    expect(new Set(EVAL_TASKS.map((t) => t.id)).size).toBe(EVAL_TASKS.length);
   });
 });

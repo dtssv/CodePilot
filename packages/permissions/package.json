@@ -1,5 +1,6 @@
 {
   "name": "@codepilot/permissions",
+  "private": true,
   "version": "1.0.0",
   "description": "Permission policy evaluation, rule persistence, audit enrichment, and session binding.",
   "type": "module",
@@ -16,6 +17,11 @@
       "types": "./dist/bashEscalation.d.ts",
       "import": "./dist/bashEscalation.js"
     },
+    "./bashView.js": {
+      "source": "./src/bashView.ts",
+      "types": "./dist/bashView.d.ts",
+      "import": "./dist/bashView.js"
+    },
     "./bashRules.js": {
       "source": "./src/bashRules.ts",
       "types": "./dist/bashRules.d.ts",
@@ -27,8 +33,8 @@
       "import": "./dist/commandSafety.js"
     },
     "./configSchema.js": {
-      "types": "./dist/configSchema.d.ts",
       "source": "./src/configSchema.ts",
+      "types": "./dist/configSchema.d.ts",
       "default": "./dist/configSchema.js"
     },
     "./deriveAlways.js": {
@@ -47,6 +53,11 @@
       "import": "./dist/networkDomains.js"
     },
     "./package.json": "./package.json",
+    "./packageRegistries.js": {
+      "source": "./src/packageRegistries.ts",
+      "types": "./dist/packageRegistries.d.ts",
+      "import": "./dist/packageRegistries.js"
+    },
     "./permissionAudit.js": {
       "source": "./src/permissionAudit.ts",
       "types": "./dist/permissionAudit.d.ts",
@@ -72,11 +83,6 @@
       "types": "./dist/permissionRequestBuilder.d.ts",
       "import": "./dist/permissionRequestBuilder.js"
     },
-    "./permissionProfile.js": {
-      "source": "./src/permissionProfile.ts",
-      "types": "./dist/permissionProfile.d.ts",
-      "import": "./dist/permissionProfile.js"
-    },
     "./permissions.js": {
       "source": "./src/permissions.ts",
       "types": "./dist/permissions.d.ts",
@@ -92,20 +98,10 @@
       "types": "./dist/policyDecision.d.ts",
       "import": "./dist/policyDecision.js"
     },
-    "./ruleStore.js": {
-      "source": "./src/ruleStore.ts",
-      "types": "./dist/ruleStore.d.ts",
-      "import": "./dist/ruleStore.js"
-    },
     "./sessionBind.js": {
       "source": "./src/sessionBind.ts",
       "types": "./dist/sessionBind.d.ts",
       "import": "./dist/sessionBind.js"
-    },
-    "./suggestRule.js": {
-      "source": "./src/suggestRule.ts",
-      "types": "./dist/suggestRule.d.ts",
-      "import": "./dist/suggestRule.js"
     }
   },
   "files": [
@@ -115,17 +111,19 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@codepilot/contracts": "workspace:*",
-    "@codepilot/paths": "workspace:*",
+    "@codepilot/platform": "workspace:*",
     "@codepilot/sandbox": "workspace:*",
     "proper-lockfile": "4.1.2",
     "zod": "^3.23.8"
   },
   "license": "Apache-2.0",
   "devDependencies": {
-    "@types/proper-lockfile": "4.1.4"
+    "@types/proper-lockfile": "4.1.4",
+    "fast-check": "3.23.2"
   }
 }

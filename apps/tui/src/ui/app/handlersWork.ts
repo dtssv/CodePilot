@@ -2,21 +2,20 @@
  * Work-driving commands: goal/retry/compact/export/share and utilities. Split from commandHandlers.ts.
  */
 
-import type { CommandResult } from "../commands.js";
-import type { SlashCommandHost, SlashCommandOutcome } from "./slashTypes.js";
+import { writeFile } from "node:fs/promises";
+import { resolve as resolvePath } from "node:path";
+import { lastAssistantText } from "@codepilot/contracts/lastAssistantText.js";
+import type { SessionPublic } from "@codepilot/core";
+import { tuiEngineRpc } from "../../engineRpc.js";
+import { t } from "../../i18n.js";
 import { copyToClipboard } from "../clipboard.js";
+import type { CommandResult } from "../commands.js";
 import type { SessionController } from "../controller.js";
 import { rowKeys } from "../state.js";
 import { searchRows } from "../transcriptSearch.js";
-import { exportSession, lastAssistantText, shareSessionViaGist } from "@codepilot/core";
-import type { SessionPublic } from "@codepilot/core";
-import { writeFile } from "node:fs/promises";
-import { resolve as resolvePath } from "node:path";
+import type { SlashCommandHost, SlashCommandOutcome } from "./slashTypes.js";
 
-export async function handlePickGoal(
-  result: Extract<CommandResult, { kind: "pick-goal" }>,
-  host: SlashCommandHost,
-): Promise<SlashCommandOutcome> {
+export async function handlePickGoal(_result: Extract<CommandResult, { kind: "pick-goal" }>, host: SlashCommandHost): Promise<SlashCommandOutcome> {
   host.setTextOverlay({
     title: "/goal",
     placeholder: "Describe the long-running objective…",
@@ -28,18 +27,12 @@ export async function handlePickGoal(
   return { kind: "done" };
 }
 
-export async function handleGoal(
-  result: Extract<CommandResult, { kind: "goal" }>,
-  host: SlashCommandHost,
-): Promise<SlashCommandOutcome> {
+export async function handleGoal(result: Extract<CommandResult, { kind: "goal" }>, host: SlashCommandHost): Promise<SlashCommandOutcome> {
   await host.runGoal(result.objective);
   return { kind: "done" };
 }
 
-export async function handleRetry(
-  result: Extract<CommandResult, { kind: "retry" }>,
-  host: SlashCommandHost,
-): Promise<SlashCommandOutcome> {
+export async function handleRetry(_result: Extract<CommandResult, { kind: "retry" }>, host: SlashCommandHost): Promise<SlashCommandOutcome> {
   const last = [...host.state.rows].reverse().find((r) => r.kind === "user");
   if (last?.kind !== "user" || last.text.trim() === "") {
     host.dispatch({ type: "set-notice", text: "Nothing to retry yet." });
@@ -47,7 +40,7 @@ export async function handleRetry(
   }
   // Prefer resume (no new user bubble). Never fall back to re-sending
   // when the transcript still ends in an error — that duplicates the
-  // user message (same bug the web Retry path had).
+  // user message (same behavior as the web Retry path).
   const s = host.session as unknown as {
     lifecycle?: {
       canResumeInterrupted?: () => boolean;
@@ -58,9 +51,7 @@ export async function handleRetry(
   };
   const tail = host.state.rows[host.state.rows.length - 1];
   const canResumeInterrupted =
-    typeof s.lifecycle?.resumeInterrupted === "function" &&
-    typeof s.lifecycle?.canResumeInterrupted === "function" &&
-    s.lifecycle.canResumeInterrupted();
+    typeof s.lifecycle?.resumeInterrupted === "function" && typeof s.lifecycle?.canResumeInterrupted === "function" && s.lifecycle.canResumeInterrupted();
   if (canResumeInterrupted) {
     host.dispatch({ type: "set-busy", busy: true });
     host.dispatch({ type: "set-status", status: "thinking" });
@@ -75,10 +66,7 @@ export async function handleRetry(
       return { kind: "done" };
     }
   }
-  if (
-    typeof s.lifecycle?.resumeLastTurn === "function" &&
-    (typeof s.lifecycle?.canResumeLastTurn !== "function" || s.lifecycle.canResumeLastTurn())
-  ) {
+  if (typeof s.lifecycle?.resumeLastTurn === "function" && (typeof s.lifecycle?.canResumeLastTurn !== "function" || s.lifecycle.canResumeLastTurn())) {
     host.dispatch({ type: "set-busy", busy: true });
     host.dispatch({ type: "set-status", status: "thinking" });
     try {
@@ -102,18 +90,13 @@ export async function handleRetry(
   return { kind: "prompt", text: last.text };
 }
 
-export async function handleCompact(
-  result: Extract<CommandResult, { kind: "compact" }>,
-  host: SlashCommandHost,
-): Promise<SlashCommandOutcome> {
+export async function handleCompact(result: Extract<CommandResult, { kind: "compact" }>, host: SlashCommandHost): Promise<SlashCommandOutcome> {
   // Manual compaction, same task. An optional focus tells the
   // summariser what to preserve this run.
   const focus = result.focus;
   host.dispatch({
     type: "set-notice",
-    text: focus
-      ? `Compacting conversation (focus: ${focus})…`
-      : "Compacting conversation…",
+    text: focus ? `Compacting conversation (focus: ${focus})…` : t("Compacting conversation…"),
   });
   try {
     await host.session.compaction.compact(focus);
@@ -127,26 +110,16 @@ export async function handleCompact(
   return { kind: "done" };
 }
 
-export async function handleExport(
-  result: Extract<CommandResult, { kind: "export" }>,
-  host: SlashCommandHost,
-): Promise<SlashCommandOutcome> {
+export async function handleExport(result: Extract<CommandResult, { kind: "export" }>, host: SlashCommandHost): Promise<SlashCommandOutcome> {
   try {
-    const body = await exportSession(host.session.id, result.format);
-    const ext =
-      result.format === "markdown"
-        ? "md"
-        : result.format === "jsonl"
-          ? "jsonl"
-          : result.format === "html"
-            ? "html"
-            : "invocations.jsonl";
-    const dest = resolvePath(
-      host.cwd,
-      result.outPath ?? `codepilot-session-${host.session.id}.${ext}`,
-    );
+    const body = await tuiEngineRpc().exportSession(host.session.id, result.format);
+    const ext = result.format === "markdown" ? "md" : result.format === "jsonl" ? "jsonl" : result.format === "html" ? "html" : "invocations.jsonl";
+    const dest = resolvePath(host.cwd, result.outPath ?? `codepilot-session-${host.session.id}.${ext}`);
     await writeFile(dest, body, "utf-8");
-    host.dispatch({ type: "set-notice", text: `Exported ${result.format} → ${dest}` });
+    host.dispatch({
+      type: "set-notice",
+      text: `Exported ${result.format} → ${dest}`,
+    });
   } catch (err: unknown) {
     host.dispatch({
       type: "set-notice",
@@ -156,12 +129,13 @@ export async function handleExport(
   return { kind: "done" };
 }
 
-export async function handleShare(
-  result: Extract<CommandResult, { kind: "share" }>,
-  host: SlashCommandHost,
-): Promise<SlashCommandOutcome> {
-  host.dispatch({ type: "set-notice", text: "Sharing session as a secret gist…" });
-  void shareSessionViaGist(host.session.id)
+export async function handleShare(_result: Extract<CommandResult, { kind: "share" }>, host: SlashCommandHost): Promise<SlashCommandOutcome> {
+  host.dispatch({
+    type: "set-notice",
+    text: "Sharing session as a secret gist…",
+  });
+  void tuiEngineRpc()
+    .shareSession(host.session.id)
     .then((share) => {
       if (share.ok) {
         host.dispatch({
@@ -169,7 +143,10 @@ export async function handleShare(
           text: `Shared — anyone with this link can read the transcript: ${share.gistUrl}`,
         });
       } else if (share.reason !== "aborted") {
-        host.dispatch({ type: "set-notice", text: `Share failed: ${share.detail}` });
+        host.dispatch({
+          type: "set-notice",
+          text: `Share failed: ${share.detail}`,
+        });
       }
     })
     .catch((err: unknown) => {
@@ -181,13 +158,13 @@ export async function handleShare(
   return { kind: "done" };
 }
 
-export async function handleCopy(
-  result: Extract<CommandResult, { kind: "copy" }>,
-  host: SlashCommandHost,
-): Promise<SlashCommandOutcome> {
+export async function handleCopy(_result: Extract<CommandResult, { kind: "copy" }>, host: SlashCommandHost): Promise<SlashCommandOutcome> {
   const text = lastAssistantText(host.session.history.getEvents());
   if (!text) {
-    host.dispatch({ type: "set-notice", text: "No assistant reply to copy yet" });
+    host.dispatch({
+      type: "set-notice",
+      text: "No assistant reply to copy yet",
+    });
     return { kind: "done" };
   }
   const how = copyToClipboard(text);
@@ -195,16 +172,13 @@ export async function handleCopy(
     type: "set-notice",
     text:
       how === "failed"
-        ? "No clipboard helper found — select and copy by hand"
-        : `Copied ${text.length} chars to the clipboard${how === "osc52" ? " (via OSC 52)" : ""}`,
+        ? t("No clipboard helper found — select and copy by hand")
+        : `Copied ${text.length} chars to the clipboard${how === "osc52" ? t(" (via OSC 52)") : ""}`,
   });
   return { kind: "done" };
 }
 
-export async function handleFind(
-  result: Extract<CommandResult, { kind: "find" }>,
-  host: SlashCommandHost,
-): Promise<SlashCommandOutcome> {
+export async function handleFind(result: Extract<CommandResult, { kind: "find" }>, host: SlashCommandHost): Promise<SlashCommandOutcome> {
   const runFind = (query: string): void => {
     const rows = host.state.rows;
     const matches = searchRows(rows, rowKeys(rows), query);
@@ -244,18 +218,12 @@ export async function handleFind(
   return { kind: "done" };
 }
 
-export async function handleInit(
-  result: Extract<CommandResult, { kind: "init" }>,
-  host: SlashCommandHost,
-): Promise<SlashCommandOutcome> {
+export async function handleInit(result: Extract<CommandResult, { kind: "init" }>, host: SlashCommandHost): Promise<SlashCommandOutcome> {
   try {
-    const { initProjectGuidance } = await import("@codepilot/core");
-    const r = await initProjectGuidance(host.cwd, { force: result.force });
+    const r = await tuiEngineRpc().initProject(result.force);
     host.dispatch({
       type: "set-notice",
-      text: r.skipped
-        ? `Already exists: ${r.path} (pass --force to overwrite)`
-        : `Wrote ${r.path} — review and commit so future sessions inherit it.`,
+      text: r.skipped ? `Already exists: ${r.path} (pass --force to overwrite)` : `Wrote ${r.path} — review and commit so future sessions inherit it.`,
     });
   } catch (err: unknown) {
     host.dispatch({
@@ -266,14 +234,9 @@ export async function handleInit(
   return { kind: "done" };
 }
 
-export async function handleRemoteQr(
-  result: Extract<CommandResult, { kind: "remote-qr" }>,
-  host: SlashCommandHost,
-): Promise<SlashCommandOutcome> {
+export async function handleRemoteQr(_result: Extract<CommandResult, { kind: "remote-qr" }>, host: SlashCommandHost): Promise<SlashCommandOutcome> {
   try {
-    const { mintRemotePairing } = await import("@codepilot/core");
-    let serveUrl =
-      process.env.CODEPILOT_SERVE_URL ?? "http://127.0.0.1:18765";
+    let serveUrl = process.env.CODEPILOT_SERVE_URL ?? "http://127.0.0.1:18765";
     try {
       const { readLiveServeInfo } = await import("@codepilot/protocol/serve-info");
       const live = await readLiveServeInfo();
@@ -283,7 +246,7 @@ export async function handleRemoteQr(
     } catch {
       /* optional: use default / env */
     }
-    const minted = await mintRemotePairing({
+    const minted = await tuiEngineRpc().mintRemotePairing({
       serveUrl,
       cwd: host.cwd,
       sessionId: host.session.id,
@@ -291,10 +254,10 @@ export async function handleRemoteQr(
     host.dispatch({
       type: "set-notice",
       text:
-        `One-time remote QR (expires soon, single use):\n` +
+        `${t("One-time remote QR (expires soon, single use):")}\n` +
         `${minted.qrPayload}\n` +
         `Code: ${minted.code}\n` +
-        `Open on phone once. Do not screenshot/share; revoke via Extensions if leaked.`,
+        `${t("Open on phone once. Do not screenshot/share; revoke via Extensions if leaked.")}`,
     });
   } catch (err: unknown) {
     host.dispatch({
@@ -305,15 +268,9 @@ export async function handleRemoteQr(
   return { kind: "done" };
 }
 
-export async function handleOpenWeb(
-  result: Extract<CommandResult, { kind: "open-web" }>,
-  host: SlashCommandHost,
-): Promise<SlashCommandOutcome> {
+export async function handleOpenWeb(_result: Extract<CommandResult, { kind: "open-web" }>, host: SlashCommandHost): Promise<SlashCommandOutcome> {
   try {
-    const [{ readLiveServeInfo }, agentApp] = await Promise.all([
-      import("@codepilot/protocol/serve-info"),
-      import("@codepilot/protocol/agent-app"),
-    ]);
+    const [{ readLiveServeInfo }, agentApp] = await Promise.all([import("@codepilot/protocol/serve-info"), import("@codepilot/protocol/agent-app")]);
     const { webPageUrl, openBrowser, detectWebRoot } = agentApp;
 
     // 1) A serve is already live (the default attached TUI, or one we
@@ -341,11 +298,7 @@ export async function handleOpenWeb(
       });
       return { kind: "done" };
     }
-    const [{ startWebSocketServer }, { writeServeInfo }] =
-      await Promise.all([
-        import("@codepilot/protocol/ws"),
-        import("@codepilot/protocol/serve-info"),
-      ]);
+    const [{ startWebSocketServer }, { writeServeInfo }] = await Promise.all([import("@codepilot/protocol/ws"), import("@codepilot/protocol/serve-info")]);
     const webRoot = detectWebRoot();
     const handle = await startWebSocketServer({
       host: "127.0.0.1",
@@ -376,10 +329,7 @@ export async function handleOpenWeb(
       sessionId: host.session.id,
       onPermissionRequest: (req) => host.permissionBridge.waitDecision(req),
       onAskUser: (req) => host.questionBridge.waitAnswers(req),
-      onPromptResolved: (kind, requestId) =>
-        kind === "permission"
-          ? host.permissionBridge.dismiss(requestId)
-          : host.questionBridge.dismiss(requestId),
+      onPromptResolved: (kind, requestId) => (kind === "permission" ? host.permissionBridge.dismiss(requestId) : host.questionBridge.dismiss(requestId)),
     });
     const prev = host.session;
     let current = remote;
@@ -424,24 +374,16 @@ export async function handleOpenWeb(
   return { kind: "done" };
 }
 
-export async function handleScheduleList(
-  result: Extract<CommandResult, { kind: "schedule-list" }>,
-  host: SlashCommandHost,
-): Promise<SlashCommandOutcome> {
+export async function handleScheduleList(_result: Extract<CommandResult, { kind: "schedule-list" }>, host: SlashCommandHost): Promise<SlashCommandOutcome> {
   try {
-    const { listScheduledTasks } = await import("@codepilot/core");
-    const tasks = await listScheduledTasks();
+    const tasks = await tuiEngineRpc().listScheduledTasks();
     if (tasks.length === 0) {
       host.dispatch({
         type: "set-notice",
         text: "No scheduled/idle tasks. Add via Settings → Schedule or connectors UI.",
       });
     } else {
-      const lines = tasks.map(
-        (t) =>
-          `${t.enabled ? "●" : "○"} ${t.id} [${t.kind}] ${t.title}` +
-          (t.lastStatus ? ` last=${t.lastStatus}` : ""),
-      );
+      const lines = tasks.map((t) => `${t.enabled ? "●" : "○"} ${t.id} [${t.kind}] ${t.title}${t.lastStatus ? ` last=${t.lastStatus}` : ""}`);
       host.dispatch({ type: "set-notice", text: lines.join("\n") });
     }
   } catch (err: unknown) {
@@ -453,20 +395,16 @@ export async function handleScheduleList(
   return { kind: "done" };
 }
 
-export async function handleGcArtifacts(
-  result: Extract<CommandResult, { kind: "gc-artifacts" }>,
-  host: SlashCommandHost,
-): Promise<SlashCommandOutcome> {
+export async function handleGcArtifacts(_result: Extract<CommandResult, { kind: "gc-artifacts" }>, host: SlashCommandHost): Promise<SlashCommandOutcome> {
   try {
-    const { gcProjectArtifacts } = await import("@codepilot/core");
-    const res = await gcProjectArtifacts(host.cwd);
+    const res = await tuiEngineRpc().gcProjectArtifacts(host.session.id);
     const kb = (res.bytesReclaimed / 1024).toFixed(1);
     host.dispatch({
       type: "set-notice",
       text:
-        res.removed.length === 0
+        res.removed === 0
           ? `Artifacts: nothing to reclaim (${res.scanned} on disk, ${res.referenced} referenced).`
-          : `Reclaimed ${res.removed.length} artifact${res.removed.length === 1 ? "" : "s"} (${kb} KB); ${res.referenced} still referenced.`,
+          : `Reclaimed ${res.removed} artifact${res.removed === 1 ? "" : "s"} (${kb} KB); ${res.referenced} still referenced.`,
     });
   } catch (err: unknown) {
     host.dispatch({

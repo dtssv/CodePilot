@@ -10,9 +10,14 @@
 //   baseline  — the unmutated baseline itself failed (environment problem)
 //
 // Exit 0 only when every mutation is killed.
+//
+// Usage:
+//   node scripts/mutation-check.mjs [--filter=<name>]
+//   node scripts/mutation-check.mjs --validate       only check that records still match
+//   node scripts/mutation-check.mjs --changed=<ref>  only records touched since <ref>
 
 import { execFileSync, execFile } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, symlinkSync, existsSync, rmSync, readdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, symlinkSync, existsSync, rmSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -21,6 +26,8 @@ import { promisify } from "node:util";
 const execFileP = promisify(execFile);
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const filter = process.argv.find((a) => a.startsWith("--filter="))?.slice("--filter=".length);
+const changedSince = process.argv.find((a) => a.startsWith("--changed="))?.slice("--changed=".length);
+const validateOnly = process.argv.includes("--validate");
 const timeoutMs = 150_000;
 
 async function loadRecords() {
@@ -28,9 +35,15 @@ async function loadRecords() {
   const all = [];
   for (const f of readdirSync(dir).filter((f) => f.endsWith(".mjs")).sort()) {
     const mod = await import(pathToFileURL(join(dir, f)).href);
-    all.push(...mod.default);
+    all.push(...mod.default.map((r) => ({ ...r, source: `scripts/mutations/${f}` })));
   }
   return filter ? all.filter((r) => r.name.includes(filter)) : all;
+}
+
+function touchedSince(records, ref) {
+  const names = execFileSync("git", ["diff", "--name-only", ref], { cwd: root, encoding: "utf8" });
+  const changed = new Set(names.split("\n").filter(Boolean));
+  return records.filter((r) => changed.has(r.file) || changed.has(r.test) || changed.has(r.source));
 }
 
 function stageCopy() {
@@ -42,26 +55,14 @@ function stageCopy() {
     join(root, "packages") + "/",
     join(tmp, "packages") + "/",
   ], { stdio: "pipe" });
-  for (const f of [
-    "package.json",
-    "tsconfig.base.json",
-    "scripts/vitest-leaf.config.mjs",
-    "scripts/vitest-leaf-setup.mjs",
-  ]) {
-    if (existsSync(join(root, f))) {
-      const target = join(tmp, f);
-      execFileSync("mkdir", ["-p", dirname(target)], { stdio: "pipe" });
-      writeFileSync(target, readFileSync(join(root, f)));
-    }
+  for (const f of ["package.json", "tsconfig.base.json"]) {
+    writeFileSync(join(tmp, f), readFileSync(join(root, f)));
   }
+  // Test setup files import from scripts/, so the copy needs all of it.
+  execFileSync("rsync", ["-a", "--exclude", ".*", join(root, "scripts") + "/", join(tmp, "scripts") + "/"], {
+    stdio: "pipe",
+  });
   symlinkSync(join(root, "node_modules"), join(tmp, "node_modules"), "dir");
-  // Leaf packages load their vitest config from scripts/. Without these files
-  // the copy cannot even start that baseline.
-  for (const rel of ["scripts/vitest-leaf.config.mjs", "scripts/vitest-leaf-setup.mjs"]) {
-    const dest = join(tmp, rel);
-    mkdirSync(dirname(dest), { recursive: true });
-    writeFileSync(dest, readFileSync(join(root, rel)));
-  }
   return tmp;
 }
 
@@ -124,7 +125,7 @@ function validateRecords(records) {
 }
 
 async function main() {
-  const records = await loadRecords();
+  let records = await loadRecords();
   if (records.length === 0) {
     console.error("no mutation records matched");
     process.exit(2);
@@ -133,6 +134,17 @@ async function main() {
   if (recordProblems.length > 0) {
     console.error(`mutation records are stale:\n  ${recordProblems.join("\n  ")}`);
     process.exit(2);
+  }
+  if (validateOnly) {
+    console.log(`${records.length} mutation records match the source`);
+    return;
+  }
+  if (changedSince) {
+    records = touchedSince(records, changedSince);
+    if (records.length === 0) {
+      console.log(`no mutation record is affected by changes since ${changedSince}`);
+      return;
+    }
   }
   console.error(`staging source copy…`);
   const copy = stageCopy();
@@ -149,7 +161,7 @@ async function main() {
     for (const rec of records) {
       const base = baselines.get(rec.test);
       if (!base.pass) {
-        results.push({ rec, verdict: "baseline", detail: "unmutated baseline fails" });
+        results.push({ rec, verdict: "baseline", detail: `unmutated baseline fails: ${base.output.slice(-600)}` });
         continue;
       }
       // The default reporter prints every passing title. Needles taken from

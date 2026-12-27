@@ -50,8 +50,8 @@ function ctxWith(events: Event[]) {
 }
 
 function resetTool(registry: BackgroundSubagentRegistry) {
-  taskTool._sem = undefined;
-  taskTool._spawned = 0;
+  taskTool.admission = undefined;
+
   taskTool._runSeq = 0;
   taskTool.backgroundRegistry = registry;
 }
@@ -64,10 +64,7 @@ describe("task tool — background dispatch", () => {
     resetTool(registry);
     const events: Event[] = [];
 
-    const r = await taskTool.execute(
-      { objective: "long job", run: "background" } as never,
-      ctxWith(events) as never,
-    );
+    const r = await taskTool.execute({ objective: "long job", run: "background" } as never, ctxWith(events) as never);
 
     // The tool returned while the runner's promise is still pending.
     expect(r.isError).toBeFalsy();
@@ -79,9 +76,7 @@ describe("task tool — background dispatch", () => {
     expect(listed).toHaveLength(1);
     expect(listed[0]!.status).toBe("running");
     // A background `subagent` progress event was emitted with background:true.
-    const sub = events.find((e) => e.type === "subagent") as
-      | Extract<Event, { type: "subagent" }>
-      | undefined;
+    const sub = events.find((e) => e.type === "subagent") as Extract<Event, { type: "subagent" }> | undefined;
     expect(sub?.background).toBe(true);
     expect(sub?.state).toBe("running");
 
@@ -100,10 +95,7 @@ describe("task tool — background dispatch", () => {
     registry.onCompletion((m) => completions.push(`${m.status}:${m.summary}`));
     const events: Event[] = [];
 
-    await taskTool.execute(
-      { objective: "job", run: "background" } as never,
-      ctxWith(events) as never,
-    );
+    await taskTool.execute({ objective: "job", run: "background" } as never, ctxWith(events) as never);
     mock.finish({ conclusion: "result text", steps: 1, ok: true });
     await registry.wait(registry.list()[0]!.sessionId);
 
@@ -118,16 +110,10 @@ describe("task tool — background dispatch", () => {
     taskTool.maxTotal = 1;
     const events: Event[] = [];
 
-    const first = await taskTool.execute(
-      { objective: "a", run: "background" } as never,
-      ctxWith(events) as never,
-    );
+    const first = await taskTool.execute({ objective: "a", run: "background" } as never, ctxWith(events) as never);
     expect(first.isError).toBeFalsy();
     // Second background dispatch is refused: the first already consumed the cap.
-    const second = await taskTool.execute(
-      { objective: "b", run: "background" } as never,
-      ctxWith(events) as never,
-    );
+    const second = await taskTool.execute({ objective: "b", run: "background" } as never, ctxWith(events) as never);
     expect(second.isError).toBe(true);
     expect(second.content).toMatch(/cap of 1/);
 
@@ -143,10 +129,7 @@ describe("task tool — background dispatch", () => {
     taskTool.subagentTimeoutMs = 15;
     const events: Event[] = [];
 
-    await taskTool.execute(
-      { objective: "timeout job", run: "background" } as never,
-      ctxWith(events) as never,
-    );
+    await taskTool.execute({ objective: "timeout job", run: "background" } as never, ctxWith(events) as never);
     const id = registry.list()[0]!.sessionId;
     await registry.wait(id);
 
@@ -158,15 +141,12 @@ describe("task tool — background dispatch", () => {
   it("refuses background when no registry is wired", async () => {
     const mock = makeDeferredRunner();
     taskTool.runner = mock.runner;
-    taskTool._sem = undefined;
-    taskTool._spawned = 0;
+    taskTool.admission = undefined;
+
     taskTool._runSeq = 0;
     taskTool.backgroundRegistry = undefined;
     const events: Event[] = [];
-    const r = await taskTool.execute(
-      { objective: "x", run: "background" } as never,
-      ctxWith(events) as never,
-    );
+    const r = await taskTool.execute({ objective: "x", run: "background" } as never, ctxWith(events) as never);
     expect(r.isError).toBe(true);
     expect(r.content).toMatch(/not available/);
   });
@@ -185,7 +165,10 @@ describe("task tool — background dispatch", () => {
     resetTool(registry);
     const events: Event[] = [];
     const r = await taskTool.execute(
-      { tasks: [{ objective: "x" }, { objective: "y" }], run: "background" } as never,
+      {
+        tasks: [{ objective: "x" }, { objective: "y" }],
+        run: "background",
+      } as never,
       ctxWith(events) as never,
     );
     expect(r.content).toMatch(/sub-agents finished/);
@@ -267,18 +250,12 @@ describe("background sub-agent control via task action", () => {
       controller,
       done: mock.runner.run({ objective: "o", cwd: "/tmp" }),
     });
-    const r = await tool.execute(
-      { action: "interrupt", session_id: "sub_i" } as never,
-      {} as never,
-    );
+    const r = await tool.execute({ action: "interrupt", session_id: "sub_i" } as never, {} as never);
     expect(r.content).toMatch(/interrupting/);
     expect(aborted).toBe(true);
     expect(registry.get("sub_i")!.status).toBe("interrupted");
 
-    const r2 = await tool.execute(
-      { action: "interrupt", session_id: "sub_i" } as never,
-      {} as never,
-    );
+    const r2 = await tool.execute({ action: "interrupt", session_id: "sub_i" } as never, {} as never);
     expect(r2.isError).toBe(true);
     expect(r2.content).toMatch(/already interrupted/);
     mock.finish({ conclusion: "x", steps: 0, ok: false });
@@ -290,10 +267,7 @@ describe("background sub-agent control via task action", () => {
     const w = await tool.execute({ action: "wait", session_id: "nope" } as never, {} as never);
     expect(w.isError).toBe(true);
     expect(w.content).toMatch(/No background sub-agent/);
-    const i = await tool.execute(
-      { action: "interrupt", session_id: "nope" } as never,
-      {} as never,
-    );
+    const i = await tool.execute({ action: "interrupt", session_id: "nope" } as never, {} as never);
     expect(i.isError).toBe(true);
     expect(i.content).toMatch(/No background sub-agent/);
   });

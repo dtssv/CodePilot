@@ -24,7 +24,11 @@ function tool(over: Partial<ToolRow> = {}): ToolRow {
 
 // Three finished steps — above the auto-open threshold, so the group folds.
 function group(): ToolRow[] {
-  return [tool({ id: "t1" }), tool({ id: "t2", name: "read_file", input: { path: "x" }, result: "y" }), tool({ id: "t3", name: "read_file", input: { path: "z" }, result: "w" })];
+  return [
+    tool({ id: "t1" }),
+    tool({ id: "t2", name: "read_file", input: { path: "x" }, result: "y" }),
+    tool({ id: "t3", name: "read_file", input: { path: "z" }, result: "w" }),
+  ];
 }
 
 function renderGroup(search: { query: string; caseSensitive: boolean } | undefined): string {
@@ -32,7 +36,10 @@ function renderGroup(search: { query: string; caseSensitive: boolean } | undefin
     React.createElement(
       TranscriptSearchContext.Provider,
       { value: search },
-      React.createElement(StepGroup, { items: group().map((tool) => ({ type: "tool" as const, tool })), live: false }),
+      React.createElement(StepGroup, {
+        items: group().map((tool) => ({ type: "tool" as const, tool })),
+        live: false,
+      }),
     ),
   );
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { detectBlockedSleepPattern, bashTool } from "@codepilot/tools/bash.js";
-import type { ToolContext } from "@codepilot/toolkernel/types.js";
+import type { ToolContext } from "@codepilot/kernel/types.js";
 
 describe("detectBlockedSleepPattern", () => {
   it("blocks bare sleep ≥2s", () => {
@@ -27,10 +27,9 @@ describe("detectBlockedSleepPattern", () => {
 
 describe("bash tool sleep gate", () => {
   it("refuses foreground sleep ≥2s", async () => {
-    const r = await bashTool.execute(
-      { command: "sleep 5" },
-      { cwd: "/tmp" } as unknown as ToolContext,
-    );
+    const r = await bashTool.execute({ command: "sleep 5" }, {
+      cwd: "/tmp",
+    } as unknown as ToolContext);
     expect(r.isError).toBe(true);
     expect(r.content).toMatch(/Blocked:.*sleep 5/);
     expect(r.content).toMatch(/run_in_background/);

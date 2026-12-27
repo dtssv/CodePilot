@@ -1,22 +1,20 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { killAllJobs } from "@codepilot/core";
-import { detectWebRoot } from "../agent-app.js";
+import { detectWebRoot } from "../agentApp.js";
 import { startServer } from "../server.js";
-import { materializeEmbeddedWeb } from "../web-embed.js";
+import { materializeEmbeddedWeb } from "../webEmbed.js";
 import { startWebSocketServer } from "../ws.js";
 
-export async function cmdServe(
-  flags: Record<string, string | boolean>,
-): Promise<number> {
+export async function cmdServe(flags: Record<string, string | boolean>): Promise<number> {
   // --daemon is the shared-engine mode used by IDE plugins: WebSocket + lockfile,
   // no browser open, exit after last client + idle grace.
-  if (flags["daemon"] === true) {
+  if (flags.daemon === true) {
     flags = { ...flags, web: true, "no-open": true, daemon: true };
   }
-  if (flags["web"] !== true) {
+  if (flags.web !== true) {
     const handle = await startServer();
- // Wait until stdin closes.
+    // Wait until stdin closes.
     await handle.peer.loopDone;
     await killAllJobs().catch(() => {});
     return 0;
@@ -27,50 +25,52 @@ export async function cmdServe(
 /** Fixed default for `serve --web` so bookmarks / scripts stay stable. */
 const DEFAULT_WEB_PORT = 18765;
 
-/**
- * `codepilot serve --web`: protocol over WebSocket for browser clients.
- * Prints the token-bearing URL to stdout and runs until interrupted.
- */
-export async function cmdServeWeb(
-  flags: Record<string, string | boolean>,
-): Promise<number> {
-  const portFlag = flags["port"];
-  const port =
-    typeof portFlag === "string" ? Number(portFlag) : DEFAULT_WEB_PORT;
+interface ServeWebTarget {
+  port: number;
+  host: string | undefined;
+  token: string | undefined;
+  socketPath: string | undefined;
+  noAuth: boolean;
+  allowOrigin: string | boolean | undefined;
+  webRoot: string | undefined;
+  daemonMode: boolean;
+}
+
+async function resolveServeWebTarget(flags: Record<string, string | boolean>): Promise<{ target: ServeWebTarget } | { exitCode: number }> {
+  const portFlag = flags.port;
+  const port = typeof portFlag === "string" ? Number(portFlag) : DEFAULT_WEB_PORT;
   if (!Number.isInteger(port) || port < 0) {
     process.stderr.write(`invalid --port: ${String(portFlag)}\n`);
-    return 2;
+    return { exitCode: 2 };
   }
-  const host = typeof flags["host"] === "string" ? flags["host"] : undefined;
-  const token = typeof flags["token"] === "string" ? flags["token"] : undefined;
- // --socket <path> (or bare for the default): listen on a unix domain socket
- // instead of TCP. Mutually exclusive with explicit --port/--host — those
- // only mean something for a network bind.
-  const socketFlag = flags["socket"];
+  const host = typeof flags.host === "string" ? flags.host : undefined;
+  const token = typeof flags.token === "string" ? flags.token : undefined;
+  // --socket <path> (or bare for the default): listen on a unix domain socket
+  // instead of TCP. Mutually exclusive with explicit --port/--host — those
+  // only mean something for a network bind.
+  const socketFlag = flags.socket;
   let socketPath: string | undefined;
   if (socketFlag !== undefined && socketFlag !== false) {
     if (typeof portFlag === "string" || host !== undefined) {
       process.stderr.write("--socket cannot be combined with --port/--host — pick one transport\n");
-      return 2;
+      return { exitCode: 2 };
     }
-    const { defaultDaemonSocketPath } = await import("../serve-info.js");
+    const { defaultDaemonSocketPath } = await import("../serveInfo.js");
     socketPath = socketFlag === true ? defaultDaemonSocketPath() : String(socketFlag);
     if (!socketPath.startsWith("/")) {
       process.stderr.write(`--socket: path must be absolute (got: ${socketPath})\n`);
-      return 2;
+      return { exitCode: 2 };
     }
     // Stale-socket hygiene: a crashed daemon leaves the file behind and the
     // bind would fail EADDRINUSE. Unlink only when no LIVE daemon claims it —
     // the serve.json pid check is the ownership evidence; unlinking a live
     // socket would sever every attached client.
     if (existsSync(socketPath)) {
-      const { readLiveServeInfo } = await import("../serve-info.js");
+      const { readLiveServeInfo } = await import("../serveInfo.js");
       const live = await readLiveServeInfo();
       if (live && live.socketPath === socketPath) {
-        process.stderr.write(
-          `[serve] a live CodePilot daemon (pid ${live.pid}) already holds ${socketPath} — attach instead of binding again\n`,
-        );
-        return 1;
+        process.stderr.write(`[serve] a live CodePilot daemon (pid ${live.pid}) already holds ${socketPath} — attach instead of binding again\n`);
+        return { exitCode: 1 };
       }
       const { unlinkSync } = await import("node:fs");
       unlinkSync(socketPath);
@@ -78,39 +78,60 @@ export async function cmdServeWeb(
   }
   const noAuth = flags["no-auth"] === true;
   const allowOrigin = flags["allow-origin"];
- // --web-root serves the built SPA (apps/web/dist) over plain HTTP on the
- // same port. "true" (bare --web-root) auto-detects apps/web/dist relative
- // to this package (installed layout: <pkg>/apps/web/dist next to
- // <pkg>/packages/protocol).
+  // --web-root serves the built SPA (apps/web/dist) over plain HTTP on the
+  // same port. "true" (bare --web-root) auto-detects apps/web/dist relative
+  // to this package (installed layout: <pkg>/apps/web/dist next to
+  // <pkg>/packages/protocol).
   const webRootFlag = flags["web-root"];
   let webRoot: string | undefined;
   if (webRootFlag === true) {
     // Prefer the SPA embedded in this binary; fall back to the filesystem
     // layout (source / npm) when nothing is embedded.
     webRoot = materializeEmbeddedWeb() ?? detectWebRoot("--web-root");
-    if (!webRoot) return 2;
+    if (!webRoot) return { exitCode: 2 };
   } else if (typeof webRootFlag === "string") {
     if (!existsSync(join(webRootFlag, "index.html"))) {
       process.stderr.write(`--web-root: no index.html at ${webRootFlag}\n`);
-      return 2;
+      return { exitCode: 2 };
     }
     webRoot = webRootFlag;
   }
 
- // Binding beyond loopback exposes an agent that can run shell commands, so
- // it has to be paired with a token. Refuse rather than warn.
+  // Binding beyond loopback exposes an agent that can run shell commands, so
+  // it has to be paired with a token. Refuse rather than warn.
   if (noAuth && host !== undefined && host !== "127.0.0.1" && host !== "localhost") {
     process.stderr.write(
-      `refusing --no-auth with --host ${host}: that would let anyone who can ` +
-        `reach this port run commands as you. Drop --no-auth, or bind loopback.\n`,
+      `refusing --no-auth with --host ${host}: that would let anyone who can reach this port run commands as you. Drop --no-auth, or bind loopback.\n`,
     );
-    return 2;
+    return { exitCode: 2 };
   }
 
-  const daemonMode = flags["daemon"] === true;
+  return {
+    target: {
+      port,
+      host,
+      token,
+      socketPath,
+      noAuth,
+      allowOrigin,
+      webRoot,
+      daemonMode: flags.daemon === true,
+    },
+  };
+}
+
+/**
+ * `codepilot serve --web`: protocol over WebSocket for browser clients.
+ * Prints the token-bearing URL to stdout and runs until interrupted.
+ */
+export async function cmdServeWeb(flags: Record<string, string | boolean>): Promise<number> {
+  const resolved = await resolveServeWebTarget(flags);
+  if ("exitCode" in resolved) return resolved.exitCode;
+  const { port, host, token, socketPath, noAuth, allowOrigin, webRoot, daemonMode } = resolved.target;
+
   /** After the last WebSocket client leaves, wait this long then exit (daemon only). */
-  const IDLE_GRACE_MS = 30_000;
-  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  const idleOverride = Number(process.env.CODEPILOT_SERVE_IDLE_MS);
+  const IDLE_GRACE_MS = Number.isFinite(idleOverride) && idleOverride > 0 ? idleOverride : 30_000;
   let shuttingDown = false;
 
   // Idle-exit with scheduler keep-alive: when the last client disconnects we
@@ -118,14 +139,91 @@ export async function cmdServeWeb(
   // PENDING scheduled tasks (enabled, not paused, not expired), shutting down
   // would mean "installed but never runs" — so we keep the daemon alive and
   // re-check later instead. With no pending tasks the daemon idle-exits as usual.
-  const armIdleShutdown = (): void => {
+  const idleShutdown = createIdleShutdownController(IDLE_GRACE_MS, () => shuttingDown);
+
+  // Identity recorded in each session's write-lease lock file so a second
+  // process trying to open the same session can be redirected to attach to THIS
+  // daemon as a subscriber. The url is filled in after the handle resolves (it
+  // needs the bound port); the lock identity object is shared by reference with
+  // the server options, which acceptConnection reads fresh per connection.
+  const lockIdentity: {
+    host?: string | undefined;
+    url?: string | undefined;
+    token?: string | undefined;
+  } = {
+    host: "daemon",
+    ...(token ? { token } : {}),
+  };
+
+  const started = await startServeWebSocketServer({
+    lockIdentity,
+    port,
+    host,
+    socketPath,
+    token,
+    noAuth,
+    webRoot,
+    allowOrigin,
+    daemonMode,
+    onConnection: ({ count }) => {
+      process.stderr.write(`[serve] clients: ${count}\n`);
+      if (!daemonMode) return;
+      idleShutdown.clear();
+      if (count === 0 && !shuttingDown) {
+        idleShutdown.arm();
+      }
+    },
+  });
+  if ("exitCode" in started) return started.exitCode;
+  const { handle } = started;
+
+  await announceServeStartup(handle, webRoot, flags, daemonMode, lockIdentity);
+
+  // Advertise this server so `codepilot chat` / `codepilot-tui` / IDE plugins can
+  // detect it and attach (follow the same sessions) instead of starting a second engine.
+  const { reassert, clearServeInfo } = await publishServeInfo(handle, daemonMode);
+
+  launchBootBackgroundTasks();
+
+  // Idle / scheduled tasks: run when no live session is busy.
+  const scheduler = await startServeScheduler();
+
+  // Daemon: arm idle-exit immediately when no client is attached yet. Without
+  // this, a freshly spawned daemon (install restart, desktop not open) never
+  // sees a connect→disconnect edge and would run forever.
+  if (daemonMode && handle.connectionCount() === 0 && !shuttingDown) {
+    idleShutdown.arm();
+  }
+
+  await waitForServeShutdown({
+    handle,
+    scheduler,
+    reassert,
+    idleShutdown,
+    clearServeInfo,
+    beginShutdown: () => {
+      if (shuttingDown) return false;
+      shuttingDown = true;
+      return true;
+    },
+  });
+  await clearServeInfo();
+  return 0;
+}
+
+function createIdleShutdownController(graceMs: number, isShuttingDown: () => boolean): { arm: () => void; clear: () => void } {
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  const clear = (): void => {
     if (idleTimer) {
       clearTimeout(idleTimer);
       idleTimer = null;
     }
+  };
+  const arm = (): void => {
+    clear();
     idleTimer = setTimeout(() => {
       void (async () => {
-        if (shuttingDown) return;
+        if (isShuttingDown()) return;
         let pending = false;
         try {
           const { hasPendingScheduledTasks } = await import("@codepilot/core");
@@ -134,32 +232,48 @@ export async function cmdServeWeb(
           /* fail-soft: if we can't read the store, don't block shutdown */
         }
         if (pending) {
-          process.stderr.write(
-            `[serve] no clients, but scheduled tasks pending — staying alive for the scheduler\n`,
-          );
-          armIdleShutdown();
+          process.stderr.write(`[serve] no clients, but scheduled tasks pending — staying alive for the scheduler\n`);
+          arm();
           return;
         }
-        process.stderr.write(
-          `[serve] no clients for ${IDLE_GRACE_MS / 1000}s — shutting down daemon\n`,
-        );
+        try {
+          const { anyLiveSessionBusy } = await import("../server.js");
+          if (anyLiveSessionBusy()) {
+            process.stderr.write(`[serve] no clients, but a turn is still running — staying alive\n`);
+            arm();
+            return;
+          }
+        } catch {
+          /* if busy state cannot be read, do not exit out from under a turn */
+          arm();
+          return;
+        }
+        process.stderr.write(`[serve] no clients for ${graceMs / 1000}s — shutting down daemon\n`);
         process.emit("SIGTERM");
       })();
-    }, IDLE_GRACE_MS);
+    }, graceMs);
     idleTimer.unref?.();
   };
+  return { arm, clear };
+}
 
-  // Identity recorded in each session's write-lease lock file so a second
-  // process trying to open the same session can be redirected to attach to THIS
-  // daemon as a subscriber. The url is filled in after the handle resolves (it
-  // needs the bound port); the lock identity object is shared by reference with
-  // the server options, which acceptConnection reads fresh per connection.
-  const lockIdentity: { host?: string; url?: string; token?: string } = {
-    host: "daemon",
-    ...(token ? { token } : {}),
+async function startServeWebSocketServer(input: {
+  lockIdentity: {
+    host?: string | undefined;
+    url?: string | undefined;
+    token?: string | undefined;
   };
-
-  let handle: Awaited<ReturnType<typeof startWebSocketServer>>;
+  port: number;
+  host: string | undefined;
+  socketPath: string | undefined;
+  token: string | undefined;
+  noAuth: boolean;
+  webRoot: string | undefined;
+  allowOrigin: string | boolean | undefined;
+  daemonMode: boolean;
+  onConnection: (info: { count: number }) => void;
+}): Promise<{ handle: Awaited<ReturnType<typeof startWebSocketServer>> } | { exitCode: number }> {
+  const { lockIdentity, port, host, socketPath, token, noAuth, webRoot, allowOrigin, daemonMode, onConnection } = input;
   try {
     // The tunnel proxy shares this listener when the browser feature shares
     // the daemon network position. Config is read once at startup — a tunnel
@@ -168,12 +282,11 @@ export async function cmdServeWeb(
     try {
       const { loadConfig } = await import("@codepilot/core");
       const startupConfig = await loadConfig(process.cwd());
-      browserTunnel =
-        startupConfig.browser?.enabled === true && startupConfig.browser?.tunnel !== false;
+      browserTunnel = startupConfig.browser?.enabled === true && startupConfig.browser?.tunnel !== false;
     } catch {
       browserTunnel = false;
     }
-    handle = await startWebSocketServer({
+    const handle = await startWebSocketServer({
       lockIdentity,
       port,
       host,
@@ -184,55 +297,44 @@ export async function cmdServeWeb(
       // loopback-only discovery guard (readLiveServeInfo) keeps working and
       // local clients attach over loopback. The LAN bind remains reachable for
       // phone remote control via the QR's LAN IP.
-      advertiseHost:
-        daemonMode && host !== undefined && host !== "127.0.0.1" && host !== "localhost"
-          ? "127.0.0.1"
-          : undefined,
+      advertiseHost: daemonMode && host !== undefined && host !== "127.0.0.1" && host !== "localhost" ? "127.0.0.1" : undefined,
       token,
       auth: noAuth ? "none" : "token",
       staticRoot: webRoot,
-      allowedOrigins:
-        typeof allowOrigin === "string" ? allowOrigin.split(",").map((s) => s.trim()) : undefined,
-      onConnection: ({ count }) => {
-        process.stderr.write(`[serve] clients: ${count}\n`);
-        if (!daemonMode) return;
-        if (idleTimer) {
-          clearTimeout(idleTimer);
-          idleTimer = null;
-        }
-        if (count === 0 && !shuttingDown) {
-          armIdleShutdown();
-        }
-      },
+      allowedOrigins: typeof allowOrigin === "string" ? allowOrigin.split(",").map((s) => s.trim()) : undefined,
+      onConnection,
     });
+    return { handle };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (port !== 0 && /EADDRINUSE|address already in use/i.test(msg)) {
       // Another CodePilot already holds the port — clients should attach via
       // ~/.codepilot/serve.json instead of starting a second bind.
-      const { readLiveServeInfo } = await import("../serve-info.js");
+      const { readLiveServeInfo } = await import("../serveInfo.js");
       const live = await readLiveServeInfo();
       if (live) {
-        process.stderr.write(
-          `[serve] port ${port} already in use by a live CodePilot at ${live.url} — attach to it instead of binding again\n`,
-        );
+        process.stderr.write(`[serve] port ${port} already in use by a live CodePilot at ${live.url} — attach to it instead of binding again\n`);
       } else {
-        process.stderr.write(
-          `[serve] port ${port} is already in use — stop the other process or pass --port N\n`,
-        );
+        process.stderr.write(`[serve] port ${port} is already in use — stop the other process or pass --port N\n`);
       }
-      return 2;
+      return { exitCode: 2 };
     }
     throw err;
   }
+}
 
-  const pageUrl = webRoot
-    ? (await import("../agent-app.js")).webPageUrl(
-        handle.host,
-        handle.port,
-        handle.token,
-      )
-    : undefined;
+async function announceServeStartup(
+  handle: Awaited<ReturnType<typeof startWebSocketServer>>,
+  webRoot: string | undefined,
+  flags: Record<string, string | boolean>,
+  daemonMode: boolean,
+  lockIdentity: {
+    host?: string | undefined;
+    url?: string | undefined;
+    token?: string | undefined;
+  },
+): Promise<void> {
+  const pageUrl = webRoot ? (await import("../agentApp.js")).webPageUrl(handle.host, handle.port, handle.token) : undefined;
 
   // Now that the port is bound, record this daemon's attach url in the shared
   // lock-identity object so session lock files written from here carry a usable
@@ -243,32 +345,36 @@ export async function cmdServeWeb(
   process.stderr.write(
     `[serve] CodePilot protocol on ws://${handle.host}:${handle.port}` +
       (daemonMode ? " (daemon)\n" : "\n") +
-      (pageUrl
-        ? `[serve] web UI: ${pageUrl.replace(/([?&]token=)[^&]*/g, "$1…")}\n`
-        : "") +
-      (handle.token
-        ? `[serve] token: ${handle.token}\n`
-        : `[serve] AUTH DISABLED — anything that can reach this port can run commands\n`),
+      (pageUrl ? `[serve] web UI: ${pageUrl.replace(/([?&]token=)[^&]*/g, "$1…")}\n` : "") +
+      (handle.token ? `[serve] token: ${handle.token}\n` : `[serve] AUTH DISABLED — anything that can reach this port can run commands\n`),
   );
 
   if (pageUrl && flags["no-open"] !== true) {
-    const { openBrowser } = await import("../agent-app.js");
+    const { openBrowser } = await import("../agentApp.js");
     openBrowser(pageUrl);
     process.stderr.write(`[serve] opened browser\n`);
   }
+}
 
- // Advertise this server so `codepilot chat` / `codepilot-tui` / IDE plugins can
- // detect it and attach (follow the same sessions) instead of starting a second engine.
-  const { writeServeInfo, clearServeInfo } = await import("../serve-info.js");
+async function publishServeInfo(
+  handle: Awaited<ReturnType<typeof startWebSocketServer>>,
+  daemonMode: boolean,
+): Promise<{
+  reassert: ReturnType<typeof setInterval> | null;
+  clearServeInfo: () => Promise<void>;
+}> {
+  const { writeServeInfo, clearServeInfo } = await import("../serveInfo.js");
   let version: string | undefined;
   try {
     const { createRequire } = await import("node:module");
     const req = createRequire(import.meta.url);
-    version = (req("../package.json") as { version?: string }).version;
+    version = (req("../package.json") as { version?: string | undefined }).version;
   } catch {
     /* optional */
   }
   const { BUILD_TIME, BUILD_SHA } = await import("../buildInfo.js");
+  const { readProcessIdentity } = await import("../processIdentity.js");
+  const self = readProcessIdentity(process.pid);
   const serveInfo = {
     url: handle.url,
     token: handle.token ?? "",
@@ -277,6 +383,7 @@ export async function cmdServeWeb(
     port: handle.port,
     ...(handle.socketPath ? { socketPath: handle.socketPath } : {}),
     startedAt: new Date().toISOString(),
+    ...(self ? { procStart: self.started, executable: self.executable } : {}),
     version,
     // Always advertise — even 0 (dev build) — so clients can distinguish a
     // dev daemon (never auto-replaced) from a legacy one (no field at all).
@@ -289,14 +396,16 @@ export async function cmdServeWeb(
   // up dead-pid files); without this, a live daemon would stay undiscoverable
   // and hold its port with no way for clients to learn its token. Cheap, so
   // keep it frequent; unref so it never keeps the process alive on its own.
-  const reassert =
-    daemonMode
-      ? setInterval(() => {
-          void writeServeInfo(serveInfo);
-        }, 5_000)
-      : null;
+  const reassert = daemonMode
+    ? setInterval(() => {
+        void writeServeInfo(serveInfo);
+      }, 5_000)
+    : null;
   reassert?.unref?.();
+  return { reassert, clearServeInfo };
+}
 
+function launchBootBackgroundTasks(): void {
   // Boot-time crash recovery: seal sessions left in-flight by a crashed daemon
   // to clean idle (side-effect-safe results for orphaned tool calls + recovery
   // hint). Seal-and-idle by default — re-entering the loop unattended is
@@ -306,22 +415,55 @@ export async function cmdServeWeb(
   // delays startup.
   void (async () => {
     try {
-      const { loadConfig, recoverSuspendedSessions } = await import("@codepilot/core");
+      const { loadConfig, recoverSuspendedSessions, listSessions, readSessionEventsWithFork, createSession } = await import("@codepilot/core");
       const { autoResumeOnSealed } = await import("../server/autoResumeSweep.js");
       const cfg = await loadConfig(process.cwd()).catch(() => undefined);
-      if (cfg?.sessions?.reconcileOnBoot === false) return;
-      const autoResume = cfg?.sessions?.resumeOnRestart === true;
-      const summary = await recoverSuspendedSessions({
-        config: cfg,
-        // opt-out: no callback at all — sessions seal to idle and wait for a manual Continue.
-        ...(autoResume ? { onSealed: autoResumeOnSealed() } : {}),
-      });
-      if (summary.sealed > 0) {
-        process.stderr.write(
-          `[serve] reconcile: sealed ${summary.sealed} interrupted session(s)` +
-            ` (scanned ${summary.scanned}, skipped ${summary.skipped}): ` +
-            `${summary.recovered.map((r) => r.id).join(", ")}\n`,
-        );
+      if (cfg?.sessions?.reconcileOnBoot !== false) {
+        try {
+          const autoResume = cfg?.sessions?.resumeOnRestart === true;
+          const summary = await recoverSuspendedSessions({
+            config: cfg,
+            // opt-out: no callback at all — sessions seal to idle and wait for a manual Continue.
+            ...(autoResume ? { onSealed: autoResumeOnSealed() } : {}),
+          });
+          if (summary.sealed > 0) {
+            process.stderr.write(
+              `[serve] reconcile: sealed ${summary.sealed} interrupted session(s)` +
+                ` (scanned ${summary.scanned}, skipped ${summary.skipped}): ` +
+                `${summary.recovered.map((r) => r.id).join(", ")}\n`,
+            );
+          }
+        } catch {
+          /* fail-soft: a suspended-session reconcile error must not skip goal recovery */
+        }
+      }
+      // Goal-loop restart recovery: unfinished goals resume under their
+      // original goalId/round/stall counters, or are explicitly sealed as
+      // terminated when they cannot be resumed.
+      try {
+        const { recoverUnfinishedGoalsOnBoot, recordPendingGoal } = await import("../server/liveSessions.js");
+        const goals = await recoverUnfinishedGoalsOnBoot({
+          listSessions: async () => (await listSessions()).map((s) => ({ id: s.id, cwd: s.cwd })),
+          readEvents: async (id) => await readSessionEventsWithFork(id),
+          loadSession: async (candidate) => {
+            const cwd = candidate.cwd && candidate.cwd !== "(unknown)" ? candidate.cwd : process.cwd();
+            const sessionConfig = await loadConfig(cwd).catch(() => undefined);
+            return await createSession({
+              cwd,
+              ...(sessionConfig ? { config: sessionConfig } : {}),
+              sessionId: candidate.id,
+              onGoalRequest: (req) => recordPendingGoal(undefined, candidate.id, req),
+            });
+          },
+          log: (line) => process.stderr.write(`[serve] goal-recovery: ${line}\n`),
+        });
+        if (goals.resumed.length > 0 || goals.terminated.length > 0) {
+          process.stderr.write(
+            `[serve] goal-recovery: resumed ${goals.resumed.length}, terminated ${goals.terminated.length}` + ` (skipped ${goals.skipped.length})\n`,
+          );
+        }
+      } catch {
+        /* fail-soft: goal recovery is best-effort, never blocks the daemon */
       }
     } catch {
       /* fail-soft: recovery is best-effort, never blocks the daemon */
@@ -333,21 +475,15 @@ export async function cmdServeWeb(
   // Fail-soft, background, run once.
   void (async () => {
     try {
-      const { loadConfig, sweepSessionRetention, compressColdSessions } = await import(
-        "@codepilot/core"
-      );
+      const { loadConfig, sweepSessionRetention, compressColdSessions } = await import("@codepilot/core");
       const cfg = await loadConfig(process.cwd()).catch(() => undefined);
       const retention = await sweepSessionRetention({ config: cfg });
       if (retention.deleted.length > 0) {
-        process.stderr.write(
-          `[serve] retention: deleted ${retention.deleted.length} old session(s)\n`,
-        );
+        process.stderr.write(`[serve] retention: deleted ${retention.deleted.length} old session(s)\n`);
       }
       const cold = await compressColdSessions({ config: cfg });
       if (cold.compressed.length > 0) {
-        process.stderr.write(
-          `[serve] cold-store: compressed ${cold.compressed.length} inactive session(s)\n`,
-        );
+        process.stderr.write(`[serve] cold-store: compressed ${cold.compressed.length} inactive session(s)\n`);
       }
     } catch {
       /* fail-soft: housekeeping is best-effort, never blocks the daemon */
@@ -358,9 +494,7 @@ export async function cmdServeWeb(
   // configured cadence. Sequential self-scheduling (never overlapping), and
   // every failure only delays the next run.
   void (async () => {
-    const { loadConfig, sweepArtifactStores, artifactSweepIntervalMs } = await import(
-      "@codepilot/core"
-    );
+    const { loadConfig, sweepArtifactStores, artifactSweepIntervalMs } = await import("@codepilot/core");
     const run = async () => {
       try {
         const cfg = await loadConfig(process.cwd()).catch(() => undefined);
@@ -385,8 +519,9 @@ export async function cmdServeWeb(
     };
     void loop();
   })();
+}
 
-  // Idle / scheduled tasks: run when no live session is busy.
+async function startServeScheduler() {
   const { startSchedulerWatcher, createSession, runScheduledShellCommand } = await import("@codepilot/core");
   const { anyLiveSessionBusy, deliverScheduledFollowup } = await import("../server.js");
   let idleSince = Date.now();
@@ -406,7 +541,10 @@ export async function cmdServeWeb(
       if (task.delivery && task.delivery !== "new_session") {
         return deliverScheduledFollowup(task.delivery.sessionId, task.prompt, async (id) => {
           try {
-            const session = await createSession({ cwd: task.cwd, sessionId: id });
+            const session = await createSession({
+              cwd: task.cwd,
+              sessionId: id,
+            });
             return { session, dispose: () => session.lifecycle.dispose() };
           } catch {
             return null;
@@ -442,8 +580,8 @@ export async function cmdServeWeb(
           try {
             const events = session.history.getEvents() as Array<{
               type: string;
-              role?: string;
-              content?: Array<{ type: string; text?: string }>;
+              role?: string | undefined;
+              content?: Array<{ type: string; text?: string | undefined }> | undefined;
             }>;
             for (let i = events.length - 1; i >= 0; i--) {
               const ev = events[i]!;
@@ -475,24 +613,23 @@ export async function cmdServeWeb(
     },
   });
   process.stderr.write(`[serve] scheduler watching idle/scheduled tasks\n`);
+  return scheduler;
+}
 
-  // Daemon: arm idle-exit immediately when no client is attached yet. Without
-  // this, a freshly spawned daemon (install restart, desktop not open) never
-  // sees a connect→disconnect edge and would run forever.
-  if (daemonMode && handle.connectionCount() === 0 && !shuttingDown) {
-    armIdleShutdown();
-  }
-
+async function waitForServeShutdown(input: {
+  handle: Awaited<ReturnType<typeof startWebSocketServer>>;
+  scheduler: Awaited<ReturnType<typeof startServeScheduler>>;
+  reassert: ReturnType<typeof setInterval> | null;
+  idleShutdown: { clear: () => void };
+  clearServeInfo: () => Promise<void>;
+  beginShutdown: () => boolean;
+}): Promise<void> {
+  const { handle, scheduler, reassert, idleShutdown, clearServeInfo, beginShutdown } = input;
   await new Promise<void>((resolve) => {
-    const stop = (): void => {
-      if (shuttingDown) return;
-      shuttingDown = true;
+    const finishStop = (): void => {
       scheduler.stop();
       if (reassert) clearInterval(reassert);
-      if (idleTimer) {
-        clearTimeout(idleTimer);
-        idleTimer = null;
-      }
+      idleShutdown.clear();
       // Tear the server down FIRST, then drop the discovery file. Clearing
       // serve.json before close lets a hung socket (http.close never resolving)
       // strand a process that still holds the port but is no longer
@@ -508,9 +645,21 @@ export async function cmdServeWeb(
         void clearServeInfo().finally(() => resolve());
       });
     };
+    const stop = (): void => {
+      if (!beginShutdown()) return;
+      void (async () => {
+        try {
+          const { anyLiveSessionBusy } = await import("../server.js");
+          while (anyLiveSessionBusy()) {
+            await new Promise((r) => setTimeout(r, 200));
+          }
+        } catch {
+          /* proceed: a failed busy check must not wedge shutdown forever */
+        }
+        finishStop();
+      })();
+    };
     process.once("SIGINT", stop);
     process.once("SIGTERM", stop);
   });
-  await clearServeInfo();
-  return 0;
 }

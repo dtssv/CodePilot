@@ -1,8 +1,8 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { withWriteLocks, __resetWriteLocksForTests } from "@codepilot/tools/writeLock.js";
-import { acquireCrossProcessWriteLock } from "@codepilot/tools/writeLockCrossProcess.js";
+import { withWriteLocks, __resetWriteLocksForTests } from "../src/writeLock.js";
+import { acquireCrossProcessWriteLock } from "../src/writeLockCrossProcess.js";
 
-vi.mock("@codepilot/tools/writeLockCrossProcess.js", () => ({
+vi.mock("../src/writeLockCrossProcess.js", () => ({
   acquireCrossProcessWriteLock: vi.fn(),
 }));
 
@@ -22,9 +22,7 @@ describe("withWriteLocks cross-process rollback", () => {
       })
       .mockRejectedValueOnce(new Error("lock contention timeout"));
 
-    await expect(
-      withWriteLocks(["/tmp/lock2", "/tmp/lock1"], async () => "never reached"),
-    ).rejects.toThrow(/lock contention timeout/);
+    await expect(withWriteLocks(["/tmp/lock2", "/tmp/lock1"], async () => "never reached")).rejects.toThrow(/lock contention timeout/);
     expect(released).toEqual(["first"]);
   });
 
@@ -35,8 +33,6 @@ describe("withWriteLocks cross-process rollback", () => {
       })
       .mockRejectedValueOnce(new Error("acquire broke"));
 
-    await expect(
-      withWriteLocks(["/tmp/lock1", "/tmp/lock2"], async () => "never"),
-    ).rejects.toThrow(/acquire broke/);
+    await expect(withWriteLocks(["/tmp/lock1", "/tmp/lock2"], async () => "never")).rejects.toThrow(/acquire broke/);
   });
 });

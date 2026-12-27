@@ -68,7 +68,10 @@ function alreadyTruncated(value: string): boolean {
  */
 export function truncateToolCallInput(
   input: unknown,
-  opts: { artifactRef?: string; maxSerializedChars?: number } = {},
+  opts: {
+    artifactRef?: string | undefined;
+    maxSerializedChars?: number | undefined;
+  } = {},
 ): unknown {
   const max = opts.maxSerializedChars ?? TOOL_INPUT_SPILL_CHARS;
   if (measureToolInputChars(input) <= max) return input;
@@ -93,7 +96,9 @@ export function truncateToolCallInput(
     };
   }
 
-  const out: Record<string, unknown> = { ...(input as Record<string, unknown>) };
+  const out: Record<string, unknown> = {
+    ...(input as Record<string, unknown>),
+  };
   const shrinkKey = (key: string): void => {
     const v = out[key];
     if (typeof v !== "string" || v.length <= TOOL_INPUT_FIELD_HEAD + TOOL_INPUT_FIELD_TAIL) return;
@@ -112,7 +117,7 @@ export function truncateToolCallInput(
 
 export type SpillToolCallInputResult = {
   input: unknown;
-  artifactRef?: string;
+  artifactRef?: string | undefined;
   spilled: boolean;
   originalChars: number;
 };

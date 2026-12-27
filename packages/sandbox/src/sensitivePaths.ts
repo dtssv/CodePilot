@@ -3,39 +3,16 @@
 // layer (assertPathAllowed validates paths before I/O). Pure Node;
 // dependency-free; never throws from detection.
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { realpath } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
-import type { SandboxConfig } from "@codepilot/contracts/permissions.js";
-import { filterSpuriousWritablePaths } from "@codepilot/paths/deliveryRoots.js";
-import { projectStatePath } from "@codepilot/paths/projectState.js";
-import { detectSandboxBackend, slirp4netnsPath } from "./backend.js";
-import { isUnder, join2, normPath } from "./pathUtils.js";
-import { parseShell } from "./shellParse.js";
-import {
-  type DangerCheck,
-  type PathCheckResult,
-  type ResolvedSandbox,
-  SANDBOX_PROMPT_EXTRA_ROOTS_CAP,
-  type SandboxBackend,
-  type SandboxMode,
-} from "@codepilot/contracts/sandbox.js";
+import { readdirSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, isAbsolute, resolve, sep } from "node:path";
+import { projectStatePath } from "@codepilot/platform/projectState.js";
+
+import { isUnder, join2 } from "./pathUtils.js";
 
 // ---------------------------------------------------------------------------
 // Layer 2: file-tool path guard
 // ---------------------------------------------------------------------------
-
-
-export const CODEPILOT_CONTROL_FILES = [
-  "config.json",
-  "mcp.json",
-  "mcp-trust.json",
-  "plugins",
-  "skills",
-  "bin",
-  "scheduled-tasks.json",
-];
 
 /** Daemon / remote-control credential files: unreadable from the jail too, or
  * a sandboxed command could lift the token and drive the unsandboxed daemon.
@@ -213,12 +190,7 @@ export function isDotenvSecretFile(abs: string): boolean {
  * primitive — credential_process hooks, authorized_keys, trustdb — even when
  * their contents are unreadable.
  */
-export const CREDENTIAL_METADATA_DIRS: string[] = [
-  join2(homedir(), ".ssh"),
-  join2(homedir(), ".aws"),
-  join2(homedir(), ".gnupg"),
-  join2(homedir(), ".kube"),
-];
+export const CREDENTIAL_METADATA_DIRS: string[] = [join2(homedir(), ".ssh"), join2(homedir(), ".aws"), join2(homedir(), ".gnupg"), join2(homedir(), ".kube")];
 
 /**
  * Public-key material under `~/.ssh` that carries no secret: reading it is how
@@ -260,29 +232,51 @@ export const SENSITIVE_WRITE_PATHS: string[] = [
   "/System",
   "/Library/LaunchDaemons",
   "/Library/LaunchAgents",
-  ...CODEPILOT_CONTROL_FILES.map((n) => join2(homedir(), ".codepilot", n)),
 ];
+
+/** Slices of `~/.codepilot` a sandboxed command may still write. */
+export function codepilotWritableSlices(cwd: string): string[] {
+  return [projectStatePath(cwd, "scratch"), projectStatePath(cwd, "tmp")];
+}
+
+/** Host-only trees. A new file under them is protected without a table edit. */
+export function codepilotControlRoots(cwd: string): string[] {
+  return [join2(homedir(), ".codepilot"), resolve(cwd, ".codepilot"), resolve(cwd, ".mcp.json")];
+}
+
+/** The control root a write would land in, or null when the write is allowed
+ * to proceed to the ordinary checks. Scratch and private tmp stay writable. */
+export function controlPathHit(inputPath: string, cwd: string): string | null {
+  const abs = isAbsolute(inputPath) ? resolve(inputPath) : resolve(cwd, inputPath);
+  if (codepilotWritableSlices(cwd).some((slice) => isUnder(abs, slice) || abs === slice)) return null;
+  const homeRoot = join2(homedir(), ".codepilot");
+  if (abs === homeRoot || isUnder(abs, homeRoot)) return homeRoot;
+  const parts = abs.split(/[/\\]/);
+  if (parts.includes(".codepilot") || basename(abs) === ".mcp.json") return abs;
+  return null;
+}
 
 /**
  * Whether `inputPath` resolves onto a protected system/credential path for the
  * given access kind — the safety floor that applies even with the sandbox off.
  * Returns the matched root (for messaging) or null.
  */
-export function sensitivePathHit(
-  inputPath: string,
-  kind: "read" | "write",
-  cwd: string,
-): string | null {
+export function sensitivePathHit(inputPath: string, kind: "read" | "write", cwd: string): string | null {
   const abs = isAbsolute(inputPath) ? resolve(inputPath) : resolve(cwd, inputPath);
   // Public-key material under ~/.ssh is exempt from the read floor (see
   // isSshPublicFile) — checked before the list so the whole-dir deny of
   // ~/.ssh does not swallow it.
   if (kind === "read" && isSshPublicFile(abs)) return null;
-  const list =
-    kind === "read" ? [...SENSITIVE_READ_PATHS, ...SENSITIVE_READ_TOOL_PATHS] : SENSITIVE_WRITE_PATHS;
+  const list = kind === "read" ? [...SENSITIVE_READ_PATHS, ...SENSITIVE_READ_TOOL_PATHS] : SENSITIVE_WRITE_PATHS;
   for (const s of list) {
     if (isUnder(abs, s)) return s;
   }
+  if (kind === "write") {
+    const control = controlPathHit(inputPath, cwd);
+    if (control) return control;
+  }
+  // Every project's approvals live in a config.json below ~/.codepilot.
+  if (kind === "write" && isCodepilotKeyConfigFile(abs)) return abs;
   if (kind === "read") {
     // Backup copies of the key-bearing configs anywhere under ~/.codepilot —
     // the static list names the live files exactly, but upgrade/migration
@@ -312,4 +306,3 @@ export function gitMetadataWriteHit(inputPath: string, cwd: string): string | nu
  * volumes are case-preserving but case-insensitive). Lowercasing compares
  * equal where the filesystem would — the safe direction for a security floor;
  * a rare case-sensitive APFS volume only ever sees over-, never under-blocks. */
-

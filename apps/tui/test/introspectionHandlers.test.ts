@@ -1,27 +1,26 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { setTuiEngineRpc, type TuiEngineRpc } from "../src/engineRpc.js";
 
 import { faceify } from "./sessionFake.js";
 
-import {
-  handleShowCost,
-  handleShowHooks,
-  handleShowInvocations,
-  handleShowTasks,
-  handleShowUsage,
-} from "../src/ui/app/handlersIntrospection.js";
+import { handleShowCost, handleShowHooks, handleShowInvocations, handleShowTasks, handleShowUsage } from "../src/ui/app/handlersIntrospection.js";
 
 function makeHost(overrides: Record<string, unknown> = {}) {
   const notices: string[] = [];
   const viewerCalls: unknown[] = [];
   const host = {
     session: faceify({
-      getHookEngine: () => { throw new Error("engine gone"); },
+      getHookEngine: () => {
+        throw new Error("engine gone");
+      },
       getToolInvocationLedger: async () => [{ tool: "bash", id: "1" }],
       listBackgroundSubagents: async () => [{ id: "job_1" }],
       getCwd: () => "/tmp",
       ...overrides,
     }),
-    dispatch: (a: { type: string; text?: string }) => { if (a.text) notices.push(a.text); },
+    dispatch: (a: { type: string; text?: string }) => {
+      if (a.text) notices.push(a.text);
+    },
     setInvocationViewer: (v: unknown) => viewerCalls.push(v),
     setTaskViewer: (v: unknown) => viewerCalls.push(v),
   } as never;
@@ -29,11 +28,23 @@ function makeHost(overrides: Record<string, unknown> = {}) {
 }
 
 describe("introspection handlers", () => {
+  beforeEach(() => {
+    setTuiEngineRpc({
+      describeHooks: async () => {
+        throw new Error("engine gone");
+      },
+    } as unknown as TuiEngineRpc);
+  });
+  afterEach(() => setTuiEngineRpc(undefined));
+
   it("invocations passes ledger entries and args to the viewer", async () => {
     const { host, viewerCalls } = makeHost();
     const out = await handleShowInvocations({ kind: "show-invocations", args: "bash" } as never, host);
     expect(out).toEqual({ kind: "done" });
-    expect(viewerCalls[0]).toEqual({ entries: [{ tool: "bash", id: "1" }], args: "bash" });
+    expect(viewerCalls[0]).toEqual({
+      entries: [{ tool: "bash", id: "1" }],
+      args: "bash",
+    });
   });
 
   it("invocations omits args when absent", async () => {
@@ -44,7 +55,9 @@ describe("introspection handlers", () => {
 
   it("invocations surfaces ledger failure as a notice", async () => {
     const { host, notices } = makeHost({
-      getToolInvocationLedger: async () => { throw new Error("ledger corrupt"); },
+      getToolInvocationLedger: async () => {
+        throw new Error("ledger corrupt");
+      },
     });
     await handleShowInvocations({ kind: "show-invocations" } as never, host);
     expect(notices[0]).toContain("Failed to query invocations: ledger corrupt");
@@ -58,7 +71,9 @@ describe("introspection handlers", () => {
 
   it("tasks surfaces listing failure as a notice", async () => {
     const { host, notices } = makeHost({
-      listBackgroundSubagents: async () => { throw new Error("registry lost"); },
+      listBackgroundSubagents: async () => {
+        throw new Error("registry lost");
+      },
     });
     await handleShowTasks({ kind: "show-tasks" } as never, host);
     expect(notices[0]).toContain("Failed to query background tasks: registry lost");
@@ -79,8 +94,20 @@ function usageFixture(overrides: Record<string, unknown> = {}) {
     cacheWrite: 100,
     costUSD: 0.5,
     unpricedEvents: 0,
-    direct: { input: 600, output: 100, cacheRead: 300, cacheWrite: 60, costUSD: 0.3 },
-    subagents: { input: 400, output: 100, cacheRead: 100, cacheWrite: 40, costUSD: 0.2 },
+    direct: {
+      input: 600,
+      output: 100,
+      cacheRead: 300,
+      cacheWrite: 60,
+      costUSD: 0.3,
+    },
+    subagents: {
+      input: 400,
+      output: 100,
+      cacheRead: 100,
+      cacheWrite: 40,
+      costUSD: 0.2,
+    },
     subagentRows: [],
     ...overrides,
   };
@@ -91,9 +118,17 @@ function usageHost(usage: Record<string, unknown>, waste: Record<string, unknown
   const host = {
     session: faceify({
       getUsage: () => usage,
-      getCacheWaste: async () => ({ wastedTokens: 0, wastedCostUSD: 0, misses: [], expectedRebills: 0, ...waste }),
+      getCacheWaste: async () => ({
+        wastedTokens: 0,
+        wastedCostUSD: 0,
+        misses: [],
+        expectedRebills: 0,
+        ...waste,
+      }),
     }),
-    dispatch: (a: { type: string; text?: string }) => { if (a.text) notices.push(a.text); },
+    dispatch: (a: { type: string; text?: string }) => {
+      if (a.text) notices.push(a.text);
+    },
   } as never;
   return { host, notices };
 }
@@ -113,7 +148,9 @@ describe("handleShowCost", () => {
 
   it("tree budget exhausted state renders remaining clamped at zero", async () => {
     const { host, notices } = usageHost(
-      usageFixture({ treeBudget: { usd: 3.5, budgetUsd: 3.0, exceeded: true } }),
+      usageFixture({
+        treeBudget: { usd: 3.5, budgetUsd: 3.0, exceeded: true },
+      }),
     );
     await handleShowCost({ kind: "show-cost" } as never, host);
     expect(notices[0]).toContain("exhausted $0.0000");
@@ -121,7 +158,9 @@ describe("handleShowCost", () => {
 
   it("tree budget under spend renders remaining headroom", async () => {
     const { host, notices } = usageHost(
-      usageFixture({ treeBudget: { usd: 1.0, budgetUsd: 3.0, exceeded: false } }),
+      usageFixture({
+        treeBudget: { usd: 1.0, budgetUsd: 3.0, exceeded: false },
+      }),
     );
     await handleShowCost({ kind: "show-cost" } as never, host);
     expect(notices[0]).toContain("remaining $2.0000");
@@ -130,7 +169,13 @@ describe("handleShowCost", () => {
   it("sub-agent rows cap at eight with an overflow count line", async () => {
     const rows = Array.from({ length: 10 }, (_, i) => ({
       subagentSessionId: `sub_${i}`,
-      usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, costUSD: 0.01 },
+      usage: {
+        input: 1,
+        output: 1,
+        cacheRead: 0,
+        cacheWrite: 0,
+        costUSD: 0.01,
+      },
     }));
     const { host, notices } = usageHost(usageFixture({ subagentRows: rows }));
     await handleShowCost({ kind: "show-cost" } as never, host);
@@ -141,7 +186,9 @@ describe("handleShowCost", () => {
 
   it("no sub-agent spend omits the direct/sub-agent split entirely", async () => {
     const { host, notices } = usageHost(
-      usageFixture({ subagents: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }),
+      usageFixture({
+        subagents: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      }),
     );
     await handleShowCost({ kind: "show-cost" } as never, host);
     expect(notices[0]).not.toContain("direct:");
@@ -160,9 +207,7 @@ describe("handleShowUsage", () => {
   it("cold-start misses are excluded from per-cause attribution", async () => {
     const { host, notices } = usageHost(usageFixture(), {
       wastedTokens: 500,
-      misses: [
-        { cause: "cold_start", missedTokens: 500, turnIndex: 0 },
-      ],
+      misses: [{ cause: "cold_start", missedTokens: 500, turnIndex: 0 }],
     });
     await handleShowUsage({ kind: "show-usage" } as never, host);
     expect(notices[0]).not.toContain("cold_start");
@@ -181,17 +226,29 @@ describe("handleShowUsage", () => {
     expect(text.indexOf("idle expiry")).toBeLessThan(text.indexOf("model switch"));
   });
 
-  it("worst unattributed break surfaces drifted fields and tool schemas", async () => {
+  it("worst prefix break surfaces the first changed sent-prefix byte", async () => {
     const { host, notices } = usageHost(usageFixture(), {
       wastedTokens: 800,
       misses: [
-        { cause: "unknown", missedTokens: 200, turnIndex: 3, breakFields: ["system"], toolBreaks: ["bash"] },
-        { cause: "unknown", missedTokens: 600, turnIndex: 5, breakFields: ["tools"], toolBreaks: [] },
+        {
+          cause: "system",
+          missedTokens: 200,
+          turnIndex: 3,
+          breakRegion: "system",
+          breakOffset: 12,
+        },
+        {
+          cause: "tools",
+          missedTokens: 600,
+          turnIndex: 5,
+          breakRegion: "tools",
+          breakOffset: 4,
+        },
       ],
     });
     await handleShowUsage({ kind: "show-usage" } as never, host);
     expect(notices[0]).toContain("worst prefix break: turn 6");
-    expect(notices[0]).toContain("fields: tools");
+    expect(notices[0]).toContain("tools first differed at byte 4");
   });
 
   it("expected re-bills line absent when zero", async () => {

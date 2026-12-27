@@ -23,7 +23,10 @@ export function withProviderErrorTaxonomy(provider: ChatProvider): ChatProvider 
     async *stream(opts) {
       for await (const event of provider.stream(opts)) {
         if (event.kind === "error" && event.failureKind === undefined) {
-          yield { ...event, failureKind: classifyProviderFailure(event.message) };
+          yield {
+            ...event,
+            failureKind: classifyProviderFailure(event.message),
+          };
         } else {
           yield event;
         }

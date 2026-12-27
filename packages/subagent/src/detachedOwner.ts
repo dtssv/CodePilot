@@ -7,7 +7,6 @@
 // write re-verifies the lease before touching the mailbox.
 // @module subagent/detachedOwner
 
-import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -40,7 +39,11 @@ export async function readOwnerClaim(dir: string): Promise<DetachedOwnerClaim | 
   try {
     const parsed = JSON.parse(await readFile(ownerPath(dir), "utf8")) as Partial<DetachedOwnerClaim>;
     if (typeof parsed.pid !== "number" || typeof parsed.leaseId !== "string") return null;
-    return { pid: parsed.pid, leaseId: parsed.leaseId, claimedAt: typeof parsed.claimedAt === "number" ? parsed.claimedAt : 0 };
+    return {
+      pid: parsed.pid,
+      leaseId: parsed.leaseId,
+      claimedAt: typeof parsed.claimedAt === "number" ? parsed.claimedAt : 0,
+    };
   } catch {
     return null;
   }
@@ -114,7 +117,11 @@ export async function claimDetachedOwnership(dir: string): Promise<string | null
       return null; // live foreign owner — explicit non-takeover
     }
     const leaseId = randomUUID();
-    await installClaim(dir, { pid: process.pid, leaseId, claimedAt: Date.now() });
+    await installClaim(dir, {
+      pid: process.pid,
+      leaseId,
+      claimedAt: Date.now(),
+    });
     return leaseId;
   });
 }

@@ -2,9 +2,7 @@
 
 export const SEARCH_TIMEOUT_MS = 20_000;
 
-export const BROWSER_UA =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +
-  "(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
+export const BROWSER_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " + "(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
 
 export interface SearchHit {
   title: string;
@@ -20,10 +18,17 @@ export type SearchErrorKind = "auth" | "quota" | "keyless-exhaustion" | "rate-li
  * `isError` — the endpoint itself was reachable, but the service declined the
  * search (most often exhausted keyless quota or account credits). */
 export class SearchProviderError extends Error {
-  status?: number;
-  retryAfterMs?: number;
-  mcpToolError?: boolean;
-  constructor(message: string, opts?: { status?: number; retryAfterMs?: number; mcpToolError?: boolean }) {
+  status?: number | undefined;
+  retryAfterMs?: number | undefined;
+  mcpToolError?: boolean | undefined;
+  constructor(
+    message: string,
+    opts?: {
+      status?: number | undefined;
+      retryAfterMs?: number | undefined;
+      mcpToolError?: boolean | undefined;
+    },
+  ) {
     super(message);
     this.name = "SearchProviderError";
     this.status = opts?.status;
@@ -49,8 +54,8 @@ export function httpSearchError(res: Response): SearchProviderError {
 
 export function classifySearchError(err: unknown): {
   kind: SearchErrorKind;
-  status?: number;
-  retryAfterMs?: number;
+  status?: number | undefined;
+  retryAfterMs?: number | undefined;
 } {
   const status = err instanceof SearchProviderError ? err.status : undefined;
   const retryAfterMs = err instanceof SearchProviderError ? err.retryAfterMs : undefined;
@@ -69,10 +74,7 @@ export function classifySearchError(err: unknown): {
   if (/missing API key|missing CSE id|missing webSearch\.custom/i.test(msg)) {
     return { kind: "config", status: code, retryAfterMs };
   }
-  if (
-    (err instanceof Error && err.name === "AbortError") ||
-    /fetch failed|timeout|timed out|network|ECONN|ENOTFOUND|EAI_AGAIN/i.test(msg)
-  ) {
+  if ((err instanceof Error && err.name === "AbortError") || /fetch failed|timeout|timed out|network|ECONN|ENOTFOUND|EAI_AGAIN/i.test(msg)) {
     return { kind: "network", status: code, retryAfterMs };
   }
   return { kind: "unknown", status: code, retryAfterMs };
@@ -80,14 +82,14 @@ export function classifySearchError(err: unknown): {
 
 /** Resolved search locale: ISO-639-1 language + ISO-3166-1 region + optional recency. */
 export interface SearchLocale {
-  language?: string;
-  region?: string;
-  freshness?: "day" | "week" | "month" | "year";
+  language?: string | undefined;
+  region?: string | undefined;
+  freshness?: "day" | "week" | "month" | "year" | undefined;
 }
 
 /** Unwrap undici's opaque "fetch failed" into the underlying cause. */
 export function formatFetchError(err: unknown, timeoutMs: number): string {
-  const e = err as Error & { cause?: Error };
+  const e = err as Error & { cause?: Error | undefined };
   if (e?.name === "AbortError") return `timed out after ${timeoutMs}ms`;
   const cause = e?.cause?.message ?? (typeof e?.cause === "string" ? e.cause : undefined);
   const base = e?.message ?? String(err);

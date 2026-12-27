@@ -11,9 +11,7 @@ export interface ToolHeaderBinding {
   header: string;
 }
 
-type ToolHeaderBindings =
-  | { kind: "valid"; bindings: ToolHeaderBinding[] }
-  | { kind: "invalid"; reason: string };
+type ToolHeaderBindings = { kind: "valid"; bindings: ToolHeaderBinding[] } | { kind: "invalid"; reason: string };
 
 const HEADER_ANNOTATION = "x-mcp-header";
 const BASE64_SENTINEL = /^=\?base64\?.*\?=$/s;
@@ -49,9 +47,7 @@ function encodeHeaderValue(value: string): string {
 export function standardRequestHeaders(method: string, params: unknown): Record<string, string> {
   const headers: Record<string, string> = { "Mcp-Method": method };
   const name =
-    method === "resources/read"
-      ? isObject(params) && params.uri
-      : (method === "tools/call" || method === "prompts/get") && isObject(params) && params.name;
+    method === "resources/read" ? isObject(params) && params.uri : (method === "tools/call" || method === "prompts/get") && isObject(params) && params.name;
   if (typeof name === "string") headers["Mcp-Name"] = encodeHeaderValue(name);
   return headers;
 }
@@ -69,7 +65,10 @@ export function toolHeaderBindings(inputSchema: Record<string, unknown>): ToolHe
   let problem: string | undefined;
   const readAnnotation = (schema: Record<string, unknown>): { kind: "valid"; header: string } | { kind: "invalid"; reason: string } => {
     const header = schema[HEADER_ANNOTATION];
-    const invalid = (reason: string) => ({ kind: "invalid" as const, reason: `${HEADER_ANNOTATION} ${reason}` });
+    const invalid = (reason: string) => ({
+      kind: "invalid" as const,
+      reason: `${HEADER_ANNOTATION} ${reason}`,
+    });
     if (typeof header !== "string" || header === "") return invalid("must be a non-empty string");
     if (!HEADER_TOKEN.test(header)) return invalid(`"${header}" is not a valid header name`);
     if (seen.has(header.toLowerCase())) return invalid(`"${header}" is not unique`);
@@ -118,10 +117,7 @@ export function toolHeaderBindings(inputSchema: Record<string, unknown>): ToolHe
 }
 
 /** `Mcp-Param-*` headers for a call. Absent, null, or non-primitive arguments get no header. */
-export function toolParamHeaders(
-  bindings: readonly ToolHeaderBinding[],
-  args: Record<string, unknown> | undefined,
-): Record<string, string> {
+export function toolParamHeaders(bindings: readonly ToolHeaderBinding[], args: Record<string, unknown> | undefined): Record<string, string> {
   const headers: Record<string, string> = {};
   for (const { path, header } of bindings) {
     let value: unknown = args;

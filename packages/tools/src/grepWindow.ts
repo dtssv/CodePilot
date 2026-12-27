@@ -23,7 +23,7 @@ function sliceUtf16Safe(text: string, start: number, end: number): string {
 function windowGrepLineAround(text: string, matchCharIdx: number | undefined, maxChars: number): string {
   if (text.length <= maxChars) return text;
   if (matchCharIdx === undefined) {
-    return text.slice(0, maxChars) + `… [${text.length - maxChars} chars truncated]`;
+    return `${text.slice(0, maxChars)}… [${text.length - maxChars} chars truncated]`;
   }
   const start = Math.max(0, Math.min(matchCharIdx - maxChars / 2, text.length - maxChars));
   const end = Math.min(text.length, start + maxChars);

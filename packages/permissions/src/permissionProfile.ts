@@ -11,11 +11,11 @@ export interface PermissionProfileInput {
   sandbox: ResolvedSandbox;
   backend: SandboxBackend;
   enforcement: "full" | "partial" | "unavailable";
-  missing?: readonly SandboxMissingCapability[];
+  missing?: readonly SandboxMissingCapability[] | undefined;
   /** True when the high-risk-model guard is ignoring persisted allow rules. */
-  ignoringPersistedAllows?: boolean;
+  ignoringPersistedAllows?: boolean | undefined;
   /** True when the auto classifier is configured for this session. */
-  classifierActive?: boolean;
+  classifierActive?: boolean | undefined;
 }
 
 function permissionSummary(mode: PermissionMode, classifierActive: boolean): string {
@@ -38,9 +38,7 @@ function permissionSummary(mode: PermissionMode, classifierActive: boolean): str
 function sandboxSummary(input: PermissionProfileInput): string {
   const sandbox = input.sandbox;
   if (sandbox.mode === "off") return "OS sandboxing is off; tool-level sensitive-path floors still apply.";
-  const backend = input.enforcement === "unavailable"
-    ? "no usable OS backend"
-    : `${input.backend} backend with ${input.enforcement} enforcement`;
+  const backend = input.enforcement === "unavailable" ? "no usable OS backend" : `${input.backend} backend with ${input.enforcement} enforcement`;
   if (sandbox.mode === "read-only") return `Read-only OS sandbox through ${backend}.`;
   return `Workspace-write OS sandbox through ${backend}; writes outside approved roots remain confined.`;
 }
@@ -53,11 +51,12 @@ function networkSummary(sandbox: ResolvedSandbox): string {
       return "Network access is allowed.";
     case "proxy": {
       const count = sandbox.networkPolicy.allow.length;
-      const posture = sandbox.proxyEnforcement === "enforced"
-        ? "OS-enforced egress proxy"
-        : sandbox.proxyEnforcement === "best-effort"
-          ? "best-effort egress proxy"
-          : "egress proxy without OS enforcement";
+      const posture =
+        sandbox.proxyEnforcement === "enforced"
+          ? "OS-enforced egress proxy"
+          : sandbox.proxyEnforcement === "best-effort"
+            ? "best-effort egress proxy"
+            : "egress proxy without OS enforcement";
       return count === 0
         ? `Network uses a ${posture} with no allowed hosts.`
         : `Network uses a ${posture}; ${count} host pattern${count === 1 ? "" : "s"} allowed.`;
@@ -99,11 +98,7 @@ export function resolvePermissionProfile(input: PermissionProfileInput): Permiss
     },
     classifierActive: input.classifierActive === true,
     ignoringPersistedAllows: input.ignoringPersistedAllows === true,
-    summary: [
-      permissionSummary(input.permissionMode, input.classifierActive === true),
-      sandboxSummary(input),
-      networkSummary(input.sandbox),
-    ],
+    summary: [permissionSummary(input.permissionMode, input.classifierActive === true), sandboxSummary(input), networkSummary(input.sandbox)],
     warnings,
   };
 }

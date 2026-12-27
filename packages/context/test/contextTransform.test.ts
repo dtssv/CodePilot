@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  applyContextTransform,
-  validateTransformedView,
-} from "@codepilot/context/contextTransform.js";
+import { applyContextTransform, validateTransformedView } from "@codepilot/context/contextTransform.js";
 import type { ProviderMessage } from "@codepilot/contracts/chatProvider.js";
 
 const baseView: ProviderMessage[] = [
@@ -50,7 +47,10 @@ describe("validateTransformedView", () => {
 
   it("rejects an orphan tool_result answering no tool_use", async () => {
     const bad: ProviderMessage[] = [
-      { role: "user", content: [{ type: "tool_result", toolCallId: "ghost", content: "x" }] },
+      {
+        role: "user",
+        content: [{ type: "tool_result", toolCallId: "ghost", content: "x" }],
+      },
     ];
     const r = validateTransformedView(bad);
     expect(r.ok).toBe(false);
@@ -64,9 +64,7 @@ describe("applyContextTransform", () => {
   });
 
   it("applies a valid transform and returns the new view", async () => {
-    const out = await applyContextTransform(baseView, (v) =>
-      v.filter((m) => m.content.every((c) => c.type !== "tool_use" && c.type !== "tool_result")),
-    );
+    const out = await applyContextTransform(baseView, (v) => v.filter((m) => m.content.every((c) => c.type !== "tool_use" && c.type !== "tool_result")));
     // The paired tool_use/tool_result were dropped together → still valid.
     expect(out).not.toBe(baseView);
     expect(out.length).toBe(2);

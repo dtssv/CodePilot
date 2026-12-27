@@ -54,7 +54,11 @@ async function listScopedCompletionChildren(
   cwd: string,
   dirPrefix: string,
   baseFilter: string,
-  opts: { wantFile: boolean; wantDir: boolean; /** When browsing @file, still emit dirs for drill-in. */ includeDirsForBrowse: boolean },
+  opts: {
+    wantFile: boolean;
+    wantDir: boolean /** When browsing @file, still emit dirs for drill-in. */;
+    includeDirsForBrowse: boolean;
+  },
   max: number,
 ): Promise<{ hits: CompletionCandidate[]; truncated: boolean }> {
   const target = dirPrefix ? resolve(cwd, dirPrefix) : cwd;
@@ -144,9 +148,7 @@ async function fuzzyCompletionWalk(
       if (allowDir || allowFile) {
         if (!ql || rell.includes(ql) || name.toLowerCase().includes(ql)) {
           const base = name.toLowerCase();
-          const score =
-            (base === ql ? 0 : base.startsWith(ql) ? 1 : base.includes(ql) ? 2 : 3) * 100 +
-            rel.split(/[/\\]/).length;
+          const score = (base === ql ? 0 : base.startsWith(ql) ? 1 : base.includes(ql) ? 2 : 3) * 100 + rel.split(/[/\\]/).length;
           hits.push({ rel, dir: isDir, score });
         }
       }
@@ -173,10 +175,7 @@ async function fuzzyCompletionWalk(
 /** Unified `@`-mention completion: server ranks candidates across kinds
  * (file/dir/mcp/git/skill); the inserted `value` is a token the agent
  * resolves at prompt time (server does not inline content). */
-export async function handleWorkspaceComplete(
-  ctx: ServerContext,
-  params: WorkspaceCompleteParams,
-): Promise<WorkspaceCompleteResult> {
+export async function handleWorkspaceComplete(ctx: ServerContext, params: WorkspaceCompleteParams): Promise<WorkspaceCompleteResult> {
   assertInitialized(ctx);
   assertCwdInGrantScope(ctx, params.cwd);
   const cwd = params.cwd?.trim() ? resolve(params.cwd) : resolve(ctx.defaultCwd);
@@ -212,7 +211,12 @@ export async function handleWorkspaceComplete(
         const ref = `@mcp:${r.server}/${r.uri.replace(/^[a-z]+:\/\//i, "")}`;
         const label = r.name ?? r.uri;
         if (!ql || ref.toLowerCase().includes(ql) || label.toLowerCase().includes(ql)) {
-          out.push({ kind: "mcp", value: ref, label, detail: `[mcp:${r.server}]` });
+          out.push({
+            kind: "mcp",
+            value: ref,
+            label,
+            detail: `[mcp:${r.server}]`,
+          });
         }
       }
     } catch {

@@ -54,11 +54,18 @@ describe("host executor network capture via CDP bridge", () => {
       cdpBridge: bridge,
     };
     const host = createBrowserHost(deps);
-    const opened = (await host.execute({ kind: "openTab", tabId: "t1", url: "http://x/" })) as { url: string };
+    const opened = (await host.execute({
+      kind: "openTab",
+      tabId: "t1",
+      url: "http://x/",
+    })) as { url: string };
     expect(opened.url).toBe("http://x/");
     view.fire("dom-ready");
     await new Promise((r) => setTimeout(r, 0));
-    expect(bridge.commands).toContainEqual({ id: 42, method: "Network.enable" });
+    expect(bridge.commands).toContainEqual({
+      id: 42,
+      method: "Network.enable",
+    });
 
     bridge.emit(42, "Network.requestWillBeSent", {
       requestId: "r1",
@@ -71,7 +78,10 @@ describe("host executor network capture via CDP bridge", () => {
       response: { status: 200 },
       timestamp: 100.4,
     });
-    bridge.emit(42, "Network.loadingFinished", { requestId: "r1", timestamp: 100.5 });
+    bridge.emit(42, "Network.loadingFinished", {
+      requestId: "r1",
+      timestamp: 100.5,
+    });
 
     const networkEvents = events.filter((e) => (e as { kind?: string }).kind === "network");
     expect(networkEvents.length).toBe(1);
@@ -86,7 +96,11 @@ describe("host executor network capture via CDP bridge", () => {
     const events: unknown[] = [];
     const bridge = fakeBridge();
     const view = fakeWebview(7);
-    const host = createBrowserHost({ pushEvent: (e) => events.push(e), webviewFactory: () => view, cdpBridge: bridge });
+    const host = createBrowserHost({
+      pushEvent: (e) => events.push(e),
+      webviewFactory: () => view,
+      cdpBridge: bridge,
+    });
     await host.execute({ kind: "openTab", tabId: "t1", url: "http://x/" });
     view.fire("dom-ready");
     await new Promise((r) => setTimeout(r, 0));
@@ -96,7 +110,11 @@ describe("host executor network capture via CDP bridge", () => {
       type: "XHR",
       timestamp: 50,
     });
-    bridge.emit(7, "Network.loadingFailed", { requestId: "r9", errorText: "net::ERR_ABORTED", timestamp: 50.2 });
+    bridge.emit(7, "Network.loadingFailed", {
+      requestId: "r9",
+      errorText: "net::ERR_ABORTED",
+      timestamp: 50.2,
+    });
     const networkEvents = events.filter((e) => (e as { kind?: string }).kind === "network");
     expect(networkEvents.length).toBe(1);
     expect((networkEvents[0] as { entry: { failure?: string } }).entry.failure).toBe("net::ERR_ABORTED");
@@ -105,8 +123,15 @@ describe("host executor network capture via CDP bridge", () => {
   test("no bridge — no capture, no crash (plain-browser honesty)", async () => {
     const events: unknown[] = [];
     const view = fakeWebview(1);
-    const host = createBrowserHost({ pushEvent: (e) => events.push(e), webviewFactory: () => view });
-    const result = (await host.execute({ kind: "openTab", tabId: "t1", url: "http://x/" })) as { url: string };
+    const host = createBrowserHost({
+      pushEvent: (e) => events.push(e),
+      webviewFactory: () => view,
+    });
+    const result = (await host.execute({
+      kind: "openTab",
+      tabId: "t1",
+      url: "http://x/",
+    })) as { url: string };
     expect(result.url).toBe("http://x/");
   });
 });

@@ -6,13 +6,8 @@
 // are user-facing publications, not compressed tool output.
 
 import { z } from "zod";
-import type { ToolDef } from "@codepilot/toolkernel/types.js";
-import {
-  ArtifactError,
-  ArtifactStore,
-  artifactViewPath,
-  daemonBaseUrl,
-} from "@codepilot/workspace/publishables.js";
+import type { ToolDef } from "@codepilot/kernel/types.js";
+import { ArtifactError, ArtifactStore, artifactViewPath, daemonBaseUrl } from "@codepilot/workspace/publishables.js";
 
 async function urlFor(id: string): Promise<string> {
   const base = await daemonBaseUrl();
@@ -23,21 +18,14 @@ async function urlFor(id: string): Promise<string> {
 async function present(info: { id: string; title: string; entry: string; updatedAt: number }): Promise<string> {
   const url = await urlFor(info.id);
   const base = await daemonBaseUrl();
-  const reach = base
-    ? "open in a browser now"
-    : "served once a `codepilot serve` daemon is running (none detected right now)";
+  const reach = base ? "open in a browser now" : "served once a `codepilot serve` daemon is running (none detected right now)";
   return `id ${info.id} — entry ${info.entry} — ${url} (${reach})`;
 }
 
 const createSchema = z.object({
   title: z.string().min(1).describe("Human-readable artifact title."),
-  files: z
-    .record(z.string(), z.string())
-    .describe('UTF-8 file map keyed by relative path (e.g. "index.html", "assets/app.js").'),
-  entry: z
-    .string()
-    .optional()
-    .describe("Entry file path relative to the artifact root. Defaults to index.html, index.md, or the sole file."),
+  files: z.record(z.string(), z.string()).describe('UTF-8 file map keyed by relative path (e.g. "index.html", "assets/app.js").'),
+  entry: z.string().optional().describe("Entry file path relative to the artifact root. Defaults to index.html, index.md, or the sole file."),
 });
 
 export const artifactCreateTool: ToolDef<typeof createSchema> = {
@@ -75,7 +63,11 @@ export const artifactCreateTool: ToolDef<typeof createSchema> = {
       });
       return {
         content: `Published "${info.title}" — ${await present(info)}`,
-        structuredContent: { id: info.id, title: info.title, url: await urlFor(info.id) },
+        structuredContent: {
+          id: info.id,
+          title: info.title,
+          url: await urlFor(info.id),
+        },
       };
     } catch (err) {
       return {
@@ -89,9 +81,7 @@ export const artifactCreateTool: ToolDef<typeof createSchema> = {
 const updateSchema = z.object({
   id: z.string().min(1).describe("Artifact id (art_...) to update."),
   title: z.string().optional().describe("Updated title — omit to keep the current one."),
-  files: z
-    .record(z.string(), z.string())
-    .describe("Replacement UTF-8 file map keyed by relative path. Files absent here stop being served."),
+  files: z.record(z.string(), z.string()).describe("Replacement UTF-8 file map keyed by relative path. Files absent here stop being served."),
   entry: z.string().optional().describe("Updated entry file path — omit to keep the current one when still present."),
 });
 
@@ -113,7 +103,7 @@ export const artifactUpdateTool: ToolDef<typeof updateSchema> = {
   permissionDomain: { kind: "multi-target" },
   interrupt: { behavior: "block" },
   replay: "never",
-  async execute(input, ctx) {
+  async execute(input, _ctx) {
     try {
       const store = new ArtifactStore();
       const info = await store.update(input.id, {
@@ -123,7 +113,11 @@ export const artifactUpdateTool: ToolDef<typeof updateSchema> = {
       });
       return {
         content: `Updated "${info.title}" — ${await present(info)}`,
-        structuredContent: { id: info.id, title: info.title, url: await urlFor(info.id) },
+        structuredContent: {
+          id: info.id,
+          title: info.title,
+          url: await urlFor(info.id),
+        },
       };
     } catch (err) {
       return {
@@ -135,10 +129,7 @@ export const artifactUpdateTool: ToolDef<typeof updateSchema> = {
 };
 
 const listSchema = z.object({
-  all_projects: z
-    .boolean()
-    .optional()
-    .describe("List artifacts across all projects instead of only the current one."),
+  all_projects: z.boolean().optional().describe("List artifacts across all projects instead of only the current one."),
 });
 
 const listOutputSchema = z.object({
@@ -170,16 +161,18 @@ export const artifactListTool: ToolDef<typeof listSchema> = {
         structuredContent: { artifacts: [] },
       };
     }
-    const rows = await Promise.all(
-      items.map(async (i) => ({ ...i, url: await urlFor(i.id) })),
-    );
-    const lines = rows.map(
-      (i) => `- ${i.id} — "${i.title}" (entry ${i.entry}, updated ${new Date(i.updatedAt).toISOString()}) ${i.url}`,
-    );
+    const rows = await Promise.all(items.map(async (i) => ({ ...i, url: await urlFor(i.id) })));
+    const lines = rows.map((i) => `- ${i.id} — "${i.title}" (entry ${i.entry}, updated ${new Date(i.updatedAt).toISOString()}) ${i.url}`);
     return {
       content: lines.join("\n"),
       structuredContent: {
-        artifacts: rows.map((i) => ({ id: i.id, title: i.title, entry: i.entry, updatedAt: i.updatedAt, url: i.url })),
+        artifacts: rows.map((i) => ({
+          id: i.id,
+          title: i.title,
+          entry: i.entry,
+          updatedAt: i.updatedAt,
+          url: i.url,
+        })),
       },
     };
   },

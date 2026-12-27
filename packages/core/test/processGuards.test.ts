@@ -18,7 +18,11 @@ describe("formatReason", () => {
   });
 
   it("a throwing toString cannot crash the guard", () => {
-    const hostile = { toString() { throw new Error("hostile"); } };
+    const hostile = {
+      toString() {
+        throw new Error("hostile");
+      },
+    };
     expect(formatReason(hostile)).toBe("[unprintable rejection]");
   });
 });

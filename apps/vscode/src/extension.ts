@@ -10,12 +10,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
 import { SettingsStore, StatusBar, modeLabel } from "./config.js";
-import {
-  configureApiKeyWithIdeUi,
-  openIdeSettings,
-  openUserConfigFile,
-  registerConfigSync,
-} from "./configSync.js";
+import { configureApiKeyWithIdeUi, openIdeSettings, openUserConfigFile, registerConfigSync } from "./configSync.js";
 import { CompletionProvider } from "./completion.js";
 import { Engine, tapServerLine } from "./engine.js";
 import { nls } from "./nls.js";
@@ -108,9 +103,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // the extension host can read `vscode.languages` (the webview is sandboxed),
   // so the host answers this reverse request directly and it is never relayed to
   // the webview.
-  engine.onReverseRequest("diagnostics/request", async (params) =>
-    collectDiagnostics(params as { path?: string }, cwd()),
-  );
+  engine.onReverseRequest("diagnostics/request", async (params) => collectDiagnostics(params as { path?: string }, cwd()));
 
   const broadcastUiPrefs = (prefs: UiPrefs): void => {
     view?.applyUiPrefs(prefs);
@@ -122,7 +115,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       void setPanelPosition(prefs.panelPosition, { focus: true }).then((pos) => {
         // Remounted chat webviews must receive the full SoT (locale/theme), not
         // only the dock field — otherwise language falls back to IDE chrome.
-        broadcastUiPrefs({ ...loadUiPrefs(context), ...prefs, panelPosition: pos });
+        broadcastUiPrefs({
+          ...loadUiPrefs(context),
+          ...prefs,
+          panelPosition: pos,
+        });
       });
       return;
     }
@@ -202,81 +199,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         void focusChatView(pos);
       });
     }),
-    vscode.commands.registerCommand("codepilot.openSidebar", focusView),
-    vscode.commands.registerCommand("codepilot.dockHere", () => void setPanelPosition("left")),
-    // Wide editor Settings panel (sidebar cannot set an exact width).
-    vscode.commands.registerCommand("codepilot.openSettings", () => settingsView?.show()),
-    // Optional: VS Code extension-host prefs (cli path, …); synced scalars → ~/.codepilot.
-    vscode.commands.registerCommand("codepilot.openIdeSettings", () => void openIdeSettings()),
-    vscode.commands.registerCommand("codepilot.setApiKey", () => void configureApiKeyWithIdeUi()),
-    vscode.commands.registerCommand("codepilot.editUserConfig", () => void openUserConfigFile()),
-    vscode.commands.registerCommand("codepilot.switchWorkspace", async () => {
-      const list = folders();
-      if (list.length <= 1) {
-        void vscode.window.showInformationMessage(
-          list[0]
-            ? nls("CodePilot workspace: {0}", list[0])
-            : nls("CodePilot: open a folder in the window, or it will use ~/CodePilot."),
-        );
-        return;
-      }
-      const active = cwd();
-      const pick = await vscode.window.showQuickPick(
-        list.map((f) => ({
-          label: f.split(/[/\\]/).filter(Boolean).pop() || f,
-          description: f,
-          picked: f === active,
-          cwd: f,
-        })),
-        {
-          title: nls("CodePilot: Switch Workspace Folder"),
-          placeHolder: nls("Select the active folder"),
-        },
-      );
-      if (!pick) return;
-      void context.workspaceState.update(ACTIVE_CWD_KEY, pick.cwd);
-      view?.notifyWorkspace(pick.cwd, list);
+    ...registerExtensionCommands({
+      context,
+      cwd,
+      folders,
+      getMode: () => mode,
+      setMode: (next) => {
+        mode = next;
+      },
+      statusBar,
+      view: () => view,
+      settingsView: () => settingsView,
     }),
-    vscode.commands.registerCommand("codepilot.newSession", async () => {
-      await focusView();
-      view?.command({ name: "new" });
-    }),
-    vscode.commands.registerCommand("codepilot.cancel", () => view?.command({ name: "cancel" })),
-    vscode.commands.registerCommand("codepilot.switchMode", async () => {
-      const hints: Record<AgentMode, string> = {
-        chat: nls("Ask — read-only Q&A"),
-        plan: nls("Plan — read-only exploration + planning"),
-        agent: nls("Agent — full autonomous execution"),
-      };
-      const pick = await vscode.window.showQuickPick(
-        AGENT_MODES.map((m) => ({ label: modeLabel(m), description: hints[m], picked: m === mode, mode: m })),
-        {
-          title: nls("CodePilot: Switch Mode"),
-          placeHolder: nls("Select collaboration mode"),
-        },
-      );
-      if (!pick) return;
-      mode = pick.mode;
-      statusBar.setMode(mode);
-      view?.command({ name: "mode", mode });
-    }),
-    vscode.commands.registerCommand("codepilot.addToChat", (uri?: vscode.Uri) =>
-      addToChat(uri, false),
-    ),
-    vscode.commands.registerCommand("codepilot.addToNewChat", (uri?: vscode.Uri) =>
-      addToChat(uri, true),
-    ),
-    vscode.commands.registerCommand("codepilot.askSelection", askSelection),
-    vscode.commands.registerCommand("codepilot.explainFile", () =>
-      promptOnActiveFile("Explain this file in a structured way (overview, key components, gotchas)."),
-    ),
-    vscode.commands.registerCommand("codepilot.fixFile", () =>
-      promptOnActiveFile(
-        "Diagnose and fix any obvious bugs in this file. Use the diagnostics below if any; otherwise read it through and make concrete edits.",
-      ),
-    ),
-    vscode.commands.registerCommand("codepilot.showOutput", () => OUTPUT.show()),
-    vscode.commands.registerCommand("codepilot.checkUpdates", () => runCheckUpdatesCommand(context)),
   );
 
   // Inline (Tab) completion — off unless `codepilot.completion.enabled`. The
@@ -288,10 +222,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     cwd,
     (message) => void vscode.window.showInformationMessage(message),
   );
-  context.subscriptions.push(
-    vscode.languages.registerInlineCompletionItemProvider({ pattern: "**" }, completion),
-    { dispose: () => completion.dispose() },
-  );
+  context.subscriptions.push(vscode.languages.registerInlineCompletionItemProvider({ pattern: "**" }, completion), { dispose: () => completion.dispose() });
 
   // Open the window on the chat where the config says it lives. The primary
   // container keeps the `codepilot.dock` anchor once the chat is docked
@@ -310,6 +241,96 @@ export function deactivate(): void {
   engine?.stop();
   engine = null;
   view = null;
+}
+
+function registerExtensionCommands(opts: {
+  context: vscode.ExtensionContext;
+  cwd: () => string;
+  folders: () => string[];
+  getMode: () => AgentMode;
+  setMode: (mode: AgentMode) => void;
+  statusBar: StatusBar;
+  view: () => ChatViewProvider | null;
+  settingsView: () => SettingsView | null;
+}): vscode.Disposable[] {
+  const { context, cwd, folders, getMode, setMode, statusBar, view, settingsView } = opts;
+  return [
+    vscode.commands.registerCommand("codepilot.openSidebar", focusView),
+    vscode.commands.registerCommand("codepilot.dockHere", () => void setPanelPosition("left")),
+    // Wide editor Settings panel (sidebar cannot set an exact width).
+    vscode.commands.registerCommand("codepilot.openSettings", () => settingsView()?.show()),
+    // Optional: VS Code extension-host prefs (cli path, …); synced scalars → ~/.codepilot.
+    vscode.commands.registerCommand("codepilot.openIdeSettings", () => void openIdeSettings()),
+    vscode.commands.registerCommand("codepilot.setApiKey", () => void configureApiKeyWithIdeUi()),
+    vscode.commands.registerCommand("codepilot.editUserConfig", () => void openUserConfigFile()),
+    vscode.commands.registerCommand("codepilot.switchWorkspace", async () => {
+      const list = folders();
+      if (list.length <= 1) {
+        void vscode.window.showInformationMessage(
+          list[0] ? nls("CodePilot workspace: {0}", list[0]) : nls("CodePilot: open a folder in the window, or it will use ~/CodePilot."),
+        );
+        return;
+      }
+      const active = cwd();
+      const pick = await vscode.window.showQuickPick(
+        list.map((f) => ({
+          label: f.split(/[/\\]/).filter(Boolean).pop() || f,
+          description: f,
+          picked: f === active,
+          cwd: f,
+        })),
+        {
+          title: nls("CodePilot: Switch Workspace Folder"),
+          placeHolder: nls("Select the active folder"),
+        },
+      );
+      if (!pick) return;
+      void context.workspaceState.update(ACTIVE_CWD_KEY, pick.cwd);
+      view()?.notifyWorkspace(pick.cwd, list);
+    }),
+    vscode.commands.registerCommand("codepilot.newSession", async () => {
+      await focusView();
+      view()?.command({ name: "new" });
+    }),
+    vscode.commands.registerCommand("codepilot.cancel", () => view()?.command({ name: "cancel" })),
+    vscode.commands.registerCommand("codepilot.switchMode", async () => {
+      const hints: Record<AgentMode, string> = {
+        chat: nls("Ask — read-only Q&A"),
+        plan: nls("Plan — read-only exploration + planning"),
+        agent: nls("Agent — full autonomous execution"),
+      };
+      const current = getMode();
+      const pick = await vscode.window.showQuickPick(
+        AGENT_MODES.map((m) => ({
+          label: modeLabel(m),
+          description: hints[m],
+          picked: m === current,
+          mode: m,
+        })),
+        {
+          title: nls("CodePilot: Switch Mode"),
+          placeHolder: nls("Select collaboration mode"),
+        },
+      );
+      if (!pick) return;
+      setMode(pick.mode);
+      statusBar.setMode(pick.mode);
+      view()?.command({ name: "mode", mode: pick.mode });
+    }),
+    vscode.commands.registerCommand("codepilot.addToChat", (uri?: vscode.Uri) => addToChat(uri, false)),
+    vscode.commands.registerCommand("codepilot.addToNewChat", (uri?: vscode.Uri) => addToChat(uri, true)),
+    vscode.commands.registerCommand("codepilot.askSelection", askSelection),
+    vscode.commands.registerCommand("codepilot.explainFile", () =>
+      promptOnActiveFile("Explain this file in a structured way (overview, key components, gotchas)."),
+    ),
+    vscode.commands.registerCommand("codepilot.fixFile", () =>
+      promptOnActiveFile(
+        "Diagnose and fix any obvious bugs in this file. Use the diagnostics below if any; otherwise read it through and make concrete edits.",
+      ),
+    ),
+    vscode.commands.registerCommand("codepilot.showOutput", () => OUTPUT.show()),
+    vscode.commands.registerCommand("codepilot.checkUpdates", () => runCheckUpdatesCommand(context)),
+  ];
 }
 
 async function focusView(): Promise<void> {
@@ -341,10 +362,7 @@ async function addToChat(uri: vscode.Uri | undefined, newChat: boolean): Promise
 }
 
 /** When the active editor has a selection (optionally matching `uri`), return a ranged chip. */
-function selectionRefFor(
-  editor: vscode.TextEditor | undefined,
-  uri?: vscode.Uri,
-): { path: string; startLine: number; endLine: number } | undefined {
+function selectionRefFor(editor: vscode.TextEditor | undefined, uri?: vscode.Uri): { path: string; startLine: number; endLine: number } | undefined {
   if (!editor || editor.selection.isEmpty) return undefined;
   if (uri instanceof vscode.Uri && editor.document.uri.toString() !== uri.toString()) {
     return undefined;
@@ -384,9 +402,7 @@ async function askSelection(): Promise<void> {
   });
   if (question === undefined) return;
   await focusView();
-  view?.prompt(question || nls("Explain this code."), true, [
-    { path: rel, startLine: sel.start.line + 1, endLine: sel.end.line + 1 },
-  ]);
+  view?.prompt(question || nls("Explain this code."), true, [{ path: rel, startLine: sel.start.line + 1, endLine: sel.end.line + 1 }]);
 }
 
 async function promptOnActiveFile(task: string): Promise<void> {
@@ -435,10 +451,7 @@ function severityName(s: vscode.DiagnosticSeverity): WireDiagnostic["severity"] 
 }
 
 function toWireDiagnostic(d: vscode.Diagnostic): WireDiagnostic {
-  const code =
-    typeof d.code === "object" && d.code !== null
-      ? (d.code.value as string | number)
-      : (d.code as string | number | undefined);
+  const code = typeof d.code === "object" && d.code !== null ? (d.code.value as string | number) : (d.code as string | number | undefined);
   return {
     line: d.range.start.line + 1,
     column: d.range.start.character + 1,
@@ -457,12 +470,15 @@ function toWireDiagnostic(d: vscode.Diagnostic): WireDiagnostic {
 function collectDiagnostics(
   params: { path?: string },
   cwd: string,
-): { diagnostics?: WireDiagnostic[]; files?: { path: string; diagnostics: WireDiagnostic[] }[] } {
+): {
+  diagnostics?: WireDiagnostic[];
+  files?: { path: string; diagnostics: WireDiagnostic[] }[];
+} {
   if (params.path) {
-    const uri = isAbsolute(params.path)
-      ? vscode.Uri.file(params.path)
-      : vscode.Uri.file(join(cwd, params.path));
-    return { diagnostics: vscode.languages.getDiagnostics(uri).map(toWireDiagnostic) };
+    const uri = isAbsolute(params.path) ? vscode.Uri.file(params.path) : vscode.Uri.file(join(cwd, params.path));
+    return {
+      diagnostics: vscode.languages.getDiagnostics(uri).map(toWireDiagnostic),
+    };
   }
   const files: { path: string; diagnostics: WireDiagnostic[] }[] = [];
   for (const [uri, diags] of vscode.languages.getDiagnostics()) {
@@ -508,9 +524,12 @@ async function snapshotBeforeEdit(input: unknown, toolCallId: string): Promise<v
   if (typeof path !== "string") return;
   try {
     const data = await vscode.workspace.fs.readFile(pathToUri(path));
-    editSnapshots.set(toolCallId, { path, before: Buffer.from(data).toString("utf8") });
+    editSnapshots.set(toolCallId, {
+      path,
+      before: Buffer.from(data).toString("utf8"),
+    });
   } catch {
- // New file: opening it after the write is enough, no diff needed.
+    // New file: opening it after the write is enough, no diff needed.
   }
 }
 
@@ -525,13 +544,10 @@ export async function showDiffForToolCall(toolCallId: string): Promise<void> {
       content: snap.before,
       language: detectLanguage(snap.path),
     });
-    await vscode.commands.executeCommand(
-      "vscode.diff",
-      before.uri,
-      uri,
-      `CodePilot: ${vscode.workspace.asRelativePath(uri, false)} (before ↔ after)`,
-      { preview: true, preserveFocus: true },
-    );
+    await vscode.commands.executeCommand("vscode.diff", before.uri, uri, `CodePilot: ${vscode.workspace.asRelativePath(uri, false)} (before ↔ after)`, {
+      preview: true,
+      preserveFocus: true,
+    });
   } catch (err) {
     OUTPUT.appendLine(`diff preview failed: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -540,9 +556,21 @@ export async function showDiffForToolCall(toolCallId: string): Promise<void> {
 function detectLanguage(path: string): string {
   const ext = path.split(".").pop()?.toLowerCase() ?? "";
   const map: Record<string, string> = {
-    ts: "typescript", tsx: "typescriptreact", js: "javascript", jsx: "javascriptreact",
-    py: "python", rs: "rust", go: "go", java: "java", kt: "kotlin", json: "json", md: "markdown",
-    css: "css", html: "html", yml: "yaml", yaml: "yaml",
+    ts: "typescript",
+    tsx: "typescriptreact",
+    js: "javascript",
+    jsx: "javascriptreact",
+    py: "python",
+    rs: "rust",
+    go: "go",
+    java: "java",
+    kt: "kotlin",
+    json: "json",
+    md: "markdown",
+    css: "css",
+    html: "html",
+    yml: "yaml",
+    yaml: "yaml",
   };
   return map[ext] ?? "plaintext";
 }

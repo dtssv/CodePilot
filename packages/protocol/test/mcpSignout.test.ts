@@ -12,7 +12,10 @@ import { liveSessions } from "../src/server/liveSessions.js";
 import type { ServerContext } from "../src/server/context.js";
 
 describe("mcp/signout-live RPC", () => {
-  const ctx = { initialized: true, sessions: new Map() } as unknown as ServerContext;
+  const ctx = {
+    initialized: true,
+    sessions: new Map(),
+  } as unknown as ServerContext;
   const dirs: string[] = [];
 
   afterEach(() => {
@@ -43,8 +46,15 @@ describe("mcp/signout-live RPC", () => {
     mkdirSync(tokenDir, { recursive: true });
     writeFileSync(join(tokenDir, "srv.json"), JSON.stringify({ accessToken: "tok" }), "utf-8");
     const { session, reconnects } = stub(cwd);
-    liveSessions.set("stub-live", { session, holders: new Set(), prompts: new Map() } as never);
-    const res = await handleMcpSignoutLive(ctx, { sessionId: "stub-live", name: "srv" });
+    liveSessions.set("stub-live", {
+      session,
+      holders: new Set(),
+      prompts: new Map(),
+    } as never);
+    const res = await handleMcpSignoutLive(ctx, {
+      sessionId: "stub-live",
+      name: "srv",
+    });
     expect(res.removed).toBe(true);
     expect(reconnects).toEqual(["srv"]);
   });
@@ -53,8 +63,15 @@ describe("mcp/signout-live RPC", () => {
     const cwd = mkdtempSync(join(tmpdir(), "cp-signout-rpc-"));
     dirs.push(cwd);
     const { session } = stub(cwd);
-    liveSessions.set("stub-live", { session, holders: new Set(), prompts: new Map() } as never);
-    const res = await handleMcpSignoutLive(ctx, { sessionId: "stub-live", name: "ghost" });
+    liveSessions.set("stub-live", {
+      session,
+      holders: new Set(),
+      prompts: new Map(),
+    } as never);
+    const res = await handleMcpSignoutLive(ctx, {
+      sessionId: "stub-live",
+      name: "ghost",
+    });
     expect(res.removed).toBe(false);
   });
 
@@ -62,7 +79,11 @@ describe("mcp/signout-live RPC", () => {
     const cwd = mkdtempSync(join(tmpdir(), "cp-signout-rpc-"));
     dirs.push(cwd);
     const { session } = stub(cwd);
-    liveSessions.set("stub-live", { session, holders: new Set(), prompts: new Map() } as never);
+    liveSessions.set("stub-live", {
+      session,
+      holders: new Set(),
+      prompts: new Map(),
+    } as never);
     await expect(handleMcpSignoutLive(ctx, { sessionId: "stub-live" })).rejects.toThrow(/name required/);
   });
 });

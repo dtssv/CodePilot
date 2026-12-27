@@ -1,5 +1,6 @@
 {
   "name": "@codepilot/providers",
+  "private": true,
   "version": "1.0.0",
   "description": "Provider adapters, wire normalization, auth/credential machinery, capability enforcement, and provider composition.",
   "type": "module",
@@ -36,16 +37,6 @@
       "types": "./dist/anthropicWire.d.ts",
       "import": "./dist/anthropicWire.js"
     },
-    "./awsEventStream.js": {
-      "source": "./src/awsEventStream.ts",
-      "types": "./dist/awsEventStream.d.ts",
-      "import": "./dist/awsEventStream.js"
-    },
-    "./awsSigV4.js": {
-      "source": "./src/awsSigV4.ts",
-      "types": "./dist/awsSigV4.d.ts",
-      "import": "./dist/awsSigV4.js"
-    },
     "./capabilities.js": {
       "source": "./src/capabilities.ts",
       "types": "./dist/capabilities.d.ts",
@@ -61,11 +52,6 @@
       "types": "./dist/chatgptAuth.d.ts",
       "import": "./dist/chatgptAuth.js"
     },
-    "./chatgptRefresh.js": {
-      "source": "./src/chatgptRefresh.ts",
-      "types": "./dist/chatgptRefresh.d.ts",
-      "import": "./dist/chatgptRefresh.js"
-    },
     "./chatgptStore.js": {
       "source": "./src/chatgptStore.ts",
       "types": "./dist/chatgptStore.d.ts",
@@ -75,16 +61,6 @@
       "source": "./src/connectors.ts",
       "types": "./dist/connectors.d.ts",
       "import": "./dist/connectors.js"
-    },
-    "./connectorsSeed.js": {
-      "source": "./src/connectorsSeed.ts",
-      "types": "./dist/connectorsSeed.d.ts",
-      "import": "./dist/connectorsSeed.js"
-    },
-    "./copilot.js": {
-      "source": "./src/copilot.ts",
-      "types": "./dist/copilot.d.ts",
-      "import": "./dist/copilot.js"
     },
     "./copilotAuth.js": {
       "source": "./src/copilotAuth.ts",
@@ -121,11 +97,6 @@
       "types": "./dist/image.d.ts",
       "import": "./dist/image.js"
     },
-    "./index.js": {
-      "source": "./src/index.ts",
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
-    },
     "./kimiAuth.js": {
       "source": "./src/kimiAuth.ts",
       "types": "./dist/kimiAuth.d.ts",
@@ -156,16 +127,6 @@
       "types": "./dist/openai.d.ts",
       "import": "./dist/openai.js"
     },
-    "./openaiChatApi.js": {
-      "source": "./src/openaiChatApi.ts",
-      "types": "./dist/openaiChatApi.d.ts",
-      "import": "./dist/openaiChatApi.js"
-    },
-    "./openaiResponsesApi.js": {
-      "source": "./src/openaiResponsesApi.ts",
-      "types": "./dist/openaiResponsesApi.d.ts",
-      "import": "./dist/openaiResponsesApi.js"
-    },
     "./openaiUsage.js": {
       "source": "./src/openaiUsage.ts",
       "types": "./dist/openaiUsage.d.ts",
@@ -173,13 +134,13 @@
     },
     "./package.json": "./package.json",
     "./providerCatalog.js": {
-      "types": "./dist/providerCatalog.d.ts",
       "source": "./src/providerCatalog.ts",
+      "types": "./dist/providerCatalog.d.ts",
       "default": "./dist/providerCatalog.js"
     },
     "./providerCredentials.js": {
-      "types": "./dist/providerCredentials.d.ts",
       "source": "./src/providerCredentials.ts",
+      "types": "./dist/providerCredentials.d.ts",
       "default": "./dist/providerCredentials.js"
     },
     "./providerPorts.js": {
@@ -188,29 +149,14 @@
       "import": "./dist/providerPorts.js"
     },
     "./providerRedact.js": {
-      "types": "./dist/providerRedact.d.ts",
       "source": "./src/providerRedact.ts",
+      "types": "./dist/providerRedact.d.ts",
       "default": "./dist/providerRedact.js"
-    },
-    "./providerTemplates.js": {
-      "source": "./src/providerTemplates.ts",
-      "types": "./dist/providerTemplates.d.ts",
-      "import": "./dist/providerTemplates.js"
-    },
-    "./providerUserConfig.js": {
-      "types": "./dist/providerUserConfig.d.ts",
-      "source": "./src/providerUserConfig.ts",
-      "default": "./dist/providerUserConfig.js"
     },
     "./reasoningEffort.js": {
       "source": "./src/reasoningEffort.ts",
       "types": "./dist/reasoningEffort.d.ts",
       "import": "./dist/reasoningEffort.js"
-    },
-    "./reasoningWire.js": {
-      "source": "./src/reasoningWire.ts",
-      "types": "./dist/reasoningWire.d.ts",
-      "import": "./dist/reasoningWire.js"
     },
     "./remoteCatalog.js": {
       "source": "./src/remoteCatalog.ts",
@@ -227,29 +173,14 @@
       "types": "./dist/requestInspection.d.ts",
       "import": "./dist/requestInspection.js"
     },
-    "./providerConfigDescription.js": {
-      "source": "./src/providerConfigDescription.ts",
-      "types": "./dist/providerConfigDescription.d.ts",
-      "import": "./dist/providerConfigDescription.js"
-    },
-    "./outputBudget.js": {
-      "source": "./src/outputBudget.ts",
-      "types": "./dist/outputBudget.d.ts",
-      "import": "./dist/outputBudget.js"
-    },
     "./retry.js": {
       "source": "./src/retry.ts",
       "types": "./dist/retry.d.ts",
       "import": "./dist/retry.js"
     },
-    "./runtimeContext.js": {
-      "source": "./src/runtimeContext.ts",
-      "types": "./dist/runtimeContext.d.ts",
-      "import": "./dist/runtimeContext.js"
-    },
     "./schemaModels.js": {
-      "types": "./dist/schemaModels.d.ts",
       "source": "./src/schemaModels.ts",
+      "types": "./dist/schemaModels.d.ts",
       "default": "./dist/schemaModels.js"
     },
     "./sessionProviders.js": {
@@ -257,25 +188,10 @@
       "types": "./dist/sessionProviders.d.ts",
       "import": "./dist/sessionProviders.js"
     },
-    "./sse.js": {
-      "source": "./src/sse.ts",
-      "types": "./dist/sse.d.ts",
-      "import": "./dist/sse.js"
-    },
-    "./streamRetry.js": {
-      "source": "./src/streamRetry.ts",
-      "types": "./dist/streamRetry.d.ts",
-      "import": "./dist/streamRetry.js"
-    },
     "./transientError.js": {
       "source": "./src/transientError.ts",
       "types": "./dist/transientError.d.ts",
       "import": "./dist/transientError.js"
-    },
-    "./vertexAuth.js": {
-      "source": "./src/vertexAuth.ts",
-      "types": "./dist/vertexAuth.d.ts",
-      "import": "./dist/vertexAuth.js"
     },
     "./video.js": {
       "source": "./src/video.ts",
@@ -305,13 +221,18 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@codepilot/contracts": "workspace:*",
-    "@codepilot/paths": "workspace:*",
+    "@codepilot/platform": "workspace:*",
     "@codepilot/trust": "workspace:*",
-    "zod": "^3.23.8"
+    "zod": "^3.23.8",
+    "ws": "^8.21.3"
   },
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "@types/ws": "^8.18.1"
+  }
 }

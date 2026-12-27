@@ -3,12 +3,7 @@
 // breakdown must agree on.
 
 import { describe, it, expect } from "vitest";
-import {
-  effectiveContextTokens,
-  contextFraction,
-  contextSeverity,
-  severityColor,
-} from "../src/state/context.js";
+import { effectiveContextTokens, contextFraction, contextSeverity, severityColor } from "../src/state/context.js";
 import { scrollSignature, shortCwd, joinPath } from "../src/app/helpers.js";
 
 type Report = Parameters<typeof effectiveContextTokens>[0];

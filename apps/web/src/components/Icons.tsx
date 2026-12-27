@@ -133,11 +133,7 @@ export function FileIcon(p: IconProps): React.ReactElement {
 }
 
 export function ChevronIcon({ open, ...p }: IconProps & { open: boolean }): React.ReactElement {
-  return (
-    <Svg {...p}>
-      {open ? <path d="M6.5 9.5 12 15l5.5-5.5" /> : <path d="M9.5 6.5 15 12l-5.5 5.5" />}
-    </Svg>
-  );
+  return <Svg {...p}>{open ? <path d="M6.5 9.5 12 15l5.5-5.5" /> : <path d="M9.5 6.5 15 12l-5.5 5.5" />}</Svg>;
 }
 
 export function CheckIcon(p: IconProps): React.ReactElement {
@@ -511,21 +507,8 @@ export function MoreHorizontalIcon({ className }: IconProps): React.ReactElement
 /** Spinning state mark for a tool that has not returned yet. */
 export function SpinnerIcon({ className }: IconProps): React.ReactElement {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-      className={`animate-spin ${className ?? "h-4 w-4"}`}
-    >
-      <circle
-        cx="12"
-        cy="12"
-        r="8"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeDasharray="14 36"
-        fill="none"
-      />
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={`animate-spin ${className ?? "h-4 w-4"}`}>
+      <circle cx="12" cy="12" r="8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeDasharray="14 36" fill="none" />
     </svg>
   );
 }

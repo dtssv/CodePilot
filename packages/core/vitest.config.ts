@@ -38,12 +38,12 @@ export default defineConfig({
         "src/**/*.test.ts",
         "src/**/__mocks__/**",
         "src/**/types.ts",
-                "src/**/index.ts",
+        "src/**/index.ts",
         // Type-only modules (compile to nothing) and deprecated re-export
         // barrels: measuring them as zero coverage is noise, not signal.
         "src/types/**",
         "src/**/*.d.ts",
-                "src/agent/agent-run.ts",
+        "src/agent/agentRun.ts",
         "src/agent/scheduler.ts",
         "src/agent/agent-types.ts",
         // Child/worker process entries: their behavior is covered by integration
@@ -53,11 +53,8 @@ export default defineConfig({
         "src/session/detachedChild.ts",
       ],
       thresholds: {
- // Coverage gate, raised after measurement: the suite actually
- // sits at lines 84 / functions 88 / branches 80 — the old 60% floor was
- // a pre-provider-tests artifact. These carry 4-6 points of headroom for
- // OS/CI variance; the per-file ratchet (the retired coverage ratchet)
- // is the precise regression instrument, this is the coarse backstop.
+        // Whole-suite coverage backstop. The per-file ratchet is the precise
+        // instrument; these thresholds carry headroom for OS/CI variance.
         lines: 78,
         functions: 80,
         statements: 78,

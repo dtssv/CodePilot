@@ -30,7 +30,11 @@ function readFirst(socket: Socket, ms = 1500): Promise<string> {
 
 describe("websocket server tunnel wiring", () => {
   it("CONNECT on the shared listener tunnels when browserTunnel is set", async () => {
-    const handle = await startWebSocketServer({ defaultCwd: "/tmp", port: 0, browserTunnel: true });
+    const handle = await startWebSocketServer({
+      defaultCwd: "/tmp",
+      port: 0,
+      browserTunnel: true,
+    });
     handles.push(handle);
     const auth = `Basic ${Buffer.from(`codepilot:${handle.token}`).toString("base64")}`;
     const socket = netConnect(handle.port, "127.0.0.1");
@@ -45,7 +49,11 @@ describe("websocket server tunnel wiring", () => {
   });
 
   it("rejects proxy traffic on the shared listener without the token", async () => {
-    const handle = await startWebSocketServer({ defaultCwd: "/tmp", port: 0, browserTunnel: true });
+    const handle = await startWebSocketServer({
+      defaultCwd: "/tmp",
+      port: 0,
+      browserTunnel: true,
+    });
     handles.push(handle);
     const socket = netConnect(handle.port, "127.0.0.1");
     sockets.push(socket);
@@ -59,7 +67,9 @@ describe("websocket server tunnel wiring", () => {
     handles.push(handle);
     const socket = netConnect(handle.port, "127.0.0.1");
     sockets.push(socket);
-    socket.write(`CONNECT 127.0.0.1:9 HTTP/1.1\r\nHost: x\r\nProxy-Authorization: Basic ${Buffer.from(`codepilot:${handle.token}`).toString("base64")}\r\n\r\n`);
+    socket.write(
+      `CONNECT 127.0.0.1:9 HTTP/1.1\r\nHost: x\r\nProxy-Authorization: Basic ${Buffer.from(`codepilot:${handle.token}`).toString("base64")}\r\n\r\n`,
+    );
     // With no connect listener the socket hangs open with no response — the
     // honest signal is silence, not a tunnel.
     const response = await readFirst(socket, 800);

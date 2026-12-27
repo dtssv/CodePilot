@@ -9,13 +9,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 
-import { createSubagentRunner } from "../src/subagent/subagent.js";
-import {
-  createReportResultCapture,
-  createReportResultTool,
-} from "@codepilot/subagent/reportResultTool.js";
+import { createSubagentRunner } from "@codepilot/session/subagent/subagent.js";
+import { createReportResultCapture, createReportResultTool } from "@codepilot/subagent/reportResultTool.js";
 import { validateAgainstJsonSchema } from "@codepilot/subagent/outcome.js";
-import { ToolRegistry, type ToolDef } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry, type ToolDef } from "@codepilot/kernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
 
 // ---------------------------------------------------------------------------
@@ -36,18 +33,12 @@ describe("validateAgainstJsonSchema", () => {
   };
 
   it("accepts a conforming payload", () => {
-    const r = validateAgainstJsonSchema(
-      { name: "x", count: 2, tags: ["a"], mode: "fast" },
-      schema,
-    );
+    const r = validateAgainstJsonSchema({ name: "x", count: 2, tags: ["a"], mode: "fast" }, schema);
     expect(r.ok).toBe(true);
   });
 
   it("reports path-precise violations", () => {
-    const r = validateAgainstJsonSchema(
-      { count: -1, tags: ["a", "b", "c", "d"], extra: 1, mode: "wild" },
-      schema,
-    );
+    const r = validateAgainstJsonSchema({ count: -1, tags: ["a", "b", "c", "d"], extra: 1, mode: "wild" }, schema);
     expect(r.ok).toBe(false);
     if (r.ok) return;
     const joined = r.errors.join("\n");
@@ -146,36 +137,44 @@ function sse(payload: object): string {
 let toolCallSeq = 0;
 function toolCallChunk(name: string, args: string): string {
   toolCallSeq += 1;
-  return (
-    sse({
-      id: "tool",
-      object: "chat.completion.chunk",
-      choices: [{
+  return `${sse({
+    id: "tool",
+    object: "chat.completion.chunk",
+    choices: [
+      {
         index: 0,
         delta: {
           role: "assistant",
-          tool_calls: [{ index: 0, id: `tc_${toolCallSeq}`, type: "function", function: { name, arguments: args } }],
+          tool_calls: [
+            {
+              index: 0,
+              id: `tc_${toolCallSeq}`,
+              type: "function",
+              function: { name, arguments: args },
+            },
+          ],
         },
         finish_reason: "tool_calls",
-      }],
-    }) + "data: [DONE]\n\n"
-  );
+      },
+    ],
+  })}data: [DONE]\n\n`;
 }
 
 function finalChunk(text: string): string {
-  return (
-    sse({
-      id: "final",
-      object: "chat.completion.chunk",
-      choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: "stop" }],
-    }) + "data: [DONE]\n\n"
-  );
+  return `${sse({
+    id: "final",
+    object: "chat.completion.chunk",
+    choices: [
+      {
+        index: 0,
+        delta: { role: "assistant", content: text },
+        finish_reason: "stop",
+      },
+    ],
+  })}data: [DONE]\n\n`;
 }
 
-type Step =
-  | { kind: "report"; args: unknown }
-  | { kind: "probe" }
-  | { kind: "final"; text: string };
+type Step = { kind: "report"; args: unknown } | { kind: "probe" } | { kind: "final"; text: string };
 
 async function fakeOpenAiScripted(steps: Step[]): Promise<{ server: Server; url: string }> {
   let call = 0;
@@ -254,8 +253,11 @@ describe("subagent structured-output guard (end-to-end)", () => {
     ]);
     servers.push(fake.server);
     const runner = createSubagentRunner({
-
-      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
+      buildSystemPrompt: async () => ({
+        staticPrefix: "",
+        dynamicSuffix: "",
+        full: "",
+      }),
       cwd: dir,
       config: configFor(fake.url),
       model: "fake",
@@ -283,8 +285,11 @@ describe("subagent structured-output guard (end-to-end)", () => {
     ]);
     servers.push(fake.server);
     const runner = createSubagentRunner({
-
-      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
+      buildSystemPrompt: async () => ({
+        staticPrefix: "",
+        dynamicSuffix: "",
+        full: "",
+      }),
       cwd: dir,
       config: configFor(fake.url),
       model: "fake",
@@ -304,14 +309,14 @@ describe("subagent structured-output guard (end-to-end)", () => {
 
   it("prose JSON survives only as a validated fallback when the tool is never called", async () => {
     const { dir, registry } = harness();
-    const fake = await fakeOpenAiScripted([
-      { kind: "probe" },
-      { kind: "final", text: '{"summary": "in prose", "score": 5}' },
-    ]);
+    const fake = await fakeOpenAiScripted([{ kind: "probe" }, { kind: "final", text: '{"summary": "in prose", "score": 5}' }]);
     servers.push(fake.server);
     const runner = createSubagentRunner({
-
-      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
+      buildSystemPrompt: async () => ({
+        staticPrefix: "",
+        dynamicSuffix: "",
+        full: "",
+      }),
       cwd: dir,
       config: configFor(fake.url),
       model: "fake",
@@ -328,16 +333,16 @@ describe("subagent structured-output guard (end-to-end)", () => {
     expect(out.conclusion).toContain('"summary": "in prose"');
   }, 20_000);
 
-  it("schema-violating prose is now REJECTED — the fallback is validated, not trusted", async () => {
+  it("schema-violating prose is rejected and the fallback is validated, not trusted", async () => {
     const { dir, registry } = harness();
-    const fake = await fakeOpenAiScripted([
-      { kind: "probe" },
-      { kind: "final", text: '{"summary": "no score at all"}' },
-    ]);
+    const fake = await fakeOpenAiScripted([{ kind: "probe" }, { kind: "final", text: '{"summary": "no score at all"}' }]);
     servers.push(fake.server);
     const runner = createSubagentRunner({
-
-      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
+      buildSystemPrompt: async () => ({
+        staticPrefix: "",
+        dynamicSuffix: "",
+        full: "",
+      }),
       cwd: dir,
       config: configFor(fake.url),
       model: "fake",

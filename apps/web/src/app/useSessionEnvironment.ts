@@ -8,11 +8,7 @@ import { useEffect, useState } from "react";
 import { environmentHeaderLine } from "@codepilot/ui-kit";
 import type { CodepilotClient } from "../protocol/client.js";
 
-export function useSessionEnvironment(
-  client: CodepilotClient,
-  sessionId: string | null | undefined,
-  status: string,
-): string | null {
+export function useSessionEnvironment(client: CodepilotClient, sessionId: string | null | undefined, _status: string): string | null {
   const [line, setLine] = useState<string | null>(null);
   useEffect(() => {
     if (!sessionId) {
@@ -32,6 +28,6 @@ export function useSessionEnvironment(
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, sessionId, status]);
+  }, [client, sessionId]);
   return line;
 }

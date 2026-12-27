@@ -13,17 +13,24 @@ vi.mock("@codepilot/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@codepilot/core")>();
   return {
     ...actual,
-    readUserConfigFile: vi.fn(async () => ({ raw: state.raw, path: "/tmp/config.json" })),
+    readUserConfigFile: vi.fn(async () => ({
+      raw: state.raw,
+      path: "/tmp/config.json",
+    })),
     writeUserConfigFile: vi.fn(async (raw: Record<string, unknown>) => {
       state.raw = raw;
       return "/tmp/config.json";
     }),
-    loadConfigWithSources: vi.fn(async () => ({ config: state.raw, sources: [] })),
+    loadConfigWithSources: vi.fn(async () => ({
+      config: state.raw,
+      sources: [],
+    })),
   };
 });
 
-const { handleGatewayGet, handleGatewaySet, handleGatewayTokenCreate, handleGatewayTokenReveal, handleGatewayTokenRevoke } =
-  await import("../src/server/handlers/gateway.js");
+const { handleGatewayGet, handleGatewaySet, handleGatewayTokenCreate, handleGatewayTokenReveal, handleGatewayTokenRevoke } = await import(
+  "../src/server/handlers/gateway.js"
+);
 
 const ctx = { initialized: true, defaultCwd: "/tmp" } as never;
 
@@ -68,7 +75,13 @@ describe("gateway token handlers", () => {
   it("reports a pre-retention token as un-revealable instead of inventing one", async () => {
     state.raw = {
       gateway: {
-        tokens: [{ id: "tok_old", hash: `sha256:${"0".repeat(64)}`, createdAt: "2026-01-01T00:00:00.000Z" }],
+        tokens: [
+          {
+            id: "tok_old",
+            hash: `sha256:${"0".repeat(64)}`,
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
       },
     };
     const view = await handleGatewayGet(ctx);

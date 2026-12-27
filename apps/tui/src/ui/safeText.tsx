@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noControlCharactersInRegex: matching ANSI/control bytes is intentional
 /**
  * Terminal-output sanitization choke point. Everything the transcript renders
  * is potentially attacker-influenced (file contents, command output, web pages,
@@ -12,7 +13,6 @@ import { Text as InkText } from "ink";
 
 // C0 controls except \t \n, DEL, and C1 controls. ESC is included and gets
 // sequence-aware handling below; the rest are dropped outright.
-// biome-ignore lint/suspicious/noControlCharactersInRegex: detecting control characters is the sanitizer's purpose
 const NEEDS_SANITIZE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
 
 /** Strip terminal control sequences and control characters, keeping \t and \n. */
@@ -42,8 +42,14 @@ export function sanitizeTerminal(s: string): string {
         let j = i + 2;
         while (j < n) {
           const c = s.charCodeAt(j);
-          if (c === 0x07) { j++; break; }
-          if (c === 0x1b && j + 1 < n && s.charCodeAt(j + 1) === 0x5c) { j += 2; break; }
+          if (c === 0x07) {
+            j++;
+            break;
+          }
+          if (c === 0x1b && j + 1 < n && s.charCodeAt(j + 1) === 0x5c) {
+            j += 2;
+            break;
+          }
           j++;
         }
         i = j;
@@ -59,8 +65,12 @@ export function sanitizeTerminal(s: string): string {
         i += 1; // lone ESC: drop only the escape byte
       }
     } else if (
-      (code >= 0x00 && code <= 0x08) || code === 0x0b || code === 0x0c ||
-      (code >= 0x0e && code <= 0x1f) || code === 0x7f || (code >= 0x80 && code <= 0x9f)
+      (code >= 0x00 && code <= 0x08) ||
+      code === 0x0b ||
+      code === 0x0c ||
+      (code >= 0x0e && code <= 0x1f) ||
+      code === 0x7f ||
+      (code >= 0x80 && code <= 0x9f)
     ) {
       flush(i);
       i += 1;

@@ -70,7 +70,7 @@ describe("audit hash chain", () => {
     const rec = JSON.parse(lines[0]!);
     rec.input = "rm -rf /";
     lines[0] = JSON.stringify(rec);
-    writeFileSync(file, lines.join("\n") + "\n");
+    writeFileSync(file, `${lines.join("\n")}\n`);
     const r = (await verifyAuditChain({ dir }))[0]!;
     expect(r.ok).toBe(false);
     expect(r.firstBreak?.line).toBe(1);
@@ -82,7 +82,7 @@ describe("audit hash chain", () => {
     await writeTwo(log);
     const lines = readFileSync(file, "utf8").trim().split("\n");
     lines.splice(1, 1);
-    writeFileSync(file, lines.join("\n") + "\n");
+    writeFileSync(file, `${lines.join("\n")}\n`);
     const r = (await verifyAuditChain({ dir }))[0]!;
     expect(r.ok).toBe(false);
     expect(r.firstBreak).toBeTruthy();
@@ -93,14 +93,14 @@ describe("audit hash chain", () => {
     await writeTwo(log);
     const lines = readFileSync(file, "utf8").trim().split("\n");
     [lines[0], lines[1]] = [lines[1]!, lines[0]!];
-    writeFileSync(file, lines.join("\n") + "\n");
+    writeFileSync(file, `${lines.join("\n")}\n`);
     const r = (await verifyAuditChain({ dir }))[0]!;
     expect(r.ok).toBe(false);
   });
 
   it("legacy chainless lines are tolerated but counted", async () => {
     const { dir, file, log } = make();
-    writeFileSync(file, JSON.stringify({ ts: "x", sessionId: "s", type: "compaction" }) + "\n");
+    writeFileSync(file, `${JSON.stringify({ ts: "x", sessionId: "s", type: "compaction" })}\n`);
     await writeTwo(log);
     const r = (await verifyAuditChain({ dir }))[0]!;
     expect(r.ok).toBe(true);

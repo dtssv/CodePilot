@@ -21,11 +21,11 @@ export type ToolResultOmissionStrategy = "middle" | "tail";
  * before failing. */
 export interface ModelRetryBudget {
   /** Total stream attempts including the first (body-phase general pool). */
-  streamAttempts?: number;
+  streamAttempts?: number | undefined;
   /** Unreachable-network (ENOTFOUND/ENETUNREACH/…) retry allowance. */
-  unreachableRetries?: number;
+  unreachableRetries?: number | undefined;
   /** Timeout-classified failure retry allowance. */
-  timeoutRetries?: number;
+  timeoutRetries?: number | undefined;
 }
 
 /** Per-model scope of the auto-compaction trigger. */
@@ -34,35 +34,37 @@ export interface ModelAutoCompactScope {
    * replacing the fraction-derived trigger. Clamped to the usable window at
    * resolution time, so a declaration can never push compaction past what
    * fits. */
-  triggerTokens?: number;
+  triggerTokens?: number | undefined;
 }
 
 /** Per-turn aggregate inline budget for tool results. */
 export interface ToolResultTruncationPolicy {
   unit: ToolResultTruncationUnit;
   budget: number;
-  omission?: ToolResultOmissionStrategy;
+  omission?: ToolResultOmissionStrategy | undefined;
 }
 
 /** Model-specific truncation guidance. Surfaces that cannot know a model's
  * budget leave this unset and the conservative default applies. */
 export interface ModelTruncationPolicy {
-  toolResults?: ToolResultTruncationPolicy;
+  toolResults?: ToolResultTruncationPolicy | undefined;
 }
 
 export interface ModelCapabilities {
-  contextWindowMax?: number;
-  contextWindow: number;
+  contextWindowMax?: number | undefined;
+  /** Absent when neither the catalog, the server, nor a local measurement
+   * stated a window. Callers must not invent a default for compaction. */
+  contextWindow?: number | undefined;
   modalities: ModelModality[];
-  maxOutputTokens?: number;
-  reasoningEffortChoices?: ReasoningEffortChoice[];
-  truncationPolicy?: ModelTruncationPolicy;
-  retryBudget?: ModelRetryBudget;
-  autoCompactScope?: ModelAutoCompactScope;
+  maxOutputTokens?: number | undefined;
+  reasoningEffortChoices?: ReasoningEffortChoice[] | undefined;
+  truncationPolicy?: ModelTruncationPolicy | undefined;
+  retryBudget?: ModelRetryBudget | undefined;
+  autoCompactScope?: ModelAutoCompactScope | undefined;
   /** Reference into the config's `instructionsTemplates` map: a model-specific
    * instructions template injected into the static system-prompt tier as a
    * model-sourced refinement section. Unknown refs resolve to nothing. */
-  instructionsRef?: string;
+  instructionsRef?: string | undefined;
 }
 
 /** Fallback context window when neither config nor catalog knows the model. */

@@ -35,8 +35,8 @@ interface RemotePairing {
   cwd: string;
   /** All workspaces authorized for this pairing (includes `cwd`). The phone
    * lists exactly these; defaults to `[cwd]` for older single-workspace links. */
-  cwds?: string[];
-  sessionId?: string;
+  cwds?: string[] | undefined;
+  sessionId?: string | undefined;
   /** Serve URL the phone should connect to (ws/http). */
   serveUrl: string;
   consumed: boolean;
@@ -50,10 +50,10 @@ export interface RemoteGrant {
   /** Primary (active) workspace. */
   cwd: string;
   /** All workspaces this grant may use (includes `cwd`). */
-  cwds?: string[];
-  sessionId?: string;
+  cwds?: string[] | undefined;
+  sessionId?: string | undefined;
   /** Capabilities allowed for this grant. */
-  caps: ("prompt" | "cancel" | "follow" | "answer")[];
+  caps: ("prompt" | "cancel" | "follow" | "answer" | "manage")[];
 }
 
 interface StoreFile {
@@ -82,7 +82,7 @@ async function loadStore(): Promise<StoreFile> {
 
 async function saveStore(s: StoreFile): Promise<void> {
   await mkdir(join(homedir(), ".codepilot"), { recursive: true });
-  await writeFile(STORE, JSON.stringify(s, null, 2) + "\n", "utf-8");
+  await writeFile(STORE, `${JSON.stringify(s, null, 2)}\n`, "utf-8");
 }
 
 function hashSecret(secret: string): string {
@@ -102,11 +102,11 @@ interface MintRemotePairingOpts {
   cwd: string;
   /** Additional workspaces to authorize alongside `cwd`. The phone lists the
    * union of `cwd` + these; omitted means the single bound workspace. */
-  cwds?: string[];
-  sessionId?: string;
-  ttlMs?: number;
+  cwds?: string[] | undefined;
+  sessionId?: string | undefined;
+  ttlMs?: number | undefined;
   /** Grant lifetime after redeem (default 8h). */
-  grantTtlMs?: number;
+  grantTtlMs?: number | undefined;
 }
 
 interface MintRemotePairingResult {
@@ -118,21 +118,19 @@ interface MintRemotePairingResult {
   /** QR payload string (same as url for scanners). */
   qrPayload: string;
   /** True when loopback host was rewritten to a LAN IP. */
-  rewritten?: boolean;
+  rewritten?: boolean | undefined;
   /** Advisory for the UI (e.g. need --host 0.0.0.0). */
-  warning?: string;
+  warning?: string | undefined;
   /** LAN IP used in the QR URL, if rewritten. */
-  lanIp?: string;
+  lanIp?: string | undefined;
 }
 
 /**
  * Mint a one-time pairing. Throws if minting too frequently.
  */
-export async function mintRemotePairing(
-  opts: MintRemotePairingOpts,
-): Promise<MintRemotePairingResult> {
+export async function mintRemotePairing(opts: MintRemotePairingOpts): Promise<MintRemotePairingResult> {
   const now = Date.now();
-  let store = prune(await loadStore(), now);
+  const store = prune(await loadStore(), now);
   if (now - store.lastMintAt < MINT_COOLDOWN_MS) {
     throw new Error("Remote pairing rate-limited — wait a few seconds before minting another QR.");
   }
@@ -147,9 +145,7 @@ export async function mintRemotePairing(
   const secret = randomBytes(24).toString("base64url");
   const ttl = opts.ttlMs ?? DEFAULT_TTL_MS;
   // Authorized set: the active cwd first, then any extras, deduped.
-  const cwds = [opts.cwd, ...(opts.cwds ?? [])].filter(
-    (c, i, arr) => c && arr.indexOf(c) === i,
-  );
+  const cwds = [opts.cwd, ...(opts.cwds ?? [])].filter((c, i, arr) => c && arr.indexOf(c) === i);
   const pairing: RemotePairing = {
     code,
     secretHash: hashSecret(secret),
@@ -182,20 +178,16 @@ interface RedeemRemotePairingResult {
   grant: RemoteGrant;
   cwd: string;
   cwds: string[];
-  sessionId?: string;
+  sessionId?: string | undefined;
   serveUrl: string;
 }
 
 /**
  * Redeem a one-time code+secret. Fails if already used, expired, or mismatch.
  */
-export async function redeemRemotePairing(
-  code: string,
-  secret: string,
-  opts?: { grantTtlMs?: number },
-): Promise<RedeemRemotePairingResult> {
+export async function redeemRemotePairing(code: string, secret: string, opts?: { grantTtlMs?: number | undefined }): Promise<RedeemRemotePairingResult> {
   const now = Date.now();
-  let store = prune(await loadStore(), now);
+  const store = prune(await loadStore(), now);
   const idx = store.pairings.findIndex((p) => p.code === code && !p.consumed);
   if (idx < 0) {
     throw new Error("Invalid or already-used pairing code.");
@@ -222,7 +214,7 @@ export async function redeemRemotePairing(
     cwd: pairing.cwd,
     cwds,
     sessionId: pairing.sessionId,
-    caps: ["prompt", "cancel", "follow", "answer"],
+    caps: ["prompt", "cancel", "follow", "answer", "manage"],
   };
   store.grants.push(grant);
   await saveStore(store);
@@ -251,12 +243,4 @@ export function remoteGrantAllows(grant: RemoteGrant, cap: RemoteGrant["caps"][n
 /** Revoke all grants and unused pairings (panic button). */
 export async function revokeAllRemoteControl(): Promise<void> {
   await saveStore(emptyStore());
-}
-
-async function cancelUnusedPairings(): Promise<number> {
-  const store = await loadStore();
-  const n = store.pairings.length;
-  store.pairings = [];
-  await saveStore(store);
-  return n;
 }

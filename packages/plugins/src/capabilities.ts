@@ -1,12 +1,13 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { pluginContentHash } from "./plugins-trust.js";
+import { pluginContentHash } from "./pluginsTrust.js";
 import type {
   Plugin,
+  PluginCapabilityReport,
   PluginManifest,
   PluginPermission,
   PluginPermissionReport,
-  PluginCapabilityReport,
+  PluginRuntimeIsolation,
   PluginTrustGate,
 } from "./types.js";
 
@@ -14,11 +15,35 @@ import type {
  * runtime code) — the content a trust decision must cover. Skills, commands
  * and provider templates are data and stay outside this gate. */
 function pluginShipsSensitiveContent(m: PluginManifest): boolean {
-  return (
-    (!!m.hooks && Object.keys(m.hooks).length > 0) ||
-    (!!m.mcpServers && Object.keys(m.mcpServers).length > 0) ||
-    m.runtime !== undefined
-  );
+  return (!!m.hooks && Object.keys(m.hooks).length > 0) || (!!m.mcpServers && Object.keys(m.mcpServers).length > 0) || m.runtime !== undefined;
+}
+
+/** Resolve a manifest runtime's execution posture. Anything other than an
+ * explicit `isolated: false` stays on the default sandboxed-worker path. */
+export function runtimeIsolationOf(manifest: Pick<PluginManifest, "runtime">): PluginRuntimeIsolation {
+  const rt = manifest.runtime;
+  if (rt === undefined) return "none";
+  if (typeof rt === "object" && rt !== null && rt.isolated === false) return "in-process";
+  return "isolated";
+}
+
+/** Why an in-process runtime opt-out is refused, or undefined when allowed.
+ * Project plugins may never opt out of worker isolation; user plugins must
+ * declare the explicit `inProcessRuntime` capability (and still pass the
+ * content-trust gate at load time). */
+export function inProcessRuntimeRefusal(plugin: Pick<Plugin, "manifest" | "source" | "path">): string | undefined {
+  if (runtimeIsolationOf(plugin.manifest) !== "in-process") return undefined;
+  const name = plugin.manifest.name;
+  if (plugin.source === "project") {
+    return `plugin "${name}" (${plugin.path}) requests runtime.isolated:false but project plugins must run isolated — refused`;
+  }
+  if (!Array.isArray(plugin.manifest.permissions) || !plugin.manifest.permissions.includes("inProcessRuntime")) {
+    return (
+      `plugin "${name}" requests runtime.isolated:false but does not declare the ` +
+      `"inProcessRuntime" permission — in-process execution requires explicit opt-in — refused`
+    );
+  }
+  return undefined;
 }
 
 /**
@@ -61,10 +86,26 @@ export function pluginDataPlaneCutOff(p: Plugin, trust: PluginTrustGate | undefi
 
 /** Capability-bearing resources a plugin can contribute, and the permission
  * each requires. These are the ones that run code or spawn processes. */
-const GATED_CAPABILITIES: ReadonlyArray<{ cap: PluginPermission; present: (m: PluginManifest) => boolean }> = [
-  { cap: "hooks", present: (m) => !!m.hooks && Object.keys(m.hooks).length > 0 },
-  { cap: "mcp", present: (m) => !!m.mcpServers && Object.keys(m.mcpServers).length > 0 },
-  { cap: "runtime", present: (m) => m.runtime !== undefined },
+const GATED_CAPABILITIES: ReadonlyArray<{
+  cap: PluginPermission;
+  present: (m: PluginManifest) => boolean;
+}> = [
+  {
+    cap: "hooks",
+    present: (m) => !!m.hooks && Object.keys(m.hooks).length > 0,
+  },
+  {
+    cap: "mcp",
+    present: (m) => !!m.mcpServers && Object.keys(m.mcpServers).length > 0,
+  },
+  {
+    cap: "runtime",
+    present: (m) => m.runtime !== undefined,
+  },
+  {
+    cap: "inProcessRuntime",
+    present: (m) => runtimeIsolationOf(m) === "in-process",
+  },
 ];
 
 /**
@@ -111,10 +152,7 @@ function runtimeModulePath(manifest: PluginManifest): string | null {
  * given, directory resources are counted and the runtime module is scanned for
  * tool names. Pure and execution-free.
  */
-export async function describePluginCapabilities(
-  manifest: PluginManifest,
-  pluginDir?: string,
-): Promise<PluginCapabilityReport> {
+export async function describePluginCapabilities(manifest: PluginManifest, pluginDir?: string): Promise<PluginCapabilityReport> {
   const countDir = async (sub: string): Promise<number> => {
     if (!pluginDir) return 0;
     try {
@@ -124,15 +162,13 @@ export async function describePluginCapabilities(
       return 0;
     }
   };
-  const [skills, agents, commands] = await Promise.all([
-    countDir("skills"),
-    countDir("agents"),
-    countDir("commands"),
-  ]);
+  const [skills, agents, commands] = await Promise.all([countDir("skills"), countDir("agents"), countDir("commands")]);
 
   const hooks = manifest.hooks ? Object.keys(manifest.hooks) : [];
   const mcpServers = manifest.mcpServers ? Object.keys(manifest.mcpServers) : [];
-  const hasRuntime = manifest.runtime !== undefined;
+  const runtimeIsolation: PluginRuntimeIsolation = runtimeIsolationOf(manifest);
+  const hasRuntime = runtimeIsolation !== "none";
+  const contentHash = pluginContentHash(manifest, pluginDir);
 
   // Tool detection: scan the runtime module when available.
   let tools: string[] = [];
@@ -145,9 +181,7 @@ export async function describePluginCapabilities(
       /* unreadable module → leave tools empty, flagged partial below */
     }
   }
-  const declaresTools = Array.isArray(manifest.permissions)
-    ? manifest.permissions.includes("tools")
-    : false;
+  const declaresTools = Array.isArray(manifest.permissions) ? manifest.permissions.includes("tools") : false;
   // Partial when the plugin says it registers tools but we couldn't enumerate
   // any (no dir to scan, unreadable module, or dynamic names).
   const toolsPartial = declaresTools && tools.length === 0;
@@ -156,29 +190,25 @@ export async function describePluginCapabilities(
   const declaredPerms = Array.isArray(manifest.permissions) ? manifest.permissions : [];
   const sideEffects = ADVISORY.filter((p) => declaredPerms.includes(p));
 
-  const sideEffectFree =
-    hooks.length === 0 &&
-    mcpServers.length === 0 &&
-    !hasRuntime &&
-    tools.length === 0 &&
-    !declaresTools &&
-    sideEffects.length === 0;
+  const sideEffectFree = hooks.length === 0 && mcpServers.length === 0 && !hasRuntime && tools.length === 0 && !declaresTools && sideEffects.length === 0;
 
   const parts: string[] = [];
   if (tools.length > 0) parts.push(`registers ${tools.length} tool${tools.length > 1 ? "s" : ""} (${tools.join(", ")})`);
   else if (declaresTools) parts.push("registers custom tools (names may be incomplete)");
-  if (hasRuntime) parts.push("replaces the agent loop (runtime)");
+  if (hasRuntime) {
+    parts.push(
+      runtimeIsolation === "in-process"
+        ? "replaces the agent loop (runtime, in-process — no worker sandbox)"
+        : "replaces the agent loop (runtime, isolated worker)",
+    );
+  }
   if (mcpServers.length > 0) parts.push(`adds ${mcpServers.length} MCP server${mcpServers.length > 1 ? "s" : ""}`);
   if (hooks.length > 0) parts.push(`hooks: ${hooks.join(", ")}`);
   if (skills > 0) parts.push(`${skills} skill${skills > 1 ? "s" : ""}`);
   if (agents > 0) parts.push(`${agents} agent${agents > 1 ? "s" : ""}`);
   if (commands > 0) parts.push(`${commands} command${commands > 1 ? "s" : ""}`);
   if (sideEffects.length > 0) parts.push(`may ${sideEffects.join(" / ")}`);
-  const summary = sideEffectFree
-    ? "no side effects (skills only)"
-    : parts.length > 0
-      ? parts.join("; ")
-      : "no declared capabilities";
+  const summary = sideEffectFree ? "no side effects (skills only)" : parts.length > 0 ? parts.join("; ") : "no declared capabilities";
 
   return {
     name: manifest.name,
@@ -186,10 +216,12 @@ export async function describePluginCapabilities(
     description: manifest.description,
     version: manifest.version,
     author: manifest.author,
+    contentHash,
     resources: { skills, agents, commands },
     hooks,
     mcpServers,
     hasRuntime,
+    runtimeIsolation,
     tools,
     toolsPartial,
     sideEffects,

@@ -1,40 +1,42 @@
 import { describe, expect, it } from "vitest";
-import {
-  analyzeCacheWaste,
-  analyzeCacheWasteAsync,
-  hashPromptPart,
-} from "@codepilot/context/cacheStats.js";
+import { serializeSentPrefix } from "../src/cacheAttribution.js";
+import { analyzeCacheWaste, analyzeCacheWasteAsync } from "@codepilot/context/cacheStats.js";
+
+const tools = [{ name: "bash", description: "run", inputSchema: { type: "object" } }];
+const system = "static system prompt";
+const messages = [{ role: "user", content: [{ type: "text", text: "hello" }] }];
 
 describe("cache break attribution", () => {
-  it("hashes prompt parts stably", () => {
-    expect(hashPromptPart("abc")).toBe(hashPromptPart("abc"));
-    expect(hashPromptPart("abc")).not.toBe(hashPromptPart("abd"));
-  });
-
-  it("attributes unknown misses with per-tool hash diffs", () => {
+  it("attributes a tool-schema rewrite from sent prefix bytes", () => {
     const t0 = {
       at: 1_000,
       model: "m",
       input: 5_000,
       cacheRead: 4_000,
-      toolsHash: "aaaa",
-      perToolHashes: { bash: "b1", read_file: "r1" },
+      sentPrefix: serializeSentPrefix({ tools, system, messages }),
     };
     const t1 = {
       at: 2_000,
       model: "m",
       input: 5_000,
       cacheRead: 0,
-      toolsHash: "bbbb",
-      perToolHashes: { bash: "b2", read_file: "r1" },
+      sentPrefix: serializeSentPrefix({
+        tools: [
+          {
+            name: "bash",
+            description: "run differently",
+            inputSchema: { type: "object" },
+          },
+        ],
+        system,
+        messages,
+      }),
     };
     const report = analyzeCacheWaste([t0, t1], 60_000);
-    const miss = report.misses.find((m) => m.cause === "unknown");
-    expect(miss).toBeDefined();
-    expect(miss!.breakFields).toEqual(
-      expect.arrayContaining(["toolsHash", "perToolHashes"]),
-    );
-    expect(miss!.toolBreaks).toEqual(["bash"]);
+    const miss = report.misses.find((m) => m.turnIndex === 1);
+    expect(miss?.cause).toBe("tools");
+    expect(miss?.breakRegion).toBe("tools");
+    expect(miss?.breakOffset).toBeGreaterThanOrEqual(0);
   });
 
   it("writes a break diff artifact when asked", async () => {
@@ -46,14 +48,18 @@ describe("cache break attribution", () => {
           model: "m",
           input: 5_000,
           cacheRead: 4_000,
-          systemHash: "s1",
+          sentPrefix: serializeSentPrefix({ tools, system, messages }),
         },
         {
           at: 2,
           model: "m",
           input: 5_000,
           cacheRead: 0,
-          systemHash: "s2",
+          sentPrefix: serializeSentPrefix({
+            tools,
+            system: "static system prompt CHANGED",
+            messages,
+          }),
         },
       ],
       {
@@ -64,8 +70,9 @@ describe("cache break attribution", () => {
         },
       },
     );
-    const miss = report.misses.find((m) => m.cause === "unknown");
+    const miss = report.misses.find((m) => m.turnIndex === 1);
+    expect(miss?.cause).toBe("system");
     expect(miss?.breakDiffArtifact).toBe("artifact:cache-break");
-    expect(refs[0]).toContain("systemHash");
+    expect(refs[0]).toContain("system first differed");
   });
 });

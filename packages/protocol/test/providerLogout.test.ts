@@ -10,7 +10,10 @@ describe("provider/logout RPC", () => {
   const ctx = { initialized: true } as unknown as ServerContext;
 
   it("removes a stored credential and reports removed: true", async () => {
-    await upsertUserProvider("copilot", { provider: "copilot", apiKey: "tok" } as ProviderPreset);
+    await upsertUserProvider("copilot", {
+      provider: "copilot",
+      apiKey: "tok",
+    } as ProviderPreset);
     const res = await handleProviderLogout(ctx, { providerId: "copilot" });
     expect(res.removed).toBe(true);
     // second call is the truthful no-op
@@ -20,7 +23,10 @@ describe("provider/logout RPC", () => {
   });
 
   it("defaults the provider id to copilot", async () => {
-    await upsertUserProvider("copilot", { provider: "copilot", apiKey: "tok" } as ProviderPreset);
+    await upsertUserProvider("copilot", {
+      provider: "copilot",
+      apiKey: "tok",
+    } as ProviderPreset);
     const res = await handleProviderLogout(ctx, {});
     expect(res.removed).toBe(true);
     await clearProviderCredential("copilot");

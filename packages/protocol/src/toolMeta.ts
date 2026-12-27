@@ -3,19 +3,7 @@
  * CLI renderer). One table so what a tool call "reads as" is changed once.
  */
 
-export type ToolCategory =
-  | "read"
-  | "list"
-  | "search"
-  | "edit"
-  | "write"
-  | "bash"
-  | "web"
-  | "task"
-  | "memory"
-  | "plan"
-  | "ask"
-  | "other";
+export type ToolCategory = "read" | "list" | "search" | "edit" | "write" | "bash" | "web" | "task" | "memory" | "plan" | "ask" | "other";
 
 const CATEGORY_BY_NAME: Record<string, ToolCategory> = {
   read_file: "read",
@@ -147,12 +135,8 @@ export function toolFilePaths(input: unknown): string[] {
  * delegating: goal loops, the shared board, skill loading, the task boundary,
  * and background controls. Their `action` says what happened.
  */
-export function taskFamilyVerb(
-  name: string,
-  input: unknown,
-): { done: string; active: string } | undefined {
-  const action =
-    input && typeof input === "object" ? (input as Record<string, unknown>).action : undefined;
+export function taskFamilyVerb(name: string, input: unknown): { done: string; active: string } | undefined {
+  const action = input && typeof input === "object" ? (input as Record<string, unknown>).action : undefined;
   const a = typeof action === "string" ? action : undefined;
   if (name === "task") {
     if (a === "wait") return { done: "Waited for subtask", active: "Waiting for subtask" };
@@ -161,9 +145,7 @@ export function taskFamilyVerb(
     return undefined;
   }
   if (name === "goal") {
-    return a === "status"
-      ? { done: "Goal status", active: "Reporting goal status" }
-      : { done: "Started goal", active: "Starting goal" };
+    return a === "status" ? { done: "Goal status", active: "Reporting goal status" } : { done: "Started goal", active: "Starting goal" };
   }
   if (name === "task_board") {
     switch (a) {
@@ -176,7 +158,10 @@ export function taskFamilyVerb(
       case "claim":
         return { done: "Claimed board task", active: "Claiming board task" };
       case "complete":
-        return { done: "Completed board task", active: "Completing board task" };
+        return {
+          done: "Completed board task",
+          active: "Completing board task",
+        };
       case "update":
         return { done: "Updated board task", active: "Updating board task" };
       case "release":

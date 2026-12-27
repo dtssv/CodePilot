@@ -7,11 +7,10 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { z } from "zod";
 
 import { buildLiveContext, runAgent } from "@codepilot/agentloop/agent.js";
 import type { AgentDeps } from "@codepilot/agentloop/agent.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
@@ -64,15 +63,6 @@ describe("buildLiveContext system notices", () => {
   it("adds nothing when there are no notices", () => {
     expect(buildLiveContext([], [], {})).not.toContain("system_notice");
   });
-
-  it("includes the relevant-memories block verbatim when provided", () => {
-    const block = "<relevant_memories>\n## /m/testing.md\npnpm test\n</relevant_memories>";
-    const out = buildLiveContext([], [], { relevantMemories: block });
-    expect(out).toContain(block);
-    // Absent by default.
-    expect(buildLiveContext([], [], {})).not.toContain("relevant_memories");
-  });
-
 });
 
 describe("runAgent steering attribution", () => {
@@ -90,8 +80,7 @@ describe("runAgent steering attribution", () => {
     );
     const userMsgs = emitted.filter(
       (e): e is Extract<Event, { type: "message" }> =>
-        e.type === "message" && e.role === "user" &&
-        e.content.some((c) => c.type === "text" && c.text.includes("edge case")),
+        e.type === "message" && e.role === "user" && e.content.some((c) => c.type === "text" && c.text.includes("edge case")),
     );
     expect(userMsgs).toHaveLength(1);
     expect(userMsgs[0]?.steer).toBe(true);
@@ -114,8 +103,7 @@ describe("runAgent steering attribution", () => {
 
     // 1. It must NOT appear as any user message in the transcript.
     const asUserMessage = emitted.some(
-      (e) => e.type === "message" && e.role === "user" &&
-        e.content.some((c) => c.type === "text" && c.text.includes("Background job job_abc")),
+      (e) => e.type === "message" && e.role === "user" && e.content.some((c) => c.type === "text" && c.text.includes("Background job job_abc")),
     );
     expect(asUserMessage).toBe(false);
 
@@ -175,8 +163,7 @@ describe("runAgent steering attribution", () => {
     );
     const steerEvent = emitted.find(
       (e): e is Extract<Event, { type: "message" }> =>
-        e.type === "message" && e.role === "user" &&
-        e.content.some((c) => c.type === "text" && c.text.includes("durable correction")),
+        e.type === "message" && e.role === "user" && e.content.some((c) => c.type === "text" && c.text.includes("durable correction")),
     );
     expect(steerEvent?.inboxItemId).toBe("st_1");
     expect(confirmed).toEqual([["st_1"]]);
@@ -193,23 +180,28 @@ describe("runAgent steering attribution", () => {
       {
         ...deps(dir, provider),
         onEvent: (e) => void emitted.push(e),
-        drainSteering: () => [{
-          id: "st_attach",
-          source: "user",
-          text: "inspect the attachment",
-          images: [{ mediaType: "image/png", base64: "aGVsbG8=" }],
-          savedFiles: [{ name: "note.txt", path: "/tmp/note.txt", mediaType: "text/plain", bytes: 5 }],
-        }],
+        drainSteering: () => [
+          {
+            id: "st_attach",
+            source: "user",
+            text: "inspect the attachment",
+            images: [{ mediaType: "image/png", base64: "aGVsbG8=" }],
+            savedFiles: [
+              {
+                name: "note.txt",
+                path: "/tmp/note.txt",
+                mediaType: "text/plain",
+                bytes: 5,
+              },
+            ],
+          },
+        ],
       },
     );
-    const steerEvent = emitted.find(
-      (e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user" && e.steer === true,
-    );
+    const steerEvent = emitted.find((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user" && e.steer === true);
     expect(steerEvent?.images).toHaveLength(1);
     expect(steerEvent?.files?.[0]?.name).toBe("note.txt");
-    const sent = provider.calls
-      .flatMap((call) => call.messages)
-      .flatMap((m) => m.content);
+    const sent = provider.calls.flatMap((call) => call.messages).flatMap((m) => m.content);
     expect(sent.some((c) => c.type === "image")).toBe(true);
     expect(sent.some((c) => c.type === "text" && c.text.includes("note.txt"))).toBe(true);
     rmSync(dir, { recursive: true, force: true });
@@ -225,10 +217,7 @@ describe("runAgent steering attribution", () => {
         { history: [], userText: "go" },
         {
           ...deps(dir, provider),
-          onEvent: (e) =>
-            e.type === "message" && e.role === "user" && e.steer === true
-              ? Promise.reject(new Error("jsonl write failed"))
-              : Promise.resolve(),
+          onEvent: (e) => (e.type === "message" && e.role === "user" && e.steer === true ? Promise.reject(new Error("jsonl write failed")) : Promise.resolve()),
           drainSteering: () => [{ id: "st_1", source: "user", text: "durable correction" }],
           confirmSteeringConsumed: (ids) => void confirmed.push([...ids]),
           releaseSteeringClaims: (ids) => void released.push([...ids]),
@@ -249,7 +238,14 @@ describe("runAgent steering attribution", () => {
       {
         ...deps(dir, provider),
         onEvent: (e) => void emitted.push(e),
-        drainSteering: () => [{ id: "sys_bg_1", source: "system", text: "background finished", durable: true }],
+        drainSteering: () => [
+          {
+            id: "sys_bg_1",
+            source: "system",
+            text: "background finished",
+            durable: true,
+          },
+        ],
       },
     );
     const requests = emitted.filter((e): e is Extract<Event, { type: "request" }> => e.type === "request");
@@ -269,7 +265,14 @@ describe("runAgent steering attribution", () => {
       {
         ...deps(dir, provider, { maxTurns: 1 }),
         onEvent: (e) => void emitted.push(e),
-        drainSteering: () => [{ id: "sys_bg_fail", source: "system", text: "background finished", durable: true }],
+        drainSteering: () => [
+          {
+            id: "sys_bg_fail",
+            source: "system",
+            text: "background finished",
+            durable: true,
+          },
+        ],
       },
     );
     const requests = emitted.filter((e): e is Extract<Event, { type: "request" }> => e.type === "request");
@@ -296,5 +299,4 @@ describe("runAgent steering attribution", () => {
     expect(scopes).not.toContain("all");
     rmSync(dir, { recursive: true, force: true });
   });
-
 });

@@ -1,8 +1,8 @@
-import { homedir } from "node:os";
 import { sensitivePathHit } from "@codepilot/sandbox/sandbox.js";
-import { parseShell } from "@codepilot/sandbox/shellParse.js";
-import { pathsFromPatchHeaders } from "@codepilot/paths/patchPaths.js";
-import { isReadOnlySegment, type ParsedCommand } from "./commandSafety.js";
+import { readsScriptFromStdin, type ShellInvocation } from "@codepilot/sandbox/shellParse.js";
+import { pathsFromPatchHeaders } from "@codepilot/platform/patchPaths.js";
+import { bashGrantText, bashView, normalizeBashPrimary } from "./bashView.js";
+import { assignsUnsafeVariable, expandHome, isReadOnlySegment, type ParsedCommand } from "./commandSafety.js";
 import type { PermissionLevel } from "@codepilot/contracts/permissions.js";
 import { hostMatchesDomainPattern, urlHost } from "./networkDomains.js";
 
@@ -10,121 +10,52 @@ import { hostMatchesDomainPattern, urlHost } from "./networkDomains.js";
 // Rule matching
 // ---------------------------------------------------------------------------
 
-/**
- * Strip leading `cd`/`echo` prefixes from a bash command so allow rules
- * match the real probe (e.g. `cd x && grep …` → `grep …`). Never drops a
- * trailing dangerous segment — deny rules still see the normalised rest.
- */
+export { normalizeBashPrimary };
+
+/** Alias of {@link normalizeBashPrimary}. */
 export function stripLeadingCd(command: string): string {
   return normalizeBashPrimary(command);
 }
 
-/**
- * Drop only real top-level `cd` / `echo` segments (via the shell parser).
- * A regex-over-the-source pass would also rewrite `cd` text that lives inside
- * a heredoc body or a quoted string that happens to sit after a connector
- * the regex mis-reads — the parser's segment list does not.
- */
-export function normalizeBashPrimary(command: string): string {
-  let rest = command.trim();
-  for (;;) {
-    const parsed = parseShell(rest);
-    const seg = parsed.segments[0];
-    if (!seg) break;
-    if (!isNoisePrefixSegment(seg)) break;
-    const next = dropLeadingSegment(rest, seg);
-    if (next === null || next === rest) break;
-    rest = next.trim();
-  }
-  return rest;
-}
-
-/** `cd dir` or `echo …` with no pipe/redir — disposable navigation / labels. */
-function isNoisePrefixSegment(seg: string): boolean {
-  const s = seg.trim();
-  if (/[|<>]/.test(s)) return false;
-  if (/^cd(?:\s+|$)/.test(s)) return true;
-  if (/^echo(?:\s|$)/.test(s)) return true;
-  return false;
-}
-
-/** Remove `seg` and one following `&&` / `;` / newline connector from `src`. */
-function dropLeadingSegment(src: string, seg: string): string | null {
-  const idx = src.indexOf(seg);
-  if (idx < 0) return null;
-  let i = idx + seg.length;
-  while (i < src.length && (src[i] === " " || src[i] === "\t")) i++;
-  if (src.startsWith("&&", i)) i += 2;
-  else if (src[i] === ";") i += 1;
-  else if (src[i] === "\n") i += 1;
-  else return null;
-  while (i < src.length && (src[i] === " " || src[i] === "\t")) i++;
-  return src.slice(i);
-}
-
-/**
- * Build the session allow rule for "always allow" on a bash command. Input is
- * the already-normalised primary; the grant covers exactly that command line.
- */
-export function suggestBashRule(primary: string): string {
-  return `bash(${primary})`;
+/** A rule matching exactly `text`. Characters that rule syntax would read as a
+ * wildcard, regex or keyword are bracketed: `rm [*].log` is not `rm *.log`. */
+export function literalRule(toolName: string, text: string): string {
+  let body = text.replace(/[*?]|\[(?=[*?/:[]\])/g, "[$&]");
+  if (/^\/.*\/$/s.test(body)) body = `[/]${body.slice(1)}`;
+  return `${toolName}(${body.replace(/^(argv|domain):/, "$1[:]")})`;
 }
 
 /** Whether a bash input requests per-command sandbox escalation (run this one
  * command without the OS jail). A plain boolean field on the bash input; kept
  * here so the preflight gate and the bash tool read it the same way. */
 export function isSandboxEscalation(input: unknown): boolean {
-  return (
-    !!input &&
-    typeof input === "object" &&
-    (input as Record<string, unknown>).escalate_sandbox === true
-  );
+  return !!input && typeof input === "object" && (input as Record<string, unknown>).escalate_sandbox === true;
 }
 
 /**
- * The sensitive read root a bash command names, or null. A token heuristic
- * (`~` / `$HOME` expanded, flags skipped) — it can be evaded by globbing or
- * string building, so it only adds an ask on top of the OS sandbox; it is not
- * the sole guard.
- *
- * Tokens are resolved against the tool-call cwd AND against every `cd <dir>`
- * target the command navigates to: the canonical probing shape
- * `cd ~/.codepilot && python3 -c 'open("config.json")'` never names the
- * sensitive file by an absolute path, so a cwd-only scan misses it (observed
- * in the wild). `cd` extraction is itself a heuristic over the token stream —
- * exactness is the parser's job elsewhere; here a false cd target only ever
- * adds an ask, never removes one.
+ * The sensitive read root a bash command names, or null. Words are read both
+ * raw and unquoted, and resolved against every directory the command visits:
+ * `cd ~/.codepilot && cat config.json` never spells the sensitive path. Globs
+ * and computed names can still evade it, so it only adds an ask on top of the
+ * OS sandbox.
  */
 export function bashSensitiveReadHit(command: string, cwd: string): string | null {
-  const home = homedir();
-  const cwds = [cwd, ...cdTargets(command, home)];
-  for (const raw of command.split(/[\s'"=;|&<>()`]+/)) {
+  const view = bashView(command, cwd);
+  const tokens = new Set(command.split(/[\s'"=;|&<>()`]+/));
+  for (const { argv } of view.parsed.invocations) {
+    for (const word of argv) for (const part of [word, ...word.split(/[=,\s'"()]+/)]) tokens.add(part);
+  }
+  for (const raw of tokens) {
     if (!raw || raw.startsWith("-")) continue;
     // curl `-d @file` / `-F field=@file` name the file after an `@`.
-    let token = raw.startsWith("@") ? raw.slice(1) : raw;
-    if (token === "~" || token.startsWith("~/")) token = home + token.slice(1);
-    else if (token.startsWith("${HOME}")) token = home + token.slice(7);
-    else if (token.startsWith("$HOME")) token = home + token.slice(5);
+    const token = expandHome(raw.startsWith("@") ? raw.slice(1) : raw);
     if (token.startsWith("$")) continue;
-    for (const base of cwds) {
-      const hit = sensitivePathHit(token, "read", base);
+    for (const dir of view.dirs) {
+      const hit = sensitivePathHit(token, "read", dir);
       if (hit) return hit;
     }
   }
   return null;
-}
-
-/** Directories the command `cd`s into (absolute targets only), best-effort. */
-function cdTargets(command: string, home: string): string[] {
-  const out: string[] = [];
-  for (const m of command.matchAll(/(?:^|[\s;|&])cd\s+([^\s;&|<>]+)/g)) {
-    let target = m[1]!;
-    if (target === "~" || target.startsWith("~/")) target = home + target.slice(1);
-    else if (target.startsWith("${HOME}")) target = home + target.slice(7);
-    else if (target.startsWith("$HOME")) target = home + target.slice(5);
-    if (target.startsWith("/")) out.push(target);
-  }
-  return out;
 }
 
 /** Public wrapper over the internal primary-argument extractor, for callers
@@ -141,19 +72,9 @@ export function extractPrimaryArg(toolName: string, input: unknown): string | un
   if (toolName === "apply_patch" && typeof o.patch === "string") {
     return pathsFromPatchHeaders(o.patch)[0];
   }
-  const field =
-    toolName === "bash"
-      ? "command"
-      : toolName === "web_fetch"
-        ? "url"
-        : toolName === "web_search"
-          ? "query"
-          : "path" in o
-            ? "path"
-            : undefined;
+  const field = toolName === "bash" ? "command" : toolName === "web_fetch" ? "url" : toolName === "web_search" ? "query" : "path" in o ? "path" : undefined;
   if (field && typeof o[field] === "string") {
-    const raw = o[field] as string;
-    return toolName === "bash" ? normalizeBashPrimary(raw) : raw;
+    return o[field] as string;
   }
   return undefined;
 }
@@ -174,68 +95,67 @@ export const READ_ONLY_RULE = "(read-only command)";
 /** First rule matching the whole command or any command it may run (chained,
  * nested in a substitution, or exec'd by a wrapper such as `sudo`/`sh -c`). */
 export function firstSegmentMatch(rules: string[], command: string, parsed: ParsedCommand): string | null {
-  const whole = firstMatch(rules, "bash", command, { command });
-  if (whole) return whole;
-  for (const seg of parsed.commands) {
-    const hit = firstMatch(rules, "bash", seg, { command: seg });
+  if (rules.length === 0) return null;
+  for (const text of [command, normalizeBashPrimary(command), ...parsed.commands]) {
+    const hit = firstMatch(rules, "bash", text, { command: text });
     if (hit) return hit;
   }
   return null;
 }
 
-/** Shells that execute their standard input when invoked with no script
- * operand — the canonical arbitrary-execution envelope (`… | sh`). */
-const STDIN_SHELLS = new Set(["sh", "bash", "dash", "zsh", "ksh", "ash"]);
-
-/** True when the command delegates execution to an indirect executor whose
- * payload static analysis cannot see: a bare shell with no script operand
- * (its program arrives through stdin, a pipe or a heredoc — pure data to the
- * parser), or `eval` (re-parses its argument at runtime, so quoting games and
- * variable indirection re-enter the execution path). Scoped allow rules
- * already fail closed on these because segments never spell the payload;
- * this detector exists so severity can treat them as a hard floor — the
- * adjudicator only ever sees the envelope, never the program. */
-export function hasIndirectExecution(parsed: ParsedCommand): boolean {
-  for (const seg of parsed.segments) {
-    // Loose tokenization is sufficient: detection only needs the head word
-    // and whether any positional operand exists. Quotes are stripped after
-    // splitting — a quoted head still names the same executable.
-    const tokens = seg.split(/\s+/).filter(Boolean);
-    // Skip leading VAR=value assignments — they prefix the real command.
-    let head = 0;
-    while (head < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[head]!)) head += 1;
-    const headWord = (tokens[head] ?? "").replace(/["']/g, "");
-    if (headWord === "eval") return true;
-    if (STDIN_SHELLS.has(headWord)) {
-      // `-c` carries its program inline (statically visible); any positional
-      // operand names a script file. Everything else — bare, flag-only — is a
-      // stdin executor.
-      const args = tokens.slice(head + 1);
-      const hasDashC = args.includes("-c");
-      // Redirect tokens (`<<EOF`, `2>err`, `<in`) are not script operands —
-      // a heredoc or pipe is exactly the stdin channel being detected.
-      const hasPositional = args.some((t) => !t.startsWith("-") && t !== "--" && !/^(?:\d*[<>])/.test(t));
-      if (!hasDashC && !hasPositional) return true;
-    }
+/** First rule that could match once the shell has expanded the command, when
+ * the text alone cannot rule it out. */
+export function firstUndecidableRule(rules: string[], parsed: ParsedCommand): string | null {
+  for (const rule of rules) {
+    const scoped = /^([A-Za-z0-9_*-]+)(?:\((.*)\))?$/s.exec(rule);
+    const legacyRegex = rule.length > 1 && rule.startsWith("/") && rule.endsWith("/");
+    if (!legacyRegex && !(scoped && matchToolName(scoped[1]!, "bash"))) continue;
+    if (parsed.unresolved) return rule;
+    const pattern = scoped?.[2]?.trim();
+    if (pattern && parsed.invocations.some((run) => mayExpandInto(pattern, run))) return rule;
   }
-  return false;
+  return null;
+}
+
+/** Whether expansions leave `pattern`'s fixed head, or the text after its
+ * first wildcard, undecided. Regular expressions are only tested literally. */
+function mayExpandInto(pattern: string, run: ShellInvocation): boolean {
+  if (pattern.startsWith("/")) return false;
+  const glob = pattern.startsWith("argv:")
+    ? `${pattern
+        .slice(5)
+        .split(",")
+        .map((s) => s.trim())
+        .join(" ")} *`
+    : pattern;
+  const [prog = "", ...args] = run.argv;
+  const text = [prog.slice(prog.lastIndexOf("/") + 1), ...args].join(" ").replace(/\$(?:HOME\b|\{HOME\})/g, "~");
+  const at = text.search(/[$`]|\{[^{}]*,[^{}]*\}/);
+  if (at < 0) return false;
+  const fixed = text.slice(0, at);
+  const wildcard = glob.search(/[*?]/);
+  const head = wildcard < 0 ? glob : glob.slice(0, wildcard);
+  if (head.startsWith(fixed)) return true;
+  return run.open && fixed.startsWith(head) && wildcard >= 0 && /[^*?\s]/.test(glob.slice(wildcard));
+}
+
+/** True when some part of the command executes text that analysis cannot see:
+ * a shell reading its script from stdin, or `eval`, which parses its argument
+ * again at runtime. No reviewer short of a human can judge the payload. */
+export function hasIndirectExecution(parsed: ParsedCommand): boolean {
+  return parsed.invocations.some(({ argv }) => argv[0] === "eval" || readsScriptFromStdin(argv));
 }
 
 /** The allow rule that covers `command`, or null. A blanket `bash` grant
  * covers anything; scoped rules must cover each chained command (read-only
  * ones need no rule) and cannot vouch for substitutions or file writes. */
-export function bashAllowRule(
-  rules: string[],
-  command: string,
-  parsed: ParsedCommand,
-  extraReadOnly?: ReadonlySet<string>,
-): string | null {
+export function bashAllowRule(rules: string[], command: string, parsed: ParsedCommand, extraReadOnly?: ReadonlySet<string>): string | null {
   const blanket = rules.find((r) => matchToolName(r, "bash"));
   if (blanket) return blanket;
- // A wildcard-free rule spelling out the exact command line (chain and all).
-  const exact = firstMatch(rules, "bash", command, { command });
-  if (exact && !exact.includes("*") && !exact.startsWith("/")) return exact;
-  if (parsed.opaque || parsed.segments.length === 0) return null;
+  // A rule spelling out this very command line, chain and all.
+  const exact = [command.trim(), bashGrantText(command)].flatMap((text) => [`bash(${text})`, literalRule("bash", text)]).find((r) => rules.includes(r));
+  if (exact) return exact;
+  if (parsed.opaque || parsed.segments.length === 0 || assignsUnsafeVariable(parsed)) return null;
   let first: string | null = null;
   for (const seg of parsed.segments) {
     const hit = firstMatch(rules, "bash", seg, { command: seg }) ?? (isReadOnlySegment(seg, extraReadOnly) ? READ_ONLY_RULE : null);
@@ -245,12 +165,7 @@ export function bashAllowRule(
   return first === READ_ONLY_RULE ? null : first;
 }
 
-export function firstMatch(
-  rules: string[],
-  toolName: string,
-  primary: string | undefined,
-  input: unknown
-): string | null {
+export function firstMatch(rules: string[], toolName: string, primary: string | undefined, input: unknown): string | null {
   for (const rule of rules) {
     if (matchRule(rule, toolName, input, primary)) return rule;
   }
@@ -261,20 +176,15 @@ export function firstMatch(
  * Match a single rule. `primary` may be omitted (recomputed from input).
  * Kept exported and total for unit tests.
  */
-export function matchRule(
-  rule: string,
-  toolName: string,
-  input: unknown,
-  primary?: string
-): boolean {
- // Legacy bare-regex form: "/^git (status|log)/" — matches bash commands
- // with the historical implicit word-boundary anchoring.
+export function matchRule(rule: string, toolName: string, input: unknown, primary?: string): boolean {
+  // Legacy bare-regex form: "/^git (status|log)/" — matches bash commands
+  // with the historical implicit word-boundary anchoring.
   if (rule.startsWith("/") && rule.endsWith("/") && rule.length > 1) {
     if (toolName !== "bash") return false;
-    const arg = primary ?? extractPrimaryArg(toolName, input);
+    const arg = primary ?? ruleTextOf(toolName, input);
     if (arg === undefined) return false;
     let body = rule.slice(1, -1);
-    if (!body.startsWith("^")) body = "^(?:.*\\s)?" + body;
+    if (!body.startsWith("^")) body = `^(?:.*\\s)?${body}`;
     try {
       return new RegExp(body).test(arg);
     } catch {
@@ -285,7 +195,7 @@ export function matchRule(
   if (scoped) {
     const [, toolPart, argPattern] = scoped;
     if (!matchToolName(toolPart!, toolName)) return false;
-    const rawArg = primary ?? extractPrimaryArg(toolName, input);
+    const rawArg = primary ?? ruleTextOf(toolName, input);
     if (rawArg === undefined) return false;
     // File rules name a path. Slash direction is not part of the identity.
     const filePath = toolName !== "bash" && toolName !== "web_fetch" && toolName !== "web_search";
@@ -331,21 +241,25 @@ export function matchRule(
   return matchToolName(rule, toolName);
 }
 
+function ruleTextOf(toolName: string, input: unknown): string | undefined {
+  const arg = extractPrimaryArg(toolName, input);
+  return toolName === "bash" && arg !== undefined ? normalizeBashPrimary(arg) : arg;
+}
+
 function matchToolName(pattern: string, toolName: string): boolean {
   if (pattern === toolName) return true;
   if (pattern.includes("*")) return globMatch(pattern, toolName);
   return false;
 }
 
-/** Anchored glob: `*` → `.*`, `?` → `.`; everything else literal. */
+/** Anchored glob: `*` → `.*`, `?` → `.`, `[x]` → `x` for the characters
+ * {@link literalRule} brackets; everything else literal. */
 function globMatch(pattern: string, value: string): boolean {
   const re =
     "^" +
     pattern
-      .split(/(\*|\?)/)
-      .map((part) =>
-        part === "*" ? ".*" : part === "?" ? "." : escapeRegex(part)
-      )
+      .split(/(\[[*?/:[]\]|[*?])/)
+      .map((part) => (part === "*" ? ".*" : part === "?" ? "." : escapeRegex(/^\[[*?/:[]\]$/.test(part) ? part[1]! : part)))
       .join("") +
     "$";
   try {
@@ -467,11 +381,7 @@ function matchArgvPrefix(prefix: readonly string[], command: string): boolean {
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
-export function describeReason(
-  level: PermissionLevel,
-  toolName: string,
-  input: unknown
-): string {
+export function describeReason(level: PermissionLevel, toolName: string, input: unknown): string {
   switch (level) {
     case "read":
       return `Read-only tool (${toolName})`;

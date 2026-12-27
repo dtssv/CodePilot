@@ -1,5 +1,5 @@
 /** Background sub-agent task center: durable jobs plus live controls. */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { BackgroundSubagentJob } from "@codepilot/core";
 
@@ -63,16 +63,6 @@ export function SubagentsSection({ cp }: { cp: Codepilot }): React.ReactElement 
     void load();
   }, [load]);
 
-  // The core/server remains authoritative. Rows only act as a cheap invalidation
-  // signal: when a background lifecycle row or durable completion notice arrives,
-  // debounce and refetch the projected job list rather than interpreting events here.
-  const liveSignal = useMemo(() => {
-    let subagentRuns = 0;
-    for (const runs of Object.values(cp.state.subagents ?? {})) subagentRuns += runs.length;
-    let notices = 0;
-    for (const row of cp.state.rows) if (row.kind === "system_notice") notices += 1;
-    return `${subagentRuns}:${notices}`;
-  }, [cp.state.rows, cp.state.subagents]);
   const firstSignal = useRef(true);
   useEffect(() => {
     if (firstSignal.current) {
@@ -81,7 +71,7 @@ export function SubagentsSection({ cp }: { cp: Codepilot }): React.ReactElement 
     }
     const timer = window.setTimeout(() => void load(), 250);
     return () => window.clearTimeout(timer);
-  }, [liveSignal, load]);
+  }, [load]);
 
   const selected = jobs?.find((j) => j.sessionId === selectedId) ?? jobs?.[jobs.length - 1];
   const running = jobs?.filter((j) => j.status === "running").length ?? 0;
@@ -125,9 +115,7 @@ export function SubagentsSection({ cp }: { cp: Codepilot }): React.ReactElement 
 
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="min-h-0 overflow-auto rounded-sm border border-[var(--color-edge-subtle)]">
-          {jobs && jobs.length === 0 && (
-            <div className="p-4 text-[12px] text-[var(--color-ink-faint)]">{t("No background sub-agents in this session.")}</div>
-          )}
+          {jobs && jobs.length === 0 && <div className="p-4 text-[12px] text-[var(--color-ink-faint)]">{t("No background sub-agents in this session.")}</div>}
           {(jobs ?? []).map((job) => {
             const active = selected?.sessionId === job.sessionId;
             return (
@@ -139,13 +127,12 @@ export function SubagentsSection({ cp }: { cp: Codepilot }): React.ReactElement 
                   active ? "bg-[var(--color-surface-hover)]" : "hover:bg-[var(--color-surface-hover)]"
                 }`}
               >
-                <span className={`inline-flex shrink-0 rounded-sm border px-2 py-0.5 text-[11px] font-medium ${statusClass(job.status)}`}>
-                  {t(job.status)}
-                </span>
+                <span className={`inline-flex shrink-0 rounded-sm border px-2 py-0.5 text-[11px] font-medium ${statusClass(job.status)}`}>{t(job.status)}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[12px] text-[var(--color-ink)]">{job.objective}</span>
                   <span className="block truncate font-mono text-[11px] text-[var(--color-ink-faint)]">
-                    #{job.runSeq ?? "—"} · {job.sessionId} · {duration(job)}{job.live ? " · live" : ""}
+                    #{job.runSeq ?? "—"} · {job.sessionId} · {duration(job)}
+                    {job.live ? " · live" : ""}
                   </span>
                 </span>
               </button>

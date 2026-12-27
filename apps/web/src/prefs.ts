@@ -2,12 +2,7 @@
 // refresh or new tab reconnects without the connect form. A restarted `serve`
 // issues a new token; the old one fails auth until the new link overwrites it.
 
-import type {
-  AgentMode,
-  PermissionMode,
-  ReasoningEffort,
-  ReasoningEffortChoice,
-} from "@codepilot/core";
+import type { AgentMode, PermissionMode, ReasoningEffort, ReasoningEffortChoice } from "@codepilot/core";
 
 const URL_KEY = "codepilot.url";
 const CWD_KEY = "codepilot.cwd";
@@ -69,9 +64,9 @@ export function onClientPrefs(listener: () => void): () => void {
 export interface Prefs {
   url: string;
   token: string;
- /** Last active workspace cwd (may be empty until the user opens a folder). */
+  /** Last active workspace cwd (may be empty until the user opens a folder). */
   cwd: string;
- /** Open workspaces the user has added in this browser. */
+  /** Open workspaces the user has added in this browser. */
   workspaces: string[];
 }
 
@@ -98,11 +93,11 @@ export function savePrefs(prefs: Prefs): void {
   write(localStorage, URL_KEY, prefs.url);
   write(localStorage, CWD_KEY, prefs.cwd);
   write(localStorage, TOKEN_KEY, prefs.token);
- // Drop the old sessionStorage copy so we don't keep two sources of truth.
+  // Drop the old sessionStorage copy so we don't keep two sources of truth.
   try {
     sessionStorage.removeItem(TOKEN_KEY);
   } catch {
- /* ignore */
+    /* ignore */
   }
   saveWorkspaces(prefs.workspaces);
 }
@@ -117,7 +112,7 @@ function readToken(): string {
     try {
       sessionStorage.removeItem(TOKEN_KEY);
     } catch {
- /* ignore */
+      /* ignore */
     }
     return fromSession;
   }
@@ -130,9 +125,7 @@ export function addWorkspace(cwd: string): string[] {
   const current = loadWorkspaces();
   // Keep existing order when focusing a workspace; only append truly new ones.
   const existing = current.find((w) => sameCwd(w, trimmed));
-  const next = existing
-    ? current
-    : [...current, trimmed];
+  const next = existing ? current : [...current, trimmed];
   saveWorkspaces(next);
   write(localStorage, CWD_KEY, existing ?? trimmed);
   return next;
@@ -186,7 +179,7 @@ export function saveEndpointPref(cwd: string | undefined, pref: EndpointPref): v
   if (cwd) {
     const key = normalizeCwd(cwd);
     const map = loadEndpointMap();
- // Drop stale keys that refer to the same workspace under a different spelling.
+    // Drop stale keys that refer to the same workspace under a different spelling.
     for (const k of Object.keys(map)) {
       if (k !== key && sameCwd(k, key)) delete map[k];
     }
@@ -194,18 +187,18 @@ export function saveEndpointPref(cwd: string | undefined, pref: EndpointPref): v
     try {
       localStorage.setItem(ENDPOINTS_KEY, JSON.stringify(map));
     } catch {
- /* ignore */
+      /* ignore */
     }
   }
   try {
     localStorage.setItem(LAST_ENDPOINT_KEY, JSON.stringify(normalized));
   } catch {
- /* ignore */
+    /* ignore */
   }
   try {
     endpointPrefSink?.(cwd, normalized);
   } catch {
- /* ignore */
+    /* ignore */
   }
 }
 
@@ -217,19 +210,10 @@ export function loadEndpointPref(cwd: string | undefined): EndpointPref | undefi
   return loadLastEndpoint();
 }
 
-function matchPrefAgainstSelectable(
-  pref: EndpointPref | undefined,
-  selectable: Array<{ providerId: string; model: string }>,
-): EndpointPref | undefined {
+function matchPrefAgainstSelectable(pref: EndpointPref | undefined, selectable: Array<{ providerId: string; model: string }>): EndpointPref | undefined {
   if (!pref?.model || selectable.length === 0) return undefined;
- // Exact provider+model, or tolerate placeholder / stale providerId.
-  const hit = selectable.find(
-    (m) =>
-      m.model === pref.model &&
-      (m.providerId === pref.providerId ||
-        pref.providerId === "_active" ||
-        !pref.providerId),
-  );
+  // Exact provider+model, or tolerate placeholder / stale providerId.
+  const hit = selectable.find((m) => m.model === pref.model && (m.providerId === pref.providerId || pref.providerId === "_active" || !pref.providerId));
   if (hit) return { providerId: hit.providerId, model: hit.model };
   const byModel = selectable.find((m) => m.model === pref.model);
   if (byModel) return { providerId: byModel.providerId, model: byModel.model };
@@ -240,24 +224,15 @@ function matchPrefAgainstSelectable(
  * Match a remembered preference against the selectable list (no fallback).
  * Priority: this cwd → last used globally.
  */
-export function matchPreferredEndpoint(
-  cwd: string | undefined,
-  selectable: Array<{ providerId: string; model: string }>,
-): EndpointPref | undefined {
-  return (
-    matchPrefAgainstSelectable(cwd ? findEndpointForCwd(cwd) : undefined, selectable) ??
-    matchPrefAgainstSelectable(loadLastEndpoint(), selectable)
-  );
+export function matchPreferredEndpoint(cwd: string | undefined, selectable: Array<{ providerId: string; model: string }>): EndpointPref | undefined {
+  return matchPrefAgainstSelectable(cwd ? findEndpointForCwd(cwd) : undefined, selectable) ?? matchPrefAgainstSelectable(loadLastEndpoint(), selectable);
 }
 
 /**
  * Resolve which model to use when opening a workspace / session.
  * Priority: this cwd → last used globally → first selectable.
  */
-export function resolvePreferredEndpoint(
-  cwd: string | undefined,
-  selectable: Array<{ providerId: string; model: string }>,
-): EndpointPref | undefined {
+export function resolvePreferredEndpoint(cwd: string | undefined, selectable: Array<{ providerId: string; model: string }>): EndpointPref | undefined {
   if (selectable.length === 0) return undefined;
   return (
     matchPreferredEndpoint(cwd, selectable) ?? {
@@ -294,13 +269,7 @@ export function sameCwd(a: string | undefined, b: string | undefined): boolean {
  * dont-ask). */
 export function loadPermissionMode(): PermissionMode {
   const v = read(localStorage, PERMISSION_MODE_KEY);
-  if (
-    v === "ask" ||
-    v === "auto-edit" ||
-    v === "yolo" ||
-    v === "auto" ||
-    v === "dont-ask"
-  ) {
+  if (v === "ask" || v === "auto-edit" || v === "yolo" || v === "auto" || v === "dont-ask") {
     return v;
   }
   return "ask";
@@ -327,14 +296,7 @@ function reasoningEffortMapKey(model: string, providerId?: string): string {
 
 /** Every tier a provider may accept — a stored value outside this set is stale. */
 function isReasoningEffortValue(v: unknown): v is ReasoningEffort {
-  return (
-    v === "minimal" ||
-    v === "low" ||
-    v === "medium" ||
-    v === "high" ||
-    v === "xhigh" ||
-    v === "max"
-  );
+  return v === "minimal" || v === "low" || v === "medium" || v === "high" || v === "xhigh" || v === "max";
 }
 
 /**
@@ -355,10 +317,7 @@ export function saveDefaultReasoningEffort(effort: ReasoningEffort | undefined):
  * A model's own override: `"off"`, an explicit tier, or `undefined` when the
  * model carries no opinion and should follow the global default.
  */
-export function loadReasoningEffortChoice(
-  model: string,
-  providerId?: string,
-): ReasoningEffortChoice | undefined {
+export function loadReasoningEffortChoice(model: string, providerId?: string): ReasoningEffortChoice | undefined {
   if (!model.trim()) return undefined;
   try {
     const raw = localStorage.getItem(REASONING_EFFORT_KEY);
@@ -373,10 +332,7 @@ export function loadReasoningEffortChoice(
 }
 
 /** Intensity in force for a model: its own override, else the global default. */
-export function loadReasoningEffort(
-  model: string,
-  providerId?: string,
-): ReasoningEffort | undefined {
+export function loadReasoningEffort(model: string, providerId?: string): ReasoningEffort | undefined {
   const choice = loadReasoningEffortChoice(model, providerId);
   if (choice === undefined) return loadDefaultReasoningEffort();
   return choice === "off" ? undefined : choice;
@@ -386,11 +342,7 @@ export function loadReasoningEffort(
  * Persist a model's override. `undefined` drops it so the model tracks the
  * global default again; `"off"` pins it off without touching other models.
  */
-export function saveReasoningEffort(
-  model: string,
-  providerId: string | undefined,
-  choice: ReasoningEffortChoice | undefined,
-): void {
+export function saveReasoningEffort(model: string, providerId: string | undefined, choice: ReasoningEffortChoice | undefined): void {
   if (!model.trim()) return;
   try {
     const raw = localStorage.getItem(REASONING_EFFORT_KEY);
@@ -412,16 +364,9 @@ function loadEndpointMap(): Record<string, EndpointPref> {
     if (!parsed || typeof parsed !== "object") return {};
     const out: Record<string, EndpointPref> = {};
     for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (
-        v &&
-        typeof v === "object" &&
-        typeof (v as EndpointPref).model === "string"
-      ) {
-        const providerId =
-          typeof (v as EndpointPref).providerId === "string"
-            ? (v as EndpointPref).providerId
-            : "_active";
- // Store under normalized keys so later lookups are stable.
+      if (v && typeof v === "object" && typeof (v as EndpointPref).model === "string") {
+        const providerId = typeof (v as EndpointPref).providerId === "string" ? (v as EndpointPref).providerId : "_active";
+        // Store under normalized keys so later lookups are stable.
         out[normalizeCwd(k) || k] = {
           model: (v as EndpointPref).model,
           providerId,
@@ -462,7 +407,7 @@ function saveWorkspaces(workspaces: string[]): void {
   try {
     localStorage.setItem(WORKSPACES_KEY, JSON.stringify(workspaces));
   } catch {
- /* non-fatal */
+    /* non-fatal */
   }
 }
 
@@ -493,6 +438,6 @@ function write(store: Storage, key: string, value: string): void {
     if (value) store.setItem(key, value);
     else store.removeItem(key);
   } catch {
- /* non-fatal */
+    /* non-fatal */
   }
 }

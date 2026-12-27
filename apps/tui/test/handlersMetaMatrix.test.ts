@@ -2,7 +2,8 @@
 // outcomes, user-bash fire-and-forget error paths, custom-command override
 // notes, and busy/idle lifecycle restoration.
 
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
+import { setTuiEngineRpc, type TuiEngineRpc } from "../src/engineRpc.js";
 import { faceify } from "./sessionFake.js";
 import {
   handleNoop,
@@ -26,9 +27,7 @@ function makeHost(session: Record<string, unknown> = {}) {
 }
 
 function notices(events: unknown[]): string[] {
-  return events
-    .filter((e) => (e as { type: string }).type === "set-notice")
-    .map((e) => (e as { text: string }).text);
+  return events.filter((e) => (e as { type: string }).type === "set-notice").map((e) => (e as { text: string }).text);
 }
 
 async function flush(): Promise<void> {
@@ -76,7 +75,9 @@ describe("handleUserBash fire-and-forget matrix", () => {
     const { host, events } = makeHost({ runUserBash });
     await handleUserBash({ kind: "user-bash", command: "ls", excludeFromContext: true }, host);
     await flush();
-    expect(runUserBash).toHaveBeenCalledWith("ls", { excludeFromContext: true });
+    expect(runUserBash).toHaveBeenCalledWith("ls", {
+      excludeFromContext: true,
+    });
     expect(notices(events)[0]).toBe("Running: ls");
   });
 
@@ -99,6 +100,17 @@ describe("handleUserBash fire-and-forget matrix", () => {
 });
 
 describe("handleCustomCommand matrix", () => {
+  beforeEach(() => {
+    const stub = {
+      expandCommand: async (_cwd: string, name: string) => {
+        if (name === "mcp-missing") throw new Error("MCP not ready — cannot expand prompt command");
+        return { prompt: "rendered" };
+      },
+    } as unknown as TuiEngineRpc;
+    setTuiEngineRpc(stub);
+  });
+  afterEach(() => setTuiEngineRpc(undefined));
+
   function customResult(over: Record<string, unknown> = {}) {
     return {
       kind: "custom-command" as const,
@@ -123,20 +135,29 @@ describe("handleCustomCommand matrix", () => {
 
   it("model + tools overrides are turn-scoped and noted in the notice", async () => {
     const setTurnOverrides = vi.fn();
-    const { host, events } = makeHost({ prompt: async () => ({}), setTurnOverrides });
-    await handleCustomCommand(
-      customResult({ model: "gpt-x", allowedTools: ["bash", "read"] }),
-      host,
-    );
-    expect(setTurnOverrides).toHaveBeenCalledWith({ model: "gpt-x", allowedTools: ["bash", "read"] });
+    const { host, events } = makeHost({
+      prompt: async () => ({}),
+      setTurnOverrides,
+    });
+    await handleCustomCommand(customResult({ model: "gpt-x", allowedTools: ["bash", "read"] }), host);
+    expect(setTurnOverrides).toHaveBeenCalledWith({
+      model: "gpt-x",
+      allowedTools: ["bash", "read"],
+    });
     expect(notices(events)[0]).toContain("(model: gpt-x, tools: bash, read)");
   });
 
   it("model-only and tools-only notes format correctly", async () => {
-    const { host, events } = makeHost({ prompt: async () => ({}), setTurnOverrides: () => {} });
+    const { host, events } = makeHost({
+      prompt: async () => ({}),
+      setTurnOverrides: () => {},
+    });
     await handleCustomCommand(customResult({ model: "m1" }), host);
     expect(notices(events)[0]).toContain("(model: m1)");
-    const { host: h2, events: e2 } = makeHost({ prompt: async () => ({}), setTurnOverrides: () => {} });
+    const { host: h2, events: e2 } = makeHost({
+      prompt: async () => ({}),
+      setTurnOverrides: () => {},
+    });
     await handleCustomCommand(customResult({ allowedTools: ["bash"] }), h2);
     expect(notices(e2)[0]).toContain("(tools: bash)");
   });
@@ -153,8 +174,17 @@ describe("handleCustomCommand matrix", () => {
 
   it("mcp prompt without a manager reports not-ready without prompting", async () => {
     const prompt = vi.fn(async () => ({}));
-    const { host, events } = makeHost({ prompt, getMcpManager: () => undefined });
-    await handleCustomCommand(customResult({ mcpPrompt: { server: "s", name: "n" } }), host);
+    const { host, events } = makeHost({
+      prompt,
+      getMcpManager: () => undefined,
+    });
+    await handleCustomCommand(
+      customResult({
+        commandName: "mcp-missing",
+        mcpPrompt: { server: "s", name: "n" },
+      }),
+      host,
+    );
     expect(prompt).not.toHaveBeenCalled();
     expect(notices(events).some((t) => t.includes("MCP not ready"))).toBe(true);
   });

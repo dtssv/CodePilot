@@ -21,13 +21,13 @@ export interface BackgroundSubagentMeta {
   status: "running" | "ok" | "failed" | "interrupted";
   /** Monotonic dispatch sequence (matches the `subagent` event's runSeq). */
   runSeq: number;
-  finishedAt?: number;
+  finishedAt?: number | undefined;
   /** Short conclusion/summary once finished (for the completion notice). */
-  summary?: string;
-  steps?: number;
+  summary?: string | undefined;
+  steps?: number | undefined;
   /** Team-member entries are quiet: their completion is implementation detail
    * of the team job — the merged team entry carries the parent-facing notice. */
-  quiet?: boolean;
+  quiet?: boolean | undefined;
 }
 
 interface Entry {
@@ -35,7 +35,7 @@ interface Entry {
   controller: AbortController;
   /** Resolves when the run settles (for `subagent_wait`). */
   done: Promise<SubagentRunResult>;
-  mailbox?: SubagentMailbox;
+  mailbox?: SubagentMailbox | undefined;
 }
 
 type BackgroundCompletionListener = (meta: BackgroundSubagentMeta) => void;
@@ -53,8 +53,8 @@ export class BackgroundSubagentRegistry {
     runSeq: number;
     controller: AbortController;
     done: Promise<SubagentRunResult>;
-    mailbox?: SubagentMailbox;
-    quiet?: boolean;
+    mailbox?: SubagentMailbox | undefined;
+    quiet?: boolean | undefined;
   }): void {
     const meta: BackgroundSubagentMeta = {
       sessionId: args.sessionId,
@@ -64,7 +64,12 @@ export class BackgroundSubagentRegistry {
       runSeq: args.runSeq,
       ...(args.quiet ? { quiet: true } : {}),
     };
-    const entry: Entry = { meta, controller: args.controller, done: args.done, mailbox: args.mailbox };
+    const entry: Entry = {
+      meta,
+      controller: args.controller,
+      done: args.done,
+      mailbox: args.mailbox,
+    };
     this.entries.set(args.sessionId, entry);
     args.done
       .then((r) => this.settle(args.sessionId, r))

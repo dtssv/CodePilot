@@ -12,11 +12,7 @@ export function untrustedPluginMessage(p: Plugin, trust: PluginTrustGate | undef
 /** Whether a plugin may contribute the given gated capability.
  * When `strict` is true, plugins that omit `manifest.permissions` are denied
  * sensitive capabilities by default instead of falling back to legacy allow. */
-export function allowsCapability(
-  manifest: PluginManifest,
-  cap: PluginPermission,
-  strict = true,
-): boolean {
+export function allowsCapability(manifest: PluginManifest, cap: PluginPermission, strict = true): boolean {
   if (!Array.isArray(manifest.permissions)) return !strict;
   return manifest.permissions.includes(cap);
 }

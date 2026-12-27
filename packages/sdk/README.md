@@ -81,3 +81,30 @@ interface AgentResult {
   sessionId: string;
 }
 ```
+
+## Remote RPC client
+
+`RpcClient` connects to a running CodePilot daemon over the wire protocol:
+
+```ts
+import { RpcClient } from "@codepilot/sdk";
+
+const client = await RpcClient.connect({
+  url: "ws://127.0.0.1:4310",
+  token,
+  // Defaults to denying every permission request (unattended clients never hang).
+  onPermissionRequest: (req) => {
+    if (req.toolName === "bash") return "allow";
+    if (req.toolName === "write_file") {
+      return { decision: "deny", feedback: "write files with apply_patch instead" };
+    }
+    if (req.toolName === "browser_open") return { decision: "abort" };
+    return "deny";
+  },
+});
+```
+
+`onPermissionRequest` returns the shared `PermissionResolution` contract:
+`"allow" | "deny" | "always" | "always-project" | "always-user"`,
+`{ decision: "deny", feedback }`, or `{ decision: "abort" }`. Any other value
+fails closed to a plain deny.

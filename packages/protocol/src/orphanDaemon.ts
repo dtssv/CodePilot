@@ -26,11 +26,7 @@ export function shellQuoteWin(s: string): string {
 export type OrphanSpawnOptions = Pick<SpawnOptions, "cwd" | "env">;
 
 /** Pure argv for the short-lived launcher (shell / cmd). Exported for tests. */
-export function buildOrphanLaunch(
-  command: string,
-  args: readonly string[],
-  platform: NodeJS.Platform = process.platform,
-): { cmd: string; args: string[] } {
+export function buildOrphanLaunch(command: string, args: readonly string[], platform: NodeJS.Platform = process.platform): { cmd: string; args: string[] } {
   if (platform === "win32") {
     const line = [command, ...args].map(shellQuoteWin).join(" ");
     return {
@@ -46,11 +42,7 @@ export function buildOrphanLaunch(
  * Fire-and-forget daemon start. Returns the short-lived launcher process (shell
  * / cmd); callers must not treat it as the daemon — wait on serve.json instead.
  */
-export function spawnOrphanDaemon(
-  command: string,
-  args: readonly string[],
-  options?: OrphanSpawnOptions,
-): ChildProcess {
+export function spawnOrphanDaemon(command: string, args: readonly string[], options?: OrphanSpawnOptions): ChildProcess {
   const launch = buildOrphanLaunch(command, args);
   const child = spawn(launch.cmd, launch.args, {
     cwd: options?.cwd,

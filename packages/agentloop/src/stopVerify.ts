@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import type { Event } from "@codepilot/contracts/events.js";
 import type { PreHookResult } from "@codepilot/hooks/hooks.js";
-import type { HookResolvers } from "@codepilot/hooks/hooks-handlers.js";
+import type { HookResolvers } from "@codepilot/hooks/hooksHandlers.js";
 import { isTransientError } from "@codepilot/providers/transientError.js";
 
 type StopVerifyMode = "off" | "prompt" | "tests";
@@ -20,14 +20,12 @@ interface StopVerifyObject {
   /** When true, a negative result blocks and re-runs the turn (bounded by the
    * continue cap). When false/unset the result is advisory: a non-blocking
    * notice is surfaced and the turn still ends. */
-  forceContinue?: boolean;
+  forceContinue?: boolean | undefined;
 }
 
 type StopVerifyConfig = boolean | StopVerifyMode | StopVerifyObject;
 
-export function resolveStopVerifyMode(
-  value: StopVerifyConfig | undefined,
-): StopVerifyMode {
+export function resolveStopVerifyMode(value: StopVerifyConfig | undefined): StopVerifyMode {
   if (value && typeof value === "object") return value.mode;
   if (value === true || value === "prompt") return "prompt";
   if (value === "tests") return "tests";
@@ -38,9 +36,7 @@ export function resolveStopVerifyMode(
 /** Whether a negative built-in verdict should force a continue (re-run the
  * turn) rather than stay advisory. Only the object form can turn this on; the
  * string/boolean forms are always advisory. Default false. */
-export function resolveStopVerifyForceContinue(
-  value: StopVerifyConfig | undefined,
-): boolean {
+export function resolveStopVerifyForceContinue(value: StopVerifyConfig | undefined): boolean {
   return !!(value && typeof value === "object" && value.forceContinue === true);
 }
 
@@ -92,9 +88,7 @@ export function buildStopTranscriptHint(events: Event[], maxChars = 6_000): stri
         break; // stop at the originating user turn
       }
     } else if (e.type === "plan") {
-      parts.unshift(
-        `plan: ${e.steps.map((s) => `[${s.status}] ${s.title}`).join("; ")}`,
-      );
+      parts.unshift(`plan: ${e.steps.map((s) => `[${s.status}] ${s.title}`).join("; ")}`);
     }
   }
   if (tools.length > 0) {
@@ -145,7 +139,7 @@ export const STOP_VERIFY_ADVICE_PREFIX = "stopVerify advice: ";
 export async function runBuiltinStopVerify(
   mode: StopVerifyMode,
   ctx: StopVerifyContext,
-  opts: { forceContinue?: boolean } = {},
+  opts: { forceContinue?: boolean | undefined } = {},
 ): Promise<PreHookResult> {
   if (mode === "off") return { action: "allow", warnings: [] };
   const raw = mode === "tests" ? await runTestsVerify(ctx) : await runPromptVerify(ctx);
@@ -153,10 +147,7 @@ export async function runBuiltinStopVerify(
     // Advise, don't gate: keep the concern but let the turn end.
     return {
       action: "allow",
-      warnings: [
-        ...raw.warnings,
-        `${STOP_VERIFY_ADVICE_PREFIX}${raw.reason ?? "verification looked incomplete"}`,
-      ],
+      warnings: [...raw.warnings, `${STOP_VERIFY_ADVICE_PREFIX}${raw.reason ?? "verification looked incomplete"}`],
     };
   }
   return raw;
@@ -211,14 +202,17 @@ export function isTransientJudgeFailure(message: string): boolean {
   return isTransientError(message);
 }
 
-function parseJudgeJson(raw: string): { action: "allow" | "block"; reason?: string } {
+function parseJudgeJson(raw: string): {
+  action: "allow" | "block";
+  reason?: string | undefined;
+} {
   const start = raw.indexOf("{");
   const end = raw.lastIndexOf("}");
   if (start < 0 || end <= start) return { action: "allow" };
   try {
     const json = JSON.parse(raw.slice(start, end + 1)) as {
-      decision?: string;
-      reason?: string;
+      decision?: string | undefined;
+      reason?: string | undefined;
     };
     if (json.decision === "block") {
       return { action: "block", reason: json.reason };
@@ -241,9 +235,7 @@ async function runTestsVerify(ctx: StopVerifyContext): Promise<PreHookResult> {
   const tail = (result.stderr || result.stdout).trim().slice(-1_200);
   return {
     action: "block",
-    reason:
-      `Built-in Stop verify: \`${cmd.display}\` failed (exit ${result.code}).` +
-      (tail ? `\n${tail}` : ""),
+    reason: `Built-in Stop verify: \`${cmd.display}\` failed (exit ${result.code}).${tail ? `\n${tail}` : ""}`,
     warnings: [],
   };
 }
@@ -259,15 +251,11 @@ async function detectTestCommand(cwd: string): Promise<DetectedTest | null> {
   try {
     await access(pkgPath);
     const pkg = JSON.parse(await readFile(pkgPath, "utf8")) as {
-      scripts?: Record<string, string>;
-      packageManager?: string;
+      scripts?: Record<string, string> | undefined;
+      packageManager?: string | undefined;
     };
     const scripts = pkg.scripts ?? {};
-    const script =
-      scripts["test:unit"] ??
-      scripts["test"] ??
-      scripts["check"] ??
-      undefined;
+    const script = scripts["test:unit"] ?? scripts.test ?? scripts.check ?? undefined;
     if (script && script !== 'echo "Error: no test specified" && exit 1') {
       const pm = pkg.packageManager?.startsWith("pnpm")
         ? "pnpm"
@@ -280,12 +268,7 @@ async function detectTestCommand(cwd: string): Promise<DetectedTest | null> {
               : "npm";
       const runArgs = pm === "npm" ? ["test", "--silent"] : ["test"];
       // Prefer explicit script name when not plain "test"
-      const scriptName =
-        scripts["test:unit"] && script === scripts["test:unit"]
-          ? "test:unit"
-          : scripts["check"] && script === scripts["check"]
-            ? "check"
-            : "test";
+      const scriptName = scripts["test:unit"] && script === scripts["test:unit"] ? "test:unit" : scripts.check && script === scripts.check ? "check" : "test";
       if (scriptName === "test") {
         return { command: pm, args: runArgs, display: `${pm} test` };
       }
@@ -300,16 +283,28 @@ async function detectTestCommand(cwd: string): Promise<DetectedTest | null> {
   }
 
   if (await exists(join(cwd, "Cargo.toml"))) {
-    return { command: "cargo", args: ["test", "--quiet"], display: "cargo test" };
+    return {
+      command: "cargo",
+      args: ["test", "--quiet"],
+      display: "cargo test",
+    };
   }
   if (await exists(join(cwd, "go.mod"))) {
     return { command: "go", args: ["test", "./..."], display: "go test ./..." };
   }
-  if (await exists(join(cwd, "pyproject.toml")) || (await exists(join(cwd, "pytest.ini")))) {
-    return { command: "python", args: ["-m", "pytest", "-q"], display: "pytest" };
+  if ((await exists(join(cwd, "pyproject.toml"))) || (await exists(join(cwd, "pytest.ini")))) {
+    return {
+      command: "python",
+      args: ["-m", "pytest", "-q"],
+      display: "pytest",
+    };
   }
   if (await exists(join(cwd, "gradlew"))) {
-    return { command: join(cwd, "gradlew"), args: ["test", "-q"], display: "./gradlew test" };
+    return {
+      command: join(cwd, "gradlew"),
+      args: ["test", "-q"],
+      display: "./gradlew test",
+    };
   }
   return null;
 }
@@ -323,12 +318,7 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
-function runCommand(
-  command: string,
-  args: string[],
-  cwd: string,
-  timeoutMs: number,
-): Promise<{ code: number | null; stdout: string; stderr: string }> {
+function runCommand(command: string, args: string[], cwd: string, timeoutMs: number): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     const child = spawn(command, args, {
       cwd,
@@ -344,7 +334,7 @@ function runCommand(
       resolve({
         code: 124,
         stdout: Buffer.concat(out).toString("utf8"),
-        stderr: Buffer.concat(err).toString("utf8") + "\n[timed out]",
+        stderr: `${Buffer.concat(err).toString("utf8")}\n[timed out]`,
       });
     }, timeoutMs);
     child.on("close", (code) => {

@@ -2,19 +2,20 @@
  * Undo/redo/rewind/branch/diff history commands. Split from commandHandlers.ts.
  */
 
+import { t } from "../../i18n.js";
 import type { CommandResult } from "../commands.js";
-import type { SlashCommandHost, SlashCommandOutcome } from "./slashTypes.js";
-import { pathsMatch, turnTouchedPaths } from "./handlersShared.js";
 import { parseGitDiff } from "../diffParse.js";
 import { resolveBookmarks, resolveBranchRows } from "./branchList.js";
+import { pathsMatch, turnTouchedPaths } from "./handlersShared.js";
+import type { SlashCommandHost, SlashCommandOutcome } from "./slashTypes.js";
 
-export async function handleUndo(
-  result: Extract<CommandResult, { kind: "undo" }>,
-  host: SlashCommandHost,
-): Promise<SlashCommandOutcome> {
+export async function handleUndo(_result: Extract<CommandResult, { kind: "undo" }>, host: SlashCommandHost): Promise<SlashCommandOutcome> {
   try {
     if (typeof host.session.history.undo !== "function") {
-      host.dispatch({ type: "set-notice", text: "Undo is only available for local sessions." });
+      host.dispatch({
+        type: "set-notice",
+        text: "Undo is only available for local sessions.",
+      });
       return { kind: "done" };
     }
     const r = await host.session.history.undo();
@@ -31,13 +32,13 @@ export async function handleUndo(
   return { kind: "done" };
 }
 
-export async function handleRedo(
-  result: Extract<CommandResult, { kind: "redo" }>,
-  host: SlashCommandHost,
-): Promise<SlashCommandOutcome> {
+export async function handleRedo(_result: Extract<CommandResult, { kind: "redo" }>, host: SlashCommandHost): Promise<SlashCommandOutcome> {
   try {
     if (typeof host.session.history.redo !== "function") {
-      host.dispatch({ type: "set-notice", text: "Redo is only available for local sessions." });
+      host.dispatch({
+        type: "set-notice",
+        text: "Redo is only available for local sessions.",
+      });
       return { kind: "done" };
     }
     const r = await host.session.history.redo();
@@ -54,17 +55,19 @@ export async function handleRedo(
   return { kind: "done" };
 }
 
-export async function handleRewind(
-  result: Extract<CommandResult, { kind: "rewind" }>,
-  host: SlashCommandHost,
-): Promise<SlashCommandOutcome> {
+export async function handleRewind(result: Extract<CommandResult, { kind: "rewind" }>, host: SlashCommandHost): Promise<SlashCommandOutcome> {
   try {
     if (typeof host.session.history.rewindConversation !== "function") {
-      host.dispatch({ type: "set-notice", text: "Rewind is only available for local sessions." });
+      host.dispatch({
+        type: "set-notice",
+        text: "Rewind is only available for local sessions.",
+      });
       return { kind: "done" };
     }
     const performRewind = async (messageId: string): Promise<void> => {
-      const r = await host.session.history.rewindConversation!(messageId, { files: result.files });
+      const r = await host.session.history.rewindConversation!(messageId, {
+        files: result.files,
+      });
       host.dispatch({ type: "clear" });
       host.setHistoryEpoch((n) => n + 1);
       const files = result.files ? ` Files: restored ${r.restored.length}, deleted ${r.deleted.length}.` : "";
@@ -86,14 +89,17 @@ export async function handleRewind(
       }
       const recent = targets.slice(-20);
       host.setSelectOverlay({
-        title: result.files
-          ? "Rewind to before which prompt? (code + messages)"
-          : "Rewind to before which prompt? (messages only)",
+        title: result.files ? t("Rewind to before which prompt? (code + messages)") : t("Rewind to before which prompt? (messages only)"),
         emptyText: "Nothing to rewind.",
         options: recent
           .map((t, i) => {
             const back = targets.length - (targets.length - recent.length) - i;
-            const when = t.ts ? new Date(t.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+            const when = t.ts
+              ? new Date(t.ts).toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })
+              : "";
             return {
               value: t.messageId,
               label: `${back}. ${t.text.replace(/\s+/g, " ").trim().slice(0, 70)}`,
@@ -127,10 +133,7 @@ export async function handleRewind(
   return { kind: "done" };
 }
 
-export async function handleBranch(
-  result: Extract<CommandResult, { kind: "branch" }>,
-  host: SlashCommandHost,
-): Promise<SlashCommandOutcome> {
+export async function handleBranch(result: Extract<CommandResult, { kind: "branch" }>, host: SlashCommandHost): Promise<SlashCommandOutcome> {
   const s = host.session as unknown as {
     history?: { branchFrom?: (nodeId: string) => Promise<void> };
   };
@@ -150,14 +153,11 @@ export async function handleBranch(
     return { kind: "done" };
   }
   const rows = listing.rows;
-  const render = (r: { text: string; label?: string }, n: number): string =>
-    `${n}.${r.label ? ` [${r.label}]` : ""} ${r.text}`;
+  const render = (r: { text: string; label?: string }, n: number): string => `${n}.${r.label ? ` [${r.label}]` : ""} ${r.text}`;
   if (result.index === undefined) {
     host.dispatch({
       type: "set-notice",
-      text:
-        rows.map((r, i) => render(r, i + 1)).join("\n") +
-        "\nUse /branch <n> to move the leaf to that node.",
+      text: `${rows.map((r, i) => render(r, i + 1)).join("\n")}\nUse /branch <n> to move the leaf to that node.`,
     });
     return { kind: "done" };
   }
@@ -182,10 +182,7 @@ export async function handleBranch(
   return { kind: "done" };
 }
 
-export async function handleLabel(
-  result: Extract<CommandResult, { kind: "label" }>,
-  host: SlashCommandHost,
-): Promise<SlashCommandOutcome> {
+export async function handleLabel(result: Extract<CommandResult, { kind: "label" }>, host: SlashCommandHost): Promise<SlashCommandOutcome> {
   const s = host.session as unknown as {
     meta?: { setLabel?: (nodeId: string, label?: string) => Promise<void> };
   };
@@ -200,21 +197,27 @@ export async function handleLabel(
   if (result.index === undefined && result.text === undefined) {
     const marks = await resolveBookmarks(host.session);
     if (marks === null) {
-      host.dispatch({ type: "set-notice", text: "Labels are not available on this session." });
+      host.dispatch({
+        type: "set-notice",
+        text: "Labels are not available on this session.",
+      });
       return { kind: "done" };
     }
     host.dispatch({
       type: "set-notice",
       text:
         marks.length === 0
-          ? "No bookmarks. Use /label <text> to bookmark here, or /label <n> <text> for a recent node."
+          ? t("No bookmarks. Use /label <text> to bookmark here, or /label <n> <text> for a recent node.")
           : marks.map((m) => `• ${m.label}`).join("\n"),
     });
     return { kind: "done" };
   }
   const listing = await resolveBranchRows(host.session);
   if (listing === null) {
-    host.dispatch({ type: "set-notice", text: "Labels are not available on this session." });
+    host.dispatch({
+      type: "set-notice",
+      text: "Labels are not available on this session.",
+    });
     return { kind: "done" };
   }
   // Numeric form targets the same recent-node numbering /branch shows.
@@ -228,7 +231,10 @@ export async function handleLabel(
   } else {
     nodeId = listing.leafId;
     if (!nodeId) {
-      host.dispatch({ type: "set-notice", text: "No current leaf to bookmark." });
+      host.dispatch({
+        type: "set-notice",
+        text: "No current leaf to bookmark.",
+      });
       return { kind: "done" };
     }
   }
@@ -236,7 +242,7 @@ export async function handleLabel(
     await s.meta?.setLabel?.(nodeId, result.text);
     host.dispatch({
       type: "set-notice",
-      text: result.text ? `Bookmarked: ${result.text}` : "Bookmark cleared.",
+      text: result.text ? `Bookmarked: ${result.text}` : t("Bookmark cleared."),
     });
   } catch (err: unknown) {
     host.dispatch({
@@ -247,10 +253,7 @@ export async function handleLabel(
   return { kind: "done" };
 }
 
-export async function handleShowDiff(
-  result: Extract<CommandResult, { kind: "show-diff" }>,
-  host: SlashCommandHost,
-): Promise<SlashCommandOutcome> {
+export async function handleShowDiff(result: Extract<CommandResult, { kind: "show-diff" }>, host: SlashCommandHost): Promise<SlashCommandOutcome> {
   // The session prop is typed as core Session but is a RemoteSession
   // at runtime; git RPCs live on the remote wrapper.
   const git = host.session as unknown as {
@@ -258,7 +261,10 @@ export async function handleShowDiff(
     gitStatus?: (cwd?: string) => Promise<{ branch: string; files: { path: string; status: string }[] }>;
   };
   if (typeof git.gitDiff !== "function") {
-    host.dispatch({ type: "set-notice", text: "Git diff is unavailable in this session." });
+    host.dispatch({
+      type: "set-notice",
+      text: "Git diff is unavailable in this session.",
+    });
     return { kind: "done" };
   }
   try {
@@ -274,14 +280,17 @@ export async function handleShowDiff(
       const touched = turnTouchedPaths(host.state.rows);
       sections = sections.filter((s) => touched.some((t) => pathsMatch(t, s.path)));
       if (sections.length === 0) {
-        host.dispatch({ type: "set-notice", text: "No uncommitted changes in files this turn touched." });
+        host.dispatch({
+          type: "set-notice",
+          text: "No uncommitted changes in files this turn touched.",
+        });
         return { kind: "done" };
       }
     }
     if (sections.length === 0) {
       host.dispatch({
         type: "set-notice",
-        text: result.staged === true ? "No staged changes." : "No uncommitted changes in the working tree.",
+        text: result.staged === true ? t("No staged changes.") : t("No uncommitted changes in the working tree."),
       });
       return { kind: "done" };
     }

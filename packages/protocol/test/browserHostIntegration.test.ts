@@ -30,13 +30,31 @@ function sseToolCall(callId: string, name: string, args: unknown): string {
     sse({
       id: "tc",
       object: "chat.completion.chunk",
-      choices: [{
-        index: 0,
-        delta: { role: "assistant", content: null, tool_calls: [{ index: 0, id: callId, type: "function", function: { name, arguments: JSON.stringify(args) } }] },
-        finish_reason: "tool_calls",
-      }],
+      choices: [
+        {
+          index: 0,
+          delta: {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                index: 0,
+                id: callId,
+                type: "function",
+                function: { name, arguments: JSON.stringify(args) },
+              },
+            ],
+          },
+          finish_reason: "tool_calls",
+        },
+      ],
     }) +
-    sse({ id: "u", object: "chat.completion.chunk", choices: [], usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 } }) +
+    sse({
+      id: "u",
+      object: "chat.completion.chunk",
+      choices: [],
+      usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+    }) +
     "data: [DONE]\n\n"
   );
 }
@@ -46,9 +64,20 @@ function sseFinal(text: string): string {
     sse({
       id: "final",
       object: "chat.completion.chunk",
-      choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: "stop" }],
+      choices: [
+        {
+          index: 0,
+          delta: { role: "assistant", content: text },
+          finish_reason: "stop",
+        },
+      ],
     }) +
-    sse({ id: "u", object: "chat.completion.chunk", choices: [], usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 } }) +
+    sse({
+      id: "u",
+      object: "chat.completion.chunk",
+      choices: [],
+      usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+    }) +
     "data: [DONE]\n\n"
   );
 }
@@ -82,31 +111,58 @@ function transportPair() {
   let open = true;
   const aBuf: string[] = [];
   const bBuf: string[] = [];
-  let aWaiter: ((line: string | null) => void) | null = null;
-  let bWaiter: ((line: string | null) => void) | null = null;
-  const pump = (buf: string[], setW: (w: null) => void, getW: () => ((l: string | null) => void) | null) =>
-    (line: string | null) => {
-      const w = getW();
-      if (w) { setW(null); w(line); } else if (line !== null) buf.push(line);
-    };
+  const aWaiter: ((line: string | null) => void) | null = null;
+  const bWaiter: ((line: string | null) => void) | null = null;
+  const pump = (buf: string[], setW: (w: null) => void, getW: () => ((l: string | null) => void) | null) => (line: string | null) => {
+    const w = getW();
+    if (w) {
+      setW(null);
+      w(line);
+    } else if (line !== null) buf.push(line);
+  };
   let aw: ((l: string | null) => void) | null = null;
   let bw: ((l: string | null) => void) | null = null;
-  const wakeA = (line: string | null) => { if (aw) { const w = aw; aw = null; w(line); } else if (line !== null) aBuf.push(line); };
-  const wakeB = (line: string | null) => { if (bw) { const w = bw; bw = null; w(line); } else if (line !== null) bBuf.push(line); };
-  void pump; void aWaiter; void bWaiter;
+  const wakeA = (line: string | null) => {
+    if (aw) {
+      const w = aw;
+      aw = null;
+      w(line);
+    } else if (line !== null) aBuf.push(line);
+  };
+  const wakeB = (line: string | null) => {
+    if (bw) {
+      const w = bw;
+      bw = null;
+      w(line);
+    } else if (line !== null) bBuf.push(line);
+  };
+  void pump;
+  void aWaiter;
+  void bWaiter;
   const aTransport: RpcTransport = {
-    write: (line) => { if (!open) throw new Error("a closed"); wakeB(line.replace(/\n$/, "")); },
-    readLine: () => aBuf.length ? Promise.resolve(aBuf.shift()!) : open ? new Promise((r) => (aw = r)) : Promise.resolve(null),
+    write: (line) => {
+      if (!open) throw new Error("a closed");
+      wakeB(line.replace(/\n$/, ""));
+    },
+    readLine: () => (aBuf.length ? Promise.resolve(aBuf.shift()!) : open ? new Promise((r) => (aw = r)) : Promise.resolve(null)),
     close: () => wakeA(null),
   };
   const bTransport: RpcTransport = {
-    write: (line) => { if (!open) throw new Error("b closed"); wakeA(line.replace(/\n$/, "")); },
-    readLine: () => bBuf.length ? Promise.resolve(bBuf.shift()!) : open ? new Promise((r) => (bw = r)) : Promise.resolve(null),
+    write: (line) => {
+      if (!open) throw new Error("b closed");
+      wakeA(line.replace(/\n$/, ""));
+    },
+    readLine: () => (bBuf.length ? Promise.resolve(bBuf.shift()!) : open ? new Promise((r) => (bw = r)) : Promise.resolve(null)),
     close: () => wakeB(null),
   };
   return {
-    aTransport, bTransport,
-    closeAll: () => { open = false; wakeA(null); wakeB(null); },
+    aTransport,
+    bTransport,
+    closeAll: () => {
+      open = false;
+      wakeA(null);
+      wakeB(null);
+    },
   };
 }
 
@@ -142,10 +198,15 @@ describe("browserHost full-chain integration", () => {
       // them the way the real host executor would.
       const commands: Array<{ kind: string; tabId?: string; url?: string }> = [];
       client.onRequest("browserHost/command", (p: unknown) => {
-        const params = p as { command: { kind: string; tabId?: string; url?: string } };
+        const params = p as {
+          command: { kind: string; tabId?: string; url?: string };
+        };
         commands.push(params.command);
         if (params.command.kind === "openTab") {
-          return Promise.resolve({ url: params.command.url ?? "about:blank", title: "" });
+          return Promise.resolve({
+            url: params.command.url ?? "about:blank",
+            title: "",
+          });
         }
         return Promise.resolve(null);
       });
@@ -164,9 +225,16 @@ describe("browserHost full-chain integration", () => {
       client.onNotification("session/usage", () => {});
 
       const { sessionId } = await client.request<{ sessionId: string }>("session/new", { cwd });
-      await client.request("browserHost/attach", { sessionId, surface: "desktop", attachmentId: "att-1" });
+      await client.request("browserHost/attach", {
+        sessionId,
+        surface: "desktop",
+        attachmentId: "att-1",
+      });
 
-      await client.request("prompt/send", { sessionId, text: "open the login page" });
+      await client.request("prompt/send", {
+        sessionId,
+        text: "open the login page",
+      });
 
       // The reverse command arrives when the tool executes mid-turn.
       const deadline = Date.now() + 15_000;
@@ -174,7 +242,7 @@ describe("browserHost full-chain integration", () => {
         await new Promise((r) => setTimeout(r, 50));
       }
       if (commands.length === 0) {
-        process.stdout.write("SESSION_EVENTS " + JSON.stringify(sessionEvents.map((e) => e.detail ? e.type + ":" + e.detail : e.type)) + "\n");
+        process.stdout.write(`SESSION_EVENTS ${JSON.stringify(sessionEvents.map((e) => (e.detail ? `${e.type}:${e.detail}` : e.type)))}\n`);
       }
       expect(commands.length).toBeGreaterThan(0);
       // Lazy download capture configures itself before the first tab — the
@@ -223,7 +291,11 @@ describe("browserHost network event upstream integration", () => {
       client.onNotification("session/usage", () => {});
 
       const { sessionId } = await client.request<{ sessionId: string }>("session/new", { cwd });
-      await client.request("browserHost/attach", { sessionId, surface: "desktop", attachmentId: "att-net" });
+      await client.request("browserHost/attach", {
+        sessionId,
+        surface: "desktop",
+        attachmentId: "att-net",
+      });
 
       // Spy directly on the live registry channel — exactly where the lazy
       // backend would subscribe. Receiving the event here proves the entire
@@ -242,7 +314,14 @@ describe("browserHost network event upstream integration", () => {
         event: {
           kind: "network",
           tabId: "t1",
-          entry: { method: "GET", url: "http://x/api?token=\u2022", resourceType: "fetch", status: 200, durationMs: 5, ts: Date.now() },
+          entry: {
+            method: "GET",
+            url: "http://x/api?token=\u2022",
+            resourceType: "fetch",
+            status: 200,
+            durationMs: 5,
+            ts: Date.now(),
+          },
         },
       });
       const deadline = Date.now() + 3000;
@@ -256,4 +335,3 @@ describe("browserHost network event upstream integration", () => {
     }
   });
 });
-

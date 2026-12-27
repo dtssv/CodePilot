@@ -19,31 +19,38 @@ export interface RuleBuckets {
   deny: string[];
 }
 
+function configBuckets(config: Pick<CodepilotConfig, "permissions" | "autoApprove">): RuleBuckets {
+  return {
+    allow: [...(config.permissions?.allow ?? []), ...(config.autoApprove ?? [])],
+    ask: [...(config.permissions?.ask ?? [])],
+    deny: [...(config.permissions?.deny ?? [])],
+  };
+}
+
 export class RuleStore {
   private configRules: RuleBuckets;
- /** Rules added at runtime via "always" decisions. Never persisted implicitly. */
+  /** Rules added at runtime via "always" decisions. Never persisted implicitly. */
   private sessionRules: RuleBuckets = { allow: [], ask: [], deny: [] };
- /** Session grants that cover `escalate_sandbox` bash calls. Separate from
-  * {@link sessionRules}.allow so a normal `bash(npm *)` allow (or yolo) never
-  * silently drops the jail — only an explicit "Always allow" on an escalation
-  * prompt can match here. */
+  /** Session grants that cover `escalate_sandbox` bash calls. Separate from
+   * {@link sessionRules}.allow so a normal `bash(npm *)` allow (or yolo) never
+   * silently drops the jail — only an explicit "Always allow" on an escalation
+   * prompt can match here. */
   private sessionEscalationAllows: string[] = [];
- /** Listener fired whenever a session rule is added (via an "always" grant or a
-  * CRUD hot-load). Lets the owner re-evaluate in-flight permission prompts that
-  * the new rule now covers — the pending-batch unlock. At most one listener. */
-  private onRuleAdded?: (rule: string, effect: RuleEffect) => void;
+  /** Listener fired whenever a session rule is added (via an "always" grant or a
+   * CRUD hot-load). Lets the owner re-evaluate in-flight permission prompts that
+   * the new rule now covers — the pending-batch unlock. At most one listener. */
+  private onRuleAdded?: ((rule: string, effect: RuleEffect) => void) | undefined;
   private readonly bump: () => void;
 
-  constructor(
-    config: Pick<CodepilotConfig, "permissions" | "autoApprove">,
-    bump: () => void,
-  ) {
-    this.configRules = {
-      allow: [...(config.permissions?.allow ?? []), ...(config.autoApprove ?? [])],
-      ask: [...(config.permissions?.ask ?? [])],
-      deny: [...(config.permissions?.deny ?? [])],
-    };
+  constructor(config: Pick<CodepilotConfig, "permissions" | "autoApprove">, bump: () => void) {
+    this.configRules = configBuckets(config);
     this.bump = bump;
+  }
+
+  /** Swap the config-file rules, keeping what was granted in this session. */
+  replaceConfigRules(config: Pick<CodepilotConfig, "permissions" | "autoApprove">): void {
+    this.configRules = configBuckets(config);
+    this.bump();
   }
 
   private notify(rule: string, effect: RuleEffect): void {
@@ -121,9 +128,9 @@ export class RuleStore {
     return [...this.sessionEscalationAllows];
   }
 
- /** Add a config-scoped rule to the LIVE store (hot-apply a CRUD edit). Fires
-  * the rule-added listener so pending prompts a new allow covers unlock. The
-  * caller persists it to disk separately; this only updates the in-memory set. */
+  /** Add a config-scoped rule to the LIVE store (hot-apply a CRUD edit). Fires
+   * the rule-added listener so pending prompts a new allow covers unlock. The
+   * caller persists it to disk separately; this only updates the in-memory set. */
   addConfigRule(rule: string, effect: RuleEffect): void {
     if (!this.configRules[effect].includes(rule)) {
       this.configRules[effect].push(rule);
@@ -132,8 +139,8 @@ export class RuleStore {
     this.notify(rule, effect);
   }
 
- /** Remove a config-scoped rule from the LIVE store (hot-apply a CRUD delete).
-  * No-op when absent. */
+  /** Remove a config-scoped rule from the LIVE store (hot-apply a CRUD delete).
+   * No-op when absent. */
   removeConfigRule(rule: string, effect: RuleEffect): void {
     const arr = this.configRules[effect];
     const i = arr.indexOf(rule);

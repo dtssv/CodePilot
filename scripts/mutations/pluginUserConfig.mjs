@@ -23,8 +23,8 @@ export default [
     // Dropping the membership check leaks invalid strings past the contract.
     name: "options-check-dropped",
     file: "packages/plugins/src/userConfig.ts",
-    find: "        (typeof userValue === \"string\" && field.options.includes(userValue)));",
-    replace: "        true);",
+    find: "      (field.options === undefined || (typeof userValue === \"string\" && field.options.includes(userValue)));",
+    replace: "      true;",
     test: "packages/plugins/test/userConfig.test.ts",
     expectFail: "a string outside its options falls back to the default",
   },

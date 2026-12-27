@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildSingleProvider } from "@codepilot/providers/sessionProviders.js";
 import { DEFAULT_FETCH_MAX_RETRIES } from "@codepilot/providers/retry.js";
 import { runAgent } from "@codepilot/agentloop/agent-run/runAgent.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -13,22 +13,44 @@ import type { Event } from "../src/types.js";
 
 describe("provider retry budget propagation", () => {
   it("propagates config.maxRetries to all providers and exposes defaults", () => {
-    const anthropicDefault = buildSingleProvider({ provider: "anthropic", apiKey: "k" });
+    const anthropicDefault = buildSingleProvider({
+      provider: "anthropic",
+      apiKey: "k",
+    });
     expect(anthropicDefault.maxRetries).toBe(DEFAULT_FETCH_MAX_RETRIES);
 
-    const anthropicCustom = buildSingleProvider({ provider: "anthropic", apiKey: "k", maxRetries: 3 });
+    const anthropicCustom = buildSingleProvider({
+      provider: "anthropic",
+      apiKey: "k",
+      maxRetries: 3,
+    });
     expect(anthropicCustom.maxRetries).toBe(3);
 
-    const geminiDefault = buildSingleProvider({ provider: "gemini", apiKey: "k" });
+    const geminiDefault = buildSingleProvider({
+      provider: "gemini",
+      apiKey: "k",
+    });
     expect(geminiDefault.maxRetries).toBe(DEFAULT_FETCH_MAX_RETRIES);
 
-    const geminiCustom = buildSingleProvider({ provider: "gemini", apiKey: "k", maxRetries: 4 });
+    const geminiCustom = buildSingleProvider({
+      provider: "gemini",
+      apiKey: "k",
+      maxRetries: 4,
+    });
     expect(geminiCustom.maxRetries).toBe(4);
 
-    const copilotCustom = buildSingleProvider({ provider: "copilot", apiKey: "k", maxRetries: 2 });
+    const copilotCustom = buildSingleProvider({
+      provider: "copilot",
+      apiKey: "k",
+      maxRetries: 2,
+    });
     expect(copilotCustom.maxRetries).toBe(2);
 
-    const openaiCustom = buildSingleProvider({ provider: "openai", apiKey: "k", maxRetries: 6 });
+    const openaiCustom = buildSingleProvider({
+      provider: "openai",
+      apiKey: "k",
+      maxRetries: 6,
+    });
     expect(openaiCustom.maxRetries).toBe(6);
   });
 
@@ -41,7 +63,12 @@ describe("provider retry budget propagation", () => {
         smallModel: "claude-test",
         maxRetries: 5,
         async *stream(opts: StreamChatOptions): AsyncIterable<StreamEvent> {
-          opts.onRetry?.({ attempt: 1, maxAttempts: 5, delayMs: 10, reason: "HTTP 429" });
+          opts.onRetry?.({
+            attempt: 1,
+            maxAttempts: 5,
+            delayMs: 10,
+            reason: "HTTP 429",
+          });
           yield { kind: "text_delta", messageId: "m1", text: "ok" };
           yield { kind: "done", finishReason: "stop" };
         },
@@ -62,7 +89,12 @@ describe("provider retry budget propagation", () => {
         },
       );
       const retry = seen.find((e) => e.type === "retry");
-      expect(retry).toMatchObject({ type: "retry", attempt: 1, maxAttempts: 5, reason: "HTTP 429" });
+      expect(retry).toMatchObject({
+        type: "retry",
+        attempt: 1,
+        maxAttempts: 5,
+        reason: "HTTP 429",
+      });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -2,35 +2,21 @@
 // project/user commands; expanded via McpManager.getPrompt at resolve time.
 
 import type { McpManager } from "./mcp.js";
-import type { McpPromptDescriptor } from "./mcp-types.js";
-import {
-  mcpPromptCommandName,
-  mcpPromptCommandNamePrefixed,
-} from "./mcp-names.js";
+import type { McpPromptDescriptor } from "./mcpTypes.js";
+import { mcpPromptCommandName, mcpPromptCommandNamePrefixed } from "./mcpNames.js";
 import type { SlashCommand } from "@codepilot/contracts/slashCommand.js";
 import { sanitizeUntrustedMcpText } from "./mcpResultSanitize.js";
 
 /** Turn an MCP prompt descriptor into a synthetic slash command. */
-export function mcpPromptToSlashCommand(
-  p: McpPromptDescriptor,
-  opts?: { prefixed?: boolean },
-): SlashCommand {
+export function mcpPromptToSlashCommand(p: McpPromptDescriptor, opts?: { prefixed?: boolean | undefined }): SlashCommand {
   const required = (p.arguments ?? []).filter((a) => a.required).map((a) => a.name);
   const optional = (p.arguments ?? []).filter((a) => !a.required).map((a) => a.name);
   // Only required args force a usage hint (empty invoke blocked). Optional
   // args stay in the description so `/cmd` without args still expands.
-  const hintParts = [
-    ...required.map((n) => `<${n}>`),
-    ...optional.map((n) => `[${n}]`),
-  ];
-  const name = opts?.prefixed
-    ? mcpPromptCommandNamePrefixed(p.server, p.name)
-    : mcpPromptCommandName(p.server, p.name);
+  const hintParts = [...required.map((n) => `<${n}>`), ...optional.map((n) => `[${n}]`)];
+  const name = opts?.prefixed ? mcpPromptCommandNamePrefixed(p.server, p.name) : mcpPromptCommandName(p.server, p.name);
   const descBase = p.description?.trim() || `MCP prompt "${p.name}" (${p.server})`;
-  const desc =
-    optional.length > 0 && required.length === 0
-      ? `${descBase} (optional: ${optional.join(", ")})`
-      : descBase;
+  const desc = optional.length > 0 && required.length === 0 ? `${descBase} (optional: ${optional.join(", ")})` : descBase;
   return {
     name,
     description: desc,
@@ -45,15 +31,12 @@ export function mcpPromptToSlashCommand(
 interface ListMcpPromptSlashOptions {
   /** Names already claimed by markdown/builtin commands — MCP side gets a
    * prefixed name and a warning instead of silently shadowing. */
-  takenNames?: ReadonlySet<string>;
-  onWarn?: (msg: string) => void;
+  takenNames?: ReadonlySet<string> | undefined;
+  onWarn?: ((msg: string) => void) | undefined;
 }
 
 /** List synthetic slash commands for every prompt on the manager. */
-export function listMcpPromptSlashCommands(
-  mcp: McpManager | null | undefined,
-  opts?: ListMcpPromptSlashOptions,
-): SlashCommand[] {
+export function listMcpPromptSlashCommands(mcp: McpManager | null | undefined, opts?: ListMcpPromptSlashOptions): SlashCommand[] {
   if (!mcp) return [];
   const taken = opts?.takenNames;
   const out: SlashCommand[] = [];
@@ -61,9 +44,7 @@ export function listMcpPromptSlashCommands(
     const base = mcpPromptCommandName(p.server, p.name);
     if (taken?.has(base) || taken?.has(base.toLowerCase())) {
       const prefixed = mcpPromptCommandNamePrefixed(p.server, p.name);
-      opts?.onWarn?.(
-        `MCP prompt "${p.server}/${p.name}" collides with existing command /${base}; registered as /${prefixed}`,
-      );
+      opts?.onWarn?.(`MCP prompt "${p.server}/${p.name}" collides with existing command /${base}; registered as /${prefixed}`);
       out.push(mcpPromptToSlashCommand(p, { prefixed: true }));
     } else {
       out.push(mcpPromptToSlashCommand(p));
@@ -76,11 +57,7 @@ export function listMcpPromptSlashCommands(
  * Expand an MCP slash command by calling `prompts/get`. `argsText` is either
  * free-form (single leftover string as `arguments`) or `key=value` pairs.
  */
-export async function expandMcpPromptCommand(
-  cmd: SlashCommand,
-  argsText: string,
-  mcp: McpManager,
-): Promise<string> {
+export async function expandMcpPromptCommand(cmd: SlashCommand, argsText: string, mcp: McpManager): Promise<string> {
   const meta = cmd.mcpPrompt;
   if (!meta) throw new Error(`not an MCP prompt command: /${cmd.name}`);
   const args = parsePromptArgs(argsText);
@@ -117,8 +94,8 @@ export function formatPromptResult(raw: unknown): string {
   if (typeof raw === "string") return sanitizeUntrustedMcpText(raw);
   if (typeof raw !== "object") return sanitizeUntrustedMcpText(String(raw));
   const obj = raw as {
-    description?: string;
-    messages?: Array<{ role?: string; content?: unknown }>;
+    description?: string | undefined;
+    messages?: Array<{ role?: string | undefined; content?: unknown | undefined }> | undefined;
   };
   const parts: string[] = [];
   if (typeof obj.description === "string" && obj.description.trim()) {
@@ -143,7 +120,7 @@ function contentToText(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) {
     if (content && typeof content === "object" && "text" in (content as object)) {
-      const t = (content as { text?: unknown }).text;
+      const t = (content as { text?: unknown | undefined }).text;
       return typeof t === "string" ? t : "";
     }
     return "";
@@ -152,7 +129,7 @@ function contentToText(content: unknown): string {
     .map((c) => {
       if (typeof c === "string") return c;
       if (c && typeof c === "object" && "text" in c) {
-        const t = (c as { text?: unknown }).text;
+        const t = (c as { text?: unknown | undefined }).text;
         return typeof t === "string" ? t : "";
       }
       return "";
@@ -163,7 +140,14 @@ function contentToText(content: unknown): string {
 
 /** Format a resources/read result for model/user consumption. */
 export function formatResourceReadResult(raw: {
-  contents?: Array<{ uri?: string; mimeType?: string; text?: string; blob?: string }>;
+  contents?:
+    | Array<{
+        uri?: string | undefined;
+        mimeType?: string | undefined;
+        text?: string | undefined;
+        blob?: string | undefined;
+      }>
+    | undefined;
 }): string {
   const contents = raw.contents ?? [];
   if (contents.length === 0) return "(empty resource)";

@@ -20,7 +20,12 @@ function freshState() {
 }
 
 function chunk(id: string, delta: string): Event {
-  return { type: "user_bash_output", id, command: "make build", delta } as Event;
+  return {
+    type: "user_bash_output",
+    id,
+    command: "make build",
+    delta,
+  } as Event;
 }
 
 function durable(id: string, output: string): Event {
@@ -58,7 +63,10 @@ describe("user_bash streaming rows", () => {
     let s = freshState();
     s = reducer(s, { type: "event", event: chunk("ub_1", "partial") });
     const posBefore = s.rows.findIndex((r) => r.kind === "user-bash");
-    s = reducer(s, { type: "event", event: durable("ub_1", "partial-complete") });
+    s = reducer(s, {
+      type: "event",
+      event: durable("ub_1", "partial-complete"),
+    });
     const rows = bashRows(s.rows);
     expect(rows).toHaveLength(1);
     expect(rows[0]!.running).toBe(false);

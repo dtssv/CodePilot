@@ -3,39 +3,80 @@
  * rename/delete. Split from handlers/session.ts.
  */
 
-import { SessionLockedError, buildToolInvocationLedger, createSession, deleteSession as coreDeleteSession, exportSession, listSessions as coreListSessions, loadCwdFromDisk, searchSessions as coreSearchSessions, liveSessionLockOwner, normalizeCwd, renameSession as coreRenameSession, setSessionArchived as coreSetSessionArchived, setSessionPinned as coreSetSessionPinned, type Event, type RichSessionSummary, type Session } from "@codepilot/core";
+import {
+  SessionLockedError,
+  buildToolInvocationLedger,
+  createSession,
+  deleteSession as coreDeleteSession,
+  exportSession,
+  listSessions as coreListSessions,
+  listSessionsPage as coreListSessionsPage,
+  loadCwdFromDisk,
+  searchSessionsPage as coreSearchSessionsPage,
+  liveSessionLockOwner,
+  normalizeCwd,
+  renameSession as coreRenameSession,
+  setSessionArchived as coreSetSessionArchived,
+  setSessionPinned as coreSetSessionPinned,
+  type Event,
+  type RichSessionSummary,
+  type Session,
+} from "@codepilot/core";
 import { ErrorCode, RpcError } from "../../rpc.js";
 import { assertCwdInGrantScope, assertInitialized, grantAllowedCwds, requireSession, type ServerContext } from "../context.js";
-import { liveSessions, recordPendingGoal, registerSession, replayPrompts, requestPermissionFromClient, requestQuestionFromClient } from "../liveSessions.js";
+import {
+  liveSessions,
+  recordPendingGoal,
+  registerSession,
+  replayPrompts,
+  requestPermissionFromClient,
+  requestQuestionFromClient,
+  sessionCursor,
+} from "../liveSessions.js";
 import { loadConfigSafe } from "../loadConfigSafe.js";
 import { makeMcpOpenAuthUrl } from "../mcpOpenAuth.js";
 import { touchedFilesFromEvents } from "@codepilot/filechange/touchedFiles.js";
-import { DEFAULT_RESUME_HISTORY_LIMIT, type EventParams, type SessionHistoryParams, type SessionHistoryResult, type SessionInvocationLedgerParams, type SessionInvocationLedgerResult, type SessionListResult, type SessionNewParams, type SessionResumeParams, type SessionResumeResult } from "../wireTypes.js";
-import { assertSessionInGrantScope, liveSessionOrThrow, makeDiagnosticsProvider, mergeAgentMode, mergePermissionMode, sliceHistoryBefore, sliceHistoryTail } from "./sessionHandlerShared.js";
+import {
+  DEFAULT_RESUME_HISTORY_LIMIT,
+  type EventParams,
+  type SessionHistoryParams,
+  type SessionHistoryResult,
+  type SessionInvocationLedgerParams,
+  type SessionInvocationLedgerResult,
+  type SessionListParams,
+  type SessionListResult,
+  type SessionNewParams,
+  type SessionResumeParams,
+  type SessionResumeResult,
+  type SessionSearchParams,
+} from "../wireTypes.js";
+import {
+  assertSessionInGrantScope,
+  liveSessionOrThrow,
+  makeDiagnosticsProvider,
+  mergeAgentMode,
+  mergePermissionMode,
+  sliceHistoryBefore,
+  sliceHistoryTail,
+} from "./sessionHandlerShared.js";
 
 /** Mid-session reload of file-backed resources — skills, custom agents and
  * MCP servers reconcile against the freshly read config. Refused while busy. */
-export async function handleSessionReload(
-  ctx: ServerContext,
-  params: { sessionId: string },
-): Promise<unknown> {
+export async function handleSessionReload(ctx: ServerContext, params: { sessionId: string }): Promise<unknown> {
   const session = liveSessionOrThrow(ctx, params.sessionId);
   return session.lifecycle.reload();
 }
 
-export async function handleSessionNew(
-  ctx: ServerContext,
-  params: SessionNewParams,
-): Promise<{ sessionId: string }> {
+export async function handleSessionNew(ctx: ServerContext, params: SessionNewParams): Promise<{ sessionId: string; instanceId: string; currentSeq: number }> {
   assertInitialized(ctx);
   const cwd = params?.cwd ?? ctx.defaultCwd;
   // A remote grant may only create a session in an authorized workspace.
   assertCwdInGrantScope(ctx, params?.cwd);
-  const config = await loadConfigSafe(cwd);
-  const effectiveConfig = mergeAgentMode(
-    mergePermissionMode(config, ctx.defaultPermissionMode),
-    params?.agentMode,
-  );
+  const config = await loadConfigSafe(cwd, {
+    profile: ctx.configProfile,
+    patch: ctx.configPatch,
+  });
+  const effectiveConfig = mergeAgentMode(mergePermissionMode(config, ctx.defaultPermissionMode), params?.agentMode);
   const session = await createSession({
     cwd,
     config: effectiveConfig,
@@ -55,12 +96,10 @@ export async function handleSessionNew(
   return registerSession(ctx, session);
 }
 
-async function enrichLockedOwner(
-  owner: SessionLockedError["owner"],
-): Promise<SessionLockedError["owner"]> {
+async function enrichLockedOwner(owner: SessionLockedError["owner"]): Promise<SessionLockedError["owner"]> {
   if (owner.url) return owner;
   try {
-    const { readLiveServeInfo } = await import("../../serve-info.js");
+    const { readLiveServeInfo } = await import("../../serveInfo.js");
     const live = await readLiveServeInfo();
     if (live && live.pid === owner.pid) {
       return {
@@ -75,18 +114,15 @@ async function enrichLockedOwner(
   return owner;
 }
 
-function resumeHistoryPayload(
-  session: Session,
-  params: SessionResumeParams,
-  extra: { readOnly?: boolean } = {},
-): SessionResumeResult {
+function resumeHistoryPayload(session: Session, params: SessionResumeParams, extra: { readOnly?: boolean | undefined } = {}): SessionResumeResult {
   const full = session.history.getHistory();
-  const limit =
-    params.historyLimit === undefined ? DEFAULT_RESUME_HISTORY_LIMIT : params.historyLimit;
+  const limit = params.historyLimit === undefined ? DEFAULT_RESUME_HISTORY_LIMIT : params.historyLimit;
   const sliced = sliceHistoryTail(full, limit);
+  const cursor = sessionCursor(session.id);
   return {
     sessionId: session.id,
     events: sliced.events,
+    ...(cursor ? { instanceId: cursor.instanceId, currentSeq: cursor.currentSeq } : {}),
     // The authoritative cumulative usage across the WHOLE session, computed
     // here where the full event list is already in memory. The replay tail is
     // only a slice, and older chunks arrive lazily on scroll — without this
@@ -94,9 +130,7 @@ function resumeHistoryPayload(
     // up, reading as a number that never settles.
     usageTotal: sumUsageEvents(full),
     filesTouched: touchedFilesFromEvents(full) as SessionResumeResult["filesTouched"],
-    ...(sliced.historyTruncated
-      ? { historyTruncated: true, historyBefore: sliced.historyBefore }
-      : {}),
+    ...(sliced.historyTruncated ? { historyTruncated: true, historyBefore: sliced.historyBefore } : {}),
     ...(extra.readOnly ? { readOnly: true } : {}),
   };
 }
@@ -104,7 +138,10 @@ function resumeHistoryPayload(
 /** Sum every `usage` event in the session the same way clients accumulate
  * them lane-wise — identical semantics, computed once over the full stream. */
 function sumUsageEvents(events: Event[]): import("@codepilot/contracts").UsageInfo {
-  const total: import("@codepilot/contracts").UsageInfo = { input: 0, output: 0 };
+  const total: import("@codepilot/contracts").UsageInfo = {
+    input: 0,
+    output: 0,
+  };
   for (const event of events) {
     if (event.type !== "usage") continue;
     const u = event.usage;
@@ -117,10 +154,7 @@ function sumUsageEvents(events: Event[]): import("@codepilot/contracts").UsageIn
   return total;
 }
 
-export async function handleSessionResume(
-  ctx: ServerContext,
-  params: SessionResumeParams,
-): Promise<SessionResumeResult> {
+export async function handleSessionResume(ctx: ServerContext, params: SessionResumeParams): Promise<SessionResumeResult> {
   assertInitialized(ctx);
   if (!params?.sessionId) {
     throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
@@ -131,14 +165,13 @@ export async function handleSessionResume(
   // session's cwd from disk and reject out-of-scope ids. The local connection
   // (no grant) is unaffected.
   await assertSessionInGrantScope(ctx, params.sessionId);
- // Reuse a process-wide live instance if present — creating a fresh one from
- // disk would hand back a frozen snapshot. We look at the PROCESS-WIDE
- // registry, not just this connection's.
-  const existing = liveSessions.get(params.sessionId)?.session
-    ?? ctx.sessions.get(params.sessionId);
+  // Reuse a process-wide live instance if present — creating a fresh one from
+  // disk would hand back a frozen snapshot. We look at the PROCESS-WIDE
+  // registry, not just this connection's.
+  const existing = liveSessions.get(params.sessionId)?.session ?? ctx.sessions.get(params.sessionId);
   if (existing) {
     registerSession(ctx, existing);
- // After the resume response, so the client has the session open first.
+    // After the resume response, so the client has the session open first.
     setImmediate(() => {
       replayPrompts(ctx, existing.id);
       forwardPendingFollowUps(ctx, existing);
@@ -147,9 +180,11 @@ export async function handleSessionResume(
     return resumeHistoryPayload(existing, params);
   }
   const storedCwd = await loadCwdFromDisk(params.sessionId);
-  const cwd =
-    storedCwd && storedCwd !== "(unknown)" ? storedCwd : ctx.defaultCwd;
-  const config = await loadConfigSafe(cwd);
+  const cwd = storedCwd && storedCwd !== "(unknown)" ? storedCwd : ctx.defaultCwd;
+  const config = await loadConfigSafe(cwd, {
+    profile: ctx.configProfile,
+    patch: ctx.configPatch,
+  });
   const effectiveConfig = mergePermissionMode(config, ctx.defaultPermissionMode);
   let session: Session;
   try {
@@ -173,21 +208,18 @@ export async function handleSessionResume(
     // missing url/token from live serve.json when the pid matches.
     if (err instanceof SessionLockedError) {
       const owner = await enrichLockedOwner(err.owner);
-      throw new RpcError(
-        ErrorCode.SessionLocked,
-        owner.url
-          ? `session ${err.sessionId} is owned by pid ${owner.pid} (daemon ${owner.url})`
-          : err.message,
-        { sessionId: err.sessionId, owner },
-      );
+      throw new RpcError(ErrorCode.SessionLocked, owner.url ? `session ${err.sessionId} is owned by pid ${owner.pid} (daemon ${owner.url})` : err.message, {
+        sessionId: err.sessionId,
+        owner,
+      });
     }
     throw err;
   }
   registerSession(ctx, session);
- // A session loaded from disk may have been sealed from a crash-interrupted
- // run during init (reconcileStaleStatus) — before this client could subscribe.
- // Forward the recovery advisory and any persisted follow-up queue now that
- // the client is attached.
+  // A session loaded from disk may have been sealed from a crash-interrupted
+  // run during init (reconcileStaleStatus) — before this client could subscribe.
+  // Forward the recovery advisory and any persisted follow-up queue now that
+  // the client is attached.
   setImmediate(() => {
     forwardPendingFollowUps(ctx, session);
     forwardInterruptedRecovery(ctx, session);
@@ -197,10 +229,7 @@ export async function handleSessionResume(
   });
 }
 
-export async function handleSessionInvocationLedger(
-  ctx: ServerContext,
-  params: SessionInvocationLedgerParams,
-): Promise<SessionInvocationLedgerResult> {
+export async function handleSessionInvocationLedger(ctx: ServerContext, params: SessionInvocationLedgerParams): Promise<SessionInvocationLedgerResult> {
   assertInitialized(ctx);
   if (!params?.sessionId) {
     throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
@@ -221,7 +250,7 @@ export async function handleSessionInvocationLedger(
         return undefined;
       }
     })
-    .filter((e): e is Event => !!e && typeof e === "object" && typeof (e as { type?: unknown }).type === "string");
+    .filter((e): e is Event => !!e && typeof e === "object" && typeof (e as { type?: unknown | undefined }).type === "string");
   return { entries: buildToolInvocationLedger(events) };
 }
 
@@ -235,13 +264,10 @@ export function parseExportedEvents(body: string): Event[] {
         return undefined;
       }
     })
-    .filter((e): e is Event => !!e && typeof e === "object" && typeof (e as { type?: unknown }).type === "string");
+    .filter((e): e is Event => !!e && typeof e === "object" && typeof (e as { type?: unknown | undefined }).type === "string");
 }
 
-export async function handleSessionHistory(
-  ctx: ServerContext,
-  params: SessionHistoryParams,
-): Promise<SessionHistoryResult> {
+export async function handleSessionHistory(ctx: ServerContext, params: SessionHistoryParams): Promise<SessionHistoryResult> {
   assertInitialized(ctx);
   if (!params?.sessionId) {
     throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
@@ -251,8 +277,7 @@ export async function handleSessionHistory(
   }
   await assertSessionInGrantScope(ctx, params.sessionId);
   const session = requireSession(ctx, params.sessionId);
-  const limit =
-    params.limit === undefined ? DEFAULT_RESUME_HISTORY_LIMIT : params.limit;
+  const limit = params.limit === undefined ? DEFAULT_RESUME_HISTORY_LIMIT : params.limit;
   return sliceHistoryBefore(session.history.getHistory(), params.before, limit);
 }
 
@@ -288,17 +313,21 @@ function forwardInterruptedRecovery(ctx: ServerContext, session: Session): void 
     .catch(() => {});
 }
 
-export async function handleSessionList(
-  ctx: ServerContext,
-  params?: { cwd?: string },
-): Promise<SessionListResult> {
+export async function handleSessionList(ctx: ServerContext, params?: SessionListParams): Promise<SessionListResult> {
   assertInitialized(ctx);
- // Optional cwd filters; omit to return every session (web multi-workspace).
-  const sessions = await coreListSessions(
-    params && typeof params.cwd === "string" && params.cwd.length > 0
-      ? params.cwd
-      : undefined,
-  );
+  const cwd = params && typeof params.cwd === "string" && params.cwd.length > 0 ? params.cwd : undefined;
+  if (params?.limit !== undefined || params?.cursor) {
+    const page = await coreListSessionsPage({
+      ...(cwd ? { cwd } : {}),
+      ...(typeof params.limit === "number" ? { limit: params.limit } : {}),
+      ...(typeof params.cursor === "string" ? { cursor: params.cursor } : {}),
+    });
+    return {
+      sessions: scopeAndEnrichSessions(ctx, page.sessions),
+      ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+    };
+  }
+  const sessions = await coreListSessions(cwd);
   return { sessions: scopeAndEnrichSessions(ctx, sessions) };
 }
 
@@ -326,22 +355,20 @@ function scopeAndEnrichSessions(ctx: ServerContext, sessions: RichSessionSummary
  * metadata plus the FTS5-trigram message-body corpus, with a fail-soft scan
  * fallback inside core). Results go through the same grant scoping and
  * live-writer enrichment as the plain list. */
-export async function handleSessionSearch(
-  ctx: ServerContext,
-  params: { query: string; cwd?: string; limit?: number },
-): Promise<SessionListResult> {
+export async function handleSessionSearch(ctx: ServerContext, params: SessionSearchParams): Promise<SessionListResult> {
   assertInitialized(ctx);
-  const sessions = await coreSearchSessions(params.query, {
+  const page = await coreSearchSessionsPage(params.query, {
     ...(typeof params.cwd === "string" && params.cwd.length > 0 ? { cwd: params.cwd } : {}),
     ...(typeof params.limit === "number" ? { limit: params.limit } : {}),
+    ...(typeof params.cursor === "string" ? { cursor: params.cursor } : {}),
   });
-  return { sessions: scopeAndEnrichSessions(ctx, sessions) };
+  return {
+    sessions: scopeAndEnrichSessions(ctx, page.sessions),
+    ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+  };
 }
 
-export async function handleSessionPin(
-  ctx: ServerContext,
-  params: { sessionId: string; pinned: boolean },
-): Promise<{ ok: true }> {
+export async function handleSessionPin(ctx: ServerContext, params: { sessionId: string; pinned: boolean }): Promise<{ ok: true }> {
   assertInitialized(ctx);
   if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
   // Pin is one-per-workspace; core clears other pins sharing the cwd.
@@ -349,30 +376,21 @@ export async function handleSessionPin(
   return { ok: true };
 }
 
-export async function handleSessionArchive(
-  ctx: ServerContext,
-  params: { sessionId: string; archived: boolean },
-): Promise<{ ok: true }> {
+export async function handleSessionArchive(ctx: ServerContext, params: { sessionId: string; archived: boolean }): Promise<{ ok: true }> {
   assertInitialized(ctx);
   if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
   await coreSetSessionArchived(params.sessionId, params.archived === true);
   return { ok: true };
 }
 
-export async function handleSessionRename(
-  ctx: ServerContext,
-  params: { sessionId: string; name: string },
-): Promise<{ ok: true }> {
+export async function handleSessionRename(ctx: ServerContext, params: { sessionId: string; name: string }): Promise<{ ok: true }> {
   assertInitialized(ctx);
   if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
   await coreRenameSession(params.sessionId, params.name ?? "");
   return { ok: true };
 }
 
-export async function handleSessionDelete(
-  ctx: ServerContext,
-  params: { sessionId: string },
-): Promise<{ ok: true }> {
+export async function handleSessionDelete(ctx: ServerContext, params: { sessionId: string }): Promise<{ ok: true }> {
   assertInitialized(ctx);
   if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
   // Refuse to delete a session this server currently has live: its writer

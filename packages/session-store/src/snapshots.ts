@@ -1,18 +1,18 @@
 // File-state snapshots for checkpoint rewind (per-file fallback).
 //
 // `createSnapshot` stores on-disk content of every touched file (at a checkpoint
- // boundary, pre-edit). `rewindToSnapshot` restores them; files created after are
- // deleted, deleted ones restored. Under `~/.codepilot/projects/<hash>/snapshots/`.
- //
- // Quota is per sessionId so one busy session cannot silently evict another
- // session's undo points. Shadow-git WorkspaceTracker remains the primary
- // bash/MCP undo path; these blobs are the fail-soft fallback.
+// boundary, pre-edit). `rewindToSnapshot` restores them; files created after are
+// deleted, deleted ones restored. Under `~/.codepilot/projects/<hash>/snapshots/`.
+//
+// Quota is per sessionId so one busy session cannot silently evict another
+// session's undo points. Shadow-git WorkspaceTracker remains the primary
+// bash/MCP undo path; these blobs are the fail-soft fallback.
 
 import { mkdir, readFile, writeFile, readdir, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, resolve, relative } from "node:path";
 import { randomUUID } from "node:crypto";
-import { projectStatePath } from "@codepilot/paths/projectState.js";
+import { projectStatePath } from "@codepilot/platform/projectState.js";
 
 const MANIFEST_NAME = "manifest.json";
 /** Max retained per-file snapshots for a single session (oldest pruned first). */
@@ -26,7 +26,7 @@ interface SnapshotManifest {
   label: string;
   createdAt: string;
   /** Owning session; absent on pre-scoping manifests (legacy pool). */
-  sessionId?: string;
+  sessionId?: string | undefined;
   /** Map of repo-relative path → blob filename within the snapshot dir. */
   files: Record<string, string>;
 }
@@ -36,13 +36,13 @@ interface SnapshotEntry {
   label: string;
   createdAt: string;
   fileCount: number;
-  sessionId?: string;
+  sessionId?: string | undefined;
 }
 
 type SnapshotCreateOpts = {
-  maxSnapshots?: number;
+  maxSnapshots?: number | undefined;
   /** When set, prune only this session's pool. */
-  sessionId?: string;
+  sessionId?: string | undefined;
 };
 
 function snapshotsRoot(cwd: string): string {
@@ -58,10 +58,7 @@ function manifestPath(cwd: string, id: string): string {
 }
 
 /** List all snapshots (oldest first), with summary metadata. */
-export async function listSnapshots(
-  cwd: string,
-  opts: { sessionId?: string } = {},
-): Promise<SnapshotEntry[]> {
+export async function listSnapshots(cwd: string, opts: { sessionId?: string | undefined } = {}): Promise<SnapshotEntry[]> {
   const root = snapshotsRoot(cwd);
   if (!existsSync(root)) return [];
   const entries = await readdir(root, { withFileTypes: true });
@@ -69,9 +66,7 @@ export async function listSnapshots(
   for (const e of entries) {
     if (!e.isDirectory()) continue;
     try {
-      const m = JSON.parse(
-        await readFile(join(root, e.name, MANIFEST_NAME), "utf-8"),
-      ) as SnapshotManifest;
+      const m = JSON.parse(await readFile(join(root, e.name, MANIFEST_NAME), "utf-8")) as SnapshotManifest;
       if (opts.sessionId !== undefined) {
         if ((m.sessionId ?? undefined) !== opts.sessionId) continue;
       }
@@ -93,12 +88,7 @@ export async function listSnapshots(
  * Create a snapshot of the given files' current on-disk content (typically
  * every file the agent has touched this session) and return the snapshot id.
  */
-export async function createSnapshot(
-  cwd: string,
-  paths: string[],
-  label: string,
-  opts: SnapshotCreateOpts = {},
-): Promise<string> {
+export async function createSnapshot(cwd: string, paths: readonly string[], label: string, opts: SnapshotCreateOpts = {}): Promise<string> {
   const contents = new Map<string, Buffer | null>();
   for (const p of paths) {
     const abs = resolve(cwd, p);
@@ -124,7 +114,7 @@ export async function readFileOrNull(abs: string): Promise<Buffer | null> {
  */
 export async function createSnapshotFromContents(
   cwd: string,
-  contents: Map<string, Buffer | null>,
+  contents: ReadonlyMap<string, Buffer | null>,
   label: string,
   opts: SnapshotCreateOpts = {},
 ): Promise<string> {
@@ -151,11 +141,7 @@ export async function createSnapshotFromContents(
     files,
   };
   await writeFile(manifestPath(cwd, id), JSON.stringify(manifest, null, 2), "utf-8");
-  const max =
-    opts.maxSnapshots ??
-    (opts.sessionId
-      ? DEFAULT_MAX_SNAPSHOTS_PER_SESSION
-      : DEFAULT_MAX_LEGACY_SNAPSHOTS);
+  const max = opts.maxSnapshots ?? (opts.sessionId ? DEFAULT_MAX_SNAPSHOTS_PER_SESSION : DEFAULT_MAX_LEGACY_SNAPSHOTS);
   await pruneSnapshots(cwd, max, opts.sessionId);
   return id;
 }
@@ -172,7 +158,7 @@ export async function createSnapshotFromContents(
 export async function rewindToSnapshot(
   cwd: string,
   id: string,
-  opts: { guardSnapshotId?: string } = {},
+  opts: { guardSnapshotId?: string | undefined } = {},
 ): Promise<{
   restored: string[];
   deleted: string[];
@@ -182,16 +168,12 @@ export async function rewindToSnapshot(
   if (!existsSync(dir)) {
     throw new Error(`snapshot ${id} not found`);
   }
-  const manifest = JSON.parse(
-    await readFile(manifestPath(cwd, id), "utf-8"),
-  ) as SnapshotManifest;
+  const manifest = JSON.parse(await readFile(manifestPath(cwd, id), "utf-8")) as SnapshotManifest;
   let guard: SnapshotManifest | null = null;
   let guardDir = "";
   if (opts.guardSnapshotId) {
     try {
-      guard = JSON.parse(
-        await readFile(manifestPath(cwd, opts.guardSnapshotId), "utf-8"),
-      ) as SnapshotManifest;
+      guard = JSON.parse(await readFile(manifestPath(cwd, opts.guardSnapshotId), "utf-8")) as SnapshotManifest;
       guardDir = snapshotDir(cwd, opts.guardSnapshotId);
     } catch {
       guard = null; // no reference point — proceed unguarded
@@ -263,16 +245,9 @@ async function deleteSnapshot(cwd: string, id: string): Promise<void> {
  * When `sessionId` is set, only that session's manifests are considered.
  * When omitted, only legacy (no sessionId) manifests are pruned.
  */
-async function pruneSnapshots(
-  cwd: string,
-  max: number,
-  sessionId?: string,
-): Promise<void> {
+async function pruneSnapshots(cwd: string, max: number, sessionId?: string): Promise<void> {
   const all = await listSnapshots(cwd);
-  const pool =
-    sessionId !== undefined
-      ? all.filter((s) => s.sessionId === sessionId)
-      : all.filter((s) => !s.sessionId);
+  const pool = sessionId !== undefined ? all.filter((s) => s.sessionId === sessionId) : all.filter((s) => !s.sessionId);
   if (pool.length <= max) return;
   const toRemove = pool.slice(0, pool.length - max);
   for (const s of toRemove) {

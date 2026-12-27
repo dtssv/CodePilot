@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 
-import { Session } from "../src/session/session.js";
-import { clearSessionInbox, inboxSidecarPath } from "../src/session/session-inbox.js";
+import { Session } from "@codepilot/session/session.js";
+import { clearSessionInbox, inboxSidecarPath } from "@codepilot/session/sessionInbox.js";
 import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 import { uploadsDir } from "@codepilot/workspace/promptFiles.js";
-import { projectStateRoot } from "@codepilot/paths/projectState.js";
+import { projectStateRoot } from "@codepilot/platform/projectState.js";
 
 const instantProvider: ChatProvider = {
   name: "mock",
@@ -21,7 +21,6 @@ const instantProvider: ChatProvider = {
   },
 };
 
-
 async function waitFor(condition: () => boolean, timeoutMs = 2000): Promise<void> {
   const start = Date.now();
   while (!condition()) {
@@ -32,7 +31,10 @@ async function waitFor(condition: () => boolean, timeoutMs = 2000): Promise<void
 
 function userText(e: Event): string {
   if (e.type !== "message" || e.role !== "user") return "";
-  return e.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+  return e.content
+    .filter((b) => b.type === "text")
+    .map((b) => b.text)
+    .join("");
 }
 
 type HookPatch = {
@@ -96,9 +98,7 @@ describe("direct prompt durable admission", () => {
 
     expect(await s.turns.prompt("direct input")).toBe("started");
     expect(typeof claimedAtPreprocessing).toBe("string");
-    const linked = s.history.getEvents().filter(
-      (e) => e.type === "message" && e.role === "user" && e.inboxItemId === claimedAtPreprocessing,
-    );
+    const linked = s.history.getEvents().filter((e) => e.type === "message" && e.role === "user" && e.inboxItemId === claimedAtPreprocessing);
     expect(linked).toHaveLength(1);
     expect(existsSync(inboxSidecarPath(s.id))).toBe(false);
   });
@@ -123,7 +123,6 @@ describe("direct prompt durable admission", () => {
     expect(sidecar.followUps?.map((i) => i.text)).toEqual(["must not be lost"]);
   });
 
-
   it("requeues fresh input when attachment preprocessing fails before delivery", async () => {
     const s = await makeSession();
     // A malformed/empty upload is rejected at admission; this test instead
@@ -133,9 +132,7 @@ describe("direct prompt durable admission", () => {
     mkdirSync(dirname(blockedUploadsDir), { recursive: true });
     writeFileSync(blockedUploadsDir, "not a directory");
     try {
-      expect(await s.turns.prompt("attachment input", undefined, [
-        { name: "note.txt", mediaType: "text/plain", base64: "aGVsbG8=" },
-      ])).toBe("started");
+      expect(await s.turns.prompt("attachment input", undefined, [{ name: "note.txt", mediaType: "text/plain", base64: "aGVsbG8=" }])).toBe("started");
       const sidecar = JSON.parse(readFileSync(inboxSidecarPath(s.id), "utf8")) as {
         followUps?: Array<{ text?: string; files?: Array<{ name?: string }> }>;
         claimedFollowUps?: unknown[];
@@ -148,7 +145,6 @@ describe("direct prompt durable admission", () => {
       rmSync(projectStateRoot(dir), { recursive: true, force: true });
     }
   });
-
 
   it("does not let later queued input bypass fresh input whose preprocessing failed", async () => {
     const s = await makeSession();
@@ -169,11 +165,13 @@ describe("direct prompt durable admission", () => {
     mkdirSync(dirname(blockedUploadsDir), { recursive: true });
     writeFileSync(blockedUploadsDir, "not a directory");
     try {
-      const original = s.turns.prompt("attachment input", undefined, [
-        { name: "note.txt", mediaType: "text/plain", base64: "aGVsbG8=" },
-      ]);
+      const original = s.turns.prompt("attachment input", undefined, [{ name: "note.txt", mediaType: "text/plain", base64: "aGVsbG8=" }]);
       await waitFor(() => originalHookStarted);
-      expect(await s.turns.prompt("later input", undefined, undefined, { delivery: "queue" })).toBe("queued");
+      expect(
+        await s.turns.prompt("later input", undefined, undefined, {
+          delivery: "queue",
+        }),
+      ).toBe("queued");
       releaseOriginal();
       expect(await original).toBe("started");
 
@@ -198,11 +196,8 @@ describe("direct prompt durable admission", () => {
 
     expect(await s.turns.prompt("blocked input")).toBe("started");
     expect(existsSync(inboxSidecarPath(s.id))).toBe(false);
-    expect(s.history.getEvents().some(
-      (e) => e.type === "error" && e.message.includes("prompt blocked by UserPromptSubmit hook"),
-    )).toBe(true);
+    expect(s.history.getEvents().some((e) => e.type === "error" && e.message.includes("prompt blocked by UserPromptSubmit hook"))).toBe(true);
   });
-
 
   it("restores dead-turn steers as prepared input ahead of the waking queue", async () => {
     dir = mkdtempSync(join(tmpdir(), "direct-inbox-restore-steer-"));
@@ -231,7 +226,7 @@ describe("direct prompt durable admission", () => {
 
     session = new Session(id, options);
     await session.lifecycle.init();
-    expect((session as unknown as { steeringQueue: unknown[] }).steeringQueue).toEqual([]);
+    expect(session.inbox.listSteering()).toEqual([]);
     expect(session.followups.listFollowUps().map((i) => [i.text, i.preparedText, i.prepared === true])).toEqual([
       ["restored correction", "restored correction", true],
       ["ordinary restored", undefined, false],
@@ -241,7 +236,8 @@ describe("direct prompt durable admission", () => {
 
     expect(await session.turns.prompt("waking input")).toBe("queued");
     await waitFor(() => !existsSync(inboxSidecarPath(session.id)));
-    const texts = session.history.getEvents()
+    const texts = session.history
+      .getEvents()
       .filter((e) => e.type === "message" && e.role === "user")
       .map(userText);
     expect(texts).toEqual(["restored correction", "ordinary restored", "waking input"]);
@@ -268,16 +264,19 @@ describe("direct prompt durable admission", () => {
     // A legacy sidecar written before admission seq existed: items carry no seq.
     const sidecarPath = inboxSidecarPath(id);
     mkdirSync(dirname(sidecarPath), { recursive: true });
-    writeFileSync(sidecarPath, `${JSON.stringify({
-      version: 1,
-      steering: [],
-      followUps: [
-        { id: "fu_legacy1", text: "legacy one", queuedAt: 1 },
-        { id: "fu_legacy2", text: "legacy two", queuedAt: 2 },
-      ],
-      claimedFollowUps: [],
-      claimedSteering: [],
-    })}\n`);
+    writeFileSync(
+      sidecarPath,
+      `${JSON.stringify({
+        version: 1,
+        steering: [],
+        followUps: [
+          { id: "fu_legacy1", text: "legacy one", queuedAt: 1 },
+          { id: "fu_legacy2", text: "legacy two", queuedAt: 2 },
+        ],
+        claimedFollowUps: [],
+        claimedSteering: [],
+      })}\n`,
+    );
 
     session = new Session(id, options);
     await session.lifecycle.init();
@@ -332,7 +331,8 @@ describe("direct prompt durable admission", () => {
 
     expect(await session.turns.prompt("waking input")).toBe("queued");
     await waitFor(() => !existsSync(inboxSidecarPath(session.id)));
-    const texts = session.history.getEvents()
+    const texts = session.history
+      .getEvents()
       .filter((e) => e.type === "message" && e.role === "user")
       .map(userText);
     expect(texts).toEqual(["first restored", "second restored", "waking input"]);

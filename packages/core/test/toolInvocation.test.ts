@@ -7,14 +7,9 @@ import { describe, expect, it } from "vitest";
 import { runAgent, type AgentDeps } from "@codepilot/agentloop/agent.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import type { Event } from "../src/types.js";
-import {
-  emptyObjectSchema,
-  ScriptedChatProvider,
-  textTurn,
-  toolCallTurn,
-} from "./helpers/sessionTestkit.js";
+import { emptyObjectSchema, ScriptedChatProvider, textTurn } from "./helpers/sessionTestkit.js";
 
 describe("tool invocation metadata", () => {
   it("persists tool source and MCP identity on call/start/result lifecycle events", async () => {
@@ -43,8 +38,26 @@ describe("tool invocation metadata", () => {
       } as never);
       const provider = new ScriptedChatProvider([
         [
-          { kind: "tool_call", messageId: "m_tools", toolCall: { type: "tool_use", id: "call_local", name: "local_lookup", input: {} } },
-          { kind: "tool_call", messageId: "m_tools", toolCall: { type: "tool_use", id: "call_mcp", name: "mcp__docs__search", input: {} } },
+          {
+            kind: "tool_call",
+            messageId: "m_tools",
+            toolCall: {
+              type: "tool_use",
+              id: "call_local",
+              name: "local_lookup",
+              input: {},
+            },
+          },
+          {
+            kind: "tool_call",
+            messageId: "m_tools",
+            toolCall: {
+              type: "tool_use",
+              id: "call_mcp",
+              name: "mcp__docs__search",
+              input: {},
+            },
+          },
           { kind: "done", finishReason: "tool_use" },
         ],
         textTurn("done"),
@@ -78,10 +91,8 @@ describe("tool invocation metadata", () => {
       expect(mcpResult).toMatchObject({
         invocation: { source: "mcp", mcpServer: "docs", mcpToolName: "search" },
       });
-      const invocationEvents = events.filter(
-        (e) => e.type === "tool_invocation" && e.invocationId === "call_mcp",
-      );
-      expect(invocationEvents.map((e) => e.type === "tool_invocation" ? e.phase : "")).toEqual(["started", "finished"]);
+      const invocationEvents = events.filter((e) => e.type === "tool_invocation" && e.invocationId === "call_mcp");
+      expect(invocationEvents.map((e) => (e.type === "tool_invocation" ? e.phase : ""))).toEqual(["started", "finished"]);
       expect(invocationEvents[0]).toMatchObject({
         invocation: { source: "mcp", mcpServer: "docs", mcpToolName: "search" },
       });

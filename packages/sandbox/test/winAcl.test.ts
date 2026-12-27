@@ -18,7 +18,7 @@ import {
   probeWinAclConfinedSpawn,
   resetWinAclProbeCache,
   setWinAclHelperRunnerForTests,
-} from "@codepilot/sandbox/winAcl.js";
+} from "../src/winAcl.js";
 
 describe("capabilitySidForPath", () => {
   it("is deterministic for the same path", () => {
@@ -104,7 +104,11 @@ describe("winAcl grant orchestration against the helper contract", () => {
   afterEach(() => {
     setWinAclHelperRunnerForTests(null);
     for (const dir of scratches.splice(0)) {
-      try { rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        /* best effort */
+      }
     }
   });
 

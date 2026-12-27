@@ -18,25 +18,19 @@ afterEach(() => {
 });
 
 function outputHook(file: string, json: string): string {
-  writeFileSync(
-    join(dir, file),
-    `#!/bin/sh\ncat >/dev/null\necho '${json}'\n`,
-    { mode: 0o755 },
-  );
+  writeFileSync(join(dir, file), `#!/bin/sh\ncat >/dev/null\necho '${json}'\n`, { mode: 0o755 });
   return `sh ${file}`;
 }
 
 function orderHook(file: string, tag: string, json: string, orderFile: string): string {
-  writeFileSync(
-    join(dir, file),
-    `#!/bin/sh\ncat >/dev/null\necho "${tag}" >> "${orderFile}"\necho '${json}'\n`,
-    { mode: 0o755 },
-  );
+  writeFileSync(join(dir, file), `#!/bin/sh\ncat >/dev/null\necho "${tag}" >> "${orderFile}"\necho '${json}'\n`, { mode: 0o755 });
   return `sh ${file}`;
 }
 
 function crashHook(file: string): string {
-  writeFileSync(join(dir, file), `#!/bin/sh\ncat >/dev/null\nexit 1\n`, { mode: 0o755 });
+  writeFileSync(join(dir, file), `#!/bin/sh\ncat >/dev/null\nexit 1\n`, {
+    mode: 0o755,
+  });
   return `sh ${file}`;
 }
 
@@ -66,7 +60,12 @@ function engine(entries: HookEntryConfig[]): HookEngine {
 
 describe("TurnError adjudication chain", () => {
   it("returns undefined when no entries match the failure kind", async () => {
-    const e = engine([{ matcher: "^fatal$", command: outputHook("nm.sh", '{"decision":"end"}') }]);
+    const e = engine([
+      {
+        matcher: "^fatal$",
+        command: outputHook("nm.sh", '{"decision":"end"}'),
+      },
+    ]);
     expect(await e.runTurnError(RETRY_INPUT)).toBeUndefined();
   });
 
@@ -79,7 +78,12 @@ describe("TurnError adjudication chain", () => {
   });
 
   it("a hook may tighten retry to end", async () => {
-    const e = engine([{ matcher: "*", command: outputHook("end.sh", '{"decision":"end","reason":"cost cap"}') }]);
+    const e = engine([
+      {
+        matcher: "*",
+        command: outputHook("end.sh", '{"decision":"end","reason":"cost cap"}'),
+      },
+    ]);
     const r = await e.runTurnError(RETRY_INPUT);
     expect(r?.decision).toBe("end");
     expect(r?.reason).toBe("cost cap");
@@ -87,7 +91,12 @@ describe("TurnError adjudication chain", () => {
   });
 
   it("a hook may loosen end to retry when the kernel gave up", async () => {
-    const e = engine([{ matcher: "*", command: outputHook("re.sh", '{"decision":"retry","delayMs":5000}') }]);
+    const e = engine([
+      {
+        matcher: "*",
+        command: outputHook("re.sh", '{"decision":"retry","delayMs":5000}'),
+      },
+    ]);
     const r = await e.runTurnError(END_INPUT);
     expect(r?.decision).toBe("retry");
     expect(r?.delayMs).toBe(5000);
@@ -96,8 +105,16 @@ describe("TurnError adjudication chain", () => {
   it("managed hooks execute before user hooks regardless of config order", async () => {
     const orderFile = join(dir, "order.txt");
     const e = engine([
-      { matcher: "*", command: orderHook("u.sh", "user", "{}", orderFile), provenance: { kind: "config", layer: "user" } },
-      { matcher: "*", command: orderHook("m.sh", "managed", "{}", orderFile), provenance: { kind: "config", layer: "managed" } },
+      {
+        matcher: "*",
+        command: orderHook("u.sh", "user", "{}", orderFile),
+        provenance: { kind: "config", layer: "user" },
+      },
+      {
+        matcher: "*",
+        command: orderHook("m.sh", "managed", "{}", orderFile),
+        provenance: { kind: "config", layer: "managed" },
+      },
     ]);
     await e.runTurnError(RETRY_INPUT);
     const { readFileSync } = await import("node:fs");
@@ -107,8 +124,16 @@ describe("TurnError adjudication chain", () => {
   it("a managed end is final: lower tiers never execute and cannot retry", async () => {
     const orderFile = join(dir, "order2.txt");
     const e = engine([
-      { matcher: "*", command: orderHook("m2.sh", "managed", '{"decision":"end"}', orderFile), provenance: { kind: "config", layer: "managed" } },
-      { matcher: "*", command: orderHook("u2.sh", "user", '{"decision":"retry"}', orderFile), provenance: { kind: "config", layer: "user" } },
+      {
+        matcher: "*",
+        command: orderHook("m2.sh", "managed", '{"decision":"end"}', orderFile),
+        provenance: { kind: "config", layer: "managed" },
+      },
+      {
+        matcher: "*",
+        command: orderHook("u2.sh", "user", '{"decision":"retry"}', orderFile),
+        provenance: { kind: "config", layer: "user" },
+      },
     ]);
     const r = await e.runTurnError(RETRY_INPUT);
     expect(r?.decision).toBe("end");
@@ -119,15 +144,28 @@ describe("TurnError adjudication chain", () => {
 
   it("a same-tier later hook may override an earlier one", async () => {
     const e = engine([
-      { matcher: "*", command: outputHook("e1.sh", '{"decision":"end"}'), provenance: { kind: "config", layer: "user" } },
-      { matcher: "*", command: outputHook("e2.sh", '{"decision":"retry","delayMs":2000}'), provenance: { kind: "config", layer: "user" } },
+      {
+        matcher: "*",
+        command: outputHook("e1.sh", '{"decision":"end"}'),
+        provenance: { kind: "config", layer: "user" },
+      },
+      {
+        matcher: "*",
+        command: outputHook("e2.sh", '{"decision":"retry","delayMs":2000}'),
+        provenance: { kind: "config", layer: "user" },
+      },
     ]);
     const r = await e.runTurnError(RETRY_INPUT);
     expect(r?.decision).toBe("retry");
   });
 
   it("a hook delay below the running delay is clamped upward, never lowered", async () => {
-    const e = engine([{ matcher: "*", command: outputHook("cl.sh", '{"decision":"retry","delayMs":10}') }]);
+    const e = engine([
+      {
+        matcher: "*",
+        command: outputHook("cl.sh", '{"decision":"retry","delayMs":10}'),
+      },
+    ]);
     const r = await e.runTurnError(RETRY_INPUT);
     expect(r?.delayMs).toBe(1000);
     expect(r?.rewrites.some((x) => x.includes("clamped"))).toBe(true);

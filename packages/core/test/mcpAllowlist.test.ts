@@ -14,13 +14,13 @@ const { acquireMock } = vi.hoisted(() => ({
   })),
 }));
 
-vi.mock("@codepilot/mcp/mcp-pool.js", () => ({
+vi.mock("@codepilot/mcp/mcpPool.js", () => ({
   acquireSharedMcp: acquireMock,
   releaseSharedMcp: async () => {},
 }));
 
-import { startMcp, type SessionMcpHost } from "../src/mcp/sessionBind.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { startMcp, type SessionMcpHost } from "@codepilot/session/mcp/sessionBind.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
 
 function host(config: CodepilotConfig): SessionMcpHost {
@@ -52,9 +52,7 @@ describe("MCP server allowlist", () => {
   }
 
   it("empty/omitted allowlist = no restriction (every non-disabled server starts)", async () => {
-    await startMcp(
-      host({ mcpServers: { a: stdio("a"), b: stdio("b") } }),
-    );
+    await startMcp(host({ mcpServers: { a: stdio("a"), b: stdio("b") } }));
     expect(startedServers().sort()).toEqual(["a", "b"]);
     expect(warn).not.toHaveBeenCalled();
   });

@@ -42,13 +42,7 @@ function fuzzyScore(haystack: string, needle: string): number | null {
   return score;
 }
 
-export function CommandPalette({
-  commands,
-  onClose,
-}: {
-  commands: PaletteCommand[];
-  onClose(): void;
-}): React.ReactElement {
+export function CommandPalette({ commands, onClose }: { commands: PaletteCommand[]; onClose(): void }): React.ReactElement {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -73,7 +67,7 @@ export function CommandPalette({
   // Reset the highlight to the top whenever the result set changes.
   useEffect(() => {
     setActive(0);
-  }, [results]);
+  }, []);
 
   // Keep the active row visible as the user arrows through results.
   useEffect(() => {
@@ -111,10 +105,7 @@ export function CommandPalette({
   const seen = new Set<string>();
 
   return (
-    <div
-      className="fixed inset-0 z-[60] flex items-start justify-center bg-black/40 p-4 pt-[12vh] backdrop-blur-sm"
-      onClick={onClose}
-    >
+    <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/40 p-4 pt-[12vh] backdrop-blur-sm" onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"
@@ -145,9 +136,7 @@ export function CommandPalette({
               return (
                 <div key={cmd.id}>
                   {showGroup && (
-                    <div className="px-4 pb-0.5 pt-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-ink-faint)]">
-                      {cmd.group}
-                    </div>
+                    <div className="px-4 pb-0.5 pt-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-ink-faint)]">{cmd.group}</div>
                   )}
                   <button
                     type="button"
@@ -162,9 +151,7 @@ export function CommandPalette({
                     }`}
                   >
                     <span className="truncate">{cmd.title}</span>
-                    {cmd.hint && (
-                      <span className="ml-auto truncate pl-3 font-mono text-[11px] text-[var(--color-ink-faint)]">{cmd.hint}</span>
-                    )}
+                    {cmd.hint && <span className="ml-auto truncate pl-3 font-mono text-[11px] text-[var(--color-ink-faint)]">{cmd.hint}</span>}
                   </button>
                 </div>
               );

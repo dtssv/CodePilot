@@ -5,14 +5,11 @@
 
 import { defaultAgentFactory, runAgent } from "./agent.js";
 import type { Agent, AgentDeps, AgentFactory, AgentRunInput, AgentRunResult } from "./agent.js";
-import { runOneTool, type ToolExecResult } from "./agent-tools.js";
-import { DoomLoopDetector } from "@codepilot/agentkernel/doomLoop.js";
-import { filterToolNames } from "@codepilot/toolkernel/modes.js";
+import { runOneTool } from "./agentTools.js";
+import { DoomLoopDetector } from "@codepilot/kernel/doomLoop.js";
+import { filterToolNames } from "@codepilot/kernel/modes.js";
 import { createLogger } from "@codepilot/telemetry/logger.js";
-import type { ToolUseBlock } from "@codepilot/contracts/blocks.js";
-import type { DoomLoopConfig } from "@codepilot/contracts/config.js";
 import type { Event } from "@codepilot/contracts/events.js";
-import type { AgentMode } from "@codepilot/contracts/modes.js";
 
 const log = createLogger("runtime");
 
@@ -28,20 +25,15 @@ export type {
   RuntimeFactoryDeps,
   RuntimeResolveOptions,
   RuntimeFactory,
-} from "@codepilot/agentkernel/runtimeContract.js";
+} from "@codepilot/kernel/runtimeContract.js";
 import type {
   AgentRuntime,
   RuntimeToolkit,
-  PluginToolDef,
   AgentRuntimeState,
-  PluginContextTransform,
-  PluginEventSink,
-  PluginContextMessage,
   RuntimeToolkitOptions,
-  RuntimeFactoryDeps,
   RuntimeResolveOptions,
   RuntimeFactory,
-} from "@codepilot/agentkernel/runtimeContract.js";
+} from "@codepilot/kernel/runtimeContract.js";
 
 /** Build a {@link RuntimeToolkit} bound to the core implementation. */
 export function createRuntimeToolkit(opts: RuntimeToolkitOptions = {}): RuntimeToolkit {
@@ -59,11 +51,7 @@ export function createRuntimeToolkit(opts: RuntimeToolkitOptions = {}): RuntimeT
         opts.registerTool(def);
       } catch (err) {
         // Fail-soft: a bad registration must never break the session.
-        process.stderr.write(
-          `[runtime] plugin tool "${def?.name ?? "?"}" registration failed: ${
-            (err as Error).message
-          }\n`,
-        );
+        process.stderr.write(`[runtime] plugin tool "${def?.name ?? "?"}" registration failed: ${(err as Error).message}\n`);
       }
     },
     setContextTransform: (transform) => {
@@ -72,9 +60,7 @@ export function createRuntimeToolkit(opts: RuntimeToolkitOptions = {}): RuntimeT
         opts.setContextTransform(transform);
       } catch (err) {
         // Fail-soft: a bad install must never break the session.
-        process.stderr.write(
-          `[runtime] context transform install failed: ${(err as Error).message}\n`,
-        );
+        process.stderr.write(`[runtime] context transform install failed: ${(err as Error).message}\n`);
       }
     },
     registerEventSink: (sink) => {
@@ -83,20 +69,15 @@ export function createRuntimeToolkit(opts: RuntimeToolkitOptions = {}): RuntimeT
         opts.registerEventSink(sink);
       } catch (err) {
         // Fail-soft: a bad registration must never break the session.
-        process.stderr.write(
-          `[runtime] event sink registration failed: ${(err as Error).message}\n`,
-        );
+        process.stderr.write(`[runtime] event sink registration failed: ${(err as Error).message}\n`);
       }
     },
     runDefault: (input, deps) => runAgent(input, deps),
-    runTool: (call, deps, emit, mode = "agent") =>
-      runOneTool(call, deps, emit, mode, doomLoop),
+    runTool: (call, deps, emit, mode = "agent") => runOneTool(call, deps, emit, mode, doomLoop),
     visibleTools: (deps, mode) => filterToolNames(deps.tools.all(), mode),
     redactToolOutput: (text) => {
       if (!opts.redactToolOutput) {
-        throw new Error(
-          "RuntimeToolkit.redactToolOutput is unavailable: the host must inject the trust redaction implementation",
-        );
+        throw new Error("RuntimeToolkit.redactToolOutput is unavailable: the host must inject the trust redaction implementation");
       }
       return opts.redactToolOutput(text);
     },
@@ -142,14 +123,23 @@ export class DefaultRuntime implements AgentRuntime {
       },
     };
     const run = this.prompt(input, wrappedDeps).then(
-      () => { done = true; wake?.(); },
-      (err) => { failure = err; done = true; wake?.(); },
+      () => {
+        done = true;
+        wake?.();
+      },
+      (err) => {
+        failure = err;
+        done = true;
+        wake?.();
+      },
     );
     try {
       for (;;) {
         while (queue.length > 0) yield queue.shift()!;
         if (done) break;
-        await new Promise<void>((resolve) => { wake = resolve; });
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+        });
         wake = null;
       }
       if (failure) throw failure;
@@ -159,7 +149,7 @@ export class DefaultRuntime implements AgentRuntime {
   }
 
   cancel(): void {
- // Cancellation is driven by deps.signal; nothing to do here.
+    // Cancellation is driven by deps.signal; nothing to do here.
   }
 
   state(): AgentRuntimeState {
@@ -171,7 +161,7 @@ export class DefaultRuntime implements AgentRuntime {
 /** Kernel-internal resolve options: the built-in loop factory is never part of
  * the plugin-facing contract — only the core composition may pass it. */
 interface KernelResolveOptions extends RuntimeResolveOptions {
-  agentFactory?: AgentFactory;
+  agentFactory?: AgentFactory | undefined;
 }
 
 export class RuntimeRegistry {
@@ -198,22 +188,18 @@ export class RuntimeRegistry {
     return [...this.factories.keys()];
   }
 
- /**
- * Resolve a runtime by name, falling back to default when `name` is
- * undefined. Unknown names still throw. A registered factory whose
- * `create()` throws falls back to the default loop (fail-soft) so a
- * broken plugin cannot brick every prompt on the session.
- */
+  /**
+   * Resolve a runtime by name, falling back to default when `name` is
+   * undefined. Unknown names still throw. A registered factory whose
+   * `create()` throws falls back to the default loop (fail-soft) so a
+   * broken plugin cannot brick every prompt on the session.
+   */
   resolve(name: string | undefined, opts: KernelResolveOptions): AgentRuntime {
     const effective = name ?? DEFAULT_RUNTIME_NAME;
     return this.createFromFactory(effective, opts, /*allowDefaultFallback*/ true);
   }
 
-  private createFromFactory(
-    effective: string,
-    opts: KernelResolveOptions,
-    allowDefaultFallback: boolean,
-  ): AgentRuntime {
+  private createFromFactory(effective: string, opts: KernelResolveOptions, allowDefaultFallback: boolean): AgentRuntime {
     if (effective === DEFAULT_RUNTIME_NAME) {
       return new DefaultRuntime((opts.agentFactory ?? defaultAgentFactory)());
     }
@@ -234,9 +220,7 @@ export class RuntimeRegistry {
       return factory.create({ cwd: opts.cwd, toolkit });
     } catch (err) {
       if (!allowDefaultFallback || effective === DEFAULT_RUNTIME_NAME) throw err;
-      log.warn(
-        `runtime "${effective}" create() failed — ${(err as Error).message}; falling back to "${DEFAULT_RUNTIME_NAME}"`,
-      );
+      log.warn(`runtime "${effective}" create() failed — ${(err as Error).message}; falling back to "${DEFAULT_RUNTIME_NAME}"`);
       return this.createFromFactory(DEFAULT_RUNTIME_NAME, opts, false);
     }
   }

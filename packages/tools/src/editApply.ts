@@ -16,17 +16,17 @@ import {
   nonOverlappingBlocks,
   type EditOutcome,
 } from "./editMatch.js";
-import {
-  applyTypographicReplacement,
-  findTypographicRanges,
-  normaliseTrailingWhitespaceTypography,
-  normaliseTypography,
-} from "./editTypography.js";
+import { applyTypographicReplacement, findTypographicRanges, normaliseTrailingWhitespaceTypography, normaliseTypography } from "./editTypography.js";
 export type { EditOutcome } from "./editMatch.js";
 
 export function applyEdit(
   original: string,
-  args: { search: string; replace: string; global_replace?: boolean; regex?: boolean }
+  args: {
+    search: string;
+    replace: string;
+    global_replace?: boolean | undefined;
+    regex?: boolean | undefined;
+  },
 ): EditOutcome {
   if (args.search === "") {
     return {
@@ -62,7 +62,13 @@ export function applyEdit(
     }
     if (!global) {
       const m = re.exec(original);
-      if (!m) return { ok: false, strategy: "regex", occurrences: 0, message: "no match" };
+      if (!m)
+        return {
+          ok: false,
+          strategy: "regex",
+          occurrences: 0,
+          message: "no match",
+        };
       return {
         ok: true,
         strategy: "regex",
@@ -72,7 +78,13 @@ export function applyEdit(
     }
     const matches = original.match(new RegExp(args.search, "g"));
     const occ = matches?.length ?? 0;
-    if (occ === 0) return { ok: false, strategy: "regex", occurrences: 0, message: "no match" };
+    if (occ === 0)
+      return {
+        ok: false,
+        strategy: "regex",
+        occurrences: 0,
+        message: "no match",
+      };
     return {
       ok: true,
       strategy: "regex",
@@ -81,8 +93,8 @@ export function applyEdit(
     };
   }
 
- // 1. Exact match on an LF view so CRLF / mixed endings still match model
- // search strings, then splice back into the original bytes per region.
+  // 1. Exact match on an LF view so CRLF / mixed endings still match model
+  // search strings, then splice back into the original bytes per region.
   {
     const viaView = replaceViaLfView(original, args.search, args.replace, global);
     if (viaView) return viaView;
@@ -94,18 +106,13 @@ export function applyEdit(
   }
 
   {
-    const outcome = applyNormalizedLineBlocks(
-      original,
-      args,
-      normaliseTrailingWhitespaceTypography,
-      "trailing-whitespace",
-    );
+    const outcome = applyNormalizedLineBlocks(original, args, normaliseTrailingWhitespaceTypography, "trailing-whitespace");
     if (outcome) return outcome;
   }
 
- // Leading-whitespace tolerance remains hint-only: collapsing indentation can
- // mis-edit indentation-sensitive languages. Surface the candidate so the
- // model can fix the search string (same spirit as an ambiguous miss).
+  // Leading-whitespace tolerance remains hint-only: collapsing indentation can
+  // mis-edit indentation-sensitive languages. Surface the candidate so the
+  // model can fix the search string (same spirit as an ambiguous miss).
   {
     const blocks = findNormalizedLineBlocks(original, args.search, normaliseLine);
     if (blocks.length > 0) {
@@ -116,8 +123,7 @@ export function applyEdit(
         message:
           blocks.length > 1
             ? `ambiguous after whitespace trim (${blocks.length} blocks); tighten search to exact indentation`
-            : `whitespace-trimmed match at line ${blocks[0]!.start + 1} not applied ` +
-              `(indent-sensitive); resubmit search with the file's exact indentation`,
+            : `whitespace-trimmed match at line ${blocks[0]!.start + 1} not applied (indent-sensitive); resubmit search with the file's exact indentation`,
       };
     }
   }
@@ -145,23 +151,19 @@ export function applyEdit(
     }
   }
 
- // 4. Single-line unique search.
+  // 4. Single-line unique search.
   if (!args.search.includes("\n")) {
     const lines = original.split(/\r?\n/);
-    const idx = lines.findIndex((l) => l === args.search);
+    const idx = lines.indexOf(args.search);
     if (idx >= 0) {
- // Confirm uniqueness.
+      // Confirm uniqueness.
       const occ = lines.filter((l) => l === args.search).length;
       if (occ === 1 || global) {
         return {
           ok: true,
           strategy: "single-line",
           occurrences: occ,
-          message: applyBlockReplacements(
-            original,
-            args.replace,
-            [{ start: idx, end: idx + 1 }]
-          ),
+          message: applyBlockReplacements(original, args.replace, [{ start: idx, end: idx + 1 }]),
         };
       }
       return {
@@ -175,8 +177,7 @@ export function applyEdit(
 
   let message = "search text not found";
   if (args.replace && original.includes(args.replace)) {
-    message +=
-      "; replace text is already in the file, so this edit may already be applied";
+    message += "; replace text is already in the file, so this edit may already be applied";
   } else {
     const closest = closestSnippet(original, args.search);
     if (closest) {
@@ -199,9 +200,20 @@ export function applyEdit(
  */
 export function locateEditRanges(
   original: string,
-  args: { search: string; replace: string; global_replace?: boolean; regex?: boolean },
+  args: {
+    search: string;
+    replace: string;
+    global_replace?: boolean | undefined;
+    regex?: boolean | undefined;
+  },
 ):
-  | { ok: true; strategy: string; occurrences: number; ranges: { start: number; end: number }[]; replace: string }
+  | {
+      ok: true;
+      strategy: string;
+      occurrences: number;
+      ranges: { start: number; end: number }[];
+      replace: string;
+    }
   | { ok: false; strategy: string; occurrences: number; message: string } {
   const probe = applyEdit(original, args);
   if (!probe.ok) {
@@ -230,7 +242,13 @@ export function locateEditRanges(
         }
       }
     }
-    return { ok: true, strategy: "regex", occurrences: ranges.length, ranges, replace };
+    return {
+      ok: true,
+      strategy: "regex",
+      occurrences: ranges.length,
+      ranges,
+      replace,
+    };
   }
 
   {
@@ -241,19 +259,27 @@ export function locateEditRanges(
       for (const m of original.matchAll(/\r\n/g)) {
         removed.push(m.index! - removed.length);
       }
-      const toSource = (lfOffset: number): number =>
-        lfOffset + removed.filter((at) => at < lfOffset).length;
+      const toSource = (lfOffset: number): number => lfOffset + removed.filter((at) => at < lfOffset).length;
       const ranges: { start: number; end: number }[] = [];
       let pos = 0;
       while (pos <= view.length) {
         const idx = view.indexOf(searchLf, pos);
         if (idx < 0) break;
-        ranges.push({ start: toSource(idx), end: toSource(idx + searchLf.length) });
+        ranges.push({
+          start: toSource(idx),
+          end: toSource(idx + searchLf.length),
+        });
         if (!global) break;
         pos = idx + searchLf.length;
       }
       if (ranges.length > 0 && probe.strategy === "exact") {
-        return { ok: true, strategy: "exact", occurrences: ranges.length, ranges, replace };
+        return {
+          ok: true,
+          strategy: "exact",
+          occurrences: ranges.length,
+          ranges,
+          replace,
+        };
       }
     }
   }
@@ -273,11 +299,7 @@ export function locateEditRanges(
   }
 
   if (probe.strategy === "trailing-whitespace") {
-    const found = findNormalizedLineBlocks(
-      original,
-      args.search,
-      normaliseTrailingWhitespaceTypography,
-    );
+    const found = findNormalizedLineBlocks(original, args.search, normaliseTrailingWhitespaceTypography);
     const ranges = lineBlocksToByteRanges(
       original,
       global ? nonOverlappingBlocks(found) : found.slice(0, 1),
@@ -331,17 +353,28 @@ export function locateEditRanges(
  */
 export function applyEditsOnOriginal(
   original: string,
-  edits: Array<{ search: string; replace: string; global_replace?: boolean; regex?: boolean }>,
+  edits: Array<{
+    search: string;
+    replace: string;
+    global_replace?: boolean | undefined;
+    regex?: boolean | undefined;
+  }>,
 ): {
   ok: boolean;
   message: string;
   strategy: string;
   occurrences: number;
   applied: { strategy: string; occurrences: number }[];
-  result?: string;
+  result?: string | undefined;
 } {
   if (edits.length === 0) {
-    return { ok: false, message: "no edits", strategy: "validate", occurrences: 0, applied: [] };
+    return {
+      ok: false,
+      message: "no edits",
+      strategy: "validate",
+      occurrences: 0,
+      applied: [],
+    };
   }
   if (edits.length === 1) {
     const outcome = applyEdit(original, edits[0]!);
@@ -350,9 +383,7 @@ export function applyEditsOnOriginal(
       message: outcome.message,
       strategy: outcome.strategy,
       occurrences: outcome.occurrences,
-      applied: outcome.ok
-        ? [{ strategy: outcome.strategy, occurrences: outcome.occurrences }]
-        : [],
+      applied: outcome.ok ? [{ strategy: outcome.strategy, occurrences: outcome.occurrences }] : [],
       result: outcome.ok ? outcome.message : undefined,
     };
   }
@@ -395,9 +426,7 @@ export function applyEditsOnOriginal(
         const b = Math.max(prev.editIndex, cur.editIndex) + 1;
         return {
           ok: false,
-          message:
-            `edit #${a} overlaps edit #${b} ` +
-            `(regions must be disjoint on the original file)`,
+          message: `edit #${a} overlaps edit #${b} (regions must be disjoint on the original file)`,
           strategy: "overlap",
           occurrences: 0,
           applied: [],
@@ -406,7 +435,12 @@ export function applyEditsOnOriginal(
     }
   }
 
-  type Splice = { start: number; end: number; replace: string; editIndex: number };
+  type Splice = {
+    start: number;
+    end: number;
+    replace: string;
+    editIndex: number;
+  };
   const splices: Splice[] = [];
   for (const p of planned) {
     const edit = edits[p.editIndex]!;
@@ -422,13 +456,14 @@ export function applyEditsOnOriginal(
           text = edit.replace;
         }
       } else {
-        text = withRegionEndings(
-          region,
-          p.replace.replace(/\r\n/g, "\n"),
-          detectLineEnding(region) || fileEol,
-        );
+        text = withRegionEndings(region, p.replace.replace(/\r\n/g, "\n"), detectLineEnding(region) || fileEol);
       }
-      splices.push({ start: r.start, end: r.end, replace: text, editIndex: p.editIndex });
+      splices.push({
+        start: r.start,
+        end: r.end,
+        replace: text,
+        editIndex: p.editIndex,
+      });
     }
   }
   splices.sort((a, b) => b.start - a.start);
@@ -437,11 +472,7 @@ export function applyEditsOnOriginal(
   const fileEol = detectLineEnding(original);
   for (const s of splices) {
     const region = out.slice(s.start, s.end);
-    const replacement = withRegionEndings(
-      region,
-      s.replace.replace(/\r\n/g, "\n"),
-      detectLineEnding(region) || fileEol,
-    );
+    const replacement = withRegionEndings(region, s.replace.replace(/\r\n/g, "\n"), detectLineEnding(region) || fileEol);
     out = out.slice(0, s.start) + replacement + out.slice(s.end);
   }
 
@@ -450,7 +481,10 @@ export function applyEditsOnOriginal(
     message: out,
     strategy: "multi",
     occurrences: splices.length,
-    applied: planned.map((p) => ({ strategy: p.strategy, occurrences: p.occurrences })),
+    applied: planned.map((p) => ({
+      strategy: p.strategy,
+      occurrences: p.occurrences,
+    })),
     result: out,
   };
 }

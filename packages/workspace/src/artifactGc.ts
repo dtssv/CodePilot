@@ -7,7 +7,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { ArtifactStore } from "./artifacts.js";
-import { projectStatePath, projectHash, projectsStateRoot } from "@codepilot/paths/projectState.js";
+import { projectStatePath, projectHash, projectsStateRoot } from "@codepilot/platform/projectState.js";
 import { SESSIONS_DIR, scanSessionsDir, sessionPath, historyArchivePath } from "@codepilot/session-store/paths.js";
 import { loadCwdFromDisk } from "@codepilot/session-store/cwdSidecar.js";
 import { readColdSessionText } from "@codepilot/session-store/compression.js";
@@ -43,9 +43,7 @@ function collectRawRefs(text: string, refs: Set<string>): void {
 /** Collect every artifact ref (normalised to "art_<hash>") referenced anywhere
  * in a single session's JSONL. Fail-soft: a missing/unreadable file or a
  * malformed line contributes nothing. */
-export async function collectSessionArtifactRefs(
-  id: string,
-): Promise<Set<string>> {
+export async function collectSessionArtifactRefs(id: string): Promise<Set<string>> {
   const refs = new Set<string>();
   let text: string | null = null;
   try {
@@ -66,7 +64,7 @@ export async function collectSessionArtifactRefs(
       }
       if (e.type === "tool_result" && e.artifactRef) addRef(refs, e.artifactRef);
       if (e.type === "content_replacement") addRef(refs, e.artifactRef);
-      const imgs = (e as { images?: Array<{ ref?: string }> }).images;
+      const imgs = (e as { images?: Array<{ ref?: string | undefined }> | undefined }).images;
       if (Array.isArray(imgs)) for (const img of imgs) addRef(refs, img.ref);
     }
   }
@@ -116,24 +114,24 @@ interface ArtifactGcResult {
 }
 
 interface ArtifactGcOptions {
-  dryRun?: boolean;
+  dryRun?: boolean | undefined;
   /** Candidacy window for unreferenced artifacts. Default 10 minutes. */
-  orphanTtlMs?: number;
+  orphanTtlMs?: number | undefined;
   /** @deprecated alias of orphanTtlMs, kept for existing callers. */
-  youthGraceMs?: number;
+  youthGraceMs?: number | undefined;
   /** Injected clock for tests. */
-  now?: number;
+  now?: number | undefined;
   /** Cap on candidates examined in one run; rotation keeps sweeps fair. */
-  maxArtifacts?: number;
+  maxArtifacts?: number | undefined;
   /** Absolute deadline; the sweep stops starting new work past it. */
-  deadlineMs?: number;
+  deadlineMs?: number | undefined;
   /** Rotation offset so consecutive bounded sweeps cover different slices. */
-  rotationSeed?: number;
+  rotationSeed?: number | undefined;
   /** Hard capacity ceiling in bytes for the whole store. When the post-sweep
    * total exceeds it, oldest-mtime artifacts are evicted with a tombstone
    * (referenced or not — capacity is a backstop; youth grace still protects
    * mid-turn writes). Defaults to DEFAULT_ARTIFACT_MAX_TOTAL_BYTES. */
-  maxTotalBytes?: number;
+  maxTotalBytes?: number | undefined;
 }
 
 /**
@@ -141,10 +139,7 @@ interface ArtifactGcOptions {
  * only artifacts referenced by no session. Fail-soft (read errors keep the
  * artifact); `dryRun` reports without deleting.
  */
-export async function gcProjectArtifacts(
-  cwd: string,
-  opts: ArtifactGcOptions = {},
-): Promise<ArtifactGcResult> {
+export async function gcProjectArtifacts(cwd: string, opts: ArtifactGcOptions = {}): Promise<ArtifactGcResult> {
   const store = new ArtifactStore(projectStatePath(cwd, "artifacts"));
   const now = opts.now ?? Date.now();
   if (!opts.dryRun) {
@@ -154,7 +149,15 @@ export async function gcProjectArtifacts(
   }
   const onDisk = await store.list();
   if (onDisk.length === 0) {
-    return { removed: [], bytesReclaimed: 0, scanned: 0, referenced: 0, examined: 0, truncated: false, capacityEvicted: [] };
+    return {
+      removed: [],
+      bytesReclaimed: 0,
+      scanned: 0,
+      referenced: 0,
+      examined: 0,
+      truncated: false,
+      capacityEvicted: [],
+    };
   }
   // MARK: union of refs across every session in the project.
   const referenced = new Set<string>();
@@ -259,13 +262,13 @@ interface ArtifactHousekeepingResult {
  * any artifact unreferenced, so nothing there is ever deleted.
  */
 export async function sweepArtifactStores(opts: {
-  config?: CodepilotConfig;
-  now?: number;
-  dryRun?: boolean;
-  maxProjects?: number;
-  maxArtifactsPerProject?: number;
-  timeBudgetMs?: number;
-  rootDir?: string;
+  config?: CodepilotConfig | undefined;
+  now?: number | undefined;
+  dryRun?: boolean | undefined;
+  maxProjects?: number | undefined;
+  maxArtifactsPerProject?: number | undefined;
+  timeBudgetMs?: number | undefined;
+  rootDir?: string | undefined;
 }): Promise<ArtifactHousekeepingResult> {
   const result: ArtifactHousekeepingResult = {
     projectsScanned: 0,
@@ -286,8 +289,7 @@ export async function sweepArtifactStores(opts: {
   } catch {
     return result;
   }
-  const ttlMs =
-    (opts.config?.sessions?.artifactOrphanRetentionMinutes ?? DEFAULT_ARTIFACT_ORPHAN_TTL_MS / 60000) * 60000;
+  const ttlMs = (opts.config?.sessions?.artifactOrphanRetentionMinutes ?? DEFAULT_ARTIFACT_ORPHAN_TTL_MS / 60000) * 60000;
   const deadline = opts.timeBudgetMs !== undefined ? Date.now() + opts.timeBudgetMs : undefined;
   let scannedProjects = 0;
   for (const name of names) {

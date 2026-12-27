@@ -51,14 +51,8 @@ describe("pathGlobMatch", () => {
 describe("loadPathRules", () => {
   it("parses frontmatter paths and body, sorted by file name", () => {
     const cwd = workspace();
-    writeFileSync(
-      join(cwd, ".codepilot", "rules", "b-testing.md"),
-      '---\npaths: ["src/**/*.test.ts", "test/**"]\n---\nRun the tests before committing.\n',
-    );
-    writeFileSync(
-      join(cwd, ".codepilot", "rules", "a-always.md"),
-      "Always be terse.\n",
-    );
+    writeFileSync(join(cwd, ".codepilot", "rules", "b-testing.md"), '---\npaths: ["src/**/*.test.ts", "test/**"]\n---\nRun the tests before committing.\n');
+    writeFileSync(join(cwd, ".codepilot", "rules", "a-always.md"), "Always be terse.\n");
     const rules = loadPathRules(cwd);
     expect(rules.map((r) => r.file)).toEqual(["a-always.md", "b-testing.md"]);
     expect(rules[0]!.paths).toEqual([]);

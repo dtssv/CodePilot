@@ -3,16 +3,18 @@
 // real objects. The worker executes plugin code with zero live host references;
 // everything it needs crosses as data or as a callback the host chooses to honor.
 
-import { fork, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { existsSync } from "node:fs";
+import { createInterface } from "node:readline";
 
 import { reconstituteDeps, serializeDeps, type WireDeps } from "./runtimeIpc.js";
 import { embeddedWorkerPath } from "./workerEmbed.ts";
+import { pluginWorkerSpawnSpec, type PluginWorkerIsolation } from "./pluginWorkerSandbox.js";
 
 function nodeExecutesTypeScript(): boolean {
-  const ts = (process.features as { typescript?: boolean | string } | undefined)?.typescript;
+  const ts = (process.features as { typescript?: boolean | string | undefined } | undefined)?.typescript;
   return ts === true || ts === "strip" || ts === "transform";
 }
 
@@ -56,23 +58,22 @@ interface IsolatedRuntimeHost {
   /** Install the session's context transform; the wrapper RPCs into the worker. */
   setContextTransform?(transform: (view: unknown) => Promise<unknown>): void;
   /** Register the session's additive event sink; the wrapper RPCs into the worker. */
-  registerEventSink?(sink: { write: (line: unknown) => void }): void;
+  registerEventSink?(sink: { write: (sessionId: unknown, line: unknown) => void }): void;
   /** Host mediation for plugin-UI frames. The sink argument is this runtime's
    * reverse channel: the host calls it with interaction events, and the
    * implementation forwards them into the worker as `uiEvent` ops. Absent on
    * sessions without a UI surface — frame pushes then earn an honest refusal
    * instead of vanishing. */
-  uiBridge?: {
-    render(
-      frame: unknown,
-      sink: (panelId: string, event: unknown) => void,
-    ): string | null;
-    update(panelId: string, root: unknown): string | null;
-    unrender(panelId: string): void;
-  };
+  uiBridge?:
+    | {
+        render(frame: unknown, sink: (panelId: string, event: unknown) => void): string | null;
+        update(panelId: string, root: unknown): string | null;
+        unrender(panelId: string): void;
+      }
+    | undefined;
   /** Invoked when the worker process exits — the owning session drops the
    * plugin's panels, since their state owner no longer exists. */
-  onWorkerExit?: () => void;
+  onWorkerExit?: (() => void) | undefined;
 }
 
 /** Environment scrubbed of credential-shaped variables for the isolated
@@ -82,13 +83,9 @@ interface IsolatedRuntimeHost {
  * (PATH/HOME/proxy/locale) pass through; anything named like a credential is
  * dropped. The worker can still be handed explicit config over IPC — that is
  * a decision the host makes visibly, not an inheritance accident. */
-export function scrubbedWorkerEnv(
-  source: Record<string, string | undefined> = process.env,
-): Record<string, string> {
+export function scrubbedWorkerEnv(source: Record<string, string | undefined> = process.env): Record<string, string> {
   const CREDENTIAL_SHAPE = /(_KEY|_TOKEN|_SECRET|_PASSWORD|_CREDENTIAL|_AUTH|APIKEY|API_KEY|ACCESS_KEY|SESSION_KEY|PRIVATE_KEY|BEARER)/i;
-  const EXACT = new Set([
-    "AWS_SESSION_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "NPM_TOKEN", "NODE_AUTH_TOKEN",
-  ]);
+  const EXACT = new Set(["AWS_SESSION_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "NPM_TOKEN", "NODE_AUTH_TOKEN"]);
   const out: Record<string, string> = {};
   for (const [name, value] of Object.entries(source)) {
     if (value === undefined) continue;
@@ -108,10 +105,14 @@ export class IsolatedPluginRuntime {
    * can await loadability without invoking the runtime — the promise is
    * already the internal gate every operation awaits. */
   readonly ready: Promise<void>;
+  /** Factory name reported by the worker after `load`. Absent when the
+   * factory omitted a name; the host then requires `runtime.name`. */
+  loadedFactoryName: string | undefined;
   private currentDeps: Record<string, unknown> | null = null;
 
   private readonly modulePath: string;
   private readonly host: IsolatedRuntimeHost;
+  private readonly isolation: PluginWorkerIsolation;
 
   constructor(
     name: string,
@@ -119,13 +120,17 @@ export class IsolatedPluginRuntime {
     host: IsolatedRuntimeHost,
     toolModulePaths: string[] = [],
     userConfig: Record<string, string | number | boolean> = {},
+    isolation: PluginWorkerIsolation = {},
   ) {
     this.name = name;
     this.modulePath = modulePath;
     this.host = host;
     this.toolModulePaths = toolModulePaths;
     this.userConfig = userConfig;
+    this.isolation = isolation;
     this.ready = this.spawn();
+    // Dispose-before-ready must not surface as an unhandled rejection.
+    void this.ready.catch(() => {});
   }
 
   private readonly userConfig: Record<string, string | number | boolean>;
@@ -137,48 +142,113 @@ export class IsolatedPluginRuntime {
       if (!existsSync(WORKER_PATH)) {
         // Compiled single-file binaries carry no separate worker script.
         // Fail loud and closed — never silently fall back to in-process
-        // execution, which would void the isolation the operator opted into.
-        reject(new Error(
-          "isolated plugin runtime unavailable in this build: the runtime worker " +
-            "script is not embedded. Use a dist/npm install, or disable `runtime.isolated`.",
-        ));
+        // execution, which would void the default isolation posture.
+        reject(
+          new Error(
+            "isolated plugin runtime unavailable in this build: the runtime worker " +
+              "script is not embedded. Use a dist/npm install, or set `runtime.isolated` to false.",
+          ),
+        );
         return;
       }
-      // Vitest launches tests with `--conditions source`, and fork copies
-      // execArgv. The worker must resolve package exports to dist JavaScript;
-      // Node 20 cannot load the TypeScript `source` target.
-      const child = fork(WORKER_PATH, [], {
-        execArgv: [],
-        stdio: ["ignore", "inherit", "inherit", "ipc"],
+      // Vitest launches tests with `--conditions source`. The worker must
+      // resolve package exports to dist JavaScript; Node 20 cannot load the
+      // TypeScript `source` target. stdio JSON (rather than fork IPC) lets
+      // the OS sandbox wrap the process the same way MCP stdio servers do.
+      let spec: { file: string; args: string[] };
+      try {
+        spec = pluginWorkerSpawnSpec(WORKER_PATH, {
+          ...this.isolation,
+          pluginRoot: this.isolation.pluginRoot ?? dirname(this.modulePath),
+        });
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error(String(err)));
+        return;
+      }
+      const spawnCwd =
+        [this.isolation.cwd, this.isolation.pluginRoot, process.cwd()].find((dir) => typeof dir === "string" && existsSync(dir)) ?? process.cwd();
+      const child = spawn(spec.file, spec.args, {
+        stdio: ["pipe", "pipe", "pipe"],
         env: scrubbedWorkerEnv(),
+        cwd: spawnCwd,
       });
       this.child = child;
-      child.on("message", (msg) => void this.onMessage(msg as Record<string, unknown>));
+      const stdout = child.stdout;
+      if (!stdout) {
+        reject(new Error("plugin worker stdout is not piped"));
+        return;
+      }
+      const lines = createInterface({ input: stdout });
+      lines.on("line", (line) => {
+        if (!line.trim()) return;
+        try {
+          void this.onMessage(JSON.parse(line) as Record<string, unknown>);
+        } catch {
+          /* a non-JSON line is worker noise, not a protocol frame */
+        }
+      });
+      child.stderr?.on("data", (chunk: Buffer | string) => {
+        process.stderr.write(chunk);
+      });
+      let spawnSettled = false;
+      const settleSpawn = (err?: Error) => {
+        if (spawnSettled) return;
+        spawnSettled = true;
+        if (err) reject(err);
+        else resolve();
+      };
       child.on("exit", () => {
         for (const p of this.pending.values()) p.reject(new Error("worker exited"));
         this.pending.clear();
+        settleSpawn(new Error("worker exited"));
         try {
           this.host.onWorkerExit?.();
         } catch {
           /* detach hooks never prolong a teardown */
         }
       });
-      const onMsg = (msg: unknown) => {
-        if ((msg as { kind?: string }).kind === "ready") {
-          child.off("message", onMsg);
-          this.callOp("load", { modulePath: this.modulePath, toolModulePaths: this.toolModulePaths, userConfig: this.userConfig }).then(() => resolve(), reject);
+      const onReady = (line: string) => {
+        if (!line.trim()) return;
+        try {
+          const msg = JSON.parse(line) as { kind?: string | undefined };
+          if (msg.kind === "ready") {
+            lines.off("line", onReady);
+            this.callOp("load", {
+              modulePath: this.modulePath,
+              toolModulePaths: this.toolModulePaths,
+              userConfig: this.userConfig,
+              cwd: this.isolation.cwd,
+            }).then(
+              (value) => {
+                const rec = value as {
+                  factoryName?: unknown | undefined;
+                } | null;
+                this.loadedFactoryName = rec && typeof rec.factoryName === "string" && rec.factoryName.length > 0 ? rec.factoryName : undefined;
+                settleSpawn();
+              },
+              (err) => settleSpawn(err instanceof Error ? err : new Error(String(err))),
+            );
+          }
+        } catch {
+          /* wait for a JSON ready frame */
         }
       };
-      child.on("message", onMsg);
-      child.once("error", reject);
+      lines.on("line", onReady);
+      child.once("error", (err) => settleSpawn(err));
     });
+  }
+
+  private sendToWorker(msg: Record<string, unknown>): void {
+    const stdin = this.child?.stdin;
+    if (!stdin || stdin.destroyed) return;
+    stdin.write(`${JSON.stringify(msg)}\n`);
   }
 
   private callOp(op: string, payload: Record<string, unknown>): Promise<unknown> {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      this.child?.send({ kind: "op", id, op, ...payload });
+      this.sendToWorker({ kind: "op", id, op, ...payload });
     });
   }
 
@@ -200,9 +270,14 @@ export class IsolatedPluginRuntime {
     // Worker → host capability invocation. Answer on the same id.
     try {
       const value = await this.serveCall(msg);
-      this.child?.send({ kind: "result", id: msg.id, ok: true, value });
+      this.sendToWorker({ kind: "result", id: msg.id, ok: true, value });
     } catch (err) {
-      this.child?.send({ kind: "result", id: msg.id, ok: false, error: (err as Error).message });
+      this.sendToWorker({
+        kind: "result",
+        id: msg.id,
+        ok: false,
+        error: (err as Error).message,
+      });
     }
   }
 
@@ -225,15 +300,13 @@ export class IsolatedPluginRuntime {
         return this.host.runTool(msg.call, deps, msg.mode);
       }
       case "setContextTransform": {
-        this.host.setContextTransform?.(async (view: unknown) =>
-          this.callOp("transform", { view }),
-        );
+        this.host.setContextTransform?.(async (view: unknown) => this.callOp("transform", { view }));
         return undefined;
       }
       case "registerEventSink": {
         this.host.registerEventSink?.({
-          write: (line: unknown) => {
-            void this.callOp("sinkEvent", { line }).catch(() => {});
+          write: (sessionId: unknown, line: unknown) => {
+            void this.callOp("sinkEvent", { sessionId, line }).catch(() => {});
           },
         });
         return undefined;
@@ -315,7 +388,7 @@ export class IsolatedPluginRuntime {
       });
     });
     finish.catch(() => {});
-    this.child?.send({
+    this.sendToWorker({
       kind: "op",
       id,
       op: "stream",
@@ -349,8 +422,8 @@ export class IsolatedPluginRuntime {
     return "idle";
   }
 
- /** Kill the worker and settle every outstanding RPC. Idempotent — rebind
-  * and session-dispose paths can both land here in one teardown sequence. */
+  /** Kill the worker and settle every outstanding RPC. Idempotent — rebind
+   * and session-dispose paths can both land here in one teardown sequence. */
   dispose(): void {
     const child = this.child;
     this.child = null;
@@ -358,6 +431,7 @@ export class IsolatedPluginRuntime {
     this.pending.clear();
     this.streamListeners.clear();
     if (child && child.exitCode === null && !child.killed) {
+      child.stdin?.end();
       child.kill();
     }
   }

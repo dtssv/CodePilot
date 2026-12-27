@@ -68,8 +68,8 @@ interface SpawnPtyOpts {
   command: string;
   cwd: string;
   env: NodeJS.ProcessEnv;
-  cols?: number;
-  rows?: number;
+  cols?: number | undefined;
+  rows?: number | undefined;
 }
 
 /** Spawn `shell shellArgs… command` under a PTY, or `null` if node-pty cannot. */

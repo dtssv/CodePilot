@@ -116,7 +116,9 @@ describe("notify/command arms", () => {
 
   it("command offline failure stays silent and opens nothing", async () => {
     resetMock();
-    const throwing = (async () => { throw new Error("offline"); }) as unknown as typeof fetch;
+    const throwing = (async () => {
+      throw new Error("offline");
+    }) as unknown as typeof fetch;
     await runCheckUpdatesCommand(fakeContext("1.0.0"), throwing);
     expect(__openedExternals.length).toBe(0);
   });

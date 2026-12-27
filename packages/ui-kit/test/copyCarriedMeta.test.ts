@@ -71,11 +71,7 @@ function messageEvents(count: number, startSeq: number, startTs: number): Event[
   return events;
 }
 
-function foldLive(
-  rows: TestRow[],
-  events: Event[],
-  adapter: TranscriptProjectionAdapter<TestRow>,
-): TestRow[] {
+function foldLive(rows: TestRow[], events: Event[], adapter: TranscriptProjectionAdapter<TestRow>): TestRow[] {
   let next = rows;
   for (const event of events) {
     const out = projectTranscriptEvent(next, event, adapter, { replay: false });
@@ -142,7 +138,14 @@ describe("copy-carried metadata — scan behavior metered by conversions", () =>
     // storm, partial resume, storm again — the count must never claim
     // zero while a banner row is still in the array
     const retry = (attempt: number, ts: number) =>
-      ({ type: "retry", attempt, maxAttempts: 5, delayMs: 500, reason: "429", ts } as Event);
+      ({
+        type: "retry",
+        attempt,
+        maxAttempts: 5,
+        delayMs: 500,
+        reason: "429",
+        ts,
+      }) as Event;
     rows = foldLive(rows, [retry(1, 50)], adapter);
     rows = foldLive(rows, messageEvents(2, 800, 60), adapter); // cleared
     rows = foldLive(rows, [retry(2, 70), retry(3, 71)], adapter); // two banners
@@ -162,11 +165,11 @@ describe("copy-carried metadata — scan behavior metered by conversions", () =>
     // notice), appended directly onto the live array — the increment path this
     // test exercises. If the count never rises, the fast path skips cleanup
     // and the banner lives forever.
-    let conversions = 0;
+    let _conversions = 0;
     const adapter: TranscriptProjectionAdapter<TestRow> = {
       policy: terminalTranscriptProjectionPolicy,
       toSkeleton: (row) => {
-        conversions++;
+        _conversions++;
         return row.skeleton;
       },
       fromSkeleton: (skeleton, context) => ({ skeleton, at: context.at }),

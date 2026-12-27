@@ -18,14 +18,7 @@ import {
 import { t } from "../i18n.js";
 import { effectiveContextTokens } from "../state/context.js";
 import { Composer, type ComposerProps } from "./Chrome.js";
-import {
-  ExternalIcon,
-  FileIcon,
-  FolderIcon,
-  RocketIcon,
-  SpinnerIcon,
-  XIcon,
-} from "./Icons.js";
+import { ExternalIcon, FileIcon, FolderIcon, RocketIcon, SpinnerIcon, XIcon } from "./Icons.js";
 import { parentPath, previewKind } from "../state/paths.js";
 import { formatBytes } from "../state/images.js";
 import { langFromPath } from "../state/highlighter.js";
@@ -76,9 +69,7 @@ export function AgentHome({
     <div className="relative flex min-h-full flex-col items-center justify-center px-6 py-10">
       <div className="relative w-full max-w-2xl">
         <div className="mb-7 flex flex-col items-center text-center">
-          <h1 className="text-[28px] font-semibold tracking-tight text-[var(--color-ink)]">
-            {t("What should we get done today?")}
-          </h1>
+          <h1 className="text-[28px] font-semibold tracking-tight text-[var(--color-ink)]">{t("What should we get done today?")}</h1>
         </div>
         <Composer {...composer} size="lg" autoFocus />
         {cwd && (
@@ -142,9 +133,7 @@ export function TaskPanel({
           <div className="flex items-center gap-2 text-[12px]">
             <SpinnerIcon className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />
             <span className="shrink-0 text-[var(--color-ink-dim)]">{t(toolVerb(activity.name, activity.input))}</span>
-            <span className="min-w-0 truncate font-mono text-[12px] text-[var(--color-ink)]">
-              {toolTarget(activity.input, activity.name)}
-            </span>
+            <span className="min-w-0 truncate font-mono text-[12px] text-[var(--color-ink)]">{toolTarget(activity.input, activity.name)}</span>
           </div>
         ) : (
           <div className="flex items-center gap-2 text-[12px] text-[var(--color-ink-faint)]">
@@ -153,11 +142,7 @@ export function TaskPanel({
           </div>
         )}
         {client && sessionId && (
-          <UsageAttribution
-            client={client}
-            sessionId={sessionId}
-            refreshKey={`${state.rows.length}:${state.status}:${state.usage.input}`}
-          />
+          <UsageAttribution client={client} sessionId={sessionId} refreshKey={`${state.rows.length}:${state.status}:${state.usage.input}`} />
         )}
         {state.usage.input > 0 && (
           <div className="mt-2 text-[11px] text-[var(--color-ink-faint)]">
@@ -168,9 +153,7 @@ export function TaskPanel({
                   {formatTokens(m.total)} {t("tokens")}
                   {` · ${t("in")} ${formatTokens(m.input)}`}
                   {` · ${t("out")} ${formatTokens(m.output)}`}
-                  {m.cache > 0
-                    ? ` · ${t("cache")} ${formatTokens(m.cache)} (${formatCacheRatio(m.cacheRatio)})`
-                    : ""}
+                  {m.cache > 0 ? ` · ${t("cache")} ${formatTokens(m.cache)} (${formatCacheRatio(m.cacheRatio)})` : ""}
                   {state.model ? ` · ${state.model}` : ""}
                 </>
               );
@@ -191,9 +174,7 @@ export function TaskPanel({
 
       <Section title={t("Deliverables")} right={files.length > 0 ? String(files.length) : undefined}>
         {files.length === 0 ? (
-          <div className="text-[12px] leading-5 text-[var(--color-ink-faint)]">
-            {t("Files the agent creates or edits show up here.")}
-          </div>
+          <div className="text-[12px] leading-5 text-[var(--color-ink-faint)]">{t("Files the agent creates or edits show up here.")}</div>
         ) : (
           <ul className="-mx-1 space-y-0.5">
             {files.map((f) => (
@@ -232,15 +213,7 @@ function DeliverableItem({ file, onOpen }: { file: TouchedFile; onOpen(): void }
   );
 }
 
-function Section({
-  title,
-  right,
-  children,
-}: {
-  title: string;
-  right?: string;
-  children: React.ReactNode;
-}): React.ReactElement {
+function Section({ title, right, children }: { title: string; right?: string; children: React.ReactNode }): React.ReactElement {
   return (
     <section className="rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] p-3">
       <div className="mb-2.5 flex items-center">
@@ -271,15 +244,7 @@ const CONTEXT_CATEGORY_LABELS: Record<string, string> = {
  * changes. Fails quietly (the panel just omits itself) so a remote/stub
  * session without the report never breaks the view.
  */
-function UsageAttribution({
-  client,
-  sessionId,
-  refreshKey,
-}: {
-  client: CodepilotClient;
-  sessionId: string;
-  refreshKey: string;
-}): React.ReactElement | null {
+function UsageAttribution({ client, sessionId }: { client: CodepilotClient; sessionId: string; refreshKey: string }): React.ReactElement | null {
   const [report, setReport] = useState<SessionUsageSummary | null>(null);
   const reportSessionRef = useRef<string | undefined>(undefined);
 
@@ -291,27 +256,34 @@ function UsageAttribution({
     let alive = true;
     client
       .sessionUsage(sessionId)
-      .then((r) => { if (alive) setReport(r); })
-      .catch(() => { if (alive) setReport(null); });
-    return () => { alive = false; };
-  }, [client, sessionId, refreshKey]);
+      .then((r) => {
+        if (alive) setReport(r);
+      })
+      .catch(() => {
+        if (alive) setReport(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [client, sessionId]);
 
   if (!report || report.subagentRows.length === 0) return null;
-  const money = (value: number | undefined) => value === undefined ? t("unpriced") : `$${value.toFixed(4)}`;
+  const money = (value: number | undefined) => (value === undefined ? t("unpriced") : `$${value.toFixed(4)}`);
   // Same semantics as every other token surface: deriveUsageMetrics corrects
   // the provider shape (OpenAI cached_tokens ⊆ prompt_tokens would otherwise
   // double-count under a naive four-field sum).
-  const tokens = (usage: SessionUsageSummary["direct"]) =>
-    `${formatTokens(deriveUsageMetrics(usage).total)} ${t("tokens")}`;
+  const tokens = (usage: SessionUsageSummary["direct"]) => `${formatTokens(deriveUsageMetrics(usage).total)} ${t("tokens")}`;
 
   return (
     <div className="mt-2 border-t border-[var(--color-edge-subtle)] pt-2 text-[11px] text-[var(--color-ink-faint)]">
       <div>
-        {t("Session")} {tokens(report)}{report.costUSD !== undefined ? ` · ${money(report.costUSD)}` : ""}
+        {t("Session")} {tokens(report)}
+        {report.costUSD !== undefined ? ` · ${money(report.costUSD)}` : ""}
       </div>
       <div>
         {t("Direct")} {tokens(report.direct)} · {money(report.direct.costUSD)}
-        {" · "}{t("Sub-agents")} {tokens(report.subagents)} · {money(report.subagents.costUSD)}
+        {" · "}
+        {t("Sub-agents")} {tokens(report.subagents)} · {money(report.subagents.costUSD)}
       </div>
       {report.treeBudget && (
         <div>
@@ -322,7 +294,7 @@ function UsageAttribution({
       <ul className="mt-1 space-y-0.5">
         {report.subagentRows.slice(0, 4).map((row, i) => (
           <li key={`${row.parentToolCallId ?? row.subagentSessionId ?? i}`} className="truncate">
-            {(row.teamMember ?? row.agentType ?? row.subagentSessionId ?? t("sub-agent"))}
+            {row.teamMember ?? row.agentType ?? row.subagentSessionId ?? t("sub-agent")}
             {row.teamRole ? `/${row.teamRole}` : ""}
             {row.model ? ` · ${row.model}` : ""}
             {` · ${tokens(row.usage)} · ${money(row.usage.costUSD)}`}
@@ -333,18 +305,8 @@ function UsageAttribution({
   );
 }
 
-function ContextSection({
-  client,
-  sessionId,
-  refreshKey,
-}: {
-  client: CodepilotClient;
-  sessionId: string;
-  refreshKey: string;
-}): React.ReactElement | null {
-  const [report, setReport] = useState<Awaited<
-    ReturnType<CodepilotClient["sessionContextReport"]>
-  > | null>(null);
+function ContextSection({ client, sessionId, refreshKey }: { client: CodepilotClient; sessionId: string; refreshKey: string }): React.ReactElement | null {
+  const [report, setReport] = useState<Awaited<ReturnType<CodepilotClient["sessionContextReport"]>> | null>(null);
   useEffect(() => {
     // `refreshKey` is a trigger-only dep: changing it (transcript grew / run
     // settled) re-runs the fetch so the report stays current. Read it so the
@@ -379,9 +341,7 @@ function ContextSection({
         <ProgressBar done={used} total={report.window || 1} />
         <div className="mt-1 text-[11px] text-[var(--color-ink-faint)]">
           {formatTokens(used)} / {formatTokens(report.window)} {t("tokens")}
-          {report.autoCompactEnabled
-            ? ` · ${t("auto-compact at")} ${(report.triggerFraction * 100).toFixed(0)}%`
-            : ""}
+          {report.autoCompactEnabled ? ` · ${t("auto-compact at")} ${(report.triggerFraction * 100).toFixed(0)}%` : ""}
         </div>
       </div>
       <div className="space-y-1.5">
@@ -403,10 +363,7 @@ function ContextSection({
       {deferredCats.length > 0 && (
         <div className="mt-2 border-t border-[var(--color-edge-subtle)] pt-2">
           {deferredCats.map((c) => (
-            <div
-              key={c.category}
-              className="flex items-center justify-between text-[11px] text-[var(--color-ink-faint)]"
-            >
+            <div key={c.category} className="flex items-center justify-between text-[11px] text-[var(--color-ink-faint)]">
               <span>{t(CONTEXT_CATEGORY_LABELS[c.category] ?? c.category)}</span>
               <span className="tabular-nums">
                 {formatTokens(c.tokens)} · {t("on demand, not counted")}
@@ -428,7 +385,12 @@ function DirectoryListing({
   onOpen,
   onUp,
 }: {
-  entries: Array<{ name: string; path: string; kind: "file" | "directory"; size?: number }>;
+  entries: Array<{
+    name: string;
+    path: string;
+    kind: "file" | "directory";
+    size?: number;
+  }>;
   /** Parent path for the ".." row; `null` at a root (no way up). */
   parent: string | null;
   onOpen(path: string): void;
@@ -459,9 +421,7 @@ function DirectoryListing({
               {e.kind === "directory" ? "/" : ""}
             </span>
             {e.kind === "file" && e.size !== undefined && (
-              <span className="ml-auto shrink-0 text-[11px] tabular-nums text-[var(--color-ink-faint)]">
-                {formatBytes(e.size)}
-              </span>
+              <span className="ml-auto shrink-0 text-[11px] tabular-nums text-[var(--color-ink-faint)]">{formatBytes(e.size)}</span>
             )}
           </button>
         ))
@@ -487,8 +447,22 @@ export function FilePreview({
   onOpenExternally?: (path: string) => void;
 }): React.ReactElement {
   const [payload, setPayload] = useState<
-    | { kind: "file"; content: string; encoding: "utf8" | "base64"; mediaType?: string; truncated?: boolean }
-    | { kind: "directory"; entries: Array<{ name: string; path: string; kind: "file" | "directory"; size?: number }> }
+    | {
+        kind: "file";
+        content: string;
+        encoding: "utf8" | "base64";
+        mediaType?: string;
+        truncated?: boolean;
+      }
+    | {
+        kind: "directory";
+        entries: Array<{
+          name: string;
+          path: string;
+          kind: "file" | "directory";
+          size?: number;
+        }>;
+      }
     | null
   >(null);
   /** Path the modal currently shows — the opened path, or wherever a folder
@@ -514,7 +488,7 @@ export function FilePreview({
   }, []);
   useFindShortcut(openFind, payload?.kind === "file" && payload.encoding === "utf8");
   // A new target (or a reload of this one) invalidates the old match set.
-  useEffect(() => setShowFind(false), [target]);
+  useEffect(() => setShowFind(false), []);
   // A fresh `path` prop (another transcript link clicked) restarts from there.
   useEffect(() => setTarget(path), [path]);
 
@@ -606,12 +580,7 @@ export function FilePreview({
           ) : payload === null ? (
             <SpinnerIcon className="h-4 w-4 text-[var(--color-accent)]" />
           ) : payload.kind === "directory" ? (
-            <DirectoryListing
-              entries={payload.entries}
-              parent={parent}
-              onOpen={(p) => setTarget(p)}
-              onUp={() => parent && setTarget(parent)}
-            />
+            <DirectoryListing entries={payload.entries} parent={parent} onOpen={(p) => setTarget(p)} onUp={() => parent && setTarget(parent)} />
           ) : payload.encoding === "base64" && (kind === "image" || payload.mediaType?.startsWith("image/")) ? (
             <div className="flex justify-center">
               <img
@@ -634,14 +603,7 @@ export function FilePreview({
             <div className="mt-3 text-[11px] text-[var(--color-ink-faint)]">{t("Preview truncated (file larger than 512 KiB).")}</div>
           )}
         </div>
-        {showFind && (
-          <FindOverlay
-            rootRef={contentRef}
-            onClose={() => setShowFind(false)}
-            placeholder={t("Find in file…")}
-            focusKey={findKey}
-          />
-        )}
+        {showFind && <FindOverlay rootRef={contentRef} onClose={() => setShowFind(false)} placeholder={t("Find in file…")} focusKey={findKey} />}
       </div>
     </div>
   );

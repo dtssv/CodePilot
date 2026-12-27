@@ -11,7 +11,7 @@ import type { Event } from "@codepilot/contracts/events.js";
 
 interface BudgetOffload {
   /** Originating tool name (absent for image offloads). */
-  tool?: string;
+  tool?: string | undefined;
   target: "tool_result" | "image" | "tool_call_input";
   /** Pre-offload payload size in bytes. */
   bytes: number;
@@ -75,9 +75,7 @@ export function analyzeBudgetUsage(events: readonly Event[]): BudgetReport {
     }
   }
 
-  const byTool = [...byToolMap.entries()]
-    .map(([tool, agg]) => ({ tool, count: agg.count, bytes: agg.bytes }))
-    .sort((a, b) => b.bytes - a.bytes);
+  const byTool = [...byToolMap.entries()].map(([tool, agg]) => ({ tool, count: agg.count, bytes: agg.bytes })).sort((a, b) => b.bytes - a.bytes);
 
   const largest = offloads
     .map((o, i) => ({ o, i }))

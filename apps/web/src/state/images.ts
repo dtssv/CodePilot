@@ -63,9 +63,7 @@ export async function readImageFile(file: File): Promise<PendingImage> {
 }
 
 function canvasBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob> {
-  return new Promise((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("image encode failed"))), type, quality),
-  );
+  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("image encode failed"))), type, quality));
 }
 
 function blobBase64(blob: Blob): Promise<string> {

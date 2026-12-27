@@ -4,8 +4,8 @@
 // fell off the bounded backlog.
 
 import { describe, expect, it, vi } from "vitest";
-import { eventsSince, liveSessions, registerSession } from "../src/server/liveSessions.js";
 import type { ServerContext } from "../src/server/context.js";
+import { eventsSince, liveSessions, registerSession } from "../src/server/liveSessions.js";
 
 type Listener = (e: { type: string; [k: string]: unknown }) => void;
 
@@ -28,14 +28,6 @@ function fakeCtx(): ServerContext {
     peer: { notify: vi.fn(async () => {}) },
     sessions: new Map(),
     sessionSubs: new Map(),
-    goalDriver: {
-      record: () => true,
-      queue: () => ({ accepted: true, running: false }),
-      maybeStart: () => {},
-      discard: () => {},
-      isActive: () => false,
-      hasPending: () => false,
-    },
   } as unknown as ServerContext;
 }
 
@@ -75,6 +67,23 @@ describe("session reconnect cursor", () => {
     expect(r.reset).toBe(false);
     expect(r.currentSeq).toBe(3);
     expect(r.events.map((e) => e.seq)).toEqual([2, 3]);
+    expect(r.instanceId).toBe(liveSessions.get("s-cursor")!.instanceId);
+    liveSessions.delete("s-cursor");
+  });
+
+  it("an instance mismatch answers reset so the client snapshots before catching up", () => {
+    liveSessions.delete("s-cursor");
+    const session = fakeSession();
+    registerSession(fakeCtx(), session as never);
+    session.emit({ type: "status", status: "busy" });
+    const live = liveSessions.get("s-cursor")!;
+    const r = eventsSince("s-cursor", 0, "stale-instance");
+    expect(r.reset).toBe(true);
+    expect(r.events).toEqual([]);
+    expect(r.instanceId).toBe(live.instanceId);
+    const ok = eventsSince("s-cursor", 0, live.instanceId);
+    expect(ok.reset).toBe(false);
+    expect(ok.events.map((e) => e.seq)).toEqual([1]);
     liveSessions.delete("s-cursor");
   });
 

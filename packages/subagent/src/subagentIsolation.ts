@@ -4,7 +4,7 @@
 
 import type { HookEngine } from "@codepilot/hooks/hooks.js";
 import type { ResolvedSandbox } from "@codepilot/sandbox/sandbox.js";
-import { createWorktree, attachWorktree, type WorktreeHandle } from "@codepilot/gitops/worktree.js";
+import { createWorktree, attachWorktree, type WorktreeHandle } from "@codepilot/platform/worktree.js";
 import { resolveWorktreeRoots } from "./subagentAdmission.js";
 import type { SubagentStore } from "./subagentStore.js";
 import type { Isolation } from "./subagentPrimitives.js";
@@ -107,9 +107,9 @@ export async function setupSubagentIsolation(params: {
           `The worktree is removed automatically when you finish; before removal the harness snapshots ` +
           `remaining uncommitted work onto the branch for the parent to review or merge. Do not commit solely to preserve your work.`;
       } else {
- // Fall back to the parent cwd. Surface the reason prominently — a parallel
- // fan-out that silently got no isolation can have two workers writing the
- // SAME files in the parent tree.
+        // Fall back to the parent cwd. Surface the reason prominently — a parallel
+        // fan-out that silently got no isolation can have two workers writing the
+        // SAME files in the parent tree.
         isolationFellBack = true;
         isolationNote =
           `\n\n⚠️ [worktree isolation UNAVAILABLE] requested isolation could not be set up ` +

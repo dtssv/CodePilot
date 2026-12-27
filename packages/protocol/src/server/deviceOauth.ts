@@ -20,21 +20,21 @@ import {
 export interface DeviceAuthSnapshot {
   state: "idle" | "pending" | "authorized" | "error";
   providerId: string;
-  userCode?: string;
-  verificationUri?: string;
-  expiresIn?: number;
-  error?: string;
+  userCode?: string | undefined;
+  verificationUri?: string | undefined;
+  expiresIn?: number | undefined;
+  error?: string | undefined;
 }
 
 interface Entry extends DeviceAuthSnapshot {
-  controller?: AbortController;
-  running?: Promise<void>;
+  controller?: AbortController | undefined;
+  running?: Promise<void> | undefined;
 }
 
 interface DeviceFlowStart {
   userCode: string;
   verificationUri: string;
-  expiresIn?: number;
+  expiresIn?: number | undefined;
   poll: (signal: AbortSignal) => Promise<unknown>;
   /** The credential shape is provider-specific; the flow host never reads it —
    * persistence is the adapter pair's own business. */
@@ -112,7 +112,9 @@ export async function startDeviceAuth(opts: StartDeviceAuthOptions): Promise<Dev
     started = await provider.begin(controller.signal);
   } catch (err) {
     entries.set(opts.providerId, {
-      state: "error", providerId: opts.providerId, error: (err as Error).message,
+      state: "error",
+      providerId: opts.providerId,
+      error: (err as Error).message,
     });
     return getDeviceAuthSnapshot(opts.providerId);
   }
@@ -133,13 +135,24 @@ export async function startDeviceAuth(opts: StartDeviceAuthOptions): Promise<Dev
       started.save(credential as never);
       await opts.onToken(opts.providerId, started.accessOf(credential as never));
       const cur = entries.get(opts.providerId);
-      if (cur === entry) entries.set(opts.providerId, { state: "authorized", providerId: opts.providerId });
+      if (cur === entry)
+        entries.set(opts.providerId, {
+          state: "authorized",
+          providerId: opts.providerId,
+        });
     } catch (err) {
       const cur = entries.get(opts.providerId);
       if (cur === entry) {
-        entries.set(opts.providerId, controller.signal.aborted
-          ? { state: "idle", providerId: opts.providerId }
-          : { state: "error", providerId: opts.providerId, error: (err as Error).message });
+        entries.set(
+          opts.providerId,
+          controller.signal.aborted
+            ? { state: "idle", providerId: opts.providerId }
+            : {
+                state: "error",
+                providerId: opts.providerId,
+                error: (err as Error).message,
+              },
+        );
       }
     }
   })();

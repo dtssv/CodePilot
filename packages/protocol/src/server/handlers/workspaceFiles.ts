@@ -12,7 +12,27 @@ import { maybeDownsampleImage, mediaTypeForImageBuffer } from "@codepilot/core";
 import { parseReference } from "../../paths.js";
 import { ErrorCode, RpcError } from "../../rpc.js";
 import { WORKSPACE_MAX_BYTES, assertInitialized, workspacePath, type ServerContext } from "../context.js";
-import { type WorkspaceBrowseParams, type WorkspaceBrowseResult, type WorkspaceChangedParams, type WorkspaceEntry, type WorkspaceListParams, type WorkspaceListResult, type WorkspacePickFolderResult, type WorkspaceReadParams, type WorkspaceReadResult, type WorkspaceResolveParams, type WorkspaceResolveResult, type WorkspaceSearchParams, type WorkspaceSearchResult, type WorkspaceStatParams, type WorkspaceStatResult, type WorkspaceWatchParams, type WorkspaceWatchResult, type WorkspaceWriteParams, type WorkspaceWriteResult } from "../wireTypes.js";
+import {
+  type WorkspaceBrowseParams,
+  type WorkspaceBrowseResult,
+  type WorkspaceChangedParams,
+  type WorkspaceEntry,
+  type WorkspaceListParams,
+  type WorkspaceListResult,
+  type WorkspacePickFolderResult,
+  type WorkspaceReadParams,
+  type WorkspaceReadResult,
+  type WorkspaceResolveParams,
+  type WorkspaceResolveResult,
+  type WorkspaceSearchParams,
+  type WorkspaceSearchResult,
+  type WorkspaceStatParams,
+  type WorkspaceStatResult,
+  type WorkspaceWatchParams,
+  type WorkspaceWatchResult,
+  type WorkspaceWriteParams,
+  type WorkspaceWriteResult,
+} from "../wireTypes.js";
 import { execFileAsync } from "./workspaceShared.js";
 
 /** One level of `abs`, with entry paths expressed relative to the workspace
@@ -32,21 +52,17 @@ async function readDirEntries(abs: string, rel: string): Promise<WorkspaceEntry[
       size: info.isFile() ? info.size : undefined,
     });
   }
-  entries.sort(
-    (a, b) =>
-      Number(b.kind === "directory") - Number(a.kind === "directory") ||
-      a.name.localeCompare(b.name),
-  );
+  entries.sort((a, b) => Number(b.kind === "directory") - Number(a.kind === "directory") || a.name.localeCompare(b.name));
   return entries;
 }
 
-export async function handleWorkspaceList(
-  ctx: ServerContext,
-  params: WorkspaceListParams,
-): Promise<WorkspaceListResult> {
+export async function handleWorkspaceList(ctx: ServerContext, params: WorkspaceListParams): Promise<WorkspaceListResult> {
   assertInitialized(ctx);
   const target = workspacePath(ctx, params.path, params.cwd);
-  return { path: target.rel, entries: await readDirEntries(target.abs, target.rel) };
+  return {
+    path: target.rel,
+    entries: await readDirEntries(target.abs, target.rel),
+  };
 }
 
 /** Open a native folder chooser on the machine running `codepilot serve`. */
@@ -54,29 +70,17 @@ export async function handleWorkspacePickFolder(): Promise<WorkspacePickFolderRe
   const platform = process.platform;
   try {
     if (platform === "darwin") {
-      const { stdout } = await execFileAsync("osascript", [
-        "-e",
-        'POSIX path of (choose folder with prompt "Open workspace")',
-      ]);
+      const { stdout } = await execFileAsync("osascript", ["-e", 'POSIX path of (choose folder with prompt "Open workspace")']);
       const path = stdout.trim().replace(/\/+$/, "");
       return { path: path || null, supported: true };
     }
     if (platform === "linux") {
       try {
-        const { stdout } = await execFileAsync("zenity", [
-          "--file-selection",
-          "--directory",
-          "--title=Open workspace",
-        ]);
+        const { stdout } = await execFileAsync("zenity", ["--file-selection", "--directory", "--title=Open workspace"]);
         const path = stdout.trim().replace(/\/+$/, "");
         return { path: path || null, supported: true };
       } catch {
-        const { stdout } = await execFileAsync("kdialog", [
-          "--getexistingdirectory",
-          homedir(),
-          "--title",
-          "Open workspace",
-        ]);
+        const { stdout } = await execFileAsync("kdialog", ["--getexistingdirectory", homedir(), "--title", "Open workspace"]);
         const path = stdout.trim().replace(/\/+$/, "");
         return { path: path || null, supported: true };
       }
@@ -98,10 +102,7 @@ export async function handleWorkspacePickFolder(): Promise<WorkspacePickFolderRe
   return { path: null, supported: false };
 }
 
-export async function handleWorkspaceBrowse(
-  ctx: ServerContext,
-  params: WorkspaceBrowseParams,
-): Promise<WorkspaceBrowseResult> {
+export async function handleWorkspaceBrowse(ctx: ServerContext, params: WorkspaceBrowseParams): Promise<WorkspaceBrowseResult> {
   assertInitialized(ctx);
   const home = homedir();
   const roots = [
@@ -127,11 +128,7 @@ export async function handleWorkspaceBrowse(
       kind: childInfo.isDirectory() ? "directory" : "file",
     });
   }
-  entries.sort(
-    (a, b) =>
-      Number(b.kind === "directory") - Number(a.kind === "directory") ||
-      a.name.localeCompare(b.name),
-  );
+  entries.sort((a, b) => Number(b.kind === "directory") - Number(a.kind === "directory") || a.name.localeCompare(b.name));
   const parent = abs === "/" ? undefined : dirname(abs);
   return { path: abs, parent, entries, roots };
 }
@@ -147,12 +144,11 @@ const IMAGE_EXT_MIME: Record<string, string> = {
   ".ico": "image/x-icon",
 };
 
-export async function handleWorkspaceRead(
-  ctx: ServerContext,
-  params: WorkspaceReadParams,
-): Promise<WorkspaceReadResult> {
+export async function handleWorkspaceRead(ctx: ServerContext, params: WorkspaceReadParams): Promise<WorkspaceReadResult> {
   assertInitialized(ctx);
-  const target = workspacePath(ctx, params.path, params.cwd, { allowOutside: true });
+  const target = workspacePath(ctx, params.path, params.cwd, {
+    allowOutside: true,
+  });
   let abs = target.abs;
   let rel = target.rel;
   // A folder is a legitimate preview target (transcript links cite directories
@@ -232,13 +228,12 @@ export async function handleWorkspaceRead(
 /** Resolve a (possibly bare / relative) path to an absolute one the host
  * should open. Direct join first; on miss falls back to the workspace basename
  * search. Source of truth for "turn a referenced path into something openable". */
-export async function handleWorkspaceResolve(
-  ctx: ServerContext,
-  params: WorkspaceResolveParams,
-): Promise<WorkspaceResolveResult> {
+export async function handleWorkspaceResolve(ctx: ServerContext, params: WorkspaceResolveParams): Promise<WorkspaceResolveResult> {
   assertInitialized(ctx);
   const root = resolve(params.cwd && params.cwd.trim() ? params.cwd : ctx.defaultCwd);
-  const target = workspacePath(ctx, params.path, params.cwd, { allowOutside: true });
+  const target = workspacePath(ctx, params.path, params.cwd, {
+    allowOutside: true,
+  });
   const direct = await stat(target.abs)
     .then(() => true)
     .catch(() => false);
@@ -247,7 +242,11 @@ export async function handleWorkspaceResolve(
   }
   const found = await resolveByBasename(root, params.path);
   if (found) {
-    return { path: relative(root, found) || found, absolute: found, exists: true };
+    return {
+      path: relative(root, found) || found,
+      absolute: found,
+      exists: true,
+    };
   }
   // Nothing matched: hand back the best-effort join so the caller can still
   // decide what to do (and show a sensible path), but mark it non-existent.
@@ -320,7 +319,7 @@ async function walkWorkspaceFiles(root: string): Promise<WorkspaceFileRecord[]> 
       if (visited >= MAX_VISIT) break;
       if (RESOLVE_IGNORED_DIRS.has(name)) continue;
       const abs = join(dir, name);
-      let info;
+      let info: Awaited<ReturnType<typeof stat>>;
       try {
         info = await stat(abs);
       } catch {
@@ -363,7 +362,10 @@ async function workspaceFiles(root: string): Promise<WorkspaceFileRecord[]> {
  * no match or ambiguity. Skips noise dirs; stays inside `root`. */
 async function resolveByBasename(root: string, requested: string | undefined): Promise<string | null> {
   if (!requested) return null;
-  const want = parseReference(requested).path.replace(/\\/g, "/").replace(/^\.?\//, "").replace(/\/+$/, "");
+  const want = parseReference(requested)
+    .path.replace(/\\/g, "/")
+    .replace(/^\.?\//, "")
+    .replace(/\/+$/, "");
   if (!want || want.includes("..")) return null;
   const base = want.split("/").pop() ?? want;
   if (!base) return null;
@@ -374,24 +376,19 @@ async function resolveByBasename(root: string, requested: string | undefined): P
   const suffixMatches: string[] = [];
   const baseMatches: string[] = [];
   for (const file of files) {
-    if (file.rel === want || file.rel.endsWith("/" + want)) suffixMatches.push(file.abs);
+    if (file.rel === want || file.rel.endsWith(`/${want}`)) suffixMatches.push(file.abs);
     else if (file.base === base) baseMatches.push(file.abs);
   }
   const pick = (list: string[]): string | null => {
     if (list.length === 0) return null;
     // Shallowest path wins (closest to the workspace root is the likeliest
     // intended file); ties broken by locale order for determinism.
-    return [...list].sort(
-      (a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b),
-    )[0]!;
+    return [...list].sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b))[0]!;
   };
   return pick(suffixMatches) ?? pick(baseMatches);
 }
 
-export async function handleWorkspaceSearch(
-  ctx: ServerContext,
-  params: WorkspaceSearchParams,
-): Promise<WorkspaceSearchResult> {
+export async function handleWorkspaceSearch(ctx: ServerContext, params: WorkspaceSearchParams): Promise<WorkspaceSearchResult> {
   assertInitialized(ctx);
   const target = workspacePath(ctx, params.path, params.cwd);
   const root = target.abs;
@@ -415,7 +412,7 @@ export async function handleWorkspaceSearch(
     for (const name of names) {
       if (name === ".git" || name === "node_modules" || name === ".codepilot") continue;
       const abs = join(dir, name);
-      let info;
+      let info: Awaited<ReturnType<typeof stat>>;
       try {
         info = await stat(abs);
       } catch {
@@ -450,12 +447,11 @@ export async function handleWorkspaceSearch(
   return { matches, truncated: stopped };
 }
 
-export async function handleWorkspaceStat(
-  ctx: ServerContext,
-  params: WorkspaceStatParams,
-): Promise<WorkspaceStatResult> {
+export async function handleWorkspaceStat(ctx: ServerContext, params: WorkspaceStatParams): Promise<WorkspaceStatResult> {
   assertInitialized(ctx);
-  const target = workspacePath(ctx, params.path, params.cwd, { allowOutside: true });
+  const target = workspacePath(ctx, params.path, params.cwd, {
+    allowOutside: true,
+  });
   try {
     const info = await stat(target.abs);
     if (!info.isFile()) return { path: target.rel, exists: false, size: 0, hash: "" };
@@ -486,10 +482,7 @@ export function stopWatcher(ctx: ServerContext): void {
   }
 }
 
-export async function handleWorkspaceWatch(
-  ctx: ServerContext,
-  params: WorkspaceWatchParams,
-): Promise<WorkspaceWatchResult> {
+export async function handleWorkspaceWatch(ctx: ServerContext, params: WorkspaceWatchParams): Promise<WorkspaceWatchResult> {
   assertInitialized(ctx);
   stopWatcher(ctx);
   const target = workspacePath(ctx, params.path, params.cwd);
@@ -515,17 +508,21 @@ export async function handleWorkspaceWatch(
         const kinds = Array.from(entry.kinds);
         entry.kinds.clear();
         void ctx.peer
-          .notify<WorkspaceChangedParams>("workspace/changed", { path: entry.path, kinds })
+          .notify<WorkspaceChangedParams>("workspace/changed", {
+            path: entry.path,
+            kinds,
+          })
           .catch(() => {});
       }, WATCH_DEBOUNCE_MS);
     });
   } catch (err) {
-    throw new RpcError(
-      ErrorCode.InvalidRequest,
-      `workspace watch unavailable: ${err instanceof Error ? err.message : String(err)}`,
-    );
+    throw new RpcError(ErrorCode.InvalidRequest, `workspace watch unavailable: ${err instanceof Error ? err.message : String(err)}`);
   }
-  const entry = { watcher, kinds: new Set<"rename" | "change">(), path: target.rel };
+  const entry = {
+    watcher,
+    kinds: new Set<"rename" | "change">(),
+    path: target.rel,
+  };
   ctx.watcher = entry;
   watcher.on("error", (err) => {
     // A broken watcher must not silently stop notifying: tell the client to
@@ -542,10 +539,7 @@ export async function handleWorkspaceWatch(
   return { watching: true, path: target.rel };
 }
 
-export async function handleWorkspaceWrite(
-  ctx: ServerContext,
-  params: WorkspaceWriteParams,
-): Promise<WorkspaceWriteResult> {
+export async function handleWorkspaceWrite(ctx: ServerContext, params: WorkspaceWriteParams): Promise<WorkspaceWriteResult> {
   assertInitialized(ctx);
   const target = workspacePath(ctx, params.path, params.cwd);
   if (Buffer.byteLength(params.content, "utf8") > WORKSPACE_MAX_BYTES) {

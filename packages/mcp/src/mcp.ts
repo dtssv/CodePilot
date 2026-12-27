@@ -15,11 +15,11 @@ import type {
   McpStartError,
   McpToolDescriptor,
   McpTransportContext,
-} from "./mcp-types.js";
-import { isMcpHttpConfig, isMcpSseConfig } from "./mcp-types.js";
-import { McpStdioClient } from "./mcp-stdio.js";
-import { McpSseClient } from "./mcp-sse.js";
-import { McpHttpClient } from "./mcp-http.js";
+} from "./mcpTypes.js";
+import { isMcpHttpConfig, isMcpSseConfig } from "./mcpTypes.js";
+import { McpStdioClient } from "./mcpStdio.js";
+import { McpSseClient } from "./mcpSse.js";
+import { McpHttpClient } from "./mcpHttp.js";
 
 // ---------------------------------------------------------------------------
 // Re-exports for back-compat callers importing from `mcp.ts`.
@@ -43,10 +43,10 @@ export type {
   McpElicitationResult,
   McpSamplingResult,
   McpTransportContext,
-} from "./mcp-types.js";
+} from "./mcpTypes.js";
 
 // Config type guards
-export { isMcpSseConfig, isMcpHttpConfig } from "./mcp-types.js";
+export { isMcpSseConfig, isMcpHttpConfig } from "./mcpTypes.js";
 
 // Names + normalization + @mcp: references
 export {
@@ -61,7 +61,7 @@ export {
   MCP_REF_REGEX,
   parseMcpReference,
   resolveMcpReferences,
-} from "./mcp-names.js";
+} from "./mcpNames.js";
 export {
   listMcpPromptSlashCommands,
   expandMcpPromptCommand,
@@ -71,30 +71,26 @@ export {
 } from "./mcpPromptCommands.js";
 // The constant lives in mcp-types (alongside the type surface); re-export
 // from there rather than from mcp-names.
-export { MCP_TOOL_NAME_MAX_LENGTH } from "./mcp-types.js";
+export { MCP_TOOL_NAME_MAX_LENGTH } from "./mcpTypes.js";
 
 import { pathToFileURL } from "node:url";
 import { basename } from "node:path";
 
 // Transports
-export { McpStdioClient } from "./mcp-stdio.js";
-export { McpSseClient, parseSseResponse, parseSseStream } from "./mcp-sse.js";
-export { McpHttpClient } from "./mcp-http.js";
+export { McpStdioClient } from "./mcpStdio.js";
+export { McpSseClient, parseSseResponse, parseSseStream } from "./mcpSse.js";
+export { McpHttpClient } from "./mcpHttp.js";
 
 // JSON-RPC base (rarely needed externally).
-export { BaseJsonRpcClient } from "@codepilot/mcp/mcp-jsonrpc.js";
-export type { JsonRpcRequest, JsonRpcResponse } from "@codepilot/mcp/mcp-jsonrpc.js";
+export { BaseJsonRpcClient } from "./mcpJsonrpc.js";
+export type { JsonRpcRequest, JsonRpcResponse } from "./mcpJsonrpc.js";
 
 // ---------------------------------------------------------------------------
 // Client factory
 // ---------------------------------------------------------------------------
 
 /** Build a client for a single server config, picking the right transport. */
-function buildClient(
-  name: string,
-  cfg: McpServerConfigEntry,
-  ctx?: McpTransportContext,
-): McpClient {
+function buildClient(name: string, cfg: McpServerConfigEntry, ctx?: McpTransportContext): McpClient {
   const client = isMcpSseConfig(cfg)
     ? new McpSseClient(name, cfg, ctx)
     : isMcpHttpConfig(cfg)
@@ -118,16 +114,16 @@ function buildClient(
 /** Optional knobs for {@link McpManager} construction. */
 export interface McpManagerOptions {
   /** Wall-clock for tools/resources/prompts calls (ms). */
-  requestTimeoutMs?: number;
+  requestTimeoutMs?: number | undefined;
   /** Wall-clock for initialize + list discovery (ms). */
-  startupTimeoutMs?: number;
+  startupTimeoutMs?: number | undefined;
   /** Advertise sampling/elicitation when the host can handle reverse requests. */
-  clientReverseRequests?: boolean;
+  clientReverseRequests?: boolean | undefined;
   /** How long a replaced connection generation may keep serving its in-flight
    * calls before it is force-stopped (ms). Calls carry their own request
    * timeouts, so the default is generous; every forced stop fails the calls
    * still pending on the retired connection. */
-  drainTimeoutMs?: number;
+  drainTimeoutMs?: number | undefined;
 }
 
 /**
@@ -177,23 +173,20 @@ export class McpManager {
   private heartbeatIntervalMs = MCP_HEARTBEAT_INTERVAL_MS;
   private startErrs: McpStartError[] = [];
   private readonly errorListeners = new Set<(e: McpStartError) => void>();
- /** Reverse-request handlers, newest last. A single `McpManager` can be
-  * SHARED across sessions (see mcp-pool.ts); more than one handler can be live
-  * at once. MCP reverse requests (elicitation/sampling) carry no session
-  * identity, so dispatch newest-registered-first, falling back to earlier ones
-  * if it declines. Each session registers on acquire, unregisters on release. */
+  /** Reverse-request handlers, newest last. A single `McpManager` can be
+   * SHARED across sessions (see mcp-pool.ts); more than one handler can be live
+   * at once. MCP reverse requests (elicitation/sampling) carry no session
+   * identity, so dispatch newest-registered-first, falling back to earlier ones
+   * if it declines. Each session registers on acquire, unregisters on release. */
   private readonly requestHandlers = new Set<McpServerRequestHandler>();
- /** Per-server reverse-request affinity. While a session invokes a tool on a
-  * server, its handler is recorded here (ref-counted for concurrent calls) so a
-  * reverse request the server initiates DURING that call routes back to the
-  * triggering session, not just the newest handler. Entries clear when the call
-  * ends; no live affinity → newest-first. */
-  private readonly serverAffinity = new Map<
-    string,
-    Array<{ handler: McpServerRequestHandler; count: number }>
-  >();
- /** The dispatcher actually installed on every client. Stable identity so we
-  * only wire it once per client. */
+  /** Per-server reverse-request affinity. While a session invokes a tool on a
+   * server, its handler is recorded here (ref-counted for concurrent calls) so a
+   * reverse request the server initiates DURING that call routes back to the
+   * triggering session, not just the newest handler. Entries clear when the call
+   * ends; no live affinity → newest-first. */
+  private readonly serverAffinity = new Map<string, Array<{ handler: McpServerRequestHandler; count: number }>>();
+  /** The dispatcher actually installed on every client. Stable identity so we
+   * only wire it once per client. */
   private readonly dispatch: McpServerRequestHandler = async (server, method, params) => {
     const handlers = [...this.requestHandlers];
     if (handlers.length === 0) {
@@ -230,60 +223,49 @@ export class McpManager {
         lastErr = err;
       }
     }
-    throw lastErr instanceof Error
-      ? lastErr
-      : new Error(`MCP reverse request ${method} from ${server} was not handled`);
+    throw lastErr instanceof Error ? lastErr : new Error(`MCP reverse request ${method} from ${server} was not handled`);
   };
 
- /** Tool-list-change handlers (same shared-manager multiplicity as reverse
-  * requests: a tool-list change is broadcast to every live session so each can
-  * re-register the server's tools into its own registry). */
+  /** Tool-list-change handlers (same shared-manager multiplicity as reverse
+   * requests: a tool-list change is broadcast to every live session so each can
+   * re-register the server's tools into its own registry). */
   private readonly toolsChangedHandlers = new Set<(server: string) => void>();
- /** Stable fan-out installed on every client; calls each live handler. */
+  /** Stable fan-out installed on every client; calls each live handler. */
   private readonly toolsChangedDispatch = (server: string): void => {
     for (const h of this.toolsChangedHandlers) {
       try {
         h(server);
       } catch {
- /* a broken listener must not break the others */
+        /* a broken listener must not break the others */
       }
     }
   };
 
- /** Registered handlers for server notifications NOT handled internally (an
-  * opt-in inbound channel turns an allowlisted one into a session message).
-  * Same fan-out shape as toolsChanged so multiple sessions on a shared manager
-  * each hear the notification. */
-  private readonly notificationHandlers = new Set<
-    (server: string, method: string, params: unknown) => void
-  >();
- /** Stable fan-out installed on every client; calls each live handler. */
-  private readonly notificationDispatch = (
-    server: string,
-    method: string,
-    params: unknown,
-  ): void => {
+  /** Registered handlers for server notifications NOT handled internally (an
+   * opt-in inbound channel turns an allowlisted one into a session message).
+   * Same fan-out shape as toolsChanged so multiple sessions on a shared manager
+   * each hear the notification. */
+  private readonly notificationHandlers = new Set<(server: string, method: string, params: unknown) => void>();
+  /** Stable fan-out installed on every client; calls each live handler. */
+  private readonly notificationDispatch = (server: string, method: string, params: unknown): void => {
     for (const h of this.notificationHandlers) {
       try {
         h(server, method, params);
       } catch {
- /* a broken listener must not break the others */
+        /* a broken listener must not break the others */
       }
     }
   };
 
- /**
- * @param configs legacy `Record<string, McpServerConfig>` (all stdio) or the
- * richer `Record<string, McpServerConfigEntry>` map.
- * @param ctx transport context (cwd + OAuth host hook); omit → 401 for OAuth.
- * @param opts timeout / reverse-request flags, or a bare number (= tool timeout,
- *   back-compat).
- */
+  /**
+   * @param configs legacy `Record<string, McpServerConfig>` (all stdio) or the
+   * richer `Record<string, McpServerConfigEntry>` map.
+   * @param ctx transport context (cwd + OAuth host hook); omit → 401 for OAuth.
+   * @param opts timeout / reverse-request flags, or a bare number (= tool timeout,
+   *   back-compat).
+   */
   constructor(
-    private readonly configs: Record<
-      string,
-      McpServerConfig | McpServerConfigEntry
-    > = {},
+    private readonly configs: Record<string, McpServerConfig | McpServerConfigEntry> = {},
     private readonly ctx?: McpTransportContext,
     opts?: number | McpManagerOptions,
   ) {
@@ -297,26 +279,20 @@ export class McpManager {
     }
   }
 
-  private readonly requestTimeoutMs?: number;
-  private readonly startupTimeoutMs?: number;
+  private readonly requestTimeoutMs?: number | undefined;
+  private readonly startupTimeoutMs?: number | undefined;
   private readonly clientReverseRequests: boolean = false;
-  private readonly drainTimeoutMs?: number;
+  private readonly drainTimeoutMs?: number | undefined;
 
- /** Build a client for one server and run its startup handshake WITHOUT
- * touching the live generation map. Throwing here means no generation was
- * committed — the caller decides whether a previous generation stays in
- * place (replacement) or the slot stays empty (first start). */
+  /** Build a client for one server and run its startup handshake WITHOUT
+   * touching the live generation map. Throwing here means no generation was
+   * committed — the caller decides whether a previous generation stays in
+   * place (replacement) or the slot stays empty (first start). */
   private async buildAndStartClient(name: string, cfg: McpServerConfigEntry): Promise<McpClient> {
     const c = buildClient(name, cfg, this.ctx);
     // Per-server tool timeout overrides the global tool timeout.
-    const perServer =
-      cfg && typeof cfg === "object" && "timeoutMs" in cfg
-        ? (cfg as { timeoutMs?: number }).timeoutMs
-        : undefined;
-    const toolMs =
-      typeof perServer === "number" && Number.isFinite(perServer)
-        ? perServer
-        : this.requestTimeoutMs;
+    const perServer = cfg && typeof cfg === "object" && "timeoutMs" in cfg ? (cfg as { timeoutMs?: number | undefined }).timeoutMs : undefined;
+    const toolMs = typeof perServer === "number" && Number.isFinite(perServer) ? perServer : this.requestTimeoutMs;
     if (toolMs !== undefined) c.setRequestTimeoutMs?.(toolMs);
     if (this.startupTimeoutMs !== undefined) {
       c.setStartupTimeoutMs?.(this.startupTimeoutMs);
@@ -337,8 +313,8 @@ export class McpManager {
     return c;
   }
 
- /** Collect (never throw) a startup failure the way startup always has:
- * start-errors list, listener fan-out, stderr line. */
+  /** Collect (never throw) a startup failure the way startup always has:
+   * start-errors list, listener fan-out, stderr line. */
   private recordStartError(name: string, err: unknown): void {
     const message = (err as Error).message ?? String(err);
     const se: McpStartError = { server: name, message };
@@ -347,19 +323,17 @@ export class McpManager {
       try {
         l(se);
       } catch {
- /* ignore */
+        /* ignore */
       }
     }
-    process.stderr.write(
-      `[mcp] failed to start ${name}: ${message}\n`
-    );
+    process.stderr.write(`[mcp] failed to start ${name}: ${message}\n`);
   }
 
- /** The commit point of a generation swap: one synchronous map replacement,
- * so no observer of `listAllTools()`/`invoke()` ever sees the server without
- * a generation. The retired connection keeps serving the calls already in
- * flight on it — they are bound to their generation at dispatch — and is
- * force-stopped only when they finish or the drain deadline passes. */
+  /** The commit point of a generation swap: one synchronous map replacement,
+   * so no observer of `listAllTools()`/`invoke()` ever sees the server without
+   * a generation. The retired connection keeps serving the calls already in
+   * flight on it — they are bound to their generation at dispatch — and is
+   * force-stopped only when they finish or the drain deadline passes. */
   private commitGeneration(name: string, client: McpClient): void {
     const previous = this.clients.get(name);
     this.wireHandler(client);
@@ -375,12 +349,12 @@ export class McpManager {
     this.toolsChangedDispatch(name);
   }
 
- /** Retire a replaced connection generation: in-flight calls on it complete
- * against the real server they were sent to; once the count reaches zero —
- * or the drain deadline passes, whichever comes first — the connection is
- * stopped. Force-stop at the deadline fails whatever is still pending, an
- * honest transport error rather than a silent abandonment. Detached: callers
- * never await the drain. */
+  /** Retire a replaced connection generation: in-flight calls on it complete
+   * against the real server they were sent to; once the count reaches zero —
+   * or the drain deadline passes, whichever comes first — the connection is
+   * stopped. Force-stop at the deadline fails whatever is still pending, an
+   * honest transport error rather than a silent abandonment. Detached: callers
+   * never await the drain. */
   private retireGeneration(client: McpClient): void {
     if (this.draining.has(client)) return;
     this.draining.add(client);
@@ -406,12 +380,12 @@ export class McpManager {
     })();
   }
 
- /** Serialized generation replacement: the new generation is built and
- * started while the old one keeps serving — the fetch-before-swap discipline
- * means a failed replacement leaves the previous generation entirely
- * untouched, surface and calls alike. Only a fully-started generation ever
- * reaches the commit point. Concurrent replacements of the same server chain
- * instead of racing their build phases. */
+  /** Serialized generation replacement: the new generation is built and
+   * started while the old one keeps serving — the fetch-before-swap discipline
+   * means a failed replacement leaves the previous generation entirely
+   * untouched, surface and calls alike. Only a fully-started generation ever
+   * reaches the commit point. Concurrent replacements of the same server chain
+   * instead of racing their build phases. */
   private replaceGeneration(name: string, cfg: McpServerConfigEntry): Promise<void> {
     const run = (this.replacementQueue.get(name) ?? Promise.resolve()).then(async () => {
       let client: McpClient;
@@ -430,9 +404,9 @@ export class McpManager {
     return run;
   }
 
- /** Start one configured server, collecting (not throwing) failures. On
- * success the client is wired and registered; on failure the error lands in
- * the same start-errors list startup uses. */
+  /** Start one configured server, collecting (not throwing) failures. On
+   * success the client is wired and registered; on failure the error lands in
+   * the same start-errors list startup uses. */
   private async startOne(name: string, cfg: McpServerConfigEntry): Promise<void> {
     try {
       const client = await this.buildAndStartClient(name, cfg);
@@ -442,22 +416,18 @@ export class McpManager {
     }
   }
 
- /** Start every configured server concurrently. Failures are collected,
- * not thrown. Resolves once every server has either started or failed. */
+  /** Start every configured server concurrently. Failures are collected,
+   * not thrown. Resolves once every server has either started or failed. */
   async startAll(): Promise<void> {
-    await Promise.all(
-      Object.entries(this.configs).map(async ([name, cfg]) =>
-        this.startOne(name, cfg as McpServerConfigEntry),
-      )
-    );
+    await Promise.all(Object.entries(this.configs).map(async ([name, cfg]) => this.startOne(name, cfg as McpServerConfigEntry)));
     if (Object.keys(this.configs).length > 0) this.startHeartbeat();
   }
 
- /** Stop and start one server again — the manual recovery path when a server
- * crashed, its auth expired, or its configuration changed. The previous
- * startup error for the server is cleared first so a successful reconnect
- * lifts it out of the failed list. Errors are collected, not thrown: the
- * caller reads the outcome back through startErrors()/getClient(). */
+  /** Stop and start one server again — the manual recovery path when a server
+   * crashed, its auth expired, or its configuration changed. The previous
+   * startup error for the server is cleared first so a successful reconnect
+   * lifts it out of the failed list. Errors are collected, not thrown: the
+   * caller reads the outcome back through startErrors()/getClient(). */
   /** Start the heartbeat loop (idempotent). One shared timer probes every
    * live client; per-server backoff means a dying server is reconnected with
    * exponentially growing patience rather than hammered. The timer is
@@ -502,10 +472,7 @@ export class McpManager {
           // the backoff gate is set BEFORE the attempt so overlapping ticks
           // never double-reconnect even if the attempt itself fails fast.
           state.consecutiveFailures += 1;
-          const backoff = Math.min(
-            1_000 * 2 ** (state.consecutiveFailures - 1),
-            MCP_HEARTBEAT_MAX_BACKOFF_MS,
-          );
+          const backoff = Math.min(1_000 * 2 ** (state.consecutiveFailures - 1), MCP_HEARTBEAT_MAX_BACKOFF_MS);
           state.nextAttemptAt = now + backoff;
           // Health is defined as answering the probe, not as process startup:
           // a server that boots but never answers ping is still unhealthy, so
@@ -542,28 +509,25 @@ export class McpManager {
     await this.replaceGeneration(name, cfg as McpServerConfigEntry);
   }
 
- /** Update the runtime config for one server. Passing a config starts the
- * server when it is not running (or restarts it when the entry changed);
- * passing `null` stops the client and drops the entry. Used when the user
- * enables/disables a server mid-session so the live manager matches what was
- * just written to the defining config file. */
- /** The live config a server is running under — reflects mid-session
-  * enable/disable/exposure reconciliation, unlike the session's startup
-  * snapshot. Tool registration reads exposure from here. */
+  /** Update the runtime config for one server. Passing a config starts the
+   * server when it is not running (or restarts it when the entry changed);
+   * passing `null` stops the client and drops the entry. Used when the user
+   * enables/disables a server mid-session so the live manager matches what was
+   * just written to the defining config file. */
+  /** The live config a server is running under — reflects mid-session
+   * enable/disable/exposure reconciliation, unlike the session's startup
+   * snapshot. Tool registration reads exposure from here. */
   getServerConfig(name: string): McpServerConfigEntry | undefined {
     return this.configs[name];
   }
 
- /** Names of servers the manager currently tracks (running or errored —
-  * anything with a live config entry). Reload diffs against this set. */
+  /** Names of servers the manager currently tracks (running or errored —
+   * anything with a live config entry). Reload diffs against this set. */
   liveServerNames(): string[] {
     return Object.keys(this.configs);
   }
 
-  async setServerConfig(
-    name: string,
-    cfg: McpServerConfigEntry | null,
-  ): Promise<void> {
+  async setServerConfig(name: string, cfg: McpServerConfigEntry | null): Promise<void> {
     this.startErrs = this.startErrs.filter((e) => e.server !== name);
     if (cfg === null) {
       // Deliberate withdrawal: the surface drops now, but calls already in
@@ -593,7 +557,7 @@ export class McpManager {
     await this.replaceGeneration(name, cfg);
   }
 
- /** Add a listener for per-server startup errors. */
+  /** Add a listener for per-server startup errors. */
   onError(listener: (e: McpStartError) => void): () => void {
     this.errorListeners.add(listener);
     return () => {
@@ -601,7 +565,7 @@ export class McpManager {
     };
   }
 
- /** Per-server errors from `startAll`. */
+  /** Per-server errors from `startAll`. */
   startErrors(): McpStartError[] {
     return this.startErrs.slice();
   }
@@ -650,6 +614,7 @@ export class McpManager {
      * handler first (per-call session affinity). Omit for calls with no session
      * (e.g. internal probes) — routing then falls back to newest-first. */
     affinityHandler?: McpServerRequestHandler | null,
+    signal?: AbortSignal,
   ): Promise<McpInvokeResult> {
     const c = this.clients.get(server);
     if (!c) throw this.unavailableError(server);
@@ -657,7 +622,7 @@ export class McpManager {
     // server slot does not move it, and the retired connection is drained —
     // not killed — underneath it.
     this.inFlight.set(c, (this.inFlight.get(c) ?? 0) + 1);
-    const run = () => c.invokeTool({ name, arguments: args });
+    const run = () => c.invokeTool({ name, arguments: args, signal });
     try {
       if (!affinityHandler) return await run();
       this.enterAffinity(server, affinityHandler);
@@ -678,14 +643,14 @@ export class McpManager {
     }
   }
 
- /** Dispatch-time failure taxonomy. A configured server with no live
- * generation (startup failed, first start still running) rejects calls it
- * never saw: the error says so explicitly — nothing executed, no side
- * effects happened, retrying once the server is back is safe for any tool,
- * idempotent or not. What never happens here is an automatic resend: the
- * decision belongs to the caller, who alone knows whether the call is safe
- * to repeat. Mid-flight failures are a different truth — the call may or
- * may not have executed — and surface as their own transport errors. */
+  /** Dispatch-time failure taxonomy. A configured server with no live
+   * generation (startup failed, first start still running) rejects calls it
+   * never saw: the error says so explicitly — nothing executed, no side
+   * effects happened, retrying once the server is back is safe for any tool,
+   * idempotent or not. What never happens here is an automatic resend: the
+   * decision belongs to the caller, who alone knows whether the call is safe
+   * to repeat. Mid-flight failures are a different truth — the call may or
+   * may not have executed — and surface as their own transport errors. */
   private unavailableError(server: string): Error {
     if (this.configs[server]) {
       return new Error(
@@ -724,20 +689,13 @@ export class McpManager {
     if (list.length === 0) this.serverAffinity.delete(server);
   }
 
-  async readResource(
-    server: string,
-    uri: string
-  ): Promise<McpResourceReadResult> {
+  async readResource(server: string, uri: string): Promise<McpResourceReadResult> {
     const c = this.clients.get(server);
     if (!c) throw this.unavailableError(server);
     return c.readResource(uri);
   }
 
-  async getPrompt(
-    server: string,
-    name: string,
-    args?: Record<string, string>
-  ): Promise<unknown> {
+  async getPrompt(server: string, name: string, args?: Record<string, string>): Promise<unknown> {
     const c = this.clients.get(server);
     if (!c) throw this.unavailableError(server);
     return c.getPrompt(name, args);
@@ -754,9 +712,9 @@ export class McpManager {
     this.inFlightEmpty.clear();
   }
 
- /** Register a reverse-request handler; returns an unregister function the
-  * caller MUST invoke (e.g. on session dispose) so a shared manager stops
-  * routing to a dead session. Passing `null` is a no-op (back-compat). */
+  /** Register a reverse-request handler; returns an unregister function the
+   * caller MUST invoke (e.g. on session dispose) so a shared manager stops
+   * routing to a dead session. Passing `null` is a no-op (back-compat). */
   setServerRequestHandler(h: McpServerRequestHandler | null): () => void {
     if (!h) return () => {};
     this.requestHandlers.add(h);
@@ -766,7 +724,7 @@ export class McpManager {
       try {
         c.setServerRequestHandler(this.dispatch);
       } catch {
- /* ignore */
+        /* ignore */
       }
     }
     return () => {
@@ -778,18 +736,18 @@ export class McpManager {
           try {
             c.setServerRequestHandler(null);
           } catch {
- /* ignore */
+            /* ignore */
           }
         }
       }
     };
   }
 
- /** Register a handler fired when ANY server announces a tool-list change
-  * (`notifications/tools/list_changed`). The client refreshes its cached list
-  * first, so the handler can read the new `listAllTools()`. Returns an
-  * unregister fn (symmetry with {@link setServerRequestHandler}); the
-  * consumer MUST call it on dispose for a shared manager. */
+  /** Register a handler fired when ANY server announces a tool-list change
+   * (`notifications/tools/list_changed`). The client refreshes its cached list
+   * first, so the handler can read the new `listAllTools()`. Returns an
+   * unregister fn (symmetry with {@link setServerRequestHandler}); the
+   * consumer MUST call it on dispose for a shared manager. */
   setToolsChangedHandler(h: ((server: string) => void) | null): () => void {
     if (!h) return () => {};
     this.toolsChangedHandlers.add(h);
@@ -801,21 +759,19 @@ export class McpManager {
           try {
             c.setToolsChangedHandler?.(null);
           } catch {
- /* ignore */
+            /* ignore */
           }
         }
       }
     };
   }
 
- /** Register a handler fired for any server notification the client does not
-  * act on internally (anything other than the list_changed refreshes).
-  * Used by the opt-in inbound channel to turn an allowlisted notification into
-  * a session message. Returns an unregister fn; the consumer MUST call it on
-  * dispose for a shared manager. */
-  setNotificationHandler(
-    h: ((server: string, method: string, params: unknown) => void) | null,
-  ): () => void {
+  /** Register a handler fired for any server notification the client does not
+   * act on internally (anything other than the list_changed refreshes).
+   * Used by the opt-in inbound channel to turn an allowlisted notification into
+   * a session message. Returns an unregister fn; the consumer MUST call it on
+   * dispose for a shared manager. */
+  setNotificationHandler(h: ((server: string, method: string, params: unknown) => void) | null): () => void {
     if (!h) return () => {};
     this.notificationHandlers.add(h);
     for (const c of this.clients.values()) this.wireNotification(c);
@@ -826,47 +782,47 @@ export class McpManager {
           try {
             c.setNotificationHandler?.(null);
           } catch {
- /* ignore */
+            /* ignore */
           }
         }
       }
     };
   }
 
- /** Internal: ensure newly-built clients inherit the fan-out dispatcher when
-  * at least one handler is registered. */
+  /** Internal: ensure newly-built clients inherit the fan-out dispatcher when
+   * at least one handler is registered. */
   private wireHandler(c: McpClient): void {
     if (this.requestHandlers.size > 0) {
       try {
         c.setServerRequestHandler(this.dispatch);
       } catch {
- /* ignore */
+        /* ignore */
       }
     }
     this.wireToolsChanged(c);
     this.wireNotification(c);
   }
 
- /** Internal: route a client's tool-list-change notifications through our
-  * fan-out when at least one handler is registered. Idempotent. */
+  /** Internal: route a client's tool-list-change notifications through our
+   * fan-out when at least one handler is registered. Idempotent. */
   private wireToolsChanged(c: McpClient): void {
     if (this.toolsChangedHandlers.size > 0) {
       try {
         c.setToolsChangedHandler?.(this.toolsChangedDispatch);
       } catch {
- /* ignore */
+        /* ignore */
       }
     }
   }
 
- /** Internal: route a client's non-internal notifications through our fan-out
-  * when at least one notification handler is registered. Idempotent. */
+  /** Internal: route a client's non-internal notifications through our fan-out
+   * when at least one notification handler is registered. Idempotent. */
   private wireNotification(c: McpClient): void {
     if (this.notificationHandlers.size > 0) {
       try {
         c.setNotificationHandler?.(this.notificationDispatch);
       } catch {
- /* ignore */
+        /* ignore */
       }
     }
   }

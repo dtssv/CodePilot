@@ -1,7 +1,8 @@
 {
   "name": "@codepilot/ui-kit",
+  "private": true,
   "version": "1.0.0",
-  "description": "Shared UI logic for CodePilot faces (TUI/web) — pure rendering-agnostic primitives.",
+  "description": "Shared UI logic for CodePilot faces (TUI/web) \u2014 pure rendering-agnostic primitives.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -20,7 +21,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
   },
   "files": [
     "dist"

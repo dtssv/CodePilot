@@ -1,0 +1,95 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "./packages/agentloop"
+    },
+    {
+      "path": "./packages/browser"
+    },
+    {
+      "path": "./packages/config"
+    },
+    {
+      "path": "./packages/context"
+    },
+    {
+      "path": "./packages/contracts"
+    },
+    {
+      "path": "./packages/core"
+    },
+    {
+      "path": "./packages/evals"
+    },
+    {
+      "path": "./packages/filechange"
+    },
+    {
+      "path": "./packages/hooks"
+    },
+    {
+      "path": "./packages/jsonstream"
+    },
+    {
+      "path": "./packages/kernel"
+    },
+    {
+      "path": "./packages/mcp"
+    },
+    {
+      "path": "./packages/memory"
+    },
+    {
+      "path": "./packages/permissions"
+    },
+    {
+      "path": "./packages/platform"
+    },
+    {
+      "path": "./packages/plugins"
+    },
+    {
+      "path": "./packages/protocol"
+    },
+    {
+      "path": "./packages/providers"
+    },
+    {
+      "path": "./packages/sandbox"
+    },
+    {
+      "path": "./packages/sdk"
+    },
+    {
+      "path": "./packages/session"
+    },
+    {
+      "path": "./packages/session-store"
+    },
+    {
+      "path": "./packages/skills"
+    },
+    {
+      "path": "./packages/subagent"
+    },
+    {
+      "path": "./packages/system-prompt"
+    },
+    {
+      "path": "./packages/telemetry"
+    },
+    {
+      "path": "./packages/tools"
+    },
+    {
+      "path": "./packages/trust"
+    },
+    {
+      "path": "./packages/ui-kit"
+    },
+    {
+      "path": "./packages/workspace"
+    }
+  ]
+}

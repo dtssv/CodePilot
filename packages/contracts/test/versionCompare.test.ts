@@ -15,7 +15,8 @@ describe("normalizeVersion", () => {
 
 describe("compareVersions", () => {
   it("orders dotted numeric releases numerically, not lexically", () => {
-    // Lexical comparison would order "10" before "9" — the classic update bug.
+    // Lexical comparison would order "10" before "9"; numeric comparison keeps
+    // version ordering semantic.
     expect(compareVersions("1.10.0", "1.9.0")).toBeGreaterThan(0);
     expect(compareVersions("1.9.0", "1.10.0")).toBeLessThan(0);
   });

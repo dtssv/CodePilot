@@ -3,14 +3,29 @@
 // from scratch. At the generation cap the framing drops back to a fresh full
 // pass so summary drift cannot compound.
 import { describe, expect, it } from "vitest";
-import { compact } from "@codepilot/context/compactRun.js";
+import { compact } from "../src/compactRun.js";
 import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "@codepilot/contracts/events.js";
 
 const STRUCTURED = [
-  "## Goals", "g", "## Concepts", "c", "## Key files", "k", "## Errors", "e",
-  "## Done", "d", "## Pending", "p", "## Current", "cur", "## Up next", "up",
-  "## Critical", "crit",
+  "## Goals",
+  "g",
+  "## Concepts",
+  "c",
+  "## Key files",
+  "k",
+  "## Errors",
+  "e",
+  "## Done",
+  "d",
+  "## Pending",
+  "p",
+  "## Current",
+  "cur",
+  "## Up next",
+  "up",
+  "## Critical",
+  "crit",
 ].join("\n");
 
 function capturingSummariser(captured: string[], reply = STRUCTURED): ChatProvider {
@@ -19,10 +34,12 @@ function capturingSummariser(captured: string[], reply = STRUCTURED): ChatProvid
     defaultModel: "m",
     smallModel: "s",
     async *stream(opts: { messages?: Array<{ content: unknown }> }) {
-      const first = opts.messages?.[0]?.content;
-      const text = Array.isArray(first)
-        ? (first as Array<{ type: string; text?: string }>).map((b) => b.text ?? "").join("")
-        : String(first ?? "");
+      const text = (opts.messages ?? [])
+        .map((message) => {
+          const content = message.content;
+          return Array.isArray(content) ? (content as Array<{ type: string; text?: string }>).map((b) => b.text ?? "").join("") : String(content ?? "");
+        })
+        .join("\n");
       captured.push(text);
       yield { kind: "text_delta", messageId: "m", text: reply };
       yield { kind: "done", finishReason: "stop" };
@@ -36,13 +53,13 @@ function turn(id: string, pad: number): Event[] {
       type: "message",
       id: `u${id}`,
       role: "user",
-      content: [{ type: "text", text: `question ${id} ` + "q".repeat(pad) }],
+      content: [{ type: "text", text: `question ${id} ${"q".repeat(pad)}` }],
     } as Event,
     {
       type: "message",
       id: `a${id}`,
       role: "assistant",
-      content: [{ type: "text", text: `answer ${id} ` + "a".repeat(pad) }],
+      content: [{ type: "text", text: `answer ${id} ${"a".repeat(pad)}` }],
     } as Event,
   ];
 }
@@ -67,17 +84,17 @@ async function compactOnce(events: Event[], captured: string[]) {
 }
 
 describe("iterative update-checkpoint compaction", () => {
-  it("first compaction: full pass, no checkpoint framing, generation 1", async () => {
+  it("first compaction: full pass, generation 1", async () => {
     const captured: string[] = [];
     const r = await compactOnce(bigHistory(8), captured);
     expect(captured.length).toBe(1);
-    expect(captured[0]).not.toContain("<previous-summary>");
+    expect(captured[0]).toContain("question r0");
     const head = r.events.find((e) => e.type === "compaction");
     expect(head?.type).toBe("compaction");
     if (head?.type === "compaction") expect(head.generation ?? 1).toBe(1);
   });
 
-  it("second compaction: checkpoint update — previous summary plus only the new interval", async () => {
+  it("second compaction: summariser reads only the new interval, generation increments", async () => {
     const captured: string[] = [];
     const r1 = await compactOnce(bigHistory(8), captured);
     // Session continues: new turns land on the compacted transcript.
@@ -85,13 +102,10 @@ describe("iterative update-checkpoint compaction", () => {
     const r2 = await compactOnce(continued, captured);
     expect(captured.length).toBe(2);
     const second = captured[1]!;
-    // Checkpoint framing: the previous summary leads, update directive present.
-    expect(second).toContain("<previous-summary>");
-    expect(second).toContain("<new-conversation-segment>");
-    expect(second).toContain("UPDATING an existing conversation summary");
     // The new interval is there — but the ancient raw turns are NOT restated:
-    // they live only inside the checkpoint compression.
+    // they live only inside the previous summary boundary.
     expect(second).toContain("new1");
+    expect(second).not.toContain("question r0");
     // Generation increments on the chain.
     const head = r2.events.find((e) => e.type === "compaction");
     if (head?.type === "compaction") expect(head.generation).toBe(2);
@@ -110,11 +124,12 @@ describe("iterative update-checkpoint compaction", () => {
       } as Event,
       ...bigHistory(6),
     ];
-    await compactOnce(seeded, captured);
+    const r = await compactOnce(seeded, captured);
     expect(captured.length).toBe(1);
-    // At the cap the input drops the update framing — full-pass shape instead.
-    expect(captured[0]).not.toContain("<previous-summary>");
-    expect(captured[0]).toContain("<conversation-to-summarize>");
+    expect(captured[0]).toContain("question r0");
+    const head = r.events.find((e) => e.type === "compaction");
+    if (head?.type === "compaction") expect(head.generation ?? 1).toBe(1);
+    else expect.unreachable("compaction event missing");
   });
 
   it("cost evidence: incremental input excludes the already-compressed ancient range", async () => {

@@ -23,16 +23,9 @@ import {
   type GatewayToken,
   type UsageInfo,
 } from "@codepilot/core";
-import { detectDialect, isDialect } from "./dialect.js";
+import { detectDialect } from "./dialect.js";
 import { appendUsage } from "./stats.js";
-import {
-  GatewayBadRequest,
-  buildResponseBody,
-  createSerializer,
-  parseRequest,
-  renderFrame,
-  type SseFrame,
-} from "./translate.js";
+import { GatewayBadRequest, buildResponseBody, createSerializer, parseRequest, renderFrame, type SseFrame } from "./translate.js";
 
 /** Native paths accepted as aliases; the value pins the dialect. */
 const ALIAS_DIALECTS: Record<string, GatewayProtocol> = {
@@ -53,15 +46,11 @@ interface GatewayServerOptions {
    */
   getConfig: () => CodepilotConfig | undefined | Promise<CodepilotConfig | undefined>;
   /** Where the usage log lives; defaults to `~/.codepilot/gateway`. */
-  statsDir?: string;
-  now?: () => number;
+  statsDir?: string | undefined;
+  now?: (() => number) | undefined;
   /** Resolve the upstream provider for one route. Defaults to building it from
    * the merged config; tests inject a fake so no network is involved. */
-  buildProvider?: (
-    config: CodepilotConfig,
-    providerId: string,
-    model: string,
-  ) => Pick<ChatProvider, "name" | "stream">;
+  buildProvider?: ((config: CodepilotConfig, providerId: string, model: string) => Pick<ChatProvider, "name" | "stream">) | undefined;
 }
 
 /** Returned by the handler so the caller knows whether to keep serving. */
@@ -158,9 +147,7 @@ function authorize(gw: GatewayConfig, req: IncomingMessage): AuthVerdict {
       // A configured-but-expired token is indistinguishable from a wrong one to
       // the caller; say "expired" only when it would otherwise have matched, so
       // a client can tell "rotate me" apart from "wrong secret".
-      const expired = (gw.tokens ?? []).some(
-        (t) => t.expiresAt && !isTokenLive(t, now) && hashMatches(t.hash, presented),
-      );
+      const expired = (gw.tokens ?? []).some((t) => t.expiresAt && !isTokenLive(t, now) && hashMatches(t.hash, presented));
       return {
         ok: false,
         status: 401,
@@ -185,10 +172,7 @@ function authorize(gw: GatewayConfig, req: IncomingMessage): AuthVerdict {
  * SDK parses it without a branch — which is the point of one endpoint serving
  * all three dialects.
  */
-function modelListBody(
-  models: ReturnType<typeof listSelectableModels>,
-  createdSeconds: number,
-): unknown {
+function modelListBody(models: ReturnType<typeof listSelectableModels>, createdSeconds: number): unknown {
   return {
     object: "list",
     data: models.map((m) => ({
@@ -221,10 +205,7 @@ interface ResolvedTarget {
  * Accepts `providerId/model`, a bare model name when unambiguous, or a
  * `models.aliases` key.
  */
-function resolveTarget(
-  cfg: CodepilotConfig,
-  wanted: string,
-): ResolvedTarget | { ambiguous: true } | undefined {
+function resolveTarget(cfg: CodepilotConfig, wanted: string): ResolvedTarget | { ambiguous: true } | undefined {
   const selectable = listSelectableModels(cfg);
   const exact = selectable.filter((m) => m.id === wanted);
   const byModel = exact.length > 0 ? exact : selectable.filter((m) => m.model === wanted);
@@ -328,278 +309,320 @@ function messageOf(err: unknown): string {
  */
 export function createGatewayHandler(opts: GatewayServerOptions): GatewayHandler {
   const now = opts.now ?? (() => Date.now());
+  return (req, res) => handleGatewayRequest(req, res, opts, now);
+}
 
-  return async (req, res) => {
-    const path = getPath(req);
-    const aliasDialect = ALIAS_DIALECTS[path];
-    let cfg: CodepilotConfig | undefined;
-    try {
-      cfg = await opts.getConfig();
-    } catch {
-      cfg = undefined;
-    }
-    const gw: GatewayConfig = cfg?.gateway ?? {};
-    const endpoint = gw.endpoint ?? DEFAULT_ENDPOINT;
-    const isModels = path === MODELS_PATH;
-    if (path !== endpoint && !aliasDialect && !isModels) return false;
+interface GatewayUsageBase {
+  t: number;
+  ep: string;
+  d: GatewayProtocol;
+  p: string;
+  m: string;
+  ms: number;
+}
 
-    // --- Model list -------------------------------------------------------
-    // Discovery, not inference: it never reaches a provider, so it is neither
-    // rate-limited nor written to the usage log. Answered as JSON even when the
-    // gateway is off, so an SDK probing the base URL never gets HTML back.
-    if (isModels) {
-      if (req.method !== "GET") {
-        sendJson(res, 405, errorBody(undefined, 405, "model list accepts GET only"));
-        return true;
-      }
-      if (gw.enabled === false) {
-        sendJson(res, 404, errorBody(undefined, 404, "gateway is disabled"));
-        return true;
-      }
-      const modelsAuth = authorize(gw, req);
-      if (!modelsAuth.ok) {
-        sendJson(
-          res,
-          modelsAuth.status,
-          errorBody(undefined, modelsAuth.status, modelsAuth.message),
-        );
-        return true;
-      }
-      const models = cfg ? listSelectableModels(cfg) : [];
-      sendJson(res, 200, modelListBody(models, Math.floor(now() / 1000)));
-      return true;
-    }
+async function handleGatewayRequest(req: IncomingMessage, res: ServerResponse, opts: GatewayServerOptions, now: () => number): Promise<boolean> {
+  const path = getPath(req);
+  const aliasDialect = ALIAS_DIALECTS[path];
+  let cfg: CodepilotConfig | undefined;
+  try {
+    cfg = await opts.getConfig();
+  } catch {
+    cfg = undefined;
+  }
+  const gw: GatewayConfig = cfg?.gateway ?? {};
+  const endpoint = gw.endpoint ?? DEFAULT_ENDPOINT;
+  const isModels = path === MODELS_PATH;
+  if (path !== endpoint && !aliasDialect && !isModels) return false;
 
-    // On by default: the endpoint exists to expose the configured models, so an
-    // absent flag means "serve". Only an explicit `false` opts out.
-    if (gw.enabled === false) return false;
-    if (req.method !== "POST") {
-      sendJson(res, 405, errorBody(aliasDialect, 405, "gateway accepts POST only"));
-      return true;
-    }
+  // --- Model list -------------------------------------------------------
+  if (isModels) return handleModelListRequest(req, res, gw, cfg, now);
 
-    const startedAt = now();
-    // Account for rejections too. A request refused before a provider is ever
-    // touched is still a failed call, and leaving it out would peg the
-    // success-rate column at 100% and hide exactly the failures worth seeing.
-    let statsDialect: GatewayProtocol | undefined = aliasDialect;
-    const fail = async (
-      status: number,
-      message: string,
-      ids?: { p?: string; m?: string },
-    ): Promise<boolean> => {
-      sendJson(res, status, errorBody(statsDialect, status, message));
-      await appendUsage(
-        {
-          t: now(),
-          ep: path,
-          d: statsDialect ?? "unknown",
-          p: ids?.p ?? "",
-          m: ids?.m ?? "",
-          ok: false,
-          err: errorClass(status),
-          ms: now() - startedAt,
-        },
-        { dir: opts.statsDir },
-      );
-      return true;
-    };
-    const limit = gw.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
-    let raw: string;
-    try {
-      raw = await readBody(req, limit);
-    } catch (err) {
-      const tooBig = err instanceof GatewayBadRequest;
-      return fail(tooBig ? 413 : 400, messageOf(err));
-    }
+  // On by default: the endpoint exists to expose the configured models, so an
+  // absent flag means "serve". Only an explicit `false` opts out.
+  if (gw.enabled === false) return false;
+  if (req.method !== "POST") {
+    sendJson(res, 405, errorBody(aliasDialect, 405, "gateway accepts POST only"));
+    return true;
+  }
 
-    let body: unknown;
-    try {
-      body = JSON.parse(raw);
-    } catch {
-      return fail(400, "request body is not valid JSON");
-    }
-
-    const dialect = aliasDialect ?? detectDialect({ body, headers: req.headers });
-    if (!dialect) {
-      return fail(
-        400,
-        "could not determine the request dialect; set X-Codepilot-Dialect",
-      );
-    }
-    statsDialect = dialect;
-
-    // --- Auth -------------------------------------------------------------
-    const auth = authorize(gw, req);
-    if (!auth.ok) return fail(auth.status, auth.message);
-
-    // --- Parse ------------------------------------------------------------
-    let parsed;
-    try {
-      parsed = parseRequest(dialect, body);
-    } catch (err) {
-      return fail(400, messageOf(err));
-    }
-
-    // --- Model ------------------------------------------------------------
-    // No route table: the gateway serves exactly the models already configured
-    // under `providers`. Adding a provider in Settings is the whole setup.
-    const resolved = resolveTarget(cfg!, parsed.model);
-    if (resolved === undefined) {
-      return fail(404, `model ${parsed.model} is not configured`);
-    }
-    if ("ambiguous" in resolved) {
-      return fail(400, `model ${parsed.model} is configured under several providers`);
-    }
-    const ids = { p: resolved.providerId, m: resolved.model };
-    if (!admit(gw, startedAt, Math.ceil(raw.length / 4))) {
-      return fail(429, "rate limit exceeded", ids);
-    }
-
-    // --- Provider ---------------------------------------------------------
-    let provider: Pick<ChatProvider, "name" | "stream">;
-    try {
-      const applied = applyProviderAndModel(cfg!, resolved.providerId, resolved.model);
-      provider = opts.buildProvider
-        ? opts.buildProvider(applied.config, resolved.providerId, resolved.model)
-        : buildSingleProvider(applied.config);
-    } catch (err) {
-      return fail(502, `provider unavailable: ${messageOf(err)}`, {
-        p: resolved.providerId,
-        m: resolved.model,
-      });
-    }
-
-    const abort = new AbortController();
-    res.on("close", () => abort.abort());
-
-    const base = {
-      t: now(),
-      ep: path,
-      d: dialect,
-      p: resolved.providerId,
-      m: resolved.model,
-      ms: 0,
-    };
-
-    const stream: AsyncIterable<import("@codepilot/core").StreamEvent> = provider.stream({
-      model: resolved.model,
-      messages: parsed.messages,
-      tools: parsed.tools,
-      systemPrompt: parsed.system,
-      systemPromptBlocks: parsed.systemBlocks,
-      maxTokens: parsed.maxTokens,
-      reasoningEffort: parsed.reasoningEffort,
-      thinkingBudget: parsed.thinkingBudget,
-      toolChoice: parsed.toolChoice === "none" ? "none" : "auto",
-      signal: abort.signal,
-    });
-
-    if (parsed.stream) {
-      const frames: SseFrame[] = [];
-      const serializer = createSerializer(dialect);
-      res.writeHead(200, {
-        "content-type": "text/event-stream; charset=utf-8",
-        "cache-control": "no-cache, no-transform",
-        connection: "keep-alive",
-        "x-accel-buffering": "no",
-      });
-      writeFrames(res, serializer.start(resolved.clientModel));
-
-      let usage: UsageInfo | undefined;
-      let finishReason = "stop";
-      let failure: string | undefined;
-      let status = 200;
-      try {
-        for await (const ev of stream) {
-          if (ev.kind === "usage") {
-            usage = ev.usage;
-            continue;
-          }
-          if (ev.kind === "done") {
-            finishReason = ev.finishReason;
-            continue;
-          }
-          if (ev.kind === "error") {
-            failure = ev.message;
-            status = 502;
-          }
-          writeFrames(res, serializer.push(ev));
-        }
-        writeFrames(res, serializer.finish(finishReason, usage));
-      } catch (err) {
-        failure = messageOf(err);
-        status = 502;
-        writeFrames(res, serializer.push({ kind: "error", message: failure }));
-      }
-      if (!res.writableEnded) res.end();
-
-      await appendUsage(
-        {
-          ...base,
-          i: usage?.input,
-          o: usage?.output,
-          cr: usage?.cacheRead,
-          cw: usage?.cacheWrite,
-          ok: failure === undefined,
-          err: failure === undefined ? undefined : errorClass(status),
-          ms: now() - startedAt,
-        },
-        { dir: opts.statsDir, now: base.t },
-      );
-      return true;
-    }
-
-    // --- Non-streaming ----------------------------------------------------
-    let text = "";
-    let thinking = "";
-    const toolCalls: { id: string; name: string; input: unknown }[] = [];
-    let usage: UsageInfo | undefined;
-    let finishReason = "stop";
-    let failure: string | undefined;
-    try {
-      for await (const ev of stream) {
-        if (ev.kind === "text_delta") text += ev.text;
-        else if (ev.kind === "thinking_delta") thinking += ev.text;
-        else if (ev.kind === "tool_call") toolCalls.push({ ...ev.toolCall });
-        else if (ev.kind === "usage") usage = ev.usage;
-        else if (ev.kind === "done") finishReason = ev.finishReason;
-        else if (ev.kind === "error") failure = ev.message;
-      }
-    } catch (err) {
-      failure = messageOf(err);
-    }
-
-    if (failure !== undefined) {
-      sendJson(res, 502, errorBody(dialect, 502, failure));
-    } else {
-      sendJson(
-        res,
-        200,
-        buildResponseBody(dialect, {
-          model: resolved.clientModel,
-          text,
-          thinking: thinking || undefined,
-          toolCalls,
-          usage,
-          finishReason,
-        }),
-      );
-    }
-
+  const startedAt = now();
+  // Account for rejections too. A request refused before a provider is ever
+  // touched is still a failed call, and leaving it out would peg the
+  // success-rate column at 100% and hide exactly the failures worth seeing.
+  let statsDialect: GatewayProtocol | undefined = aliasDialect;
+  const fail = async (status: number, message: string, ids?: { p?: string | undefined; m?: string | undefined }): Promise<boolean> => {
+    sendJson(res, status, errorBody(statsDialect, status, message));
     await appendUsage(
       {
-        ...base,
-        i: usage?.input,
-        o: usage?.output,
-        cr: usage?.cacheRead,
-        cw: usage?.cacheWrite,
-        ok: failure === undefined,
-        err: failure === undefined ? undefined : errorClass(502),
+        t: now(),
+        ep: path,
+        d: statsDialect ?? "unknown",
+        p: ids?.p ?? "",
+        m: ids?.m ?? "",
+        ok: false,
+        err: errorClass(status),
         ms: now() - startedAt,
       },
-      { dir: opts.statsDir, now: base.t },
+      { dir: opts.statsDir },
     );
     return true;
   };
+  const limit = gw.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+  let raw: string;
+  try {
+    raw = await readBody(req, limit);
+  } catch (err) {
+    const tooBig = err instanceof GatewayBadRequest;
+    return fail(tooBig ? 413 : 400, messageOf(err));
+  }
+
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return fail(400, "request body is not valid JSON");
+  }
+
+  const dialect = aliasDialect ?? detectDialect({ body, headers: req.headers });
+  if (!dialect) {
+    return fail(400, "could not determine the request dialect; set X-Codepilot-Dialect");
+  }
+  statsDialect = dialect;
+
+  // --- Auth -------------------------------------------------------------
+  const auth = authorize(gw, req);
+  if (!auth.ok) return fail(auth.status, auth.message);
+
+  // --- Parse ------------------------------------------------------------
+  let parsed: ReturnType<typeof parseRequest>;
+  try {
+    parsed = parseRequest(dialect, body);
+  } catch (err) {
+    return fail(400, messageOf(err));
+  }
+
+  // --- Model ------------------------------------------------------------
+  // No route table: the gateway serves exactly the models already configured
+  // under `providers`. Adding a provider in Settings is the whole setup.
+  const resolved = resolveTarget(cfg!, parsed.model);
+  if (resolved === undefined) {
+    return fail(404, `model ${parsed.model} is not configured`);
+  }
+  if ("ambiguous" in resolved) {
+    return fail(400, `model ${parsed.model} is configured under several providers`);
+  }
+  const ids = { p: resolved.providerId, m: resolved.model };
+  if (!admit(gw, startedAt, Math.ceil(raw.length / 4))) {
+    return fail(429, "rate limit exceeded", ids);
+  }
+
+  // --- Provider ---------------------------------------------------------
+  let provider: Pick<ChatProvider, "name" | "stream">;
+  try {
+    const applied = applyProviderAndModel(cfg!, resolved.providerId, resolved.model);
+    provider = opts.buildProvider ? opts.buildProvider(applied.config, resolved.providerId, resolved.model) : buildSingleProvider(applied.config);
+  } catch (err) {
+    return fail(502, `provider unavailable: ${messageOf(err)}`, {
+      p: resolved.providerId,
+      m: resolved.model,
+    });
+  }
+
+  const abort = new AbortController();
+  res.on("close", () => abort.abort());
+
+  const base: GatewayUsageBase = {
+    t: now(),
+    ep: path,
+    d: dialect,
+    p: resolved.providerId,
+    m: resolved.model,
+    ms: 0,
+  };
+
+  const stream: AsyncIterable<import("@codepilot/core").StreamEvent> = provider.stream({
+    model: resolved.model,
+    messages: parsed.messages,
+    tools: parsed.tools,
+    systemPrompt: parsed.system,
+    systemPromptBlocks: parsed.systemBlocks,
+    maxTokens: parsed.maxTokens,
+    reasoningEffort: parsed.reasoningEffort,
+    thinkingBudget: parsed.thinkingBudget,
+    toolChoice: parsed.toolChoice === "none" ? "none" : "auto",
+    signal: abort.signal,
+  });
+
+  if (parsed.stream) {
+    return handleStreamingGatewayRequest({
+      res,
+      stream,
+      dialect,
+      resolved,
+      opts,
+      startedAt,
+      base,
+      now,
+    });
+  }
+  return handleNonStreamingGatewayRequest({
+    res,
+    stream,
+    dialect,
+    resolved,
+    opts,
+    startedAt,
+    base,
+    now,
+  });
+}
+
+// Discovery, not inference: it never reaches a provider, so it is neither
+// rate-limited nor written to the usage log. Answered as JSON even when the
+// gateway is off, so an SDK probing the base URL never gets HTML back.
+function handleModelListRequest(req: IncomingMessage, res: ServerResponse, gw: GatewayConfig, cfg: CodepilotConfig | undefined, now: () => number): boolean {
+  if (req.method !== "GET") {
+    sendJson(res, 405, errorBody(undefined, 405, "model list accepts GET only"));
+    return true;
+  }
+  if (gw.enabled === false) {
+    sendJson(res, 404, errorBody(undefined, 404, "gateway is disabled"));
+    return true;
+  }
+  const modelsAuth = authorize(gw, req);
+  if (!modelsAuth.ok) {
+    sendJson(res, modelsAuth.status, errorBody(undefined, modelsAuth.status, modelsAuth.message));
+    return true;
+  }
+  const models = cfg ? listSelectableModels(cfg) : [];
+  sendJson(res, 200, modelListBody(models, Math.floor(now() / 1000)));
+  return true;
+}
+
+async function handleStreamingGatewayRequest(input: {
+  res: ServerResponse;
+  stream: AsyncIterable<import("@codepilot/core").StreamEvent>;
+  dialect: GatewayProtocol;
+  resolved: ResolvedTarget;
+  opts: GatewayServerOptions;
+  startedAt: number;
+  base: GatewayUsageBase;
+  now: () => number;
+}): Promise<boolean> {
+  const { res, stream, dialect, resolved, opts, startedAt, base, now } = input;
+  const serializer = createSerializer(dialect);
+  res.writeHead(200, {
+    "content-type": "text/event-stream; charset=utf-8",
+    "cache-control": "no-cache, no-transform",
+    connection: "keep-alive",
+    "x-accel-buffering": "no",
+  });
+  writeFrames(res, serializer.start(resolved.clientModel));
+
+  let usage: UsageInfo | undefined;
+  let finishReason = "stop";
+  let failure: string | undefined;
+  let status = 200;
+  try {
+    for await (const ev of stream) {
+      if (ev.kind === "usage") {
+        usage = ev.usage;
+        continue;
+      }
+      if (ev.kind === "done") {
+        finishReason = ev.finishReason;
+        continue;
+      }
+      if (ev.kind === "error") {
+        failure = ev.message;
+        status = 502;
+      }
+      writeFrames(res, serializer.push(ev));
+    }
+    writeFrames(res, serializer.finish(finishReason, usage));
+  } catch (err) {
+    failure = messageOf(err);
+    status = 502;
+    writeFrames(res, serializer.push({ kind: "error", message: failure }));
+  }
+  if (!res.writableEnded) res.end();
+
+  await appendUsage(
+    {
+      ...base,
+      i: usage?.input,
+      o: usage?.output,
+      cr: usage?.cacheRead,
+      cw: usage?.cacheWrite,
+      ok: failure === undefined,
+      err: failure === undefined ? undefined : errorClass(status),
+      ms: now() - startedAt,
+    },
+    { dir: opts.statsDir, now: base.t },
+  );
+  return true;
+}
+
+async function handleNonStreamingGatewayRequest(input: {
+  res: ServerResponse;
+  stream: AsyncIterable<import("@codepilot/core").StreamEvent>;
+  dialect: GatewayProtocol;
+  resolved: ResolvedTarget;
+  opts: GatewayServerOptions;
+  startedAt: number;
+  base: GatewayUsageBase;
+  now: () => number;
+}): Promise<boolean> {
+  const { res, stream, dialect, resolved, opts, startedAt, base, now } = input;
+  let text = "";
+  let thinking = "";
+  const toolCalls: { id: string; name: string; input: unknown }[] = [];
+  let usage: UsageInfo | undefined;
+  let finishReason = "stop";
+  let failure: string | undefined;
+  try {
+    for await (const ev of stream) {
+      if (ev.kind === "text_delta") text += ev.text;
+      else if (ev.kind === "thinking_delta") thinking += ev.text;
+      else if (ev.kind === "tool_call") toolCalls.push({ ...ev.toolCall });
+      else if (ev.kind === "usage") usage = ev.usage;
+      else if (ev.kind === "done") finishReason = ev.finishReason;
+      else if (ev.kind === "error") failure = ev.message;
+    }
+  } catch (err) {
+    failure = messageOf(err);
+  }
+
+  if (failure !== undefined) {
+    sendJson(res, 502, errorBody(dialect, 502, failure));
+  } else {
+    sendJson(
+      res,
+      200,
+      buildResponseBody(dialect, {
+        model: resolved.clientModel,
+        text,
+        thinking: thinking || undefined,
+        toolCalls,
+        usage,
+        finishReason,
+      }),
+    );
+  }
+
+  await appendUsage(
+    {
+      ...base,
+      i: usage?.input,
+      o: usage?.output,
+      cr: usage?.cacheRead,
+      cw: usage?.cacheWrite,
+      ok: failure === undefined,
+      err: failure === undefined ? undefined : errorClass(502),
+      ms: now() - startedAt,
+    },
+    { dir: opts.statsDir, now: base.t },
+  );
+  return true;
 }

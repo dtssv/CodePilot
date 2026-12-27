@@ -95,12 +95,7 @@ function countOccurrences(haystack: string, needle: string): number {
  * the original buffer, and rebuild each replaced span so untouched regions keep
  * their original CR/LF/CRLF bytes. Returns null when there is no match.
  */
-export function replaceViaLfView(
-  source: string,
-  search: string,
-  replace: string,
-  globalReplace: boolean,
-): EditOutcome | null {
+export function replaceViaLfView(source: string, search: string, replace: string, globalReplace: boolean): EditOutcome | null {
   const view = source.replace(/\r\n/g, "\n");
   const searchLf = search.replace(/\r\n/g, "\n");
   const replaceLf = replace.replace(/\r\n/g, "\n");
@@ -111,8 +106,7 @@ export function replaceViaLfView(
   for (const m of source.matchAll(/\r\n/g)) {
     removed.push(m.index! - removed.length);
   }
-  const toSource = (lfOffset: number): number =>
-    lfOffset + removed.filter((at) => at < lfOffset).length;
+  const toSource = (lfOffset: number): number => lfOffset + removed.filter((at) => at < lfOffset).length;
 
   const hits: { start: number; end: number }[] = [];
   let pos = 0;
@@ -165,11 +159,7 @@ export function withRegionEndings(region: string, replacement: string, fallback:
     .join("");
 }
 
-export function findNormalizedLineBlocks(
-  original: string,
-  search: string,
-  normalise: (line: string) => string,
-): { start: number; end: number }[] {
+export function findNormalizedLineBlocks(original: string, search: string, normalise: (line: string) => string): { start: number; end: number }[] {
   const searchLines = splitLinesWithEol(search);
   const lines = splitLinesWithEol(original);
   if (searchLines.length === 0 || searchLines.length > lines.length) return [];
@@ -204,7 +194,11 @@ export function nonOverlappingBlocks(blocks: { start: number; end: number }[]): 
 
 export function applyNormalizedLineBlocks(
   original: string,
-  args: { search: string; replace: string; global_replace?: boolean },
+  args: {
+    search: string;
+    replace: string;
+    global_replace?: boolean | undefined;
+  },
   normalise: (line: string) => string,
   strategy: string,
 ): EditOutcome | null {
@@ -224,12 +218,7 @@ export function applyNormalizedLineBlocks(
     ok: true,
     strategy,
     occurrences: selected.length,
-    message: applyBlockReplacements(
-      original,
-      args.replace,
-      selected,
-      splitLinesWithEol(args.search).at(-1)?.eol.length === 0,
-    ),
+    message: applyBlockReplacements(original, args.replace, selected, splitLinesWithEol(args.search).at(-1)?.eol.length === 0),
   };
 }
 
@@ -237,26 +226,20 @@ export function normaliseLine(s: string): string {
   return s.replace(/\s+$/g, "").replace(/^\s+/g, "");
 }
 
-export function applyBlockReplacements(
-  original: string,
-  replacement: string,
-  blocks: { start: number; end: number }[],
-  preserveFinalEol = true,
-): string {
+export function applyBlockReplacements(original: string, replacement: string, blocks: { start: number; end: number }[], preserveFinalEol = true): string {
   const lines = splitLinesWithEol(original);
   // Apply in reverse so indices stay stable.
   const sorted = [...blocks].sort((a, b) => b.start - a.start);
   for (const b of sorted) {
     const region = lines.slice(b.start, b.end);
-    const fallbackEol =
-      region.find((l) => l.eol.length > 0)?.eol ?? detectLineEnding(original);
+    const fallbackEol = region.find((l) => l.eol.length > 0)?.eol ?? detectLineEnding(original);
     const replacementLines = splitLinesWithEol(replacement);
     const replacementEndsEol = replacementLines[replacementLines.length - 1]!.eol.length > 0;
     const next: LineWithEol[] = replacementLines.map((line, i) => {
       if (i === replacementLines.length - 1 && !replacementEndsEol) {
         return {
           body: line.body,
-          eol: preserveFinalEol ? region[region.length - 1]?.eol ?? "" : "",
+          eol: preserveFinalEol ? (region[region.length - 1]?.eol ?? "") : "",
         };
       }
       return { body: line.body, eol: region[i]?.eol || fallbackEol };
@@ -273,19 +256,12 @@ export function lineDelta(before: string, after: string): { added: number; remov
   return b >= a ? { added: b - a, removed: 0 } : { added: 0, removed: a - b };
 }
 
-export function rangesOverlap(
-  a: { start: number; end: number },
-  b: { start: number; end: number },
-): boolean {
+export function rangesOverlap(a: { start: number; end: number }, b: { start: number; end: number }): boolean {
   return a.start < b.end && b.start < a.end;
 }
 
 /** Map line-index blocks to byte ranges on `original` (split on \\r?\\n). */
-export function lineBlocksToByteRanges(
-  original: string,
-  blocks: { start: number; end: number }[],
-  includeFinalEol = false,
-): { start: number; end: number }[] {
+export function lineBlocksToByteRanges(original: string, blocks: { start: number; end: number }[], includeFinalEol = false): { start: number; end: number }[] {
   const lines = splitLinesWithEol(original);
   const starts: number[] = [];
   let off = 0;
@@ -297,9 +273,7 @@ export function lineBlocksToByteRanges(
     const start = starts[b.start] ?? original.length;
     const last = Math.max(b.start, b.end - 1);
     const endLine = lines[last];
-    const end = endLine
-      ? (starts[last] ?? 0) + endLine.body.length + (includeFinalEol ? endLine.eol.length : 0)
-      : start;
+    const end = endLine ? (starts[last] ?? 0) + endLine.body.length + (includeFinalEol ? endLine.eol.length : 0) : start;
     return { start, end };
   });
 }

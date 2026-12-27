@@ -1,16 +1,18 @@
+// biome-ignore-all lint/suspicious/noArrayIndexKey: positional rendered rows have no stable id; index preserves display order
 /**
  * Tool, band, diff, shell, and subagent row renderers. Split from TranscriptView.tsx.
  */
 
-import React from "react";
 import { Box, useStdout } from "ink";
+import React from "react";
+import { t } from "../i18n.js";
+import { tokenizeLine } from "./highlight.js";
 import { Text } from "./safeText.js";
 import { type SubagentRun, type ToolRow } from "./state.js";
-import { color, formatDuration, glyph, oneLine } from "./theme.js";
-import { tokenizeLine } from "./highlight.js";
-import { agentType, bashCommand, conclusionLines, editDiff, resultPreview, toolLabel, toolSubject } from "./toolDisplay.js";
 import { padToWidth, stripAnsi, textWidth, truncateToWidth, wrapLine } from "./textWidth.js";
-import { SYNTAX_COLOR, StatusDot, elapsed, useTick } from "./transcriptMessageItems.js";
+import { color, formatDuration, glyph, oneLine } from "./theme.js";
+import { agentType, bashCommand, conclusionLines, editDiff, resultPreview, toolLabel, toolSubject } from "./toolDisplay.js";
+import { elapsed, StatusDot, SYNTAX_COLOR, useTick } from "./transcriptMessageItems.js";
 
 export function ShellCommand({ command, maxLines }: { command: string; maxLines?: number }): React.ReactElement {
   const { stdout } = useStdout();
@@ -52,7 +54,7 @@ export function ShellCommand({ command, maxLines }: { command: string; maxLines?
           </Text>
         );
       })}
-      {hiddenRows > 0 ? <Text color={color.faint}>  … {hiddenRows} more lines</Text> : null}
+      {hiddenRows > 0 ? <Text color={color.faint}> … {hiddenRows} more lines</Text> : null}
     </Box>
   );
 }
@@ -61,7 +63,7 @@ export function ShellCommand({ command, maxLines }: { command: string; maxLines?
 function Result({ children }: { children: React.ReactNode }): React.ReactElement {
   return (
     <Box flexDirection="row" paddingLeft={2}>
-      <Text color={color.faint}>⎿  </Text>
+      <Text color={color.faint}>⎿ </Text>
       <Box flexDirection="column" flexGrow={1} flexShrink={1}>
         {children}
       </Box>
@@ -93,22 +95,16 @@ export function BandRow({ segs, width }: { segs: readonly BandSeg[]; width: numb
 
 /** Output lines continued on the command panel's surface: the whole tool call
  * (command + result) reads as one card instead of floating text. */
-export function BandLines({
-  lines,
-  tone,
-  maxLines,
-}: {
-  lines: readonly string[];
-  tone?: string;
-  maxLines?: number;
-}): React.ReactElement {
+export function BandLines({ lines, tone, maxLines }: { lines: readonly string[]; tone?: string; maxLines?: number }): React.ReactElement {
   const { stdout } = useStdout();
   const width = Math.max(20, (stdout.columns || 80) - 1);
   const bg = color.surface;
   const inner = width - 2;
   const visual: string[] = [];
   lines.forEach((line) => {
-    wrapLine(stripAnsi(line).replace(/\t/g, "    "), inner).forEach((piece) => visual.push(piece));
+    wrapLine(stripAnsi(line).replace(/\t/g, "    "), inner).forEach((piece) => {
+      visual.push(piece);
+    });
   });
   const shown = maxLines !== undefined ? visual.slice(0, maxLines) : visual;
   const hidden = visual.length - shown.length;
@@ -126,7 +122,7 @@ export function BandLines({
           </Text>
         );
       })}
-      {hidden > 0 ? <Text color={color.faint}>  +{hidden} more</Text> : null}
+      {hidden > 0 ? <Text color={color.faint}> +{hidden} more</Text> : null}
     </Box>
   );
 }
@@ -142,17 +138,12 @@ function DiffLines({ diff }: { diff: { lines: readonly { sign: string; text: str
         const bg = l.sign === "+" ? color.diffAddedBg : l.sign === "-" ? color.diffRemovedBg : undefined;
         const body = truncateToWidth(`${l.sign} ${l.text}`, width);
         return (
-          <Text
-            key={i}
-            color={l.sign === "+" ? color.add : l.sign === "-" ? color.remove : color.faint}
-            backgroundColor={bg}
-            wrap="truncate-end"
-          >
+          <Text key={i} color={l.sign === "+" ? color.add : l.sign === "-" ? color.remove : color.faint} backgroundColor={bg} wrap="truncate-end">
             {bg ? padToWidth(body, width) : body}
           </Text>
         );
       })}
-      {diff.hidden > 0 ? <Text color={color.faint}>  +{diff.hidden} more</Text> : null}
+      {diff.hidden > 0 ? <Text color={color.faint}> +{diff.hidden} more</Text> : null}
     </Box>
   );
 }
@@ -209,10 +200,15 @@ export function ToolHeader({
             </Text>
           </Box>
         ) : null}
-        {tool.added ? <Text color={color.add}>  +{tool.added}</Text> : null}
+        {tool.added ? <Text color={color.add}> +{tool.added}</Text> : null}
         {tool.removed ? <Text color={color.remove}> −{tool.removed}</Text> : null}
       </Box>
-      {took ? <Text color={color.faint}> {glyph.dot} {took}</Text> : null}
+      {took ? (
+        <Text color={color.faint}>
+          {" "}
+          {glyph.dot} {took}
+        </Text>
+      ) : null}
       {collapsible ? (
         <Text color={color.faint}>
           {"  "}
@@ -257,17 +253,7 @@ export function isCollapsible(tool: ToolRow): boolean {
   return lines > 4;
 }
 
-function ToolBody({
-  tool,
-  live,
-  open,
-  runsNested = false,
-}: {
-  tool: ToolRow;
-  live: boolean;
-  open: boolean;
-  runsNested?: boolean;
-}): React.ReactElement | null {
+function ToolBody({ tool, live, open, runsNested = false }: { tool: ToolRow; live: boolean; open: boolean; runsNested?: boolean }): React.ReactElement | null {
   if (tool.category === "task" || (tool.subagents?.length ?? 0) > 0) {
     // Nested rows already print every run below this header; repeating them here
     // is what made one delegation read as three identical objectives.
@@ -280,9 +266,7 @@ function ToolBody({
     // largest string member, so a minutes-long write is visible progress.
     const stream = tool.inputStream;
     if (!stream) return null;
-    const size = stream.content
-      ? `${stream.content.chars.toLocaleString()} chars · ${stream.content.lines} lines`
-      : `${stream.bytes.toLocaleString()} chars`;
+    const size = stream.content ? `${stream.content.chars.toLocaleString()} chars · ${stream.content.lines} lines` : `${stream.bytes.toLocaleString()} chars`;
     const tailLines = stream.content?.tail.split("\n").filter((l) => l.length > 0) ?? [];
     return (
       <Result>
@@ -307,9 +291,7 @@ function ToolBody({
       const shown = lines.slice(-8);
       return (
         <Result>
-          {preview.truncated ? (
-            <Text color={color.faint}>(output truncated — showing end)</Text>
-          ) : null}
+          {preview.truncated ? <Text color={color.faint}>{t("(output truncated — showing end)")}</Text> : null}
           {lines.length > shown.length ? <Text color={color.faint}>…</Text> : null}
           {shown.map((line, i) => (
             <Text key={i} color={color.faint} wrap="truncate-end">
@@ -328,9 +310,7 @@ function ToolBody({
   if ((tool.category === "edit" || tool.category === "write") && tool.status === "ok") {
     const diff = editDiff(tool, open ? 200 : 3);
     if (diff.lines.length === 0) return null;
-    return (
-      <DiffLines diff={diff} />
-    );
+    return <DiffLines diff={diff} />;
   }
   const preview = resultPreview(tool, open ? 200 : 4);
   if (preview.lines.length === 0) return null;
@@ -344,29 +324,20 @@ function stepLine(step: ToolRow): string {
   return `${toolLabel(step)}${subject ? `  ${oneLine(subject, 90)}` : ""}`;
 }
 
-function SubagentBody({
-  tool,
-  live,
-  open,
-}: {
-  tool: ToolRow;
-  live: boolean;
-  open: boolean;
-}): React.ReactElement | null {
+function SubagentBody({ tool, live, open }: { tool: ToolRow; live: boolean; open: boolean }): React.ReactElement | null {
   const runs = tool.subagents ?? [];
   if (runs.length === 0) {
     if (tool.status === "running") {
       return live ? (
         <Result>
-          <Text color={color.faint}>starting sub-agent…</Text>
+          <Text color={color.faint}>{t("starting sub-agent…")}</Text>
         </Result>
       ) : null;
     }
     const preview = resultPreview({ ...tool, category: "other" }, 3);
     // No run details (e.g. a backfilled session): the report body is still
     // readable, but its JSON findings must not print as raw braces.
-    const fallback =
-      tool.name === "task" || tool.name === "team" ? conclusionLines(tool.resultText, 12).slice(0, 3) : preview.lines;
+    const fallback = tool.name === "task" || tool.name === "team" ? conclusionLines(tool.resultText, 12).slice(0, 3) : preview.lines;
     return fallback.length > 0 ? (
       <Result>
         {fallback.map((l, i) => (
@@ -427,7 +398,11 @@ export function SubagentRunView({
     return (
       <Box flexDirection="row">
         <Text color={stateColor}>{focused ? "▸ " : "◇ "}</Text>
-        {multi ? <Text bold color={color.info}>#{(run.runSeq ?? run.index + 1)} </Text> : null}
+        {multi ? (
+          <Text bold color={color.info}>
+            #{run.runSeq ?? run.index + 1}{" "}
+          </Text>
+        ) : null}
         <Box flexGrow={1} flexShrink={1} marginRight={1}>
           <Text wrap="truncate-end" color={color.textMuted}>
             {oneLine(run.objective.replace(/\s+/g, " ").trim(), 60)}
@@ -447,16 +422,18 @@ export function SubagentRunView({
           and the whole width; state and cost move to a right-aligned tail. */}
       <Box flexDirection="row">
         <Text color={focused ? color.accent : stateColor}>{focused ? "▸ " : "◇ "}</Text>
-        {multi ? <Text bold color={color.info}>#{(run.runSeq ?? run.index + 1)} </Text> : null}
+        {multi ? (
+          <Text bold color={color.info}>
+            #{run.runSeq ?? run.index + 1}{" "}
+          </Text>
+        ) : null}
         <Box flexGrow={1} flexShrink={1} marginRight={1}>
           <Text bold={focused} wrap="truncate-end">
             {run.objective.replace(/\s+/g, " ").trim()}
           </Text>
         </Box>
         <Text color={color.faint}>
-          <Text color={stateColor}>{stateWord}</Text>
-          {" "}
-          {run.steps.length} {run.steps.length === 1 ? "step" : "steps"}
+          <Text color={stateColor}>{stateWord}</Text> {run.steps.length} {run.steps.length === 1 ? "step" : "steps"}
           {ms >= 100 ? ` ${glyph.dot} ${formatDuration(ms)}` : ""}
           {run.background ? ` ${glyph.dot} bg` : ""}
           {drillable ? (focused ? ` ${glyph.dot} ↵ open` : ` ${glyph.dot} ↵`) : ""}
@@ -465,7 +442,7 @@ export function SubagentRunView({
       {/* A hairline gutter ties the steps to the run without another indent
           level, and keeps sibling runs visibly separate. */}
       <Box flexDirection="column">
-        {hidden > 0 ? <Text color={color.faint}>  … {hidden} earlier steps</Text> : null}
+        {hidden > 0 ? <Text color={color.faint}> … {hidden} earlier steps</Text> : null}
         {shown.map((s) => {
           const open = s.status === "running" && run.state === "running";
           const mark = open ? "◌" : s.status === "error" ? glyph.fail : s.status === "running" ? glyph.dot : glyph.ok;
@@ -486,7 +463,12 @@ export function SubagentRunView({
           <BandRow
             key={`p${i}`}
             width={bandWidth}
-            segs={[{ text: `  ${truncateToWidth(l, bandWidth - 2)}`, color: run.state === "running" ? color.faint : undefined }]}
+            segs={[
+              {
+                text: `  ${truncateToWidth(l, bandWidth - 2)}`,
+                color: run.state === "running" ? color.faint : undefined,
+              },
+            ]}
           />
         ))}
       </Box>

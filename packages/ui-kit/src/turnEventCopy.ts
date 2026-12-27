@@ -20,7 +20,7 @@ import type { Event } from "@codepilot/contracts/events.js";
 
 export interface CopyTemplate {
   template: string;
-  params?: Record<string, string | number>;
+  params?: Record<string, string | number> | undefined;
 }
 
 /** Interpolate `{placeholder}` markers — the one interpolation pattern every
@@ -28,9 +28,7 @@ export interface CopyTemplate {
  * missing value is visible in development instead of silently blank. */
 export function formatCopy(template: string, params?: Record<string, string | number>): string {
   if (!params) return template;
-  return template.replace(/\{(\w+)\}/g, (raw, key: string) =>
-    params[key] !== undefined ? String(params[key]) : raw,
-  );
+  return template.replace(/\{(\w+)\}/g, (raw, key: string) => (params[key] !== undefined ? String(params[key]) : raw));
 }
 
 type AttemptEvent = Extract<Event, { type: "attempt" }>;
@@ -68,12 +66,12 @@ export function attemptRowCopy(a: AttemptEvent): CopyTemplate {
     case "retry":
       if (a.shrinkStep) {
         return kept
-          ? { template: `${cause} — retrying with a smaller request; completed work is kept` }
+          ? {
+              template: `${cause} — retrying with a smaller request; completed work is kept`,
+            }
           : { template: `${cause} — retrying with a smaller request` };
       }
-      return kept
-        ? { template: `${cause} — retrying; completed work is kept` }
-        : { template: `${cause} — retrying` };
+      return kept ? { template: `${cause} — retrying; completed work is kept` } : { template: `${cause} — retrying` };
     case "sealed":
       // A tool had already started when the attempt died, so its results are
       // kept and the turn continues around them — the reassurance is the copy.
@@ -116,11 +114,7 @@ export function retryRowCopy(input: { attempt: number; maxAttempts: number; dela
   const waitS = Math.max(1, Math.round(input.delayMs / 1000));
   const params = { n: input.attempt, max: input.maxAttempts, s: waitS };
   if (input.delayMs > 0) {
-    return cause
-      ? { template: `${cause} — retrying in {s}s ({n} of {max})`, params }
-      : { template: `Retrying in {s}s ({n} of {max})`, params };
+    return cause ? { template: `${cause} — retrying in {s}s ({n} of {max})`, params } : { template: `Retrying in {s}s ({n} of {max})`, params };
   }
-  return cause
-    ? { template: `${cause} — retrying ({n} of {max})`, params }
-    : { template: `Retrying ({n} of {max})`, params };
+  return cause ? { template: `${cause} — retrying ({n} of {max})`, params } : { template: `Retrying ({n} of {max})`, params };
 }

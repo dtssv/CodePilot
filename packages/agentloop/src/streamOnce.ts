@@ -2,18 +2,13 @@
 // Volatile per-turn context rides a trailing system-role message so the
 // conversation prefix stays byte-stable for implicit prompt caches.
 
-import type {
-  ChatProvider,
-  ProviderMessage,
-  ProviderToolDef,
-  StreamChatOptions,
-  StreamEvent,
-} from "@codepilot/contracts/chatProvider.js";
-import { boundProviderCall, boundWireModel } from "./providerCall.js";
-import { lookupModelReasoning, wireForEntry } from "@codepilot/providers/modelReasoning.js";
+import { splitCachedSystemPrompt } from "@codepilot/context/geometry.js";
 import { capabilitiesForModel, lookupContextWindow } from "@codepilot/context/tokens.js";
+import type { ChatProvider, ProviderMessage, ProviderToolDef, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
+import type { AgentDeps } from "@codepilot/kernel/agentTypes.js";
+import { lookupModelReasoning, wireForEntry } from "@codepilot/providers/modelReasoning.js";
 import { fitOutputBudgetToInput } from "./inputFit.js";
-import type { AgentDeps } from "@codepilot/agentkernel/types.js";
+import { boundProviderCall, boundWireModel } from "./providerCall.js";
 
 // Provider streaming
 // ---------------------------------------------------------------------------
@@ -39,31 +34,31 @@ export async function* streamOnce(
   tools: ProviderToolDef[],
   messageId: string,
   extra: {
- /** Fresh per-turn context (live plan when one exists + progress). Replaces
- * a prompt-start `<plan>` block when present; otherwise appended. */
-    liveContext?: string;
-    onRetry?: StreamChatOptions["onRetry"];
-    onRateLimit?: StreamChatOptions["onRateLimit"];
- /** Tool-call policy for this turn (see StreamChatOptions.toolChoice). */
-    toolChoice?: StreamChatOptions["toolChoice"];
- /** Per-request mid-stream steer signal (see AgentDeps.getSteerSignal). */
-    steerSignal?: AbortSignal;
- /**
-  * Tool-lock / wrap-up instruction. Appended as a trailing
-  * `user` message AFTER `<runtime_context>` so system + tools + history keep a
-  * byte-stable cached prefix; only this suffix (and `toolChoice:"none"`) change.
-  * Not persisted to the event log.
-  */
-    trailingUser?: string;
- /** Recovery-only override: omit effort controls and force token-budgeted
-  * thinking off for this one stream. Used after the model spent the whole
-  * output ceiling before producing any visible answer or tool call. */
-    disableReasoning?: boolean;
- /** Witness callback for the exact wire request object, invoked once per
-  * stream initiation before consumption begins. A returned promise is awaited
-  * before the provider stream is opened so durable request-input evidence can
-  * be ordered ahead of every event caused by that request. */
-    onWireRequest?: (opts: StreamChatOptions, provenance: WireRequestProvenance) => void | Promise<void>;
+    /** Fresh per-turn context (live plan when one exists + progress). Replaces
+     * a prompt-start `<plan>` block when present; otherwise appended. */
+    liveContext?: string | undefined;
+    onRetry?: StreamChatOptions["onRetry"] | undefined;
+    onRateLimit?: StreamChatOptions["onRateLimit"] | undefined;
+    /** Tool-call policy for this turn (see StreamChatOptions.toolChoice). */
+    toolChoice?: StreamChatOptions["toolChoice"] | undefined;
+    /** Per-request mid-stream steer signal (see AgentDeps.getSteerSignal). */
+    steerSignal?: AbortSignal | undefined;
+    /**
+     * Tool-lock / wrap-up instruction. Appended as a trailing
+     * `user` message AFTER `<runtime_context>` so system + tools + history keep a
+     * byte-stable cached prefix; only this suffix (and `toolChoice:"none"`) change.
+     * Not persisted to the event log.
+     */
+    trailingUser?: string | undefined;
+    /** Recovery-only override: omit effort controls and force token-budgeted
+     * thinking off for this one stream. Used after the model spent the whole
+     * output ceiling before producing any visible answer or tool call. */
+    disableReasoning?: boolean | undefined;
+    /** Witness callback for the exact wire request object, invoked once per
+     * stream initiation before consumption begins. A returned promise is awaited
+     * before the provider stream is opened so durable request-input evidence can
+     * be ordered ahead of every event caused by that request. */
+    onWireRequest?: ((opts: StreamChatOptions, provenance: WireRequestProvenance) => void | Promise<void>) | undefined;
   } = {},
 ): AsyncIterable<StreamEvent> {
   const sys = deps.systemPrompt;
@@ -73,28 +68,19 @@ export async function* streamOnce(
   // IMPORTANT: do NOT fold `dynamicSuffix` into the system block — older
   // callers (plugin runtimes) still append per-turn notes there, and the
   // pre-split contract was `perTurn = volatileSuffix ?? dynamicSuffix`.
-  const systemBlocks = sys
-    ? [sys.staticPrefix, sys.stableContext].filter(
-        (p): p is string => typeof p === "string" && p.trim().length > 0,
-      )
-    : undefined;
-  const systemBlock = systemBlocks && systemBlocks.length > 0
-    ? systemBlocks.join(sys!.staticPrefix.endsWith("\n") ? "\n" : "\n\n")
-    : undefined;
+  const cachedSystem = splitCachedSystemPrompt(sys);
+  const systemBlocks = cachedSystem.systemPromptBlocks;
+  const systemBlock = cachedSystem.systemPrompt;
   // Per-turn tail = volatile context (now + plan + session notes).
   // Fall back to `dynamicSuffix` for older callers that don't set volatileSuffix
   // (and that have not already placed content in stableContext).
-  let perTurn =
-    sys?.volatileSuffix ??
-    (sys?.stableContext ? undefined : sys?.dynamicSuffix);
+  let perTurn = sys?.volatileSuffix ?? (sys?.stableContext ? undefined : sys?.dynamicSuffix);
   // Not gated on sys: a session without a configured system prompt must not
   // silently drop policy notices — the merge below is sys-independent.
   if (extra.liveContext) {
     const live = extra.liveContext.trim();
     if (live.length > 0) {
-      perTurn = perTurn?.includes("<plan>")
-        ? perTurn.replace(/<plan>[\s\S]*?<\/plan>/, () => live)
-        : `${perTurn ? `${perTurn}\n\n` : ""}${live}`;
+      perTurn = perTurn?.includes("<plan>") ? perTurn.replace(/<plan>[\s\S]*?<\/plan>/, () => live) : `${perTurn ? `${perTurn}\n\n` : ""}${live}`;
     }
   }
   // Runtime context is harness-injected per-turn state. Append it AFTER the
@@ -104,20 +90,26 @@ export async function* streamOnce(
   //   2) implicit prefix caches keep hitting on the whole history — only this
   //      trailing note changes between turns.
   // OpenAI keeps demoted runtime as its own trailing user (no merge into the
-  // prior turn). Anthropic peels `<runtime_context>` into an uncached system
-  // tail so it never rewrites the preceding tool_results user message.
+  // prior turn). Anthropic peels `<runtime_context>` into an uncached trailing
+  // user message so `system` stays byte-stable.
   const suffixMessages: ProviderMessage[] = [];
   const dynamicSuffix = perTurn;
   if (dynamicSuffix && dynamicSuffix.trim().length > 0) {
     const note = `<runtime_context>\n${dynamicSuffix}\n</runtime_context>`;
-    suffixMessages.push({ role: "system", content: [{ type: "text", text: note }] });
+    suffixMessages.push({
+      role: "system",
+      content: [{ type: "text", text: note }],
+    });
   }
   // Wrap-up / tool-lock directive rides a trailing user turn — never folded
   // into runtime_context — so locking tools does not rewrite the cached
   // conversation prefix.
   const trailing = extra.trailingUser?.trim();
   if (trailing) {
-    suffixMessages.push({ role: "user", content: [{ type: "text", text: trailing }] });
+    suffixMessages.push({
+      role: "user",
+      content: [{ type: "text", text: trailing }],
+    });
   }
   const effectiveMessages = suffixMessages.length > 0 ? [...messages, ...suffixMessages] : messages;
   void messageId;
@@ -134,9 +126,7 @@ export async function* streamOnce(
   // How this model accepts the level (plain effort field / token budget /
   // toggle) comes from the remote `model-reasoning` catalog. A model with no
   // row leaves this undefined and each adapter keeps its historical default.
-  const reasoningWire = preparedCall
-    ? preparedCall.defaults.reasoningWire
-    : wireForEntry(lookupModelReasoning(model));
+  const reasoningWire = preparedCall ? preparedCall.defaults.reasoningWire : wireForEntry(lookupModelReasoning(model));
   const wireRequest: StreamChatOptions = {
     model,
     messages: effectiveMessages,
@@ -145,19 +135,11 @@ export async function* streamOnce(
     systemPromptBlocks: systemBlocks,
     signal: streamSignal,
     maxTokens: preparedCall?.defaults.maxTokens ?? deps.config.maxTokens,
-    ...(preparedCall?.defaults.maxOutputTokens !== undefined
-      ? { maxOutputTokens: preparedCall.defaults.maxOutputTokens }
-      : {}),
-    reasoningEffort: extra.disableReasoning
-      ? undefined
-      : (preparedCall?.defaults.reasoningEffort ?? deps.config.reasoningEffort),
-    thinkingBudget: extra.disableReasoning
-      ? 0
-      : (preparedCall?.defaults.thinkingBudget ?? deps.config.thinkingBudget),
+    ...(preparedCall?.defaults.maxOutputTokens !== undefined ? { maxOutputTokens: preparedCall.defaults.maxOutputTokens } : {}),
+    reasoningEffort: extra.disableReasoning ? undefined : (preparedCall?.defaults.reasoningEffort ?? deps.config.reasoningEffort),
+    thinkingBudget: extra.disableReasoning ? 0 : (preparedCall?.defaults.thinkingBudget ?? deps.config.thinkingBudget),
     reasoningWire,
     promptCacheKey: deps.promptCacheKey,
-    contextManagement: deps.contextManagement,
-    nativePrefix: deps.nativePrefix,
     responseFormat: deps.responseFormat,
     onRetry: extra.onRetry,
     onRateLimit: extra.onRateLimit,
@@ -189,9 +171,7 @@ export async function* streamOnce(
 /** Combine abort signals so the result aborts when any input aborts. Returns
  * the single defined signal when only one is present, or undefined when none
  * are. */
-function combineAbortSignals(
-  ...signals: Array<AbortSignal | undefined>
-): AbortSignal | undefined {
+function combineAbortSignals(...signals: Array<AbortSignal | undefined>): AbortSignal | undefined {
   const present = signals.filter((s): s is AbortSignal => s !== undefined);
   if (present.length === 0) return undefined;
   if (present.length === 1) return present[0];

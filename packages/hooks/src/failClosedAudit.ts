@@ -10,18 +10,16 @@ import type { HooksConfig } from "@codepilot/contracts/hooks.js";
  * where failure behavior is security-relevant. Notification-grade events
  * (warnings only) never need the declaration. */
 const DECISION_GATE_EVENTS = ["PreToolUse", "UserPromptSubmit", "PreCompact"] as const;
-type DecisionGateEvent = (typeof DECISION_GATE_EVENTS)[number];
 
 interface UndeclaredHook {
   event: string;
-  matcher?: string;
-  command?: string;
+  matcher?: string | undefined;
+  command?: string | undefined;
 }
 
-/** Decision-gate hook entries whose failure behavior rides the flipped
- * fail-closed default undeclared: no entry-level `failClosed`, no event-level
- * `failPolicy` coverage. Observer-mode entries are excluded — they cannot
- * affect outcomes regardless. */
+/** Decision-gate hook entries that rely on the fail-closed default without
+ * declaring it: no entry-level `failClosed`, no event-level `failPolicy`
+ * coverage. Observer-mode entries are excluded — they cannot affect outcomes. */
 export function undeclaredFailClosedHooks(config: HooksConfig | undefined): UndeclaredHook[] {
   if (!config) return [];
   const out: UndeclaredHook[] = [];
@@ -31,7 +29,12 @@ export function undeclaredFailClosedHooks(config: HooksConfig | undefined): Unde
     if (!Array.isArray(entries)) continue;
     for (const entry of entries) {
       if (!entry || typeof entry !== "object") continue;
-      const e = entry as { failClosed?: boolean; mode?: string; matcher?: string; command?: string };
+      const e = entry as {
+        failClosed?: boolean | undefined;
+        mode?: string | undefined;
+        matcher?: string | undefined;
+        command?: string | undefined;
+      };
       if (e.mode === "observer") continue;
       if (e.failClosed !== undefined) continue;
       out.push({

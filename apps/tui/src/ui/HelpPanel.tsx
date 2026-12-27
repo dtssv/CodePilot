@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noArrayIndexKey: positional rendered rows have no stable id; index preserves display order
 /**
  * Full-screen help panel: the key map, general conventions, and the command
  * catalog.
@@ -11,16 +12,17 @@
  * anchored at the top of the screen while the panel is open, so a mouse row maps
  * straight onto a layout row with no scroll bookkeeping.
  */
-import React from "react";
-import { Box, useInput } from "ink";
-import { Text } from "./safeText.js";
 
-import { helpSections, type CommandInfo } from "./commands.js";
-import { KEYMAP, displayKeys } from "./keymap.js";
+import { Box, useInput } from "ink";
+import React from "react";
+import { t } from "../i18n.js";
+import { type CommandInfo, helpSections } from "./commands.js";
+import { displayKeys, KEYMAP } from "./keymap.js";
 import { isEscape } from "./keys.js";
 import { onTermMouse, type TermMouseEvent } from "./mouse.js";
+import { Text } from "./safeText.js";
+import { textWidth, truncateToWidth, wrapLine } from "./textWidth.js";
 import { color, glyph } from "./theme.js";
-import { truncateToWidth, textWidth, wrapLine } from "./textWidth.js";
 
 export type HelpPage = "help" | "general" | "commands";
 
@@ -43,47 +45,49 @@ const COMMAND_GAP = 2;
 
 const SHORTCUT_GROUPS = KEYMAP;
 
-const GENERAL: readonly { title: string; lines: readonly string[] }[] = [
-  {
-    title: "What this is",
-    lines: [
-      "CodePilot runs a coding agent in your terminal. It reads and edits files and",
-      "runs shell commands on your behalf; every session is stored as an append-only",
-      "JSONL transcript you can resume later.",
-    ],
-  },
-  {
-    title: "Modes",
-    lines: [
-      "chat    read-only questions and answers; no edits, no shell",
-      "plan    read-only research that produces a plan",
-      "agent   full autonomy (default)",
-    ],
-  },
-  {
-    title: "Permissions",
-    lines: [
-      "ask       prompt before every tool call",
-      "auto-edit approve file edits, prompt for the rest",
-      "yolo      never prompt (only in sandboxes you trust)",
-      "auto      classifier approves benign calls, prompts for risky ones",
-      "dont-ask  refuse anything that would need a prompt",
-    ],
-  },
-  {
-    title: "Configuration",
-    lines: [
-      "Presets bundle a permission mode with the sandbox policy: safe, standard,",
-      "full-access, supervised-auto. Switch with /preset.",
-      "",
-      "Settings live in ~/.codepilot/config.json. Project instructions are read from",
-      "AGENTS.md (or CODEPILOT.md) in the working directory and its parents.",
-      "",
-      "Custom commands are Markdown files under .codepilot/commands/ and run as",
-      "/<name>; they are not listed on the Commands page.",
-    ],
-  },
-];
+function generalSections(): readonly { title: string; lines: readonly string[] }[] {
+  return [
+    {
+      title: t("What this is"),
+      lines: [
+        t("CodePilot runs a coding agent in your terminal. It reads and edits files and"),
+        t("runs shell commands on your behalf; every session is stored as an append-only"),
+        t("JSONL transcript you can resume later."),
+      ],
+    },
+    {
+      title: t("Modes"),
+      lines: [
+        t("chat    read-only questions and answers; no edits, no shell"),
+        t("plan    read-only research that produces a plan"),
+        t("agent   full autonomy (default)"),
+      ],
+    },
+    {
+      title: t("Permissions"),
+      lines: [
+        t("ask       prompt before every tool call"),
+        t("auto-edit approve file edits, prompt for the rest"),
+        t("yolo      never prompt (only in sandboxes you trust)"),
+        t("auto      classifier approves benign calls, prompts for risky ones"),
+        t("dont-ask  refuse anything that would need a prompt"),
+      ],
+    },
+    {
+      title: t("Configuration"),
+      lines: [
+        t("Presets bundle a permission mode with the sandbox policy: safe, standard,"),
+        t("full-access, supervised-auto. Switch with /preset."),
+        "",
+        t("Settings live in ~/.codepilot/config.json. Project instructions are read from"),
+        t("AGENTS.md (or CODEPILOT.md) in the working directory and its parents."),
+        "",
+        t("Custom commands are Markdown files under .codepilot/commands/ and run as"),
+        t("/<name>; they are not listed on the Commands page."),
+      ],
+    },
+  ];
+}
 
 /** One laid-out line of the body. Only `command` rows are click targets. */
 type Row =
@@ -95,7 +99,7 @@ type Row =
 
 function shortcutRows(inner: number): Row[] {
   const columns = inner >= 76 ? 2 : 1;
-  const cellWidth = Math.floor((inner - COLUMN_GAP * (columns - 1)) / columns);
+  const _cellWidth = Math.floor((inner - COLUMN_GAP * (columns - 1)) / columns);
   const rows: Row[] = [];
   for (const group of SHORTCUT_GROUPS) {
     rows.push({ kind: "heading", text: group.title });
@@ -115,7 +119,7 @@ function shortcutRows(inner: number): Row[] {
 
 function generalRows(inner: number): Row[] {
   const rows: Row[] = [];
-  for (const section of GENERAL) {
+  for (const section of generalSections()) {
     rows.push({ kind: "heading", text: section.title });
     for (const line of section.lines) {
       if (line === "") {
@@ -197,8 +201,7 @@ export function HelpPanel({
     setScroll(0);
   };
 
-  const step = (delta: number): void =>
-    setScroll((s) => Math.min(maxScroll, Math.max(0, s + delta)));
+  const step = (delta: number): void => setScroll((s) => Math.min(maxScroll, Math.max(0, s + delta)));
 
   useInput((ch, key) => {
     if (isEscape(ch, key) || ch === "q") {
@@ -218,7 +221,8 @@ export function HelpPanel({
   });
 
   // Tab hit boxes, in screen columns. Rendered on layout row 1.
-  const tabWidths = HELP_PAGES.map((p) => textWidth(PAGE_LABELS[p]) + 2);
+  const pageLabel = (page: HelpPage): string => t(PAGE_LABELS[page]);
+  const tabWidths = HELP_PAGES.map((p) => textWidth(pageLabel(p)) + 2);
   const tabBoxes: { page: HelpPage; x0: number; x1: number }[] = [];
   {
     let x = PAD;
@@ -259,18 +263,18 @@ export function HelpPanel({
 
   const hint =
     rows.length <= body
-      ? `${glyph.dot} esc close ${glyph.dot} tab switch`
-      : ` ${top + 1}-${top + view.length}/${rows.length} ${glyph.dot} esc close ${glyph.dot} tab switch`;
+      ? `${glyph.dot} ${t("esc close")} ${glyph.dot} ${t("tab switch")}`
+      : ` ${top + 1}-${top + view.length}/${rows.length} ${glyph.dot} ${t("esc close")} ${glyph.dot} ${t("tab switch")}`;
 
   return (
     <Box flexDirection="column" height={height} width="100%" overflow="hidden">
       <Box paddingX={PAD}>
         <Text color={color.accent} bold>
-          {glyph.logo} Help
+          {glyph.logo} {t("Help")}
         </Text>
         <Box flexGrow={1} />
         <Text color={color.faint} wrap="truncate-end">
-          {truncateToWidth(`${model ?? "no model"}${glyph.dot}v${version}`, Math.max(10, inner / 3))}
+          {truncateToWidth(`${model ?? t("no model")}${glyph.dot}v${version}`, Math.max(10, inner / 3))}
         </Text>
       </Box>
 
@@ -278,7 +282,7 @@ export function HelpPanel({
         {tabBoxes.map((box, i) => (
           <Box key={box.page} marginRight={i === tabBoxes.length - 1 ? 0 : 2}>
             <Text inverse={box.page === page} bold={box.page === page} color={box.page === page ? undefined : color.faint}>
-              {` ${PAGE_LABELS[box.page]} `}
+              {` ${pageLabel(box.page)} `}
             </Text>
           </Box>
         ))}
@@ -303,7 +307,7 @@ export function HelpPanel({
 
       <Box paddingX={PAD}>
         <Text color={color.faint} wrap="truncate-end">
-          {page === "commands" ? `${hint} ${glyph.dot} click to insert` : hint}
+          {page === "commands" ? `${hint} ${glyph.dot} ${t("click to insert")}` : hint}
         </Text>
       </Box>
     </Box>

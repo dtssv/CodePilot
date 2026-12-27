@@ -22,7 +22,7 @@ export class ArtifactStore {
   }
 
   private pathFor(ref: string): string {
- // Accept either a raw hash or a "art_<hash>" id; normalise to bare hash.
+    // Accept either a raw hash or a "art_<hash>" id; normalise to bare hash.
     const hash = ArtifactStore.hashOf(ref);
     if (!hash) {
       throw new Error(`Invalid artifact reference: ${ref}`);
@@ -32,18 +32,17 @@ export class ArtifactStore {
 
   async write(content: string | Uint8Array, hint?: string): Promise<string> {
     await this.init();
-    const buf =
-      typeof content === "string" ? Buffer.from(content, "utf-8") : Buffer.from(content);
+    const buf = typeof content === "string" ? Buffer.from(content, "utf-8") : Buffer.from(content);
     const hash = createHash("sha256").update(buf).digest("hex");
- // Publish atomically: the store is content-addressed and shared across
- // sessions, so a reader resolving a ref must never observe a torn write.
- // tmp+rename makes the hash-named file appear whole or not at all.
+    // Publish atomically: the store is content-addressed and shared across
+    // sessions, so a reader resolving a ref must never observe a torn write.
+    // tmp+rename makes the hash-named file appear whole or not at all.
     const target = this.pathFor(hash);
- // Content-addressed: an existing target already holds exactly these bytes
- // (rename is atomic, so presence implies completeness). Publishing again is
- // a no-op — and on Windows rename-over-existing fails outright with EPERM,
- // so the skip is what makes concurrent or repeated stores of the same
- // content correct there.
+    // Content-addressed: an existing target already holds exactly these bytes
+    // (rename is atomic, so presence implies completeness). Publishing again is
+    // a no-op — and on Windows rename-over-existing fails outright with EPERM,
+    // so the skip is what makes concurrent or repeated stores of the same
+    // content correct there.
     try {
       await stat(target);
       return `art_${hash}`;
@@ -55,9 +54,9 @@ export class ArtifactStore {
     try {
       await rename(tmp, target);
     } catch (err) {
- // Lost a concurrent publish race: the winner's rename landed first, and
- // content addressing makes its bytes identical to ours. Drop the tmp and
- // treat the store as written; any other failure rethrows.
+      // Lost a concurrent publish race: the winner's rename landed first, and
+      // content addressing makes its bytes identical to ours. Drop the tmp and
+      // treat the store as written; any other failure rethrows.
       try {
         await stat(target);
         await unlink(tmp).catch(() => undefined);
@@ -67,24 +66,24 @@ export class ArtifactStore {
         throw err;
       }
     }
- // Store metadata sidecar (best-effort).
+    // Store metadata sidecar (best-effort).
     if (hint) {
       try {
-        const metaTarget = target + ".meta";
+        const metaTarget = `${target}.meta`;
         const metaTmp = `${metaTarget}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
         await writeFile(metaTmp, JSON.stringify({ hint }), "utf-8");
         await rename(metaTmp, metaTarget);
       } catch {
- /* ignore */
+        /* ignore */
       }
     }
     return `art_${hash}`;
   }
 
- /**
- * Serialise a JSON value, write it, and return the artifact reference and byte
- * count. Pretty-printed so the artifact file is diff-friendly on inspection.
- */
+  /**
+   * Serialise a JSON value, write it, and return the artifact reference and byte
+   * count. Pretty-printed so the artifact file is diff-friendly on inspection.
+   */
   async writeJson(value: unknown, hint?: string): Promise<{ ref: string; bytes: number }> {
     const text = JSON.stringify(value, null, 2);
     const ref = await this.write(text, hint);
@@ -99,9 +98,7 @@ export class ArtifactStore {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") {
         const evicted = await this.evictionInfo(ref);
         if (evicted) {
-          throw new Error(
-            `artifact unavailable: ${ref} was evicted for capacity at ${evicted.evictedAt} — re-run the producer`,
-          );
+          throw new Error(`artifact unavailable: ${ref} was evicted for capacity at ${evicted.evictedAt} — re-run the producer`);
         }
         throw new Error(`artifact unavailable: ${ref} was reclaimed or never existed`);
       }
@@ -109,19 +106,22 @@ export class ArtifactStore {
     }
   }
 
- /** Capacity-eviction tombstone path. Sibling sidecar like `.meta`; `.txt`-only
-  * listing already excludes it from the GC candidate set. */
+  /** Capacity-eviction tombstone path. Sibling sidecar like `.meta`; `.txt`-only
+   * listing already excludes it from the GC candidate set. */
   private tombstonePathFor(ref: string): string {
-    return this.pathFor(ref) + ".evicted";
+    return `${this.pathFor(ref)}.evicted`;
   }
 
- /** Read the capacity-eviction tombstone for a ref, or null when absent or
-  * unreadable. Fail-soft — a corrupt tombstone degrades to the generic
-  * "reclaimed or never existed" message, never a crash. */
+  /** Read the capacity-eviction tombstone for a ref, or null when absent or
+   * unreadable. Fail-soft — a corrupt tombstone degrades to the generic
+   * "reclaimed or never existed" message, never a crash. */
   async evictionInfo(ref: string): Promise<{ reason: string; evictedAt: string } | null> {
     try {
       const raw = await readFile(this.tombstonePathFor(ref), "utf-8");
-      const parsed = JSON.parse(raw) as { reason?: unknown; evictedAt?: unknown };
+      const parsed = JSON.parse(raw) as {
+        reason?: unknown | undefined;
+        evictedAt?: unknown | undefined;
+      };
       if (typeof parsed.reason !== "string" || typeof parsed.evictedAt !== "string") return null;
       return { reason: parsed.reason, evictedAt: parsed.evictedAt };
     } catch {
@@ -129,9 +129,9 @@ export class ArtifactStore {
     }
   }
 
- /** Evict for capacity: remove content but leave a tombstone so readers can
-  * tell "evicted for capacity" apart from "never existed". Returns reclaimed
-  * bytes. Fail-soft like remove(). */
+  /** Evict for capacity: remove content but leave a tombstone so readers can
+   * tell "evicted for capacity" apart from "never existed". Returns reclaimed
+   * bytes. Fail-soft like remove(). */
   async evictWithTombstone(ref: string, reason: string, now?: number): Promise<number> {
     const reclaimed = await this.remove(ref);
     try {
@@ -146,8 +146,8 @@ export class ArtifactStore {
     return reclaimed;
   }
 
- /** Remove stale tombstones (refs long gone). Capacity bookkeeping must not
-  * itself grow without bound. Returns count pruned. Fail-soft. */
+  /** Remove stale tombstones (refs long gone). Capacity bookkeeping must not
+   * itself grow without bound. Returns count pruned. Fail-soft. */
   async pruneTombstones(olderThanMs: number, now?: number): Promise<number> {
     let pruned = 0;
     try {
@@ -184,9 +184,9 @@ export class ArtifactStore {
     }
   }
 
- /** All artifact refs ("art_<hash>") currently stored. Used by GC to diff the
-  * on-disk set against the set still referenced by live sessions. Fail-soft:
-  * returns [] when the store dir is missing/unreadable. */
+  /** All artifact refs ("art_<hash>") currently stored. Used by GC to diff the
+   * on-disk set against the set still referenced by live sessions. Fail-soft:
+   * returns [] when the store dir is missing/unreadable. */
   async list(): Promise<string[]> {
     try {
       const names = await readdir(this.rootDir);
@@ -201,8 +201,8 @@ export class ArtifactStore {
       return [];
     }
   }
- /** Modification time of the artifact's data file, or null when missing —
-  * GC uses it for youth protection against the write→reference race. */
+  /** Modification time of the artifact's data file, or null when missing —
+   * GC uses it for youth protection against the write→reference race. */
   async mtimeMs(ref: string): Promise<number | null> {
     try {
       return (await stat(this.pathFor(ref))).mtimeMs;
@@ -211,10 +211,9 @@ export class ArtifactStore {
     }
   }
 
-
- /** Delete an artifact (and its .meta sidecar). Returns the bytes reclaimed
-  * (0 when the artifact was already gone). Fail-soft. Used by GC only — never
-  * delete an artifact still referenced by a live session. */
+  /** Delete an artifact (and its .meta sidecar). Returns the bytes reclaimed
+   * (0 when the artifact was already gone). Fail-soft. Used by GC only — never
+   * delete an artifact still referenced by a live session. */
   async remove(ref: string): Promise<number> {
     let reclaimed = 0;
     try {
@@ -226,20 +225,20 @@ export class ArtifactStore {
         /* already gone */
       }
       await unlink(p).catch(() => undefined);
-      await unlink(p + ".meta").catch(() => undefined);
+      await unlink(`${p}.meta`).catch(() => undefined);
     } catch {
       /* invalid ref — nothing to do */
     }
     return reclaimed;
   }
 
- /** Read and JSON-parse an artifact. Throws if parsing fails. */
+  /** Read and JSON-parse an artifact. Throws if parsing fails. */
   async readJson<T = unknown>(ref: string): Promise<T> {
     const text = await this.read(ref);
     return JSON.parse(text) as T;
   }
 
- /** Resolve a path that may be inside the workspace. */
+  /** Resolve a path that may be inside the workspace. */
   resolve(p: string): string {
     return resolve(p);
   }

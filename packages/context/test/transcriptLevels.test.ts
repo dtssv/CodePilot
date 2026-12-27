@@ -1,11 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  levelForPressure,
-  levelOfCompactionOutcome,
-  levelRank,
-  rungRatio,
-  TRANSCRIPT_LEVELS,
-} from "@codepilot/context/transcriptLevels.js";
+import { levelForPressure, levelOfCompactionOutcome, levelRank, rungRatio, TRANSCRIPT_LEVELS } from "@codepilot/context/transcriptLevels.js";
 import { compact } from "@codepilot/context/compaction.js";
 import type { Event } from "@codepilot/contracts/events.js";
 
@@ -30,16 +24,16 @@ describe("levelForPressure", () => {
     });
     // Provider already rejected: reactive always outranks proactive estimates,
     // because the transcript as-is does not fit regardless of local counting.
-    expect(
-      levelForPressure({ estimatedTokens: 10_000, ...geo, overflowAttempt: 1 }),
-    ).toMatchObject({ level: "summarize", trigger: "reactive-overflow" });
-    expect(
-      levelForPressure({ estimatedTokens: 10_000, ...geo, payloadAttempt: 2 }),
-    ).toMatchObject({ level: "summarize", trigger: "reactive-payload" });
+    expect(levelForPressure({ estimatedTokens: 10_000, ...geo, overflowAttempt: 1 })).toMatchObject({ level: "summarize", trigger: "reactive-overflow" });
+    expect(levelForPressure({ estimatedTokens: 10_000, ...geo, payloadAttempt: 2 })).toMatchObject({ level: "summarize", trigger: "reactive-payload" });
   });
 
   it("carries the forced-shrink rung through every tier", () => {
-    const d = levelForPressure({ estimatedTokens: 100_000, ...geo, forcedRung: 2 });
+    const d = levelForPressure({
+      estimatedTokens: 100_000,
+      ...geo,
+      forcedRung: 2,
+    });
     expect(d.rung).toBe(2);
     expect(rungRatio(2)).toBeCloseTo(0.3);
     expect(rungRatio(99)).toBeCloseTo(0.3); // clamped at ladder top
@@ -67,7 +61,11 @@ describe("levelOfCompactionOutcome", () => {
       }),
     ).toBe("hard-trim");
     expect(
-      levelOfCompactionOutcome({ foldedCount: 0, summary: "x", hardTrimmed: true }),
+      levelOfCompactionOutcome({
+        foldedCount: 0,
+        summary: "x",
+        hardTrimmed: true,
+      }),
     ).toBe("hard-trim");
   });
 });
@@ -80,7 +78,12 @@ describe("compaction boundary level stamping", () => {
       type: "message",
       role: i % 2 === 0 ? "user" : "assistant",
       id: `m${i}`,
-      content: [{ type: "text", text: Array.from({ length: words }, (_, j) => `w${j}`).join(" ") }],
+      content: [
+        {
+          type: "text",
+          text: Array.from({ length: words }, (_, j) => `w${j}`).join(" "),
+        },
+      ],
     } as Event;
   }
 
@@ -109,9 +112,7 @@ describe("compaction boundary level stamping", () => {
       keepRecentMessages: 4,
     });
     expect(result.level).not.toBe("verbatim");
-    const boundary = result.events.find((e) => e.type === "compaction") as
-      | { level?: string; type: string }
-      | undefined;
+    const boundary = result.events.find((e) => e.type === "compaction") as { level?: string; type: string } | undefined;
     if (result.events.some((e) => e.type === "compaction")) {
       expect(boundary?.level).toBe(result.level);
     }

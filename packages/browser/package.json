@@ -1,5 +1,6 @@
 {
   "name": "@codepilot/browser",
+  "private": true,
   "version": "1.0.0",
   "description": "Controlled-browser primitives: backend contract, tab/ref state, snapshot normalisation, redaction.",
   "type": "module",
@@ -12,55 +13,35 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./backend-desktop.js": {
-      "types": "./dist/backend-desktop.d.ts",
-      "source": "./src/backend-desktop.ts",
-      "import": "./dist/backend-desktop.js"
+    "./backendDesktop.js": {
+      "source": "./src/backendDesktop.ts",
+      "types": "./dist/backendDesktop.d.ts",
+      "import": "./dist/backendDesktop.js"
     },
-    "./backend-playwright.js": {
-      "types": "./dist/backend-playwright.d.ts",
-      "source": "./src/backend-playwright.ts",
-      "import": "./dist/backend-playwright.js"
-    },
-    "./errors.js": {
-      "types": "./dist/errors.d.ts",
-      "source": "./src/errors.ts",
-      "import": "./dist/errors.js"
+    "./backendPlaywright.js": {
+      "source": "./src/backendPlaywright.ts",
+      "types": "./dist/backendPlaywright.d.ts",
+      "import": "./dist/backendPlaywright.js"
     },
     "./factory.js": {
-      "types": "./dist/factory.d.ts",
       "source": "./src/factory.ts",
+      "types": "./dist/factory.d.ts",
       "import": "./dist/factory.js"
     },
     "./manager.js": {
-      "types": "./dist/manager.d.ts",
       "source": "./src/manager.ts",
+      "types": "./dist/manager.d.ts",
       "import": "./dist/manager.js"
     },
     "./cookieImport.js": {
-      "types": "./dist/cookieImport.d.ts",
       "source": "./src/cookieImport.ts",
+      "types": "./dist/cookieImport.d.ts",
       "import": "./dist/cookieImport.js"
     },
     "./package.json": "./package.json",
-    "./pagePrimitives.js": {
-      "types": "./dist/pagePrimitives.d.ts",
-      "source": "./src/pagePrimitives.ts",
-      "import": "./dist/pagePrimitives.js"
-    },
-    "./refs.js": {
-      "types": "./dist/refs.d.ts",
-      "source": "./src/refs.ts",
-      "import": "./dist/refs.js"
-    },
-    "./snapshot.js": {
-      "types": "./dist/snapshot.d.ts",
-      "source": "./src/snapshot.ts",
-      "import": "./dist/snapshot.js"
-    },
     "./tools.js": {
-      "types": "./dist/tools.d.ts",
       "source": "./src/tools.ts",
+      "types": "./dist/tools.d.ts",
       "import": "./dist/tools.js"
     },
     "./types.js": {
@@ -69,22 +50,24 @@
       "import": "./dist/types.js"
     },
     "./configSchema.js": {
-      "types": "./dist/configSchema.d.ts",
       "source": "./src/configSchema.ts",
+      "types": "./dist/configSchema.d.ts",
       "import": "./dist/configSchema.js"
     }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@codepilot/contracts": "workspace:*",
     "@codepilot/mcp": "workspace:*",
-    "@codepilot/toolkernel": "workspace:*",
+    "@codepilot/kernel": "workspace:*",
     "playwright-core": "1.66.0",
-    "zod": "^3.23.8"
+    "zod": "^3.23.8",
+    "@codepilot/workspace": "workspace:*"
   },
   "license": "Apache-2.0"
 }

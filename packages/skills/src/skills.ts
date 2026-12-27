@@ -9,10 +9,11 @@ import { existsSync } from "node:fs";
 import { join, dirname, isAbsolute, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { getUserConfigPath } from "@codepilot/paths/configPaths.js";
+import { getUserConfigPath } from "@codepilot/platform/configPaths.js";
 import { createLogger } from "@codepilot/telemetry/logger.js";
-import { openTrustStore, resolveProjectTrust } from "@codepilot/trust/projectTrust.js";
-import { parseSkillMd, stripFrontmatter } from "./skillParse.js";
+import { projectTrust } from "@codepilot/trust/projectTrust.js";
+import { parseSkillMd, SkillParseError, stripFrontmatter } from "./skillParse.js";
+import { skillMatchesRelPath } from "./skillPaths.js";
 
 const log = createLogger("skills");
 
@@ -21,28 +22,31 @@ const log = createLogger("skills");
 // ---------------------------------------------------------------------------
 
 export interface Skill {
- /** Canonical skill name (from frontmatter, or the folder name as fallback). */
+  /** Canonical skill name (from frontmatter, or the folder name as fallback). */
   name: string;
- /** One-line description shown in the system prompt summary. */
+  /** One-line description shown in the system prompt summary. */
   description: string;
- /** Optional hint for when the skill should be invoked. */
-  when?: string;
- /** Optional list of tool names the skill expects to use. */
-  tools?: string[];
- /** Absolute path to the SKILL.md file on disk. */
+  /** Optional hint for when the skill should be invoked. */
+  when?: string | undefined;
+  /** Optional list of tool names the skill expects to use. */
+  tools?: string[] | undefined;
+  /** Absolute path to the SKILL.md file on disk. */
   path: string;
- /** Absolute path to the skill directory. */
+  /** Absolute path to the skill directory. */
   dir: string;
- /** Which source this skill came from. */
+  /** Which source this skill came from. */
   source: SkillSource;
- /** Full markdown body (frontmatter stripped). */
+  /** Full markdown body (frontmatter stripped). */
   body: string;
- /** When true, the skill is discovered and still loadable by name (via the
- * `skill` tool / slash / RPC), but is NOT advertised in the `<skills>` prompt
- * section — it does not occupy the model's description budget and the model
- * will not pick it on its own. Default false. Orthogonal to
- * `config.skills.disabled` (which omits the skill entirely). */
-  userInvocableOnly?: boolean;
+  /** When true, the skill is discovered and still loadable by name (via the
+   * `skill` tool / slash / RPC), but is NOT advertised in the `<skills>` prompt
+   * section — it does not occupy the model's description budget and the model
+   * will not pick it on its own. Default false. Orthogonal to
+   * `config.skills.disabled` (which omits the skill entirely). */
+  userInvocableOnly?: boolean | undefined;
+  /** Path globs that activate this skill when a matching file is accessed.
+   * Empty/absent means the skill is catalogued normally, not path-triggered. */
+  paths?: string[] | undefined;
 }
 
 export type SkillSource = "project" | "user" | "builtin" | "compat";
@@ -55,7 +59,7 @@ export interface DiscoverOptions {
   /** Override the user-global skills directory (defaults to `~/.codepilot/skills`). */
   userDir?: string;
   /** Override the built-in skills directory. Defaults to the directory shipped
- * with `@codepilot/core` (resolved from this module's location). */
+   * with `@codepilot/core` (resolved from this module's location). */
   builtinDir?: string;
   /** Extra explicit skill directories to scan (lowest priority after builtins). */
   extraDirs?: string[];
@@ -90,10 +94,7 @@ const SKILL_SCAN_MAX_DEPTH = 6;
 /** Walk a directory looking for folders that contain a `SKILL.md`. BFS up to
  * {@link SKILL_SCAN_MAX_DEPTH}; a directory with SKILL.md is loaded and not
  * descended further. Missing directories return `[]`. */
-async function scanDirForSkills(
-  dir: string,
-  source: SkillSource
-): Promise<Skill[]> {
+async function scanDirForSkills(dir: string, source: SkillSource): Promise<Skill[]> {
   if (!existsSync(dir)) return [];
   const out: Skill[] = [];
   const queue: Array<{ path: string; depth: number }> = [{ path: dir, depth: 0 }];
@@ -108,7 +109,7 @@ async function scanDirForSkills(
     for (const entry of entries) {
       if (entry.startsWith(".")) continue;
       const child = join(cur, entry);
-      let st;
+      let st: Awaited<ReturnType<typeof stat>>;
       try {
         st = await stat(child);
       } catch {
@@ -123,7 +124,16 @@ async function scanDirForSkills(
         text = null;
       }
       if (text !== null) {
-        const fm = parseSkillMd(text);
+        let fm: ReturnType<typeof parseSkillMd>;
+        try {
+          fm = parseSkillMd(text);
+        } catch (err) {
+          if (err instanceof SkillParseError) {
+            log.warn(`skill "${entry}" skipped — ${err.message}`);
+            continue;
+          }
+          throw err;
+        }
         const body = stripFrontmatter(text);
         const name = fm.name ?? entry;
         out.push({
@@ -131,6 +141,7 @@ async function scanDirForSkills(
           description: fm.description ?? "",
           when: fm.when,
           tools: fm.tools,
+          paths: fm.paths,
           path: skillPath,
           dir: child,
           source,
@@ -156,12 +167,18 @@ function builtinSkillObjects(): Skill[] {
   const dir = defaultBuiltinSkillsDir();
   const out: Skill[] = [];
   for (const b of BUILTIN_SKILLS) {
-    const fm = parseSkillMd(b.markdown);
+    let fm: ReturnType<typeof parseSkillMd>;
+    try {
+      fm = parseSkillMd(b.markdown);
+    } catch {
+      continue;
+    }
     out.push({
       name: fm.name ?? b.name,
       description: fm.description ?? "",
       when: fm.when,
       tools: fm.tools,
+      paths: fm.paths,
       path: join(dir, b.name, "SKILL.md"),
       dir: join(dir, b.name),
       source: "builtin",
@@ -175,16 +192,10 @@ function builtinSkillObjects(): Skill[] {
 /** Discover skills from all sources. First definition of a name wins
  * (project > user > compat > extraDirs/plugins > builtin). Built-ins prefer
  * on-disk `packages/core/skills/`, falling back to the embedded table. */
-export async function discoverSkills(
-  cwd: string,
-  extraDirs: string[] | string | DiscoverOptions = []
-): Promise<Skill[]> {
+export async function discoverSkills(cwd: string, extraDirs: string[] | string | DiscoverOptions = []): Promise<Skill[]> {
   const opts: DiscoverOptions =
-    typeof extraDirs === "string" || Array.isArray(extraDirs)
-      ? { extraDirs: Array.isArray(extraDirs) ? extraDirs : [extraDirs] }
-      : extraDirs;
-  const projectDir =
-    opts.projectDir ?? join(cwd, ".codepilot", "skills");
+    typeof extraDirs === "string" || Array.isArray(extraDirs) ? { extraDirs: Array.isArray(extraDirs) ? extraDirs : [extraDirs] } : extraDirs;
+  const projectDir = opts.projectDir ?? join(cwd, ".codepilot", "skills");
   const userDir = opts.userDir ?? join(homedir(), ".codepilot", "skills");
   const builtinDir = opts.builtinDir ?? defaultBuiltinSkillsDir();
   const extra = opts.extraDirs ?? [];
@@ -194,9 +205,7 @@ export async function discoverSkills(
   const add = (s: Skill) => {
     const prior = seen.get(s.name);
     if (prior !== undefined) {
-      log.warn(
-        `skill "${s.name}" from ${s.source} skipped — already defined by ${prior}`,
-      );
+      log.warn(`skill "${s.name}" from ${s.source} skipped — already defined by ${prior}`);
       return;
     }
     seen.set(s.name, s.source);
@@ -206,7 +215,7 @@ export async function discoverSkills(
   // Project-source skills are instruction injection: the whole class — the
   // project dir and every project-local compat dir — loads only for trusted
   // projects. Self-resolved so a mid-session trust grant applies on rediscovery.
-  const projectTrusted = opts.trusted ?? (await resolveProjectTrust({ cwd, store: openTrustStore() }));
+  const projectTrusted = opts.trusted ?? projectTrust(cwd).trusted;
   if (projectTrusted) {
     const projectSkills = await scanDirForSkills(projectDir, "project");
     for (const s of projectSkills) add(s);
@@ -220,9 +229,7 @@ export async function discoverSkills(
     // Only project-local compat dirs are gated — home-directory skills are
     // user-controlled regardless of project trust.
     const compatDirs = [
-      ...(projectTrusted
-        ? [join(cwd, ".claude", "skills"), join(cwd, ".agents", "skills"), join(cwd, ".opencode", "skills")]
-        : []),
+      ...(projectTrusted ? [join(cwd, ".claude", "skills"), join(cwd, ".agents", "skills"), join(cwd, ".opencode", "skills")] : []),
       join(home, ".claude", "skills"),
       join(home, ".agents", "skills"),
       join(home, ".config", "opencode", "skills"),
@@ -242,8 +249,8 @@ export async function discoverSkills(
     const more = await scanDirForSkills(abs, "project");
     for (const s of more) add(s);
   }
- // Built-ins: prefer on-disk (lets the source tree override), fall back to
- // the embedded table.
+  // Built-ins: prefer on-disk (lets the source tree override), fall back to
+  // the embedded table.
   const onDiskBuiltins = await scanDirForSkills(builtinDir, "builtin");
   if (onDiskBuiltins.length > 0) {
     for (const s of onDiskBuiltins) add(s);
@@ -251,7 +258,7 @@ export async function discoverSkills(
     for (const s of builtinSkillObjects()) add(s);
   }
 
- // Stable order: by source priority, then alphabetically by name.
+  // Stable order: by source priority, then alphabetically by name.
   const priority: Record<SkillSource, number> = {
     project: 0,
     user: 1,
@@ -264,9 +271,7 @@ export async function discoverSkills(
     return a.name.localeCompare(b.name);
   });
 
-  const disabled = new Set<string>(
-    (opts.disabledNames ?? []).map((n) => n.trim()).filter(Boolean),
-  );
+  const disabled = new Set<string>((opts.disabledNames ?? []).map((n) => n.trim()).filter(Boolean));
   if (opts.applyConfigDisabled !== false) {
     for (const n of await readDisabledSkillNames()) disabled.add(n);
   }
@@ -297,15 +302,15 @@ export async function readDisabledSkillNames(): Promise<string[]> {
 export function matchSkill(skills: Skill[], query: string): Skill | null {
   const q = query.trim().toLowerCase();
   if (q.length === 0) return null;
- // 1. exact name
+  // 1. exact name
   for (const s of skills) {
     if (s.name.toLowerCase() === q) return s;
   }
- // 2. name substring
+  // 2. name substring
   for (const s of skills) {
     if (s.name.toLowerCase().includes(q)) return s;
   }
- // 3. keyword in name / description / when
+  // 3. keyword in name / description / when
   for (const s of skills) {
     const hay = `${s.name} ${s.description} ${s.when ?? ""}`.toLowerCase();
     if (hay.includes(q)) return s;
@@ -334,14 +339,11 @@ interface SkillsPromptSectionOptions {
  * small. Applies a catalog budget; over-budget non-builtin skills degrade to
  * bare `- name`. Does not render frontmatter `tools:` (advisory-only; not
  * enforced at load time). */
-export function skillsPromptSection(
-  skills: Skill[],
-  opts?: SkillsPromptSectionOptions,
-): string {
+export function skillsPromptSection(skills: Skill[], opts?: SkillsPromptSectionOptions): string {
   // Skills flagged user-invocable-only are discovered and still loadable by
   // name, but omitted from the model-facing catalog so they do not occupy the
   // description budget and the model will not pick them on its own.
-  const advertised = skills.filter((s) => !s.userInvocableOnly);
+  const advertised = skills.filter((s) => !s.userInvocableOnly && !(s.paths && s.paths.length > 0));
   if (advertised.length === 0) return "";
   const budget = opts?.budgetChars ?? SKILL_CATALOG_DEFAULT_BUDGET_CHARS;
   const descMax = opts?.descMaxChars ?? SKILL_DESC_MAX_CHARS;
@@ -376,12 +378,17 @@ export function skillsPromptSection(
 // Convenience: load a single skill by name (used by the `skill` tool)
 // ---------------------------------------------------------------------------
 
+/** Skills whose `paths` globs match `relPath` (posix, cwd-relative). */
+export function skillsMatchingPath(skills: readonly Skill[], relPath: string): Skill[] {
+  return skills.filter((s) => skillMatchesRelPath(s.paths, relPath));
+}
+
 /** Look up a skill by exact name in a pre-discovered list. */
 export function findSkill(skills: Skill[], name: string): Skill | null {
   for (const s of skills) {
     if (s.name === name) return s;
   }
- // case-insensitive fallback
+  // case-insensitive fallback
   const lower = name.toLowerCase();
   for (const s of skills) {
     if (s.name.toLowerCase() === lower) return s;
@@ -445,7 +452,7 @@ Use this skill when the user asks to commit the current change set.
    - If the project uses a different convention (look at \`git log\`), follow
      that instead.
 
-5. Create the commit with \`git commit -m "<subject>\" -m "<body>"\`. Use a
+5. Create the commit with \`git commit -m "<subject>" -m "<body>"\`. Use a
    single \`-m\` per paragraph for clean formatting.
 
 6. Do **not** push, force-push, amend, or rewrite history. If the user asked

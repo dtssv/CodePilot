@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
-import { createDesktopBackend, type DesktopBackendChannel, type DesktopHostEvent } from "../src/backend-desktop.js";
+import { createDesktopBackend, type DesktopBackendChannel, type DesktopHostEvent } from "../src/backendDesktop.js";
 import { rmSync } from "node:fs";
 
 class FakeChannel implements DesktopBackendChannel {
@@ -161,10 +161,16 @@ describe("desktop backend upload byte transport retry", () => {
 
     const uploads = channel.sent.filter((c) => c.kind === "upload");
     expect(uploads.length).toBe(2);
-    const round1Files = uploads[0]?.files as Array<{ path: string; bytesBase64?: string }>;
+    const round1Files = uploads[0]?.files as Array<{
+      path: string;
+      bytesBase64?: string;
+    }>;
     expect(round1Files[0]?.path).toBe(file);
     expect(round1Files[0]?.bytesBase64).toBeUndefined();
-    const round2Files = uploads[1]?.files as Array<{ path: string; bytesBase64?: string }>;
+    const round2Files = uploads[1]?.files as Array<{
+      path: string;
+      bytesBase64?: string;
+    }>;
     expect(round2Files[0]?.bytesBase64).toBe(content);
     expect(uploads[0]?.allowMissingResult).toBe(true);
     await backend.close();
@@ -217,7 +223,9 @@ describe("desktop backend download byte pull", () => {
     const realSend = channel.send.bind(channel);
     channel.send = async (command: Record<string, unknown>) => {
       if (command.kind === "readFileBytes") {
-        return { bytesBase64: Buffer.from("pulled-payload").toString("base64") };
+        return {
+          bytesBase64: Buffer.from("pulled-payload").toString("base64"),
+        };
       }
       return realSend(command);
     };
@@ -229,7 +237,12 @@ describe("desktop backend download byte pull", () => {
     channel.emit({
       kind: "download",
       tabId: tab.tabId,
-      entry: { filename: "a.bin", path: "/desktop-only/a.bin", sizeBytes: 13, ts: 1 },
+      entry: {
+        filename: "a.bin",
+        path: "/desktop-only/a.bin",
+        sizeBytes: 13,
+        ts: 1,
+      },
     });
     // The pull is asynchronous — the entry appears once bytes land.
     const deadline = Date.now() + 2000;
@@ -255,7 +268,11 @@ describe("desktop backend download byte pull", () => {
     const backend = createDesktopBackend({ channel, downloadDir: dlDir });
     const tab = await backend.openTab({ url: "http://fixture/" });
 
-    channel.emit({ kind: "download", tabId: tab.tabId, entry: { filename: "present.bin", path: local, sizeBytes: 8, ts: 1 } });
+    channel.emit({
+      kind: "download",
+      tabId: tab.tabId,
+      entry: { filename: "present.bin", path: local, sizeBytes: 8, ts: 1 },
+    });
     const deadline = Date.now() + 1000;
     let entries: Array<{ path: string }> = [];
     while (Date.now() < deadline) {
@@ -278,7 +295,12 @@ describe("desktop backend download byte pull", () => {
     channel.emit({
       kind: "download",
       tabId: tab.tabId,
-      entry: { filename: "big.bin", path: "/desktop-only/big.bin", sizeBytes: 21 * 1024 * 1024, ts: 1 },
+      entry: {
+        filename: "big.bin",
+        path: "/desktop-only/big.bin",
+        sizeBytes: 21 * 1024 * 1024,
+        ts: 1,
+      },
     });
     const deadline = Date.now() + 1000;
     let entries: Array<{ path: string; failure?: string }> = [];

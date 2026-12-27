@@ -11,22 +11,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportSession } from "./sessionIo.js";
 
-type ShareFailureReason =
-  | "gh-missing"
-  | "gh-not-authed"
-  | "export-failed"
-  | "upload-failed"
-  | "aborted";
+type ShareFailureReason = "gh-missing" | "gh-not-authed" | "export-failed" | "upload-failed" | "aborted";
 
-type ShareResult =
-  | { ok: true; gistUrl: string; gistId: string }
-  | { ok: false; reason: ShareFailureReason; detail: string };
+type ShareResult = { ok: true; gistUrl: string; gistId: string } | { ok: false; reason: ShareFailureReason; detail: string };
 
 interface ShareOptions {
   /** Cancels the upload; the gh child process is killed. */
-  signal?: AbortSignal;
+  signal?: AbortSignal | undefined;
   /** Environment for the gh child processes. Tests point PATH at a fake gh. */
-  env?: NodeJS.ProcessEnv;
+  env?: NodeJS.ProcessEnv | undefined;
 }
 
 function fail(reason: ShareFailureReason, detail: string): ShareResult {
@@ -35,7 +28,10 @@ function fail(reason: ShareFailureReason, detail: string): ShareResult {
 
 function ghAuthStatus(env?: NodeJS.ProcessEnv): "ok" | "missing" | "not-authed" {
   try {
-    const probe = spawnSync("gh", ["auth", "status"], { encoding: "utf-8", env });
+    const probe = spawnSync("gh", ["auth", "status"], {
+      encoding: "utf-8",
+      env,
+    });
     if (probe.error && (probe.error as NodeJS.ErrnoException).code === "ENOENT") return "missing";
     return probe.status === 0 ? "ok" : "not-authed";
   } catch {
@@ -44,10 +40,7 @@ function ghAuthStatus(env?: NodeJS.ProcessEnv): "ok" | "missing" | "not-authed" 
 }
 
 /** Export the session branch as HTML and upload it as a secret gist. */
-export async function shareSessionViaGist(
-  sessionId: string,
-  opts: ShareOptions = {},
-): Promise<ShareResult> {
+export async function shareSessionViaGist(sessionId: string, opts: ShareOptions = {}): Promise<ShareResult> {
   if (opts.signal?.aborted) return fail("aborted", "Share cancelled before it started");
 
   const auth = ghAuthStatus(opts.env);
@@ -77,7 +70,9 @@ export async function shareSessionViaGist(
 
 function createGist(file: string, opts: ShareOptions): Promise<ShareResult> {
   return new Promise((resolve) => {
-    const proc = spawn("gh", ["gist", "create", "--public=false", file], { env: opts.env });
+    const proc = spawn("gh", ["gist", "create", "--public=false", file], {
+      env: opts.env,
+    });
     let stdout = "";
     let stderr = "";
     let settled = false;

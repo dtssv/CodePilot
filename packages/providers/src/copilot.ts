@@ -8,14 +8,14 @@ import { OpenAIProvider } from "./openai.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
 export interface CopilotProviderOptions {
-  githubToken?: string;
-  defaultModel?: string;
-  smallModel?: string;
-  maxRetries?: number;
-  baseDelayMs?: number;
-  maxDelayMs?: number;
-  abortOnDelayMs?: number;  /** Idle watchdog forwarded to the inner OpenAI-compatible stream. */
-  streamIdleTimeoutMs?: number;
+  githubToken?: string | undefined;
+  defaultModel?: string | undefined;
+  smallModel?: string | undefined;
+  maxRetries?: number | undefined;
+  baseDelayMs?: number | undefined;
+  maxDelayMs?: number | undefined;
+  abortOnDelayMs?: number | undefined /** Idle watchdog forwarded to the inner OpenAI-compatible stream. */;
+  streamIdleTimeoutMs?: number | undefined;
 }
 
 const COPILOT_TOKEN_URL = "https://api.github.com/copilot_internal/v2/token";
@@ -36,10 +36,7 @@ interface CachedToken {
 }
 
 /** Exchange a GitHub token for a Copilot API token. */
-export async function exchangeCopilotToken(
-  githubToken: string,
-  now = Date.now(),
-): Promise<CachedToken> {
+export async function exchangeCopilotToken(githubToken: string, now = Date.now()): Promise<CachedToken> {
   const res = await fetch(COPILOT_TOKEN_URL, {
     method: "GET",
     headers: {
@@ -52,12 +49,14 @@ export async function exchangeCopilotToken(
     const text = await res.text().catch(() => "");
     throw new Error(`Copilot token exchange failed: ${res.status} ${text.slice(0, 200)}`);
   }
-  const data = (await res.json()) as { token?: string; expires_at?: number };
+  const data = (await res.json()) as {
+    token?: string | undefined;
+    expires_at?: number | undefined;
+  };
   if (!data.token) throw new Error("Copilot token exchange: missing token in response");
   return {
     token: data.token,
-    expiresAt:
-      typeof data.expires_at === "number" ? data.expires_at * 1000 : now + 25 * 60 * 1000,
+    expiresAt: typeof data.expires_at === "number" ? data.expires_at * 1000 : now + 25 * 60 * 1000,
   };
 }
 
@@ -68,10 +67,10 @@ export class CopilotProvider implements ChatProvider {
   readonly maxRetries: number;
   private readonly githubToken: string;
   private readonly retryOpts: {
-    maxRetries?: number;
-    baseDelayMs?: number;
-    maxDelayMs?: number;
-    abortOnDelayMs?: number;
+    maxRetries?: number | undefined;
+    baseDelayMs?: number | undefined;
+    maxDelayMs?: number | undefined;
+    abortOnDelayMs?: number | undefined;
   };
   private readonly streamIdleTimeoutMs: number | undefined;
   private cached: CachedToken | null = null;
@@ -80,9 +79,7 @@ export class CopilotProvider implements ChatProvider {
   constructor(opts: CopilotProviderOptions = {}) {
     const tok = opts.githubToken ?? process.env.GITHUB_TOKEN;
     if (!tok) {
-      throw new Error(
-        "CopilotProvider: missing GitHub token. Pass `githubToken` or set GITHUB_TOKEN."
-      );
+      throw new Error("CopilotProvider: missing GitHub token. Pass `githubToken` or set GITHUB_TOKEN.");
     }
     this.githubToken = tok;
     this.defaultModel = opts.defaultModel ?? "gpt-4o";
@@ -115,7 +112,7 @@ export class CopilotProvider implements ChatProvider {
       streamIdleTimeoutMs: this.streamIdleTimeoutMs,
     };
     const inner = new OpenAIProvider(providerOpts);
- // Forward all events.
+    // Forward all events.
     for await (const ev of inner.stream({ ...opts, model: opts.model })) {
       yield ev;
     }

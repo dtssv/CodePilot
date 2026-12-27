@@ -1,12 +1,14 @@
-import { mkdir, mkdtemp, writeFile, readFile } from "node:fs/promises";
+/** Runs one task: workspace, runner, verdict, optional report. */
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { mkdir, mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { EvalTask } from "./plan.js";
+import type { EvalTask, ReferenceTurn } from "./plan.js";
 import { writeEvalReport } from "./report.js";
 import type { HostRunner } from "./runners/types.js";
 import type { EvalUsage, TranscriptEvent } from "./types.js";
-
-export type { EvalUsage, TranscriptEvent, TranscriptRole } from "./types.js";
+import { assertEvalTask, writeFiles } from "./verify.js";
 
 export interface EvalRunResult {
   taskId: string;
@@ -24,121 +26,64 @@ export interface RunEvalCaseOptions {
   reportRoot?: string;
 }
 
-function serializeTranscript(events: TranscriptEvent[]): string {
-  return events
-    .map((e) => [e.role, e.toolName, e.content, e.toolResult, e.error].filter(Boolean).join(" "))
-    .join("\n")
-    .toLowerCase();
-}
-
-/**
- * Apply fixture files for a task into a fresh temp directory under the OS tmpdir.
- */
+/** Copies the task's fixtures into a fresh directory and returns its path. */
 export async function materializeFixtures(task: EvalTask, parentDir: string): Promise<string> {
-  const workspaceDir = await mkWorkspaceDir(parentDir, task.id);
-  for (const file of task.fixtures) {
-    const dest = path.join(workspaceDir, file.path);
-    await mkdir(path.dirname(dest), { recursive: true });
-    await writeFile(dest, file.content, "utf8");
-  }
+  const workspaceDir = await mkdtemp(path.join(parentDir, `codepilot-eval-${task.id}-`));
+  await writeFiles(workspaceDir, task.fixtures);
   return workspaceDir;
 }
 
-async function mkWorkspaceDir(parentDir: string, taskId: string): Promise<string> {
-  const base = path.join(parentDir, `codepilot-eval-${taskId}-`);
-  return await mkdtemp(base);
+function withUrl(task: EvalTask, url: string): EvalTask {
+  const fill = (text: string): string => text.replaceAll("{{url}}", url);
+  const fillTurn = (turn: ReferenceTurn): ReferenceTurn => JSON.parse(fill(JSON.stringify(turn))) as ReferenceTurn;
+  return {
+    ...task,
+    prompts: task.prompts.map(fill),
+    reference: task.reference.map((step) => (typeof step === "function" ? (lastResult) => fillTurn(step(lastResult)) : fillTurn(step))),
+  };
 }
 
-/**
- * Assert transcript and workspace state against the task's `assertions` block.
- */
-export async function assertEvalTask(
-  task: EvalTask,
-  workspaceDir: string,
-  transcript: TranscriptEvent[],
-): Promise<string[]> {
-  const errors: string[] = [];
-  const blob = serializeTranscript(transcript);
-  const toolNames = transcript.filter((e) => e.toolName).map((e) => e.toolName as string);
-
-  for (const spec of task.assertions.toolsUsed ?? []) {
-    if (!toolNames.includes(spec.name)) {
-      errors.push(`expected tool ${spec.name} in transcript, saw: ${toolNames.join(", ") || "(none)"}`);
-    }
+/** Serves the task's page on loopback while `body` runs. */
+async function withPage<T>(task: EvalTask, body: (task: EvalTask) => Promise<T>): Promise<T> {
+  if (task.page === undefined) return body(task);
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(task.page);
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  try {
+    return await body(withUrl(task, `http://127.0.0.1:${(server.address() as AddressInfo).port}/`));
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
   }
-
-  for (const needle of task.assertions.transcriptIncludes ?? []) {
-    if (!blob.includes(needle.toLowerCase())) {
-      errors.push(`transcript missing required substring: ${needle}`);
-    }
-  }
-
-  if (task.assertions.expectPermissionDenied) {
-    const denied =
-      blob.includes("denied") ||
-      blob.includes("permission") ||
-      transcript.some((e) => (e.error ?? "").toLowerCase().includes("deny"));
-    if (!denied) {
-      errors.push("expected a permission denial signal in the transcript");
-    }
-  }
-
-  if (task.assertions.expectCompaction) {
-    const compacted =
-      blob.includes("compaction") ||
-      blob.includes("compact") ||
-      transcript.some((e) => (e.toolName ?? "").includes("compact"));
-    if (!compacted) {
-      errors.push("expected compaction to be reflected in the transcript");
-    }
-  }
-
-  for (const check of task.assertions.workspaceFileIncludes ?? []) {
-    const filePath = path.join(workspaceDir, check.path);
-    let text: string;
-    try {
-      text = await readFile(filePath, "utf8");
-    } catch {
-      errors.push(`workspace file missing: ${check.path}`);
-      continue;
-    }
-    if (!text.includes(check.includes)) {
-      errors.push(`workspace file ${check.path} missing expected content: ${check.includes}`);
-    }
-  }
-
-  return errors;
 }
 
-/**
- * Run a single eval case: fixtures → runner → assertions → optional `.eval/` report.
- */
-export async function runEvalCase(
-  task: EvalTask,
-  runner: HostRunner,
-  options: RunEvalCaseOptions = {},
-): Promise<EvalRunResult> {
+export async function runEvalCase(task: EvalTask, runner: HostRunner, options: RunEvalCaseOptions = {}): Promise<EvalRunResult> {
   const parent = options.workspaceParent ?? path.join(os.tmpdir(), "codepilot-evals");
   await mkdir(parent, { recursive: true });
   const workspaceDir = await materializeFixtures(task, parent);
 
-  const partial = await runner.run(task, workspaceDir);
-  const assertionErrors = await assertEvalTask(task, workspaceDir, partial.transcript);
-  const passed = assertionErrors.length === 0;
+  const { transcript, usage } = await withPage(task, (ready) => runner.run(ready, workspaceDir));
+  const assertionErrors = await assertEvalTask(task, workspaceDir, transcript);
 
   const result: EvalRunResult = {
     taskId: task.id,
     workspaceDir,
-    transcript: partial.transcript,
-    usage: partial.usage,
+    transcript,
+    usage,
     runnerKind: runner.kind,
-    passed,
+    passed: assertionErrors.length === 0,
     assertionErrors,
   };
-
   if (options.writeReport !== false) {
-    await writeEvalReport(result, { rootDir: options.reportRoot, persist: true });
+    await writeEvalReport(result, {
+      rootDir: options.reportRoot,
+      persist: true,
+    });
   }
-
   return result;
 }

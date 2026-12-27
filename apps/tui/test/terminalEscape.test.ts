@@ -10,7 +10,13 @@ import { TranscriptItem } from "../src/ui/TranscriptView.js";
 import { initialState, reducer, type TuiState } from "../src/ui/state.js";
 
 function run(events: Event[]): TuiState {
-  let s = initialState({ sessionId: "s1", cwd: "/w", model: "m", permissionMode: "ask", agentMode: "agent" });
+  let s = initialState({
+    sessionId: "s1",
+    cwd: "/w",
+    model: "m",
+    permissionMode: "ask",
+    agentMode: "agent",
+  });
   s = reducer(s, { type: "set-busy", busy: true });
   for (const event of events) s = reducer(s, { type: "event", event });
   return s;
@@ -32,7 +38,11 @@ function renderRows(state: TuiState): string {
     null,
     state.rows.map((row, i) => React.createElement(TranscriptItem, { key: i, row })),
   );
-  const app = render(el, { stdout: out as never, debug: true, patchConsole: false });
+  const app = render(el, {
+    stdout: out as never,
+    debug: true,
+    patchConsole: false,
+  });
   app.unmount();
   return out.frames.join("");
 }
@@ -63,14 +73,34 @@ const PAYLOADS = {
 
 describe("terminal escape sanitization through real transcript rendering", () => {
   const cases: Array<[string, Event[]]> = [
-    ["assistant text", [{
-      type: "message", id: "a1", role: "assistant",
-      content: [{ type: "text", text: Object.values(PAYLOADS).join("\n") }],
-    }]],
-    ["tool result", [
-      { type: "tool_call", id: "t1", name: "bash", input: { command: "cat evil" } },
-      { type: "tool_result", toolCallId: "t1", name: "bash", content: Object.values(PAYLOADS).join("\n") },
-    ]],
+    [
+      "assistant text",
+      [
+        {
+          type: "message",
+          id: "a1",
+          role: "assistant",
+          content: [{ type: "text", text: Object.values(PAYLOADS).join("\n") }],
+        },
+      ],
+    ],
+    [
+      "tool result",
+      [
+        {
+          type: "tool_call",
+          id: "t1",
+          name: "bash",
+          input: { command: "cat evil" },
+        },
+        {
+          type: "tool_result",
+          toolCallId: "t1",
+          name: "bash",
+          content: Object.values(PAYLOADS).join("\n"),
+        },
+      ],
+    ],
   ];
 
   for (const [label, events] of cases) {
@@ -88,24 +118,42 @@ describe("terminal escape sanitization through real transcript rendering", () =>
 
   it.skipIf(!!process.env.CI)("counterfactual: raw Ink Text passes the same payloads through", () => {
     const out = Object.assign(new EventEmitter(), {
-      columns: 100, rows: 60, isTTY: false,
+      columns: 100,
+      rows: 60,
+      isTTY: false,
       frames: [] as string[],
-      write(chunk: string) { this.frames.push(chunk); return true; },
+      write(chunk: string) {
+        this.frames.push(chunk);
+        return true;
+      },
     });
     const el = React.createElement(InkText, null, PAYLOADS.osc52bel);
-    const app = render(el, { stdout: out as never, debug: true, patchConsole: false });
+    const app = render(el, {
+      stdout: out as never,
+      debug: true,
+      patchConsole: false,
+    });
     app.unmount();
     expect(out.frames.join("")).toContain("\x1b]52;");
   });
 
   it.skipIf(!!process.env.CI)("wrapped Text strips what raw Ink passes", () => {
     const out = Object.assign(new EventEmitter(), {
-      columns: 100, rows: 60, isTTY: false,
+      columns: 100,
+      rows: 60,
+      isTTY: false,
       frames: [] as string[],
-      write(chunk: string) { this.frames.push(chunk); return true; },
+      write(chunk: string) {
+        this.frames.push(chunk);
+        return true;
+      },
     });
     const el = React.createElement(Text, null, PAYLOADS.osc52bel);
-    const app = render(el, { stdout: out as never, debug: true, patchConsole: false });
+    const app = render(el, {
+      stdout: out as never,
+      debug: true,
+      patchConsole: false,
+    });
     app.unmount();
     expect(out.frames.join("")).not.toContain("\x1b]52;");
     expect(out.frames.join("")).toContain("safe");

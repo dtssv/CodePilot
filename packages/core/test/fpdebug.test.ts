@@ -2,9 +2,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "vitest";
-import { Session } from "../src/session/session.js";
-import { sessionPath } from "../src/session/session-utils.js";
-import { projectStateRoot } from "@codepilot/paths/projectState.js";
+import { Session } from "@codepilot/session/session.js";
+import { sessionPath } from "@codepilot/session/sessionUtils.js";
+import { projectStateRoot } from "@codepilot/platform/projectState.js";
 import { textTurn, ScriptedChatProvider } from "./helpers/sessionTestkit.js";
 
 describe("fp debug", () => {
@@ -16,9 +16,13 @@ describe("fp debug", () => {
       const session = new Session(`test_fpdbg_${attempt}`, {
         cwd: dir,
         config: {
-          provider: "openai", model: "mock", apiKey: "x",
-          permissionMode: "yolo", sandbox: { mode: "off" },
-          autoCompact: false, autoMemoryEnabled: false,
+          provider: "openai",
+          model: "mock",
+          apiKey: "x",
+          permissionMode: "yolo",
+          sandbox: { mode: "off" },
+          autoCompact: false,
+          autoMemoryEnabled: false,
         } as never,
         model: "mock",
         provider,

@@ -15,10 +15,10 @@
 import type { ProviderMessage, ProviderToolDef } from "@codepilot/contracts/chatProvider.js";
 import type { ToolUseBlock } from "@codepilot/contracts/blocks.js";
 import type { Event } from "@codepilot/contracts/events.js";
-import type { AgentDeps, AgentRunResult } from "@codepilot/agentkernel/types.js";
+import type { AgentDeps, AgentRunResult } from "@codepilot/kernel/agentTypes.js";
 import type { ToolScheduler } from "../toolScheduler.js";
-import { OUTPUT_STARVED_TRUNCATION_RESUME, TRUNCATION_RESUME, STEERED_BEFORE_START_CALL, looksLikePseudoToolCall } from "../agent-resume.js";
-import { hasUnfinishedPlan, isWaitingForUser } from "../agent-plan.js";
+import { OUTPUT_STARVED_TRUNCATION_RESUME, TRUNCATION_RESUME, STEERED_BEFORE_START_CALL, looksLikePseudoToolCall } from "../agentResume.js";
+import { hasUnfinishedPlan, isWaitingForUser } from "../agentPlan.js";
 import type { ResumeLadder } from "./resumePolicy.js";
 import { offerCacheWarm } from "./cacheWarmController.js";
 
@@ -26,18 +26,22 @@ type StepOutcome =
   | {
       kind: "continue";
       /** Append to the cross-turn resumed-text carry (truncation/interrupt). */
-      resumedTextAppend?: string;
+      resumedTextAppend?: string | undefined;
       /** Provider-only nudge injected on the next iteration. */
-      pendingProviderResume?: string;
+      pendingProviderResume?: string | undefined;
       /** Disable reasoning controls for the next provider stream only. */
-      disableReasoningForOutputRecovery?: boolean;
+      disableReasoningForOutputRecovery?: boolean | undefined;
       /** Mark the run's one output-starvation control recovery as spent. */
-      outputBudgetRecoveryUsed?: boolean;
+      outputBudgetRecoveryUsed?: boolean | undefined;
       /** The tool scheduler was discarded; caller must null its reference. */
-      schedulerConsumed?: boolean;
+      schedulerConsumed?: boolean | undefined;
     }
   | { kind: "end"; result: AgentRunResult }
-  | { kind: "dispatch"; truncated: boolean; schedulerConsumed?: boolean };
+  | {
+      kind: "dispatch";
+      truncated: boolean;
+      schedulerConsumed?: boolean | undefined;
+    };
 
 interface StepContinuationInput {
   deps: AgentDeps;
@@ -66,9 +70,7 @@ interface StepContinuationInput {
 }
 
 export async function decideStepOutcome(input: StepContinuationInput): Promise<StepOutcome> {
-  const {
-    deps, emit, resumeLadder, toolCalls, assistantText, produced, sawToolCalls, reachedTurnBudget,
-  } = input;
+  const { deps, emit, resumeLadder, toolCalls, assistantText, produced, sawToolCalls, reachedTurnBudget } = input;
 
   // A mid-stream interrupt was salvaged for continuation: the partial text is
   // now persisted (assistant message above) and `pendingProviderResume` is
@@ -87,7 +89,7 @@ export async function decideStepOutcome(input: StepContinuationInput): Promise<S
   // gates early starts on a pending steer, so a call may already have run.
   // Unstarted calls get a steer stub and never run; started ones finish and
   // the drain below writes their REAL result. The steer lands next turn.
-  let schedulerConsumed = false;
+  const schedulerConsumed = false;
   if (input.steeredMidStream) {
     if (toolCalls.length === 0 || !input.toolScheduler) {
       await input.discardScheduler(true);
@@ -103,13 +105,7 @@ export async function decideStepOutcome(input: StepContinuationInput): Promise<S
   const truncated = !input.sawError && (input.finishReason === "length" || input.finishReason === "max_tokens");
   resumeLadder.noteTruncated(truncated);
   const visibleOutput = assistantText.join("").trim();
-  if (
-    truncated &&
-    toolCalls.length === 0 &&
-    visibleOutput.length === 0 &&
-    !input.outputBudgetRecoveryUsed &&
-    resumeLadder.mayResumeTruncation()
-  ) {
+  if (truncated && toolCalls.length === 0 && visibleOutput.length === 0 && !input.outputBudgetRecoveryUsed && resumeLadder.mayResumeTruncation()) {
     return {
       kind: "continue",
       pendingProviderResume: OUTPUT_STARVED_TRUNCATION_RESUME,
@@ -169,9 +165,19 @@ export async function decideStepOutcome(input: StepContinuationInput): Promise<S
     await emit({ type: "status", status: "idle" });
     return {
       kind: "end",
-      result: { events: produced, hadToolCalls: sawToolCalls, finalText, reachedTurnBudget },
+      result: {
+        events: produced,
+        hadToolCalls: sawToolCalls,
+        finalText,
+        reachedTurnBudget,
+        stopReason: "completed",
+      },
     };
   }
 
-  return { kind: "dispatch", truncated, ...(schedulerConsumed ? { schedulerConsumed } : {}) };
+  return {
+    kind: "dispatch",
+    truncated,
+    ...(schedulerConsumed ? { schedulerConsumed } : {}),
+  };
 }

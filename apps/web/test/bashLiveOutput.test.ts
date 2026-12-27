@@ -12,7 +12,12 @@ function drive(events: Event[], from = initialState("/repo")): AppState {
 }
 
 function toolCall(id: string): Event {
-  return { type: "tool_call", id, name: "bash", input: { command: "make" } } as Event;
+  return {
+    type: "tool_call",
+    id,
+    name: "bash",
+    input: { command: "make" },
+  } as Event;
 }
 
 function preview(id: string, tail: string, truncated = false): Event {
@@ -20,7 +25,13 @@ function preview(id: string, tail: string, truncated = false): Event {
 }
 
 function toolResult(id: string, content: string): Event {
-  return { type: "tool_result", toolCallId: id, name: "bash", content, isError: false } as Event;
+  return {
+    type: "tool_result",
+    toolCallId: id,
+    name: "bash",
+    content,
+    isError: false,
+  } as Event;
 }
 
 function toolRow(state: AppState, id: string) {

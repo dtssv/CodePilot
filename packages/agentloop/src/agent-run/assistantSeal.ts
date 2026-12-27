@@ -4,13 +4,9 @@
 // full tool input, but the persisted/send view is truncated INLINE here (not
 // rewritten later) so the wire prefix is frozen once sealed.
 
+import { measureToolInputChars, TOOL_INPUT_SPILL_CHARS, truncateToolCallInput } from "@codepilot/context/compaction.js";
 import type { ContentBlock, ToolUseBlock } from "@codepilot/contracts/blocks.js";
 import type { Event } from "@codepilot/contracts/events.js";
-import {
-  measureToolInputChars,
-  truncateToolCallInput,
-  TOOL_INPUT_SPILL_CHARS,
-} from "@codepilot/context/compaction.js";
 
 interface ToolInputSpill {
   toolCallId: string;
@@ -22,7 +18,13 @@ interface ToolInputSpill {
 interface AssistantSealInput {
   messageId: string;
   model: string | undefined;
-  sealedReasoning: Array<{ text: string; signature?: string; id?: string }>;
+  provider?: string | undefined;
+  endpoint?: string | undefined;
+  sealedReasoning: Array<{
+    text: string;
+    signature?: string | undefined;
+    id?: string | undefined;
+  }>;
   assistantReasoning: string[];
   assistantText: string[];
   toolCalls: ToolUseBlock[];
@@ -38,9 +40,7 @@ interface AssistantSeal {
 /** Compose the assistant message event. Oversized tool inputs are truncated
  * for the sealed view with the full body spilled to an artifact when possible;
  * a hard floor guarantees even unexpected shapes shrink before persist. */
-export async function buildAssistantSeal(
-  input: AssistantSealInput,
-): Promise<AssistantSeal> {
+export async function buildAssistantSeal(input: AssistantSealInput): Promise<AssistantSeal> {
   const assistantContent: ContentBlock[] = [];
   for (const r of input.sealedReasoning) {
     assistantContent.push({
@@ -51,7 +51,10 @@ export async function buildAssistantSeal(
     });
   }
   if (input.assistantReasoning.length > 0) {
-    assistantContent.push({ type: "reasoning", text: input.assistantReasoning.join("") });
+    assistantContent.push({
+      type: "reasoning",
+      text: input.assistantReasoning.join(""),
+    });
   }
   if (input.assistantText.length > 0) {
     assistantContent.push({ type: "text", text: input.assistantText.join("") });
@@ -63,14 +66,8 @@ export async function buildAssistantSeal(
     if (originalChars > TOOL_INPUT_SPILL_CHARS) {
       let artifactRef: string | undefined;
       try {
-        const body =
-          typeof tc.input === "string"
-            ? tc.input
-            : JSON.stringify(tc.input ?? null);
-        artifactRef = await input.writeArtifact(
-          body,
-          `tool_call_input:${tc.name}`,
-        );
+        const body = typeof tc.input === "string" ? tc.input : JSON.stringify(tc.input ?? null);
+        artifactRef = await input.writeArtifact(body, `tool_call_input:${tc.name}`);
       } catch {
         /* artifact write is best-effort; still truncate the sealed view */
       }
@@ -116,6 +113,8 @@ export async function buildAssistantSeal(
     role: "assistant",
     content: assistantContent,
     model: input.model,
+    ...(input.provider ? { provider: input.provider } : {}),
+    ...(input.endpoint ? { endpoint: input.endpoint } : {}),
   };
   return { message, spills: inputSpills };
 }

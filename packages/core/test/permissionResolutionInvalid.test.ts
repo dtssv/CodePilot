@@ -13,7 +13,7 @@ import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 import { grantSandboxForMentionedRoots } from "@codepilot/sandbox/sessionBind.js";
 import { runAgent } from "@codepilot/agentloop/agent.js";
 import { executeLeafTool } from "@codepilot/tools/executeLeaf.js";
-import { ToolRegistry, type ToolContext } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry, type ToolContext } from "@codepilot/kernel/types.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
@@ -48,7 +48,10 @@ describe("normalizePermissionResolution", () => {
   });
 
   it("extracts feedback only from a deny object", () => {
-    const a = normalizePermissionResolution({ decision: "deny", feedback: "use b.txt" });
+    const a = normalizePermissionResolution({
+      decision: "deny",
+      feedback: "use b.txt",
+    });
     expect(a.decision).toBe("deny");
     expect(a.feedback).toBe("use b.txt");
     expect("invalid" in a).toBe(false);
@@ -107,7 +110,12 @@ function makeHarness(cwd: string, resolution: PermissionResolution) {
       {
         kind: "tool_call",
         messageId: "m1",
-        toolCall: { type: "tool_use", id: "t1", name: "patch", input: { path: "a.txt" } },
+        toolCall: {
+          type: "tool_use",
+          id: "t1",
+          name: "patch",
+          input: { path: "a.txt" },
+        },
       },
       { kind: "done", finishReason: "stop" },
     ],
@@ -140,9 +148,7 @@ describe("invalid permission resolution end-to-end", () => {
     const results = r.events.filter((e) => e.type === "tool_result" && e.name === "patch");
     expect(results).toHaveLength(1);
     expect(results[0]!.type === "tool_result" && results[0]!.isError).toBe(true);
-    const notices = r.events.filter(
-      (e) => e.type === "system_notice" && e.kind === "permission_resolution_invalid",
-    );
+    const notices = r.events.filter((e) => e.type === "system_notice" && e.kind === "permission_resolution_invalid");
     expect(notices).toHaveLength(1);
     expect(notices[0]!.type === "system_notice" && notices[0]!.text).toContain("alow");
     rmSync(dir, { recursive: true, force: true });
@@ -181,19 +187,21 @@ describe("invalid permission resolution end-to-end", () => {
         emitted.push(e);
       },
     } as unknown as ToolContext;
-    const result = await executeLeafTool("patch", { path: "a.txt" }, {
-      tools,
-      mode: "agent",
-      permissions: new PermissionEngine({ permissionMode: "ask" }),
-      ctx,
-      onPermissionRequest: (async () => "always!" as unknown as PermissionResolution),
-    });
+    const result = await executeLeafTool(
+      "patch",
+      { path: "a.txt" },
+      {
+        tools,
+        mode: "agent",
+        permissions: new PermissionEngine({ permissionMode: "ask" }),
+        ctx,
+        onPermissionRequest: async () => "always!" as unknown as PermissionResolution,
+      },
+    );
 
     expect(executed).toBe(0);
     expect(result.isError).toBe(true);
-    const notices = emitted.filter(
-      (e) => e.type === "system_notice" && e.kind === "permission_resolution_invalid",
-    );
+    const notices = emitted.filter((e) => e.type === "system_notice" && e.kind === "permission_resolution_invalid");
     expect(notices).toHaveLength(1);
     expect(notices[0]!.type === "system_notice" && notices[0]!.text).toContain("always!");
     rmSync(dir, { recursive: true, force: true });
@@ -210,7 +218,6 @@ describe("grantSandboxForMentionedRoots resolution contract", () => {
       config: { provider: "anthropic" } as never,
       sandboxResolution: sandbox,
       permissionEngine: new PermissionEngine({ permissionMode: "ask" }),
-      persistentShell: null,
       hooks: {} as never,
       deliveryRoots: [] as string[],
       onPermissionRequest: (async () => resolution) as never,
@@ -220,7 +227,6 @@ describe("grantSandboxForMentionedRoots resolution contract", () => {
       steerSystem: (text: string) => {
         steered.push(text);
       },
-      startPersistentShell: () => null,
       rebuildSystemPrompt: async () => undefined,
     };
     return { host, notices, steered, sandbox };
@@ -229,10 +235,7 @@ describe("grantSandboxForMentionedRoots resolution contract", () => {
   it("denies the grant and leaves evidence for a garbage resolution", async () => {
     const dir = mkdtempSync(join(tmpdir(), "pgc-"));
     const target = mkdtempSync(join(tmpdir(), "pgc-out-"));
-    const { host, notices, steered, sandbox } = makeGrantHost(
-      dir,
-      "always!" as unknown as PermissionResolution,
-    );
+    const { host, notices, steered, sandbox } = makeGrantHost(dir, "always!" as unknown as PermissionResolution);
     await grantSandboxForMentionedRoots(host as never, [target]);
     expect(sandbox.writableRoots).not.toContain(target);
     expect(host.deliveryRoots).not.toContain(target);

@@ -24,19 +24,17 @@ export function primeNotifications(): void {
  * Notify that a turn finished. Suppressed when the document is focused (the
  * user is already watching) or the run was too short to warrant interrupting.
  */
-export function notifyTurnComplete(opts: {
-  title: string;
-  body: string;
-  startedAt: number | undefined;
-  onClick?: () => void;
-}): void {
+export function notifyTurnComplete(opts: { title: string; body: string; startedAt: number | undefined; onClick?: () => void }): void {
   if (!canNotify() || Notification.permission !== "granted") return;
   if (typeof document !== "undefined" && document.visibilityState === "visible" && document.hasFocus()) {
     return;
   }
   if (opts.startedAt !== undefined && Date.now() - opts.startedAt < MIN_RUN_MS) return;
   try {
-    const n = new Notification(opts.title, { body: opts.body, tag: "codepilot-turn" });
+    const n = new Notification(opts.title, {
+      body: opts.body,
+      tag: "codepilot-turn",
+    });
     if (opts.onClick) {
       n.onclick = () => {
         window.focus();

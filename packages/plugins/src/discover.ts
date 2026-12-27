@@ -1,43 +1,36 @@
-import { parsePluginManifest, PluginProviderTemplateSchema } from "./manifestSchema.js";
-import { readdir, readFile, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
+import { join } from "node:path";
 import { PROVIDER_NAMES } from "@codepilot/contracts/provider.js";
-import { pluginContentHash, PluginTrustStore } from "./plugins-trust.js";
-import { pluginDataPlaneCutOff, pluginSensitiveTrusted } from "./capabilities.js";
+import { projectTrust } from "@codepilot/trust/projectTrust.js";
+import { inProcessRuntimeRefusal, pluginDataPlaneCutOff, pluginSensitiveTrusted, runtimeIsolationOf } from "./capabilities.js";
 import { allowsCapability, untrustedPluginMessage } from "./gating.js";
-import type {
-  DiscoverPluginsOptions,
-  Plugin,
-  PluginManifest,
-  PluginPermission,
-  PluginProviderTemplate,
-  PluginTrustGate,
-} from "./types.js";
+import { PluginProviderTemplateSchema, parsePluginManifest } from "./manifestSchema.js";
+import { PluginTrustStore, pluginContentHash } from "./pluginsTrust.js";
+import type { DiscoverPluginsOptions, Plugin, PluginPermission, PluginProviderTemplate, PluginTrustGate } from "./types.js";
 import { PLUGIN_API_VERSION } from "./types.js";
-import { openTrustStore, resolveProjectTrust } from "@codepilot/trust/projectTrust.js";
 
 /**
  * Discover plugins from project + user sources. Project plugins take
  * precedence over user plugins with the same name. Disabled plugins
  * (`enabled: false` in the manifest) are skipped.
  */
-export async function discoverPlugins(
-  cwd: string,
-  opts: DiscoverPluginsOptions = {}
-): Promise<Map<string, Plugin>> {
+export async function discoverPlugins(cwd: string, opts: DiscoverPluginsOptions = {}): Promise<Map<string, Plugin>> {
   const projectDir = opts.projectDir ?? join(cwd, ".codepilot", "plugins");
   const userDir = opts.userDir ?? join(homedir(), ".codepilot", "plugins");
   const out = new Map<string, Plugin>();
   const rejected: Array<{ plugin: string; dir: string; reason: string }> = [];
 
- // User plugins first (lower priority), then project plugins overwrite.
+  // User plugins first (lower priority), then project plugins overwrite.
   // Project plugins load only for trusted projects — the per-plugin consent
   // and content-hash gates stay in force beneath as defense-in-depth.
-  const projectTrusted = opts.trusted ?? (await resolveProjectTrust({ cwd, store: openTrustStore() }));
+  const projectTrusted = opts.trusted ?? projectTrust(cwd).trusted;
   const sources: Array<["user" | "project", string]> = projectTrusted
-    ? [["user", userDir], ["project", projectDir]]
+    ? [
+        ["user", userDir],
+        ["project", projectDir],
+      ]
     : [["user", userDir]];
   for (const [source, dir] of sources) {
     const found = await scanPluginsDir(dir, source, rejected);
@@ -50,11 +43,7 @@ export async function discoverPlugins(
   return out;
 }
 
-async function scanPluginsDir(
-  dir: string,
-  source: "project" | "user",
-  rejected: Array<{ plugin: string; dir: string; reason: string }>,
-): Promise<Plugin[]> {
+async function scanPluginsDir(dir: string, source: "project" | "user", rejected: Array<{ plugin: string; dir: string; reason: string }>): Promise<Plugin[]> {
   let entries: string[];
   try {
     entries = await readdir(dir);
@@ -100,18 +89,14 @@ async function scanPluginsDir(
         },
       });
     } catch {
- /* skip unreadable/malformed plugin */
+      /* skip unreadable/malformed plugin */
     }
   }
   return out;
 }
 
 /** Record approval of a discovered plugin's current sensitive content. */
-export async function trustPlugin(
-  cwd: string,
-  name: string,
-  store: PluginTrustStore = new PluginTrustStore(),
-): Promise<boolean> {
+export async function trustPlugin(cwd: string, name: string, store: PluginTrustStore = new PluginTrustStore()): Promise<boolean> {
   const p = (await discoverPlugins(cwd)).get(name);
   if (!p) return false;
   await store.record(name, pluginContentHash(p.manifest, p.path));
@@ -155,10 +140,7 @@ export function pluginResourcePaths(
  * Ids namespaced `<plugin>/<id>`; invalid ones are skipped. Feed to
  * {@link listProviderTemplates} as an overlay.
  */
-export async function collectPluginProviderTemplates(
-  cwd: string,
-  opts: DiscoverPluginsOptions = {},
-): Promise<PluginProviderTemplate[]> {
+export async function collectPluginProviderTemplates(cwd: string, opts: DiscoverPluginsOptions = {}): Promise<PluginProviderTemplate[]> {
   const plugins = await discoverPlugins(cwd, opts);
   const out: PluginProviderTemplate[] = [];
   for (const p of plugins.values()) {
@@ -217,8 +199,8 @@ export function mergePluginConfig(
     return ok;
   };
 
- // Merge hooks (gated by the "hooks" permission).
-  const hooks = { ...(merged.hooks as Record<string, unknown[]> ?? {}) };
+  // Merge hooks (gated by the "hooks" permission).
+  const hooks = { ...((merged.hooks as Record<string, unknown[]>) ?? {}) };
   let hooksChanged = false;
   for (const p of plugins.values()) {
     if (!p.manifest.hooks || Object.keys(p.manifest.hooks).length === 0) continue;
@@ -247,12 +229,12 @@ export function mergePluginConfig(
     }
   }
   if (hooksChanged) merged.hooks = hooks;
- // Merge MCP servers (gated by the "mcp" permission). User-declared names win;
- // plugins may only add servers the user/config did not already define.
-  const userMcpKeys = new Set(
-    Object.keys((merged.mcpServers as Record<string, unknown> | undefined) ?? {}),
-  );
-  const mcpServers = { ...(merged.mcpServers as Record<string, unknown> ?? {}) };
+  // Merge MCP servers (gated by the "mcp" permission). User-declared names win;
+  // plugins may only add servers the user/config did not already define.
+  const userMcpKeys = new Set(Object.keys((merged.mcpServers as Record<string, unknown> | undefined) ?? {}));
+  const mcpServers = {
+    ...((merged.mcpServers as Record<string, unknown>) ?? {}),
+  };
   let mcpChanged = false;
   for (const p of plugins.values()) {
     if (!p.manifest.mcpServers || Object.keys(p.manifest.mcpServers).length === 0) continue;
@@ -263,9 +245,7 @@ export function mergePluginConfig(
     }
     for (const [name, cfg] of Object.entries(p.manifest.mcpServers)) {
       if (userMcpKeys.has(name)) {
-        onWarn(
-          `plugin "${p.manifest.name}" MCP server "${name}" skipped — user/config already defines that name`,
-        );
+        onWarn(`plugin "${p.manifest.name}" MCP server "${name}" skipped — user/config already defines that name`);
         continue;
       }
       mcpServers[name] = cfg;
@@ -273,10 +253,10 @@ export function mergePluginConfig(
     }
   }
   if (mcpChanged) merged.mcpServers = mcpServers;
- // Runtime: a plugin may declare itself the session runtime (`default: true`),
- // gated by the "runtime" permission. Drop runtime-bearing plugins that
- // didn't declare it before resolving the default, so an undeclared runtime
- // can neither become the default nor be referenced.
+  // Runtime: a plugin may declare itself the session runtime (`default: true`),
+  // gated by the "runtime" permission. Drop runtime-bearing plugins that
+  // didn't declare it before resolving the default, so an undeclared runtime
+  // can neither become the default nor be referenced.
   const runtimeAllowed = new Map<string, Plugin>();
   for (const [key, p] of plugins) {
     // A runtime-bearing plugin whose content drifted is untrusted — check trust
@@ -286,21 +266,24 @@ export function mergePluginConfig(
       deny(p.manifest.name, "runtime");
       continue;
     }
+    const inProcessRefusal = inProcessRuntimeRefusal(p);
+    if (inProcessRefusal) {
+      onWarn(inProcessRefusal);
+      continue;
+    }
     runtimeAllowed.set(key, p);
   }
   const pluginDefault = pluginDefaultRuntime(runtimeAllowed, merged.runtime as string | undefined);
   if (pluginDefault !== undefined) merged.runtime = pluginDefault;
- // Merge prompt sections (gated by the "promptSections" permission). Sections
- // are data until assembly: static text travels verbatim; dynamicModule is
- // resolved to an absolute staged-independent path against the plugin tree
- // and evaluated at prompt-build time. Plugins whose runtime contract is
- // isolated keep their code out of the host process — their dynamicModule
- // sections are skipped with a warning (static text is data and merges
- // regardless). Provenance rides each entry so evaluation-time failures
- // attribute to the contributing plugin.
-  const promptSections = Array.isArray(merged.promptSections)
-    ? [...(merged.promptSections as unknown[])]
-    : [];
+  // Merge prompt sections (gated by the "promptSections" permission). Sections
+  // are data until assembly: static text travels verbatim; dynamicModule is
+  // resolved to an absolute staged-independent path against the plugin tree
+  // and evaluated at prompt-build time. Plugins whose runtime contract is
+  // isolated keep their code out of the host process — their dynamicModule
+  // sections are skipped with a warning (static text is data and merges
+  // regardless). Provenance rides each entry so evaluation-time failures
+  // attribute to the contributing plugin.
+  const promptSections = Array.isArray(merged.promptSections) ? [...(merged.promptSections as unknown[])] : [];
   let sectionsChanged = false;
   for (const p of plugins.values()) {
     const declared = p.manifest.contributes?.promptSections;
@@ -311,7 +294,10 @@ export function mergePluginConfig(
       continue;
     }
     const rt = p.manifest.runtime;
-    const isolatedRuntime = typeof rt === "object" && rt !== null && (rt as { isolated?: boolean }).isolated === true;
+    // Only an allowed explicit in-process runtime evaluates dynamic modules
+    // in-host; isolated runtimes (and refused opt-outs) keep them skipped.
+    const inProcessAllowed = runtimeIsolationOf(p.manifest) === "in-process" && inProcessRuntimeRefusal(p) === undefined;
+    const isolatedRuntime = rt != null && !inProcessAllowed;
     for (const section of declared) {
       if (section.dynamicModule !== undefined && isolatedRuntime) {
         onWarn(
@@ -340,11 +326,7 @@ export function mergePluginConfig(
  * === true`), or undefined. Conflicting defaults throw. `registered` resolves
  * a manifest omitting `runtime.name` from the factory post-import.
  */
-export function pluginDefaultRuntime(
-  plugins: Map<string, Plugin>,
-  existing?: string,
-  registered?: Map<string, string>
-): string | undefined {
+export function pluginDefaultRuntime(plugins: Map<string, Plugin>, existing?: string, registered?: Map<string, string>): string | undefined {
   let chosen: string | undefined;
   for (const p of plugins.values()) {
     const rt = p.manifest.runtime;
@@ -354,7 +336,7 @@ export function pluginDefaultRuntime(
     if (conflict !== undefined) {
       throw new Error(
         `multiple plugins declare a default runtime: "${conflict}" (config) vs ` +
-        `"${name}" (plugin ${p.manifest.name}). Set config.runtime explicitly to disambiguate.`
+          `"${name}" (plugin ${p.manifest.name}). Set config.runtime explicitly to disambiguate.`,
       );
     }
     chosen = name;

@@ -35,34 +35,27 @@ export interface CopilotDeviceCode {
 export interface CopilotAuthResult {
   accessToken: string;
   tokenType: string;
-  scope?: string;
+  scope?: string | undefined;
   /** Epoch ms when the access token expires, when GitHub returns `expires_in`. */
-  expiresAt?: number;
+  expiresAt?: number | undefined;
   /** Refresh token returned when expiring user tokens are enabled on the OAuth App. */
-  refreshToken?: string;
+  refreshToken?: string | undefined;
   /** Epoch ms when the refresh token expires, when GitHub returns `refresh_token_expires_in`. */
-  refreshTokenExpiresAt?: number;
+  refreshTokenExpiresAt?: number | undefined;
 }
 
 /** Return true when a stored expiry timestamp is within `skewMs` of expiring. */
-export function isCopilotTokenExpiring(
-  expiresAt: number | undefined,
-  skewMs = 60_000,
-  now = Date.now(),
-): boolean {
+export function isCopilotTokenExpiring(expiresAt: number | undefined, skewMs = 60_000, now = Date.now()): boolean {
   return typeof expiresAt === "number" && Number.isFinite(expiresAt) && now >= expiresAt - skewMs;
 }
 
 export interface RefreshCopilotTokenOptions {
-  clientId?: string;
-  fetchImpl?: typeof fetch;
+  clientId?: string | undefined;
+  fetchImpl?: typeof fetch | undefined;
 }
 
 /** Exchange a GitHub OAuth refresh token for a fresh access token. */
-export async function refreshCopilotAccessToken(
-  refreshToken: string,
-  opts: RefreshCopilotTokenOptions = {},
-): Promise<CopilotAuthResult> {
+export async function refreshCopilotAccessToken(refreshToken: string, opts: RefreshCopilotTokenOptions = {}): Promise<CopilotAuthResult> {
   const fetchImpl = opts.fetchImpl ?? fetch;
   const res = await fetchImpl(ACCESS_TOKEN_URL, {
     method: "POST",
@@ -78,19 +71,17 @@ export async function refreshCopilotAccessToken(
   });
   const text = await res.text();
   const data = parseJson<{
-    access_token?: string;
-    token_type?: string;
-    scope?: string;
-    expires_in?: number;
-    refresh_token?: string;
-    refresh_token_expires_in?: number;
-    error?: string;
-    error_description?: string;
+    access_token?: string | undefined;
+    token_type?: string | undefined;
+    scope?: string | undefined;
+    expires_in?: number | undefined;
+    refresh_token?: string | undefined;
+    refresh_token_expires_in?: number | undefined;
+    error?: string | undefined;
+    error_description?: string | undefined;
   }>(text, "refresh token");
   if (!res.ok || data.error || !data.access_token) {
-    throw new Error(
-      `GitHub token refresh failed: ${data.error ?? res.status} ${data.error_description ?? ""}`.trim(),
-    );
+    throw new Error(`GitHub token refresh failed: ${data.error ?? res.status} ${data.error_description ?? ""}`.trim());
   }
   const now = Date.now();
   return {
@@ -99,23 +90,19 @@ export async function refreshCopilotAccessToken(
     ...(data.scope ? { scope: data.scope } : {}),
     ...(typeof data.expires_in === "number" ? { expiresAt: now + data.expires_in * 1000 } : {}),
     ...(data.refresh_token ? { refreshToken: data.refresh_token } : {}),
-    ...(typeof data.refresh_token_expires_in === "number"
-      ? { refreshTokenExpiresAt: now + data.refresh_token_expires_in * 1000 }
-      : {}),
+    ...(typeof data.refresh_token_expires_in === "number" ? { refreshTokenExpiresAt: now + data.refresh_token_expires_in * 1000 } : {}),
   };
 }
 
 export interface StartDeviceFlowOptions {
-  clientId?: string;
+  clientId?: string | undefined;
   /** GitHub scopes. Copilot only needs the account identity. */
-  scope?: string;
-  fetchImpl?: typeof fetch;
+  scope?: string | undefined;
+  fetchImpl?: typeof fetch | undefined;
 }
 
 /** Ask GitHub for a device + user code. Throws on a non-JSON or error reply. */
-export async function startCopilotDeviceFlow(
-  opts: StartDeviceFlowOptions = {},
-): Promise<CopilotDeviceCode> {
+export async function startCopilotDeviceFlow(opts: StartDeviceFlowOptions = {}): Promise<CopilotDeviceCode> {
   const fetchImpl = opts.fetchImpl ?? fetch;
   const body = new URLSearchParams({
     client_id: resolveGithubClientId(opts.clientId),
@@ -134,13 +121,13 @@ export async function startCopilotDeviceFlow(
     throw new Error(`GitHub device code request failed: ${res.status} ${text.slice(0, 200)}`);
   }
   const data = parseJson<{
-    device_code?: string;
-    user_code?: string;
-    verification_uri?: string;
-    expires_in?: number;
-    interval?: number;
-    error?: string;
-    error_description?: string;
+    device_code?: string | undefined;
+    user_code?: string | undefined;
+    verification_uri?: string | undefined;
+    expires_in?: number | undefined;
+    interval?: number | undefined;
+    error?: string | undefined;
+    error_description?: string | undefined;
   }>(text, "device code");
   if (data.error) {
     throw new Error(`GitHub device code error: ${data.error} ${data.error_description ?? ""}`.trim());
@@ -170,15 +157,15 @@ export class CopilotAuthError extends Error {
 }
 
 export interface PollDeviceFlowOptions {
-  clientId?: string;
+  clientId?: string | undefined;
   /** Override the poll interval (seconds); tests use a tiny value. */
-  intervalSeconds?: number;
+  intervalSeconds?: number | undefined;
   /** Hard stop; defaults to the code's own `expiresIn`. */
-  timeoutMs?: number;
-  signal?: AbortSignal;
-  fetchImpl?: typeof fetch;
+  timeoutMs?: number | undefined;
+  signal?: AbortSignal | undefined;
+  fetchImpl?: typeof fetch | undefined;
   /** Called when a transient failure pushes the next poll out. */
-  onSlowDown?: (intervalSeconds: number) => void;
+  onSlowDown?: ((intervalSeconds: number) => void) | undefined;
 }
 
 /**
@@ -186,10 +173,7 @@ export interface PollDeviceFlowOptions {
  * access token. `authorization_pending` and `slow_down` are transient and only
  * affect the delay; every other error is terminal.
  */
-export async function pollCopilotDeviceFlow(
-  code: CopilotDeviceCode,
-  opts: PollDeviceFlowOptions = {},
-): Promise<CopilotAuthResult> {
+export async function pollCopilotDeviceFlow(code: CopilotDeviceCode, opts: PollDeviceFlowOptions = {}): Promise<CopilotAuthResult> {
   const fetchImpl = opts.fetchImpl ?? fetch;
   const clientId = resolveGithubClientId(opts.clientId);
   // Clamp below 1s only for tests; production takes GitHub's own interval.
@@ -219,14 +203,14 @@ export async function pollCopilotDeviceFlow(
     });
     const text = await res.text();
     const data = parseJson<{
-      access_token?: string;
-      token_type?: string;
-      scope?: string;
-      expires_in?: number;
-      refresh_token?: string;
-      refresh_token_expires_in?: number;
-      error?: string;
-      error_description?: string;
+      access_token?: string | undefined;
+      token_type?: string | undefined;
+      scope?: string | undefined;
+      expires_in?: number | undefined;
+      refresh_token?: string | undefined;
+      refresh_token_expires_in?: number | undefined;
+      error?: string | undefined;
+      error_description?: string | undefined;
     }>(text, "access token");
     if (data.access_token) {
       const now = Date.now();
@@ -237,7 +221,9 @@ export async function pollCopilotDeviceFlow(
         ...(typeof data.expires_in === "number" ? { expiresAt: now + data.expires_in * 1000 } : {}),
         ...(data.refresh_token ? { refreshToken: data.refresh_token } : {}),
         ...(typeof data.refresh_token_expires_in === "number"
-          ? { refreshTokenExpiresAt: now + data.refresh_token_expires_in * 1000 }
+          ? {
+              refreshTokenExpiresAt: now + data.refresh_token_expires_in * 1000,
+            }
           : {}),
       };
     }
@@ -254,14 +240,9 @@ export async function pollCopilotDeviceFlow(
       case "access_denied":
         throw new CopilotAuthError("Authorization was denied on GitHub", "access_denied");
       case "device_flow_disabled":
-        throw new CopilotAuthError(
-          "Device flow is disabled for this OAuth App — enable it in the GitHub App settings",
-          "device_flow_disabled",
-        );
+        throw new CopilotAuthError("Device flow is disabled for this OAuth App — enable it in the GitHub App settings", "device_flow_disabled");
       default:
-        throw new Error(
-          `GitHub token poll failed: ${data.error ?? res.status} ${data.error_description ?? ""}`.trim(),
-        );
+        throw new Error(`GitHub token poll failed: ${data.error ?? res.status} ${data.error_description ?? ""}`.trim());
     }
   }
 }

@@ -1,5 +1,6 @@
 {
   "name": "@codepilot/trust",
+  "private": true,
   "version": "1.0.0",
   "description": "Project trust decisions, permission resolution, and sensitive-value redaction.",
   "type": "module",
@@ -41,11 +42,6 @@
       "source": "./src/sessionBind.ts",
       "types": "./dist/sessionBind.d.ts",
       "import": "./dist/sessionBind.js"
-    },
-    "./folderTrust.js": {
-      "source": "./src/folderTrust.ts",
-      "types": "./dist/folderTrust.d.ts",
-      "import": "./dist/folderTrust.js"
     }
   },
   "files": [
@@ -55,10 +51,12 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
-    "@codepilot/contracts": "workspace:*"
+    "@codepilot/contracts": "workspace:*",
+    "@codepilot/platform": "workspace:*"
   },
   "license": "Apache-2.0"
 }

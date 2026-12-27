@@ -1,7 +1,7 @@
 /**
  * Shared prompt fragments used by more than one surface (parent blocks,
- * sub-agent templates). Keep one source of truth so regression fixes do not
- * fork into divergent copies.
+ * sub-agent templates). Keep one source of truth so fixes do not fork into
+ * divergent copies.
  */
 
 /**

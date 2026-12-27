@@ -20,9 +20,9 @@ export interface CodepilotSettings {
   autoApprove: string[];
   showDiff: boolean;
   protocolVersion: number;
- /** Default {@link AgentMode} applied to every new session. */
+  /** Default {@link AgentMode} applied to every new session. */
   agentMode: AgentMode;
- /** Inline (Tab) completion. Off by default. */
+  /** Inline (Tab) completion. Off by default. */
   completion: {
     enabled: boolean;
     debounceMs: number;
@@ -126,7 +126,7 @@ export class StatusBar implements vscode.Disposable {
   setState(state: "connecting" | "ready" | "error" | "busy"): void {
     this.state = state;
     this.render();
- // Toggle the `codepilot.busy` context so keybindings (esc to cancel) work.
+    // Toggle the `codepilot.busy` context so keybindings (esc to cancel) work.
     void vscode.commands.executeCommand("setContext", "codepilot.busy", state === "busy");
   }
 
@@ -148,29 +148,18 @@ export class StatusBar implements vscode.Disposable {
   }
 
   private render(): void {
-    const icon =
-      this.state === "ready"
-        ? "$(check)"
-        : this.state === "busy"
-        ? "$(loading~spin)"
-        : this.state === "error"
-        ? "$(error)"
-        : "$(sync~spin)";
+    const icon = this.state === "ready" ? "$(check)" : this.state === "busy" ? "$(loading~spin)" : this.state === "error" ? "$(error)" : "$(sync~spin)";
     const label =
       this.state === "ready"
         ? "CodePilot"
         : this.state === "busy"
-        ? nls("CodePilot (busy)")
-        : this.state === "error"
-        ? nls("CodePilot (error)")
-        : nls("CodePilot (connecting)");
+          ? nls("CodePilot (busy)")
+          : this.state === "error"
+            ? nls("CodePilot (error)")
+            : nls("CodePilot (connecting)");
     const mode = this.mode ? `  ·  ${modeLabel(this.mode)}` : "";
-    const usage =
-      this.cumulative.input + this.cumulative.output > 0
-        ? `  ·  ${formatNumber(this.cumulative.input + this.cumulative.output)} tok`
-        : "";
-    const cost =
-      this.cumulative.cost > 0 ? `  ·  $${this.cumulative.cost.toFixed(3)}` : "";
+    const usage = this.cumulative.input + this.cumulative.output > 0 ? `  ·  ${formatNumber(this.cumulative.input + this.cumulative.output)} tok` : "";
+    const cost = this.cumulative.cost > 0 ? `  ·  $${this.cumulative.cost.toFixed(3)}` : "";
     this.item.text = `${icon} ${label}${mode}${usage}${cost}`;
   }
 

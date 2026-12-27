@@ -14,10 +14,7 @@
 import { createHash } from "node:crypto";
 
 /** Canonical content pieces of one conversation message, in order. */
-type CanonPiece =
-  | { t: "text"; text: string }
-  | { t: "tool_use"; id: string; name: string; input: unknown }
-  | { t: "tool_result"; id: string; text: string };
+type CanonPiece = { t: "text"; text: string } | { t: "tool_use"; id: string; name: string; input: unknown } | { t: "tool_result"; id: string; text: string };
 
 type CanonMessage = { role: string; pieces: CanonPiece[] };
 
@@ -25,7 +22,10 @@ function stableStringify(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "undefined";
   if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
   const rec = value as Record<string, unknown>;
-  return `{${Object.keys(rec).sort().map((k) => `${JSON.stringify(k)}:${stableStringify(rec[k])}`).join(",")}}`;
+  return `{${Object.keys(rec)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${stableStringify(rec[k])}`)
+    .join(",")}}`;
 }
 
 /** SHA-256 over the canonical conversation shape. */
@@ -50,9 +50,7 @@ export function fingerprintCanon(messages: readonly CanonMessage[]): string {
 /** Canonicalize provider-side messages (replay-time input). Images/documents
  * and reasoning blocks are reduced to presence markers — their bytes do not
  * survive the event log, so both sides agree to compare shape, not payload. */
-export function canonFromProviderMessages(
-  messages: readonly { role: string; content: readonly unknown[] }[],
-): CanonMessage[] {
+export function canonFromProviderMessages(messages: readonly { role: string; content: readonly unknown[] }[]): CanonMessage[] {
   const out: CanonMessage[] = [];
   for (const m of messages) {
     const pieces: CanonPiece[] = [];
@@ -60,9 +58,18 @@ export function canonFromProviderMessages(
       const b = c as Record<string, unknown>;
       if (b.type === "text") pieces.push({ t: "text", text: String(b.text ?? "") });
       else if (b.type === "tool_use") {
-        pieces.push({ t: "tool_use", id: String(b.id ?? ""), name: String(b.name ?? ""), input: b.input });
+        pieces.push({
+          t: "tool_use",
+          id: String(b.id ?? ""),
+          name: String(b.name ?? ""),
+          input: b.input,
+        });
       } else if (b.type === "tool_result") {
-        pieces.push({ t: "tool_result", id: String(b.toolCallId ?? ""), text: String(b.content ?? "") });
+        pieces.push({
+          t: "tool_result",
+          id: String(b.toolCallId ?? ""),
+          text: String(b.content ?? ""),
+        });
       } else if (b.type === "image" || b.type === "document") {
         pieces.push({ t: "text", text: `[${b.type}]` });
       }
@@ -77,7 +84,16 @@ export function canonFromProviderMessages(
  * conversation prefix BEFORE the given event index — what the provider call
  * that produced that event saw. */
 export function canonFromEvents(
-  events: readonly { type: string; role?: string; content?: unknown; id?: string; name?: string; input?: unknown; text?: string; isError?: boolean }[],
+  events: readonly {
+    type: string;
+    role?: string | undefined;
+    content?: unknown | undefined;
+    id?: string | undefined;
+    name?: string | undefined;
+    input?: unknown | undefined;
+    text?: string | undefined;
+    isError?: boolean | undefined;
+  }[],
   beforeIndex: number,
 ): CanonMessage[] {
   const out: CanonMessage[] = [];
@@ -89,9 +105,18 @@ export function canonFromEvents(
         const b = c as Record<string, unknown>;
         if (b.type === "text") pieces.push({ t: "text", text: String(b.text ?? "") });
         else if (b.type === "tool_use") {
-          pieces.push({ t: "tool_use", id: String(b.id ?? ""), name: String(b.name ?? ""), input: b.input });
+          pieces.push({
+            t: "tool_use",
+            id: String(b.id ?? ""),
+            name: String(b.name ?? ""),
+            input: b.input,
+          });
         } else if (b.type === "tool_result") {
-          pieces.push({ t: "tool_result", id: String(b.toolCallId ?? b.id ?? ""), text: String(b.content ?? "") });
+          pieces.push({
+            t: "tool_result",
+            id: String(b.toolCallId ?? b.id ?? ""),
+            text: String(b.content ?? ""),
+          });
         } else if (b.type === "image" || b.type === "document") {
           pieces.push({ t: "text", text: `[${b.type}]` });
         }
@@ -103,7 +128,13 @@ export function canonFromEvents(
       // the same piece shape so both sides hash identically.
       out.push({
         role: "user",
-        pieces: [{ t: "tool_result", id: String(e.id ?? ""), text: String(e.text ?? "") }],
+        pieces: [
+          {
+            t: "tool_result",
+            id: String(e.id ?? ""),
+            text: String(e.text ?? ""),
+          },
+        ],
       });
     }
   }

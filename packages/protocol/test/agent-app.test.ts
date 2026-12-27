@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { agentPageUrl, appWindowArgs, findAppBrowser } from "../src/agent-app.js";
+import { agentPageUrl, appWindowArgs, findAppBrowser } from "../src/agentApp.js";
 
 describe("findAppBrowser", () => {
   it("prefers Chrome, then Edge, on macOS", () => {
@@ -27,7 +27,11 @@ describe("agentPageUrl", () => {
   it("opens the agent layout with the token and folder", () => {
     const url = new URL(agentPageUrl("127.0.0.1", 4321, "t0k", "/work/my project"));
     expect(url.origin).toBe("http://127.0.0.1:4321");
-    expect(Object.fromEntries(url.searchParams)).toEqual({ layout: "agent", cwd: "/work/my project", token: "t0k" });
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      layout: "agent",
+      cwd: "/work/my project",
+      token: "t0k",
+    });
   });
 
   it("app window args use a dedicated profile", () => {

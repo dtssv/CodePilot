@@ -14,7 +14,9 @@ import { assertSessionInGrantScope, liveSessionOrThrow } from "./sessionHandlerS
 export async function handleSessionPluginUiState(
   ctx: ServerContext,
   params: { sessionId: string },
-): Promise<{ frames: Array<{ plugin: string; panelId: string; frame: unknown }> }> {
+): Promise<{
+  frames: Array<{ plugin: string; panelId: string; frame: unknown }>;
+}> {
   assertInitialized(ctx);
   if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
   await assertSessionInGrantScope(ctx, params.sessionId);
@@ -28,8 +30,13 @@ export async function handleSessionPluginUiState(
  * (a click racing an unrender is normal operation). */
 export async function handleSessionPluginUiEvent(
   ctx: ServerContext,
-  params: { sessionId: string; plugin: string; panelId: string; event: unknown },
-): Promise<{ ok: true; refusal?: string }> {
+  params: {
+    sessionId: string;
+    plugin: string;
+    panelId: string;
+    event: unknown;
+  },
+): Promise<{ ok: true; refusal?: string | undefined }> {
   assertInitialized(ctx);
   if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
   if (typeof params.plugin !== "string" || !params.plugin) {

@@ -40,9 +40,11 @@ describe("createRegistrationSet", () => {
   it("handles admitted before revocation do not leak when dispose throws", () => {
     const set = createRegistrationSet();
     let reached = 0;
-    set.add(createRegistrationHandle(() => {
-      throw new Error("faulty teardown");
-    }));
+    set.add(
+      createRegistrationHandle(() => {
+        throw new Error("faulty teardown");
+      }),
+    );
     set.add(createRegistrationHandle(() => reached++));
     expect(() => set.revokeAndDispose()).not.toThrow();
     // The faulty teardown did not abort disposal of the remaining handles.
@@ -52,10 +54,12 @@ describe("createRegistrationSet", () => {
   it("async handle teardowns are all awaited by the returned promise", async () => {
     const set = createRegistrationSet();
     const order: string[] = [];
-    set.add(createRegistrationHandle(async () => {
-      await new Promise((r) => setTimeout(r, 5));
-      order.push("async");
-    }));
+    set.add(
+      createRegistrationHandle(async () => {
+        await new Promise((r) => setTimeout(r, 5));
+        order.push("async");
+      }),
+    );
     set.add(createRegistrationHandle(() => order.push("sync")));
     await set.revokeAndDispose();
     expect(order.sort()).toEqual(["async", "sync"]);

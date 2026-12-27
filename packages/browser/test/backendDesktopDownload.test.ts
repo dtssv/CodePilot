@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { createDesktopBackend, type DesktopBackendChannel, type DesktopHostEvent } from "../src/backend-desktop.js";
+import { createDesktopBackend, type DesktopBackendChannel, type DesktopHostEvent } from "../src/backendDesktop.js";
 
 class FakeChannel implements DesktopBackendChannel {
   readonly sent: Array<Record<string, unknown>> = [];
@@ -26,7 +26,10 @@ class FakeChannel implements DesktopBackendChannel {
 describe("desktop backend download capture", () => {
   test("first openTab configures the controlled download directory once", async () => {
     const channel = new FakeChannel();
-    const backend = createDesktopBackend({ channel, downloadDir: "/tmp/cp-dl-test" });
+    const backend = createDesktopBackend({
+      channel,
+      downloadDir: "/tmp/cp-dl-test",
+    });
     await backend.openTab({ url: "http://fixture/" });
     await backend.openTab({ url: "http://fixture/2" });
     const configs = channel.sent.filter((c) => c.kind === "configureDownloads");
@@ -38,7 +41,10 @@ describe("desktop backend download capture", () => {
   test("a configure failure degrades honestly — openTab still succeeds", async () => {
     const channel = new FakeChannel();
     channel.failKinds.add("configureDownloads");
-    const backend = createDesktopBackend({ channel, downloadDir: "/tmp/cp-dl-test" });
+    const backend = createDesktopBackend({
+      channel,
+      downloadDir: "/tmp/cp-dl-test",
+    });
     const tab = await backend.openTab({ url: "http://fixture/" });
     expect(tab.tabId).toMatch(/^tab_/);
     await backend.close();
@@ -46,7 +52,10 @@ describe("desktop backend download capture", () => {
 
   test("download events land in the owning tab's ring and are returned by downloadEntries", async () => {
     const channel = new FakeChannel();
-    const backend = createDesktopBackend({ channel, downloadDir: "/tmp/cp-dl-test" });
+    const backend = createDesktopBackend({
+      channel,
+      downloadDir: "/tmp/cp-dl-test",
+    });
     const tab = await backend.openTab({ url: "http://fixture/" });
     // Entries land asynchronously now — existence probing decides between
     // zero-copy and byte pull. A real file at the path keeps this test on
@@ -57,7 +66,12 @@ describe("desktop backend download capture", () => {
     channel.emit({
       kind: "download",
       tabId: tab.tabId,
-      entry: { filename: "report.csv", path: "/tmp/cp-dl-test/ab12-report.csv", sizeBytes: 321, ts: 1 },
+      entry: {
+        filename: "report.csv",
+        path: "/tmp/cp-dl-test/ab12-report.csv",
+        sizeBytes: 321,
+        ts: 1,
+      },
     });
     let entries: Awaited<ReturnType<typeof backend.downloadEntries>> = [];
     const deadline = Date.now() + 2000;
@@ -74,14 +88,21 @@ describe("desktop backend download capture", () => {
 
   test("navigation clears the download ring, matching the cross-backend semantics", async () => {
     const channel = new FakeChannel();
-    const backend = createDesktopBackend({ channel, downloadDir: "/tmp/cp-dl-test" });
+    const backend = createDesktopBackend({
+      channel,
+      downloadDir: "/tmp/cp-dl-test",
+    });
     const tab = await backend.openTab({ url: "http://fixture/" });
     channel.emit({
       kind: "download",
       tabId: tab.tabId,
       entry: { filename: "gone.csv", path: "/x", sizeBytes: 1, ts: 1 },
     });
-    channel.emit({ kind: "navigated", tabId: tab.tabId, url: "http://fixture/next" });
+    channel.emit({
+      kind: "navigated",
+      tabId: tab.tabId,
+      url: "http://fixture/next",
+    });
     const entries = await backend.downloadEntries(tab.tabId);
     expect(entries.length).toBe(0);
     await backend.close();
@@ -101,7 +122,7 @@ describe("desktop backend download capture", () => {
     const configs = channel.sent.filter((c) => c.kind === "configureDownloads");
     expect(configs.length).toBe(1);
     expect(typeof configs[0]?.dir).toBe("string");
-    expect((configs[0]?.dir as string).length).toBeGreaterThan(0);
+    expect(configs[0]?.dir?.length ?? 0).toBeGreaterThan(0);
     await backend.close();
   });
 });

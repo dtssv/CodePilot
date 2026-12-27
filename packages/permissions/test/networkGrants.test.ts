@@ -12,7 +12,12 @@ const hosts = ["search.internal.example", "html.duckduckgo.com", "www.bing.com"]
 const searchTool: ToolPermissionDescriptor = {
   name: "web_search",
   permission: "network",
-  networkTarget: () => ({ hosts, kind: "search", method: "GET", builtinOnly: false }),
+  networkTarget: () => ({
+    hosts,
+    kind: "search",
+    method: "GET",
+    builtinOnly: false,
+  }),
 };
 
 describe("network permission grant shape", () => {
@@ -31,10 +36,16 @@ describe("network permission grant shape", () => {
     const fetchTool: ToolPermissionDescriptor = {
       name: "web_fetch",
       permission: "network",
-      networkTarget: () => ({ hosts: ["docs.example.com"], kind: "fetch", method: "GET" }),
+      networkTarget: () => ({
+        hosts: ["docs.example.com"],
+        kind: "fetch",
+        method: "GET",
+      }),
     };
     const engine = new PermissionEngine({ permissionMode: "ask" });
-    const req = engine.buildRequest("req-fetch", fetchTool, { url: "https://docs.example.com/x" });
+    const req = engine.buildRequest("req-fetch", fetchTool, {
+      url: "https://docs.example.com/x",
+    });
     expect(req.alwaysProposal?.rules).toEqual(["web_fetch(domain:docs.example.com)"]);
   });
 });

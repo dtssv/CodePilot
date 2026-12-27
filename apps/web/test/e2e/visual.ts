@@ -41,7 +41,13 @@ const SCRIPT: Turn[] = [
   {
     text: "I'll start by surveying the project and laying out a plan.",
     calls: [
-      { name: "plan", args: { action: "update", ...PLAN("in_progress", "pending", "pending") } },
+      {
+        name: "plan",
+        args: {
+          action: "update",
+          ...PLAN("in_progress", "pending", "pending"),
+        },
+      },
       { name: "ls", args: { path: "." } },
     ],
   },
@@ -49,7 +55,13 @@ const SCRIPT: Turn[] = [
     calls: [
       { name: "read_file", args: { path: "README.md" } },
       { name: "grep", args: { pattern: "export", path: "src" } },
-      { name: "plan", args: { action: "update", ...PLAN("completed", "completed", "in_progress") } },
+      {
+        name: "plan",
+        args: {
+          action: "update",
+          ...PLAN("completed", "completed", "in_progress"),
+        },
+      },
     ],
   },
   {
@@ -59,13 +71,22 @@ const SCRIPT: Turn[] = [
         name: "write_file",
         args: {
           path: "REPORT.md",
-          content: "# Project report\n\n- Entry point: `src/main.ts`\n- Exports a single `version` constant\n\n## Next steps\n\n1. Add tests\n2. Document the API\n",
+          content:
+            "# Project report\n\n- Entry point: `src/main.ts`\n- Exports a single `version` constant\n\n## Next steps\n\n1. Add tests\n2. Document the API\n",
         },
       },
     ],
   },
   {
-    calls: [{ name: "plan", args: { action: "update", ...PLAN("completed", "completed", "completed") } }],
+    calls: [
+      {
+        name: "plan",
+        args: {
+          action: "update",
+          ...PLAN("completed", "completed", "completed"),
+        },
+      },
+    ],
   },
   {
     text:
@@ -78,7 +99,7 @@ const SCRIPT: Turn[] = [
 ];
 
 function sse(chunks: unknown[]): string {
-  return chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n";
+  return `${chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("")}data: [DONE]\n\n`;
 }
 
 async function body(req: IncomingMessage): Promise<string> {
@@ -88,7 +109,9 @@ async function body(req: IncomingMessage): Promise<string> {
 }
 
 const mock = createServer(async (req, res) => {
-  const payload = JSON.parse(await body(req)) as { messages: Array<{ role: string; content?: unknown }> };
+  const payload = JSON.parse(await body(req)) as {
+    messages: Array<{ role: string; content?: unknown }>;
+  };
   const turnIdx = payload.messages.filter((m) => m.role === "assistant").length;
   if (process.env.CP_VISUAL_DEBUG) {
     const lastTool = [...payload.messages].reverse().find((m) => m.role === "tool");
@@ -103,17 +126,37 @@ const mock = createServer(async (req, res) => {
   }
   (turn.calls ?? []).forEach((c, i) => {
     chunks.push({
-      choices: [{
-        index: 0,
-        delta: {
-          tool_calls: [{ index: i, id: `call_${turnIdx}_${i}`, type: "function", function: { name: c.name, arguments: JSON.stringify(c.args) } }],
+      choices: [
+        {
+          index: 0,
+          delta: {
+            tool_calls: [
+              {
+                index: i,
+                id: `call_${turnIdx}_${i}`,
+                type: "function",
+                function: { name: c.name, arguments: JSON.stringify(c.args) },
+              },
+            ],
+          },
         },
-      }],
+      ],
     });
   });
-  chunks.push({ choices: [{ index: 0, delta: {}, finish_reason: turn.calls ? "tool_calls" : "stop" }] });
-  chunks.push({ choices: [], usage: { prompt_tokens: 1800 + turnIdx * 400, completion_tokens: 120 } });
- // Slow down so screenshots can catch a run in progress.
+  chunks.push({
+    choices: [
+      {
+        index: 0,
+        delta: {},
+        finish_reason: turn.calls ? "tool_calls" : "stop",
+      },
+    ],
+  });
+  chunks.push({
+    choices: [],
+    usage: { prompt_tokens: 1800 + turnIdx * 400, completion_tokens: 120 },
+  });
+  // Slow down so screenshots can catch a run in progress.
   await new Promise((r) => setTimeout(r, 350));
   res.writeHead(200, { "content-type": "text/event-stream" });
   res.end(sse(chunks));
@@ -149,9 +192,7 @@ async function shot(page: ChromePage, name: string): Promise<void> {
 }
 
 async function run(layout: string, theme: string, lang: string, prompt: string, size?: string): Promise<void> {
-  const page = await launchChromePage(
-    `${http}?layout=${layout}&theme=${theme}&lang=${lang}&token=${token}&cwd=${encodeURIComponent(root)}`,
-  );
+  const page = await launchChromePage(`${http}?layout=${layout}&theme=${theme}&lang=${lang}&token=${token}&cwd=${encodeURIComponent(root)}`);
   try {
     if (size) {
       const [w, h] = size.split("x").map(Number);
@@ -168,8 +209,11 @@ async function run(layout: string, theme: string, lang: string, prompt: string, 
     })()`);
     await new Promise((r) => setTimeout(r, 100));
     await page.eval(`document.querySelector('textarea[aria-label="Prompt"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
- // write_file asks for permission in the default "ask" mode.
-    await page.waitFor(`document.body.innerText.includes('REPORT.md') && !!Array.from(document.querySelectorAll('button')).find(b => /Allow once|允许一次/.test(b.textContent || ''))`, 20000);
+    // write_file asks for permission in the default "ask" mode.
+    await page.waitFor(
+      `document.body.innerText.includes('REPORT.md') && !!Array.from(document.querySelectorAll('button')).find(b => /Allow once|允许一次/.test(b.textContent || ''))`,
+      20000,
+    );
     await shot(page, `${layout}-${theme}-permission`);
     await page.eval(`Array.from(document.querySelectorAll('button')).find(b => /Allow once|允许一次/.test(b.textContent || '')).click()`);
     await page.waitFor(`document.body.innerText.includes('Project report') || document.body.innerText.includes('Overview')`, 20000);
@@ -193,9 +237,7 @@ async function runBridge(prompt: string): Promise<void> {
     env: process.env,
     stdio: ["pipe", "pipe", "inherit"],
   });
-  const page = await launchChromePage(
-    `${pathToFileURL(resolve(import.meta.dirname, "../../dist-embed/index.html"))}?host=idea&lang=zh&theme=dark`,
-  );
+  const page = await launchChromePage(`${pathToFileURL(resolve(import.meta.dirname, "../../dist-embed/index.html"))}?host=idea&lang=zh&theme=dark`);
   const toPage: unknown[] = [];
   let buf = "";
   engine.stdout.setEncoding("utf8");
@@ -216,7 +258,13 @@ async function runBridge(prompt: string): Promise<void> {
         const msg = JSON.parse(raw) as { type: string; line?: string };
         if (msg.type === "rpc") engine.stdin.write(`${msg.line}\n`);
         else if (msg.type === "ready") {
-          toPage.push({ type: "host/init", cwd: root, theme: "dark", locale: "zh", surface: "idea" });
+          toPage.push({
+            type: "host/init",
+            cwd: root,
+            theme: "dark",
+            locale: "zh",
+            surface: "idea",
+          });
           toPage.push({ type: "host/engine", state: "ready" });
         }
       }

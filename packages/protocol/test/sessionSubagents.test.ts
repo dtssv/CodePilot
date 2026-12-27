@@ -2,19 +2,12 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { SESSIONS_DIR } from "@codepilot/core";
-import {
-  handleSessionSubagentList,
-  handleSessionSubagentWait,
-} from "../src/server/handlers/session.js";
+import { handleSessionSubagentList, handleSessionSubagentWait } from "../src/server/handlers/session.js";
 import type { ServerContext } from "../src/server/context.js";
 
 function writeSession(id: string, events: unknown[]): void {
   mkdirSync(SESSIONS_DIR, { recursive: true });
-  writeFileSync(
-    join(SESSIONS_DIR, `${id}.jsonl`),
-    events.map((e) => JSON.stringify(e)).join("\n") + "\n",
-    "utf-8",
-  );
+  writeFileSync(join(SESSIONS_DIR, `${id}.jsonl`), `${events.map((e) => JSON.stringify(e)).join("\n")}\n`, "utf-8");
 }
 
 function bg(state: "running" | "ok", ts: number): unknown {
@@ -43,7 +36,10 @@ describe("session/subagents cold sessions", () => {
 
   it("lists jobs from authoritative JSONL without resuming the session", async () => {
     writeSession(id, [bg("running", 100), { ...bg("ok", 180), summary: "done", steps: 3 }]);
-    const ctx = { initialized: true, sessions: new Map() } as unknown as ServerContext;
+    const ctx = {
+      initialized: true,
+      sessions: new Map(),
+    } as unknown as ServerContext;
     const res = await handleSessionSubagentList(ctx, { sessionId: id });
     expect(res.jobs).toHaveLength(1);
     expect(res.jobs[0]).toMatchObject({
@@ -58,16 +54,28 @@ describe("session/subagents cold sessions", () => {
 
   it("wait rejects a cold job still projected as running instead of hanging", async () => {
     writeSession(id, [bg("running", 100)]);
-    const ctx = { initialized: true, sessions: new Map() } as unknown as ServerContext;
+    const ctx = {
+      initialized: true,
+      sessions: new Map(),
+    } as unknown as ServerContext;
     await expect(
-      handleSessionSubagentWait(ctx, { sessionId: id, subagentSessionId: "sub_cold" }),
+      handleSessionSubagentWait(ctx, {
+        sessionId: id,
+        subagentSessionId: "sub_cold",
+      }),
     ).rejects.toThrow("not live in this process");
   });
 
   it("wait resolves a terminal cold job without taking the writer lease", async () => {
     writeSession(id, [bg("running", 100), { ...bg("ok", 180), summary: "done", steps: 3 }]);
-    const ctx = { initialized: true, sessions: new Map() } as unknown as ServerContext;
-    const res = await handleSessionSubagentWait(ctx, { sessionId: id, subagentSessionId: "sub_cold" });
+    const ctx = {
+      initialized: true,
+      sessions: new Map(),
+    } as unknown as ServerContext;
+    const res = await handleSessionSubagentWait(ctx, {
+      sessionId: id,
+      subagentSessionId: "sub_cold",
+    });
     expect(res.job?.status).toBe("ok");
     expect(res.job?.summary).toBe("done");
   });

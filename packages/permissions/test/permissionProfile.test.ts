@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { ResolvedSandbox } from "@codepilot/contracts/sandbox.js";
-import { resolvePermissionProfile } from "@codepilot/permissions/permissionProfile.js";
+import { resolvePermissionProfile } from "../src/permissionProfile.js";
 
 function sandbox(overrides: Partial<ResolvedSandbox> = {}): ResolvedSandbox {
   return {
     mode: "workspace-write",
     network: true,
-    networkPolicy: { mode: "proxy", allow: ["example.com"], allowPorts: [443], denyLog: true, defaulted: false },
+    networkPolicy: {
+      mode: "proxy",
+      allow: ["example.com"],
+      allowPorts: [443],
+      denyLog: true,
+      defaulted: false,
+    },
     writablePaths: [],
     tmpWrite: "private",
     privateTmpDir: "/tmp/project",
@@ -30,8 +36,16 @@ describe("resolvePermissionProfile", () => {
       enforcement: "full",
     });
     expect(profile.permissionMode).toBe("auto-edit");
-    expect(profile.network).toMatchObject({ mode: "proxy", allowCount: 1, enforcement: "enforced" });
-    expect(profile.filesystem).toMatchObject({ strictReadModel: true, writableRootCount: 1, readableRootCount: 1 });
+    expect(profile.network).toMatchObject({
+      mode: "proxy",
+      allowCount: 1,
+      enforcement: "enforced",
+    });
+    expect(profile.filesystem).toMatchObject({
+      strictReadModel: true,
+      writableRootCount: 1,
+      readableRootCount: 1,
+    });
     expect(profile.summary.join("\n")).toContain("Ordinary workspace edits are automatic");
     expect(profile.summary.join("\n")).toContain("1 host pattern allowed");
   });
@@ -55,7 +69,16 @@ describe("resolvePermissionProfile", () => {
   it("describes fail-closed ask/deny modes without turning the profile into policy", () => {
     const profile = resolvePermissionProfile({
       permissionMode: "dont-ask",
-      sandbox: sandbox({ mode: "read-only", networkPolicy: { mode: "off", allow: [], allowPorts: [], denyLog: true }, network: false }),
+      sandbox: sandbox({
+        mode: "read-only",
+        networkPolicy: {
+          mode: "off",
+          allow: [],
+          allowPorts: [],
+          denyLog: true,
+        },
+        network: false,
+      }),
       backend: "none",
       enforcement: "unavailable",
     });

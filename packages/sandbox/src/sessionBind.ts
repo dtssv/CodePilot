@@ -14,11 +14,8 @@ import {
   VALID_PERMISSION_RESOLUTIONS,
 } from "@codepilot/contracts/permissionResolution.js";
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
-import type { PermissionRequest, PermissionResolution } from "@codepilot/contracts/permissions.js";
-import {
-  mergeDeliveryRoots,
-} from "@codepilot/paths/deliveryRoots.js";
-import type { PersistentShell } from "./persistentShell.js";
+import type { PermissionRequest, PermissionResolution, SandboxConfig } from "@codepilot/contracts/permissions.js";
+import { mergeDeliveryRoots } from "@codepilot/platform/deliveryRoots.js";
 import {
   addWritableRoot,
   buildSandboxUnavailable,
@@ -46,21 +43,23 @@ export interface SandboxStatus {
   /** Seatbelt read confinement posture, present only where the read model
    * exists (macOS seatbelt). "open" is the workspace-write contract (host
    * reads stay sandboxed); "legacy" is only for older daemons. */
-  readModel?: "strict" | "open" | "legacy";
+  readModel?: "strict" | "open" | "legacy" | undefined;
   /** Normalized egress posture. `enforcement` distinguishes an OS-enforced
    * proxy from a cooperative environment-variable proxy. */
   network: {
     mode: ResolvedSandbox["networkPolicy"]["mode"];
-    enforcement?: "enforced" | "best-effort" | "unavailable";
-    defaulted?: boolean;
+    enforcement?: "enforced" | "best-effort" | "unavailable" | undefined;
+    defaulted?: boolean | undefined;
     allowCount: number;
+    /** Why egress is blocked when the default could not be a proxy. */
+    reason?: string | undefined;
   };
   /** Configured openings beyond the built-in workspace/system surface:
    * `sandbox.readablePaths` / `sandbox.writablePaths` after resolution.
    * An auditor reconstructing what the jail could see starts here — the
    * openings are user config, so silence about them would hide policy. */
   openings: { readable: string[]; writable: string[] };
-  reason?: SandboxUnavailable;
+  reason?: SandboxUnavailable | undefined;
 }
 
 /** Narrow sink sandbox wiring needs from the hook engine — declared here so
@@ -70,7 +69,7 @@ export interface SandboxStatus {
  * consumer-owned interface (dependency inversion): PermissionEngine satisfies
  * it structurally, so sandbox never imports the permissions folder. */
 interface SandboxPermissionSink {
-  setSandbox(policy: ResolvedSandbox | undefined, cwd: string, opts?: { osEnforced?: boolean }): void;
+  setSandbox(policy: ResolvedSandbox | undefined, cwd: string, opts?: { osEnforced?: boolean | undefined }): void;
   setDeliveryRoots(roots: readonly string[]): void;
   addWorkingDirectory(dir: string): void;
 }
@@ -82,14 +81,8 @@ interface SandboxPermissionSink {
  * time: sessions self-heal when the backend appears, and the inverse
  * direction stays fail-closed because a backend that vanishes mid-session
  * is re-detected on the same path. */
-export function sandboxUnavailableNow(host: {
-  sandboxResolution: ResolvedSandbox;
-}): boolean {
-  return (
-    host.sandboxResolution.mode !== "off" &&
-    detectSandboxBackend() === "none" &&
-    host.sandboxResolution.fallback === "deny"
-  );
+export function sandboxUnavailableNow(host: { sandboxResolution: ResolvedSandbox }): boolean {
+  return host.sandboxResolution.mode !== "off" && detectSandboxBackend() === "none" && host.sandboxResolution.fallback === "deny";
 }
 
 interface CommandSandboxSink {
@@ -98,19 +91,18 @@ interface CommandSandboxSink {
 
 export type SandboxHost = {
   config: CodepilotConfig;
+  setConfig(value: CodepilotConfig): void;
   sandboxResolution: ResolvedSandbox;
+  setSandboxResolution(value: ResolvedSandbox): void;
   permissionEngine: SandboxPermissionSink;
-  persistentShell: PersistentShell | null;
   hooks: CommandSandboxSink;
-  deliveryRoots: string[];
+  deliveryRoots: readonly string[];
+  setDeliveryRoots(value: readonly string[]): void;
   cwd: string;
-  onPermissionRequest?: (
-    req: PermissionRequest,
-  ) => Promise<PermissionResolution>;
+  onPermissionRequest?: ((req: PermissionRequest) => Promise<PermissionResolution>) | undefined;
   emitSystemNotice?(input: { id: string; kind: string; text: string }): void;
   steerSystem(text: string): void;
-  startPersistentShell(): PersistentShell | null;
-  rebuildSystemPrompt(opts?: { scope?: "full" | "volatile" }): Promise<void>;
+  rebuildSystemPrompt(opts?: { scope?: "full" | "volatile" | undefined }): Promise<void>;
 };
 
 /** Current sandbox policy (read-only view for hosts/tests). */
@@ -122,8 +114,7 @@ export function getSandbox(host: SandboxHost): ResolvedSandbox {
  * Mutates the live array in place so mid-turn ToolContext stays current. */
 export function addDeliveryRoot(host: SandboxHost, dir: string): void {
   const merged = mergeDeliveryRoots(host.deliveryRoots, [dir]);
-  host.deliveryRoots.length = 0;
-  host.deliveryRoots.push(...merged);
+  host.setDeliveryRoots(merged);
   // Keep the permission engine's boundary check in sync — a delivery root is
   // part of the in-boundary working set.
   host.permissionEngine.setDeliveryRoots(host.deliveryRoots);
@@ -147,7 +138,9 @@ export function getDeliveryRoots(host: SandboxHost): string[] {
 export async function grantSandboxForMentionedRoots(
   host: SandboxHost,
   dirs: string[],
-  opts: { onPersistGrant?: (dir: string, scope: "repo" | "user") => Promise<void> | void } = {},
+  opts: {
+    onPersistGrant?: ((dir: string, scope: "repo" | "user") => Promise<void> | void) | undefined;
+  } = {},
 ): Promise<void> {
   if (host.sandboxResolution.mode === "off" || host.sandboxResolution.mode === "read-only") return;
   for (const raw of dirs) {
@@ -199,24 +192,13 @@ export async function grantSandboxForMentionedRoots(
         await opts.onPersistGrant?.(dir, persistScope);
       }
       addDeliveryRoot(host, dir);
-    } else if (
-      answer.decision === "deny" &&
-      !answer.abortTurn &&
-      answer.feedback !== undefined &&
-      answer.feedback.trim().length > 0
-    ) {
-      host.steerSystem(
-        `The user declined to extend the sandbox's writable roots to “${dir}” and ` +
-          `instructed: ${answer.feedback.trim()}`,
-      );
+    } else if (answer.decision === "deny" && !answer.abortTurn && answer.feedback !== undefined && answer.feedback.trim().length > 0) {
+      host.steerSystem(`The user declined to extend the sandbox's writable roots to “${dir}” and ` + `instructed: ${answer.feedback.trim()}`);
     }
   }
 }
 
-export async function expandWritablePath(
-  host: SandboxHost,
-  dir: string,
-): Promise<string> {
+export async function expandWritablePath(host: SandboxHost, dir: string): Promise<string> {
   // A granted root must exist to be enforceable under bwrap, so create the
   // chain host-side instead of relying on any ancestor widening. Best-effort:
   // a path the host cannot create stays as an exact inert grant — the literal
@@ -227,26 +209,18 @@ export async function expandWritablePath(
     await mkdir(dir, { recursive: true }).catch(() => undefined);
   }
   addWritableRoot(host.sandboxResolution, dir);
-  host.config = {
+  host.setConfig({
     ...host.config,
     sandbox: {
       ...host.config.sandbox,
       mode: host.config.sandbox?.mode ?? host.sandboxResolution.mode,
       writablePaths: [...host.sandboxResolution.writablePaths],
     },
-  };
+  });
   host.permissionEngine.setSandbox(host.sandboxResolution, host.cwd);
   // The granted folder is now part of the in-boundary working set too (the
   // boundary policy reads it alongside writable roots).
   host.permissionEngine.addWorkingDirectory(dir);
-  if (host.persistentShell) {
-    try {
-      host.persistentShell.close();
-    } catch {
-      /* ignore */
-    }
-    host.persistentShell = host.startPersistentShell();
-  }
   // Refresh volatile sessionNotes (sandbox extras) only — writable-path
   // grants must not rewrite the cached stableContext / staticPrefix.
   void host.rebuildSystemPrompt({ scope: "volatile" }).catch(() => undefined);
@@ -257,52 +231,69 @@ export async function expandWritablePath(
  * Hot-apply a new sandbox mode to the LIVE session (the host also persists it
  * to the user config so the next session inherits it). Re-resolves the policy,
  * re-wires the permission engine + command-hook sandbox, recomputes the
- * "no OS backend" availability flag, and restarts the persistent shell so the
- * next bash command runs under the new policy.
+ * "no OS backend" availability flag so the next bash command runs under the
+ * new policy.
  *
  * The only mutation entry point for the mode: writes go through the same
  * `resolveSandbox` + `setSandbox` path as startup.
  */
-export function setSandboxMode(
-  host: SandboxHost,
-  mode: ResolvedSandbox["mode"],
-): SandboxStatus {
-  // Preserve the operator's other sandbox settings (network/writablePaths/
-  // fallback); only the mode changes.
-  host.config = {
-    ...host.config,
-    sandbox: { ...host.config.sandbox, mode },
-  };
-  const priorProxy =
-    host.sandboxResolution.networkPolicy.mode === "proxy" && host.sandboxResolution.proxyUrl
-      ? { url: host.sandboxResolution.proxyUrl, enforcement: host.sandboxResolution.proxyEnforcement }
-      : undefined;
-  host.sandboxResolution = resolveSandbox(host.config.sandbox, host.cwd);
-  if (priorProxy && host.sandboxResolution.networkPolicy.mode === "proxy") {
-    host.sandboxResolution.proxyUrl = priorProxy.url;
-    host.sandboxResolution.proxyEnforcement = priorProxy.enforcement;
+export function setSandboxMode(host: SandboxHost, mode: ResolvedSandbox["mode"]): SandboxStatus {
+  // Only the mode changes; the user's other sandbox settings stay.
+  replacePolicy(host, { ...host.config.sandbox, mode });
+  return getSandboxStatus(host);
+}
+
+/**
+ * Apply re-read sandbox settings. What the user changed during the session — a
+ * switched mode, granted folders — stays; what only the previous settings
+ * opened is closed again. Returns whether the network policy changed, in which
+ * case the caller restarts the egress proxy.
+ */
+export function applySandboxConfig(host: SandboxHost, previous: SandboxConfig | undefined, next: SandboxConfig | undefined): { networkChanged: boolean } {
+  const before = resolveSandbox(previous, host.cwd);
+  const configured = new Set(before.writablePaths);
+  const granted = host.sandboxResolution.writablePaths.filter((dir) => !configured.has(dir));
+  const switched = host.sandboxResolution.mode !== before.mode;
+  const networkChanged = JSON.stringify(before.networkPolicy) !== JSON.stringify(resolveSandbox(next, host.cwd).networkPolicy);
+  replacePolicy(
+    host,
+    {
+      ...next,
+      ...(switched ? { mode: host.sandboxResolution.mode } : {}),
+      writablePaths: [...(next?.writablePaths ?? []), ...granted],
+    },
+    { keepProxy: !networkChanged },
+  );
+  return { networkChanged };
+}
+
+/** Resolve new settings and hand the policy to everything that enforces it. */
+function replacePolicy(host: SandboxHost, sandbox: SandboxConfig, opts: { keepProxy: boolean } = { keepProxy: true }): void {
+  host.setConfig({ ...host.config, sandbox });
+  const { proxyUrl, proxyEnforcement, networkPolicy } = host.sandboxResolution;
+  const nextResolution = resolveSandbox(sandbox, host.cwd);
+  host.setSandboxResolution(nextResolution);
+  if (opts.keepProxy && networkPolicy.mode === "proxy" && proxyUrl && nextResolution.networkPolicy.mode === "proxy") {
+    nextResolution.proxyUrl = proxyUrl;
+    nextResolution.proxyEnforcement = proxyEnforcement;
   }
   host.permissionEngine.setSandbox(host.sandboxResolution, host.cwd);
-  if (host.config.hookSandbox !== false) {
-    host.hooks.setCommandSandbox(host.sandboxResolution);
-  } else {
-    host.hooks.setCommandSandbox(undefined);
-  }
-  // Restart the persistent shell so the next command is (un)jailed per the new
-  // policy. A command already in flight keeps its old shell; the switch takes
-  // effect from the next bash call — the honest boundary for a live change.
-  if (host.persistentShell) {
-    try {
-      host.persistentShell.close();
-    } catch {
-      /* ignore */
-    }
-    host.persistentShell = host.startPersistentShell();
-  }
-  // Refresh volatile sandbox note in sessionNotes; mode flips stay off the
-  // cached stable prefix (delivery/permission already ride `<runtime>`).
+  host.hooks.setCommandSandbox(host.config.hookSandbox === false ? undefined : host.sandboxResolution);
+  // A command already running keeps the old policy; the next one gets the new one.
+  // The note about the sandbox is volatile, so the cached prefix is untouched.
   void host.rebuildSystemPrompt({ scope: "volatile" }).catch(() => undefined);
-  return getSandboxStatus(host);
+}
+
+function networkStatusReason(host: SandboxHost): string | undefined {
+  const policy = host.sandboxResolution;
+  if (policy.mode === "off") return undefined;
+  if (policy.networkPolicy.mode === "off" && policy.networkPolicy.defaulted) {
+    return `Network is blocked because the ${detectSandboxBackend()} sandbox cannot force traffic through the local proxy.`;
+  }
+  if (policy.networkPolicy.mode === "proxy" && !policy.proxyUrl) {
+    return "Network is blocked because the local allowlist proxy is not running.";
+  }
+  return undefined;
 }
 
 /** Sandbox availability status. When `unavailable` is true, bash commands
@@ -333,13 +324,16 @@ export function getSandboxStatus(host: SandboxHost): SandboxStatus {
     // other platforms/backends the read model is not yet enforceable and the
     // field stays absent rather than claiming a posture that is not real.
     ...(process.platform === "darwin" || process.platform === "linux"
-      ? { readModel: host.sandboxResolution.strictReadModel === true ? "strict" as const : "open" as const }
+      ? {
+          readModel: host.sandboxResolution.strictReadModel === true ? ("strict" as const) : ("open" as const),
+        }
       : {}),
     network: {
       mode: host.sandboxResolution.networkPolicy.mode,
       enforcement: host.sandboxResolution.proxyEnforcement,
       defaulted: host.sandboxResolution.networkPolicy.defaulted,
       allowCount: host.sandboxResolution.networkPolicy.allow.length,
+      ...(networkStatusReason(host) ? { reason: networkStatusReason(host) } : {}),
     },
     openings: {
       readable: [...(host.sandboxResolution.readableRoots ?? [])],

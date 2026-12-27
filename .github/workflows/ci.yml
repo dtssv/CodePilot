@@ -52,11 +52,11 @@ jobs:
           pnpm install --frozen-lockfile --ignore-scripts
           node scripts/rebuild-whitelisted.mjs
 
-      - name: Lint (errors only — CI gate)
-        # --diagnostic-level=error makes warnings non-fatal; only emitted
-        # errors fail the step. This lets us introduce lint incrementally
-        # without a big-bang cleanup commit.
-        run: pnpm exec biome lint --diagnostic-level=error packages/ apps/
+      - name: Lint (warnings are errors)
+        run: pnpm exec biome lint --error-on-warnings packages/ apps/
+
+      - name: Format check
+        run: pnpm exec biome format packages/ apps/
 
       - name: Engineering gates (layering + consistency)
         # Import layering, package direction, protocol layering, and the
@@ -67,6 +67,46 @@ jobs:
         # A catalog edit without re-signing strands the remote update channel:
         # clients verify the signed hash table and refuse mismatched bytes.
         run: node scripts/check-model-catalog.mjs
+
+      - name: Mutation records match the source
+        # A record whose target moved silently stops guarding its invariant.
+        run: node scripts/mutation-check.mjs --validate
+
+      - name: i18n audit
+        run: node scripts/check-i18n.mjs
+
+  # ---------------------------------------------------------------------
+  # Mutations whose target, test or record this change touches. The full set
+  # runs nightly (mutation-nightly.yml).
+  # ---------------------------------------------------------------------
+  mutations:
+    name: mutations (affected)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Install Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          node scripts/rebuild-whitelisted.mjs
+
+      - name: Build session-store native flock addon
+        run: node packages/session-store/native/build.mjs
+
+      - name: Run affected mutations
+        run: node scripts/mutation-check.mjs --changed=origin/${{ github.base_ref }}...HEAD
 
   # ---------------------------------------------------------------------
   # Wire-contract gates: generated-schema drift, MCP conformance baseline,
@@ -106,6 +146,9 @@ jobs:
           pnpm install --frozen-lockfile --ignore-scripts
           node scripts/rebuild-whitelisted.mjs
 
+      - name: Build session-store native flock addon
+        run: node packages/session-store/native/build.mjs
+
       # gen:schema reads the compiled wire schemas from protocol/dist.
       # The trailing `...` builds workspace dependencies first. Protocol's
       # types resolve through @codepilot/core's dist, which a lone filter
@@ -124,14 +167,20 @@ jobs:
       - name: "Gate: MCP conformance baseline"
         run: pnpm --filter @codepilot/core exec vitest run test/mcpConformance.test.ts
 
+      - name: "Gate: official MCP client conformance"
+        run: |
+          pnpm --filter @codepilot/mcp build
+          npm install --prefix /tmp/mcp-conformance @modelcontextprotocol/conformance@0.2.0
+          MCP_CONFORMANCE_ROOT=/tmp/mcp-conformance node scripts/mcp-official-conformance.mjs
+
       - name: "Gate: provider cassette replay"
         run: pnpm --filter @codepilot/core exec vitest run test/cassette.test.ts test/suite/cassetteSession.test.ts
 
   # ---------------------------------------------------------------------
-  # Shard manifest: package-granularity test shards balanced by test-file
-  # count. Never finer than a package — every test process keeps its
-  # package-cwd invocation contract and the leaf-dist build ordering stays
-  # uniform; see scripts/test-shards.mjs.
+  # Shard manifest: test shards balanced by test-file count. Non-core test
+  # shards stay package-granular so every test process keeps its package-cwd
+  # invocation contract; the large core suite is split by test file directly.
+  # See scripts/test-shards.mjs.
   # ---------------------------------------------------------------------
   test-matrix:
     name: generate test shard matrix
@@ -154,10 +203,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Windows is not a CI gate yet: core shell/sandbox/harness assume
-        # POSIX (/bin/sh, seatbelt/bwrap, forward-slash path fixtures). Re-add
-        # windows-latest once those surfaces are ported or tests are OS-aware.
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
         node: ["20", "22"]
         shard: ${{ fromJSON(needs.test-matrix.outputs.shards) }}
     steps:
@@ -191,6 +237,9 @@ jobs:
         run: |
           pnpm install --frozen-lockfile --ignore-scripts
           node scripts/rebuild-whitelisted.mjs
+
+      - name: Build session-store native flock addon
+        run: node packages/session-store/native/build.mjs
 
       - name: Install bwrap + slirp4netns (Linux enforced-egress test)
         # Binaries the sandboxEnforcedProxy integration suite needs to run
@@ -232,14 +281,23 @@ jobs:
           # JavaScript worker it must fork; the host-side tests still exercise
           # the source plane through Vitest.
           pnpm --filter "@codepilot/plugins..." build
-          # Package-granularity shard: each package still runs its own test
-          # script with its own cwd — the shard only chooses WHICH packages
-          # this runner executes, never how.
-          filters=()
-          for p in ${{ matrix.shard.packages }}; do filters+=(--filter "$p"); done
+          # Run each shard's packages with their own cwd, plus the shard's
+          # slice of core test files through the core package test runner.
+          code=0
+          : > test-output.log
           echo "shard ${{ matrix.shard.label }} packages: ${{ matrix.shard.packages }}"
-          pnpm -r --no-bail "${filters[@]}" test 2>&1 | tee test-output.log
-          code=$?
+          for p in ${{ matrix.shard.packages }}; do
+            pnpm -r --no-bail --filter "$p" test 2>&1 | tee -a test-output.log
+            c=${PIPESTATUS[0]}
+            if [ "$c" -ne 0 ]; then code=$c; fi
+          done
+          core_tests="${{ matrix.shard.coreTests }}"
+          if [ -n "$core_tests" ]; then
+            echo "shard core files: ${{ matrix.shard.coreTests }}"
+            pnpm --filter @codepilot/core exec vitest run $core_tests 2>&1 | tee -a test-output.log
+            c=${PIPESTATUS[0]}
+            if [ "$c" -ne 0 ]; then code=$c; fi
+          fi
           if [ $code -ne 0 ]; then
             # ::error:: becomes a check-run annotation visible via the API.
             # Fall back to the log tail when nothing matches, so a failure mode
@@ -264,11 +322,18 @@ jobs:
           fi
           exit $code
 
-      # Workspace packages export types from dist/; typecheck needs a prior build
-      # on a clean runner. Build only after the clean-dist source-plane test run
-      # so pre-existing artifacts can never satisfy the tests accidentally.
-      # Compile-level gates are shard-independent: running them on one shard per
-      # leg avoids paying the full build+typecheck cost once per shard.
+      - name: Verify tests left no package artifacts
+        if: always()
+        shell: bash
+        run: node scripts/check-no-package-output.mjs
+
+      # Build and typecheck are independent compile-level gates: workspace
+      # packages resolve through the `source` export condition, so typecheck
+      # does not depend on a prior build. Both run after the clean-dist
+      # source-plane test run so pre-existing artifacts can never satisfy the
+      # tests accidentally. Compile-level gates are shard-independent: running
+      # them on one shard per leg avoids paying the full build+typecheck cost
+      # once per shard.
       - name: Build
         if: matrix.shard.id == 1
         run: pnpm build
@@ -286,15 +351,12 @@ jobs:
           retention-days: 5
 
   # ---------------------------------------------------------------------
-  # Windows build/typecheck (advisory). Windows packaging ships, but the core
-  # test suite assumes POSIX (/bin/sh, seatbelt/bwrap), so only compile-level
-  # checks run here. `continue-on-error` keeps it out of the blocking gate until
-  # the tests are OS-aware.
+  # Windows build/typecheck. Packaging ships on Windows, so compile-level
+  # checks are a blocking gate alongside the POSIX test matrix.
   # ---------------------------------------------------------------------
   windows-build:
-    name: windows typecheck + build (advisory)
+    name: windows typecheck + build
     runs-on: windows-latest
-    continue-on-error: true
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -344,6 +406,9 @@ jobs:
             exit "$code"
           fi
 
+      - name: Build session-store native flock addon
+        run: node packages/session-store/native/build.mjs
+
       - name: Build
         run: pnpm build
 
@@ -351,9 +416,10 @@ jobs:
         run: pnpm typecheck
 
   # ---------------------------------------------------------------------
-  # Coverage — v8 coverage for the core package (and others, if they have
-  # tests). Reports are uploaded as artifacts and, on the core package,
-  # thresholds are enforced (core ≥60%).
+  # Coverage — v8 coverage for every workspace package and app with tests.
+  # Each package/app vitest config enforces its own thresholds (the coverage
+  # contract gate keeps thresholds present for every workspace package).
+  # Reports are uploaded as artifacts.
   # ---------------------------------------------------------------------
   coverage:
     name: test coverage
@@ -387,23 +453,35 @@ jobs:
           pnpm install --frozen-lockfile --ignore-scripts
           node scripts/rebuild-whitelisted.mjs
 
+      - name: Build session-store native flock addon
+        run: node packages/session-store/native/build.mjs
+
       - name: Build
         run: pnpm build
 
       - name: Run tests with coverage
-        # Core carries the dependency-closure measurement (root vitest config
-        # measuring core + leaf packages from source); protocol/sdk/evals carry
-        # their own suites. The per-file ratchet below merges every summary.
+        # Run test:coverage for every workspace package and app (core, leaf
+        # packages, clients). Each package config carries its own thresholds.
+        # --no-bail on pnpm exits 0 even on failure, so this loop captures each
+        # package exit status explicitly and fails the job if any failed.
+        shell: bash
         run: |
           set -o pipefail
-          pnpm --filter @codepilot/core test:coverage 2>&1 | tee coverage-output.log
-          pnpm --filter @codepilot/protocol test:coverage 2>&1 | tee -a coverage-output.log
-          pnpm --filter @codepilot/sdk test:coverage 2>&1 | tee -a coverage-output.log
-          pnpm --filter @codepilot/evals test:coverage 2>&1 | tee -a coverage-output.log
-          pnpm --filter @codepilot/tui test:coverage 2>&1 | tee -a coverage-output.log
-          pnpm --filter @codepilot/web test:coverage 2>&1 | tee -a coverage-output.log
-          pnpm --filter codepilot-vscode test:coverage 2>&1 | tee -a coverage-output.log
-          pnpm --filter @codepilot/desktop test:coverage 2>&1 | tee -a coverage-output.log
+          : > coverage-output.log
+          code=0
+          for pkgjson in packages/*/package.json apps/*/package.json; do
+            [ -f "$pkgjson" ] || continue
+            if ! node -e "const p=require('./$pkgjson'); process.exit(p.scripts?.['test:coverage'] ? 0 : 1)"; then
+              continue
+            fi
+            dir=$(dirname "$pkgjson")
+            name=$(node -p "require('./$pkgjson').name")
+            echo "==> coverage: $name" | tee -a coverage-output.log
+            (cd "$dir" && pnpm test:coverage) 2>&1 | tee -a coverage-output.log
+            c=${PIPESTATUS[0]}
+            if [ "$c" -ne 0 ]; then code=$c; fi
+          done
+          exit $code
 
       - name: Upload coverage reports
         if: always()
@@ -499,3 +577,119 @@ jobs:
           path: apps/idea/build/distributions/*.zip
           if-no-files-found: warn
           retention-days: 14
+
+  # ---------------------------------------------------------------------
+  # Client E2E: real Chrome against the built web UI, plus TUI argv coverage
+  # for the screen-reader path. Missing Chrome fails the job rather than
+  # silently skipping the gate.
+  # ---------------------------------------------------------------------
+  client-e2e:
+    name: client e2e
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Install Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Get pnpm store directory
+        shell: bash
+        run: echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
+
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.STORE_PATH }}
+          key: ${{ runner.os }}-node20-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-node20-pnpm-store-
+
+      - name: Install dependencies
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          node scripts/rebuild-whitelisted.mjs
+
+      - name: Build session-store native flock addon
+        run: node packages/session-store/native/build.mjs
+
+      - name: Install Chrome
+        id: setup-chrome
+        uses: browser-actions/setup-chrome@v1
+
+      - name: Build web UI
+        run: pnpm --filter @codepilot/web build
+
+      - name: Web browser E2E
+        env:
+          CP_CHROME: ${{ steps.setup-chrome.outputs.chrome-path }}
+        run: pnpm --filter @codepilot/web exec vitest run --config vitest.e2e.config.ts
+
+      - name: Browser backend contract (real Chrome)
+        env:
+          CODEPILOT_BROWSER_EXECUTABLE: ${{ steps.setup-chrome.outputs.chrome-path }}
+          CODEPILOT_REQUIRE_BROWSER_CONTRACT: "1"
+        run: pnpm --filter @codepilot/browser test
+
+      - name: TUI screen-reader flag
+        run: pnpm --filter @codepilot/tui test -- test/cliArgs.test.ts
+
+  # ---------------------------------------------------------------------
+  # Desktop packaged artifact: package the real Electron app and launch it
+  # under Xvfb to probe the production main-process security guards (webview
+  # leases/preferences, file:// navigation blocking). The smoke script fails
+  # loudly when the artifact is missing; nothing self-skips.
+  # ---------------------------------------------------------------------
+  desktop-packaged-e2e:
+    name: desktop packaged e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Install Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Get pnpm store directory
+        shell: bash
+        run: echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
+
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.STORE_PATH }}
+          key: ${{ runner.os }}-node20-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-node20-pnpm-store-
+
+      - name: Install dependencies
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          node scripts/rebuild-whitelisted.mjs
+
+      - name: Build session-store native flock addon
+        run: node packages/session-store/native/build.mjs
+
+      - name: Install Xvfb
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb
+
+      - name: Package desktop app (Linux)
+        env:
+          PACKAGE_TARGETS: linux
+        run: node scripts/package/desktop.mjs
+
+      - name: Packaged desktop security smoke
+        run: xvfb-run -a pnpm --filter @codepilot/desktop smoke:packaged

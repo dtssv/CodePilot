@@ -5,13 +5,7 @@
 // (P(continue)·missCost − warmCost) clear the threshold. These pin the gates.
 
 import { describe, expect, it } from "vitest";
-import {
-  decideCacheWarm,
-  cacheTtlMs,
-  CACHE_WARM_TTL_FRACTION,
-  CACHE_WARM_MIN_SAVINGS_USD,
-  type CacheWarmInput,
-} from "@codepilot/context/cacheWarmer.js";
+import { decideCacheWarm, cacheTtlMs, CACHE_WARM_TTL_FRACTION, CACHE_WARM_MIN_SAVINGS_USD, type CacheWarmInput } from "@codepilot/context/cacheWarmer.js";
 
 function base(p: Partial<CacheWarmInput> = {}): CacheWarmInput {
   return {
@@ -69,8 +63,6 @@ describe("decideCacheWarm", () => {
   });
 
   it("does not warm when the model is not priced", () => {
-    expect(decideCacheWarm(base({ model: "some-unknown-model", ttlMs: 60_000 })).warm).toBe(
-      false,
-    );
+    expect(decideCacheWarm(base({ model: "some-unknown-model", ttlMs: 60_000 })).warm).toBe(false);
   });
 });

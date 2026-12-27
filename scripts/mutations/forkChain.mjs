@@ -8,9 +8,9 @@ export default [
   {
     name: "parent-prefix-order-reversed",
     file: "packages/session-store/src/forkMerge.ts",
-    find: "acc = [...acc, ...links[i]!.parsed.events];",
-    replace: "acc = [...links[i]!.parsed.events, ...acc];",
-    test: "packages/core/test/session/forkLineage.test.ts",
+    find: "acc = [...acc, ...ownEvents];",
+    replace: "acc = [...ownEvents, ...acc];",
+    test: "packages/session/test/forkLineage.test.ts",
     expectFail: "parent prefix before",
   },
   {
@@ -18,7 +18,7 @@ export default [
     file: "packages/session-store/src/forkChain.ts",
     find: "stamp = Math.max(stamp, forkChainStampSync(dir, parentId, seen));",
     replace: "stamp = Math.min(stamp, forkChainStampSync(dir, parentId, seen));",
-    test: "packages/core/test/session/forkLineage.test.ts",
+    test: "packages/session/test/forkLineage.test.ts",
     expectFail: "chain stamp",
   },
 ];

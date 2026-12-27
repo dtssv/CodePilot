@@ -3,8 +3,10 @@
  * Split from wireSchemas.ts.
  */
 
+import type { SelectableModel } from "@codepilot/core";
 import { z } from "zod";
 import { CopilotAuthStateSchema, SessionId, zDiagnostic, zEngineUpdateInfo, zProviderPreset } from "./wireSchemaPrims.js";
+import { SelectableModelSchema } from "./wireSchemaValues.js";
 
 export const SystemUpdateCheckResultSchema = z.object({
   engine: zEngineUpdateInfo,
@@ -54,6 +56,16 @@ export const CopilotAuthStartParamsSchema = z.object({
 
 export type CopilotAuthStartParams = z.infer<typeof CopilotAuthStartParamsSchema>;
 
+export const ConfigSetImageGenParamsSchema = z
+  .object({
+    baseURL: z.string().optional(),
+    apiKey: z.string().optional(),
+    model: z.string().optional(),
+    enabled: z.boolean().optional(),
+  })
+  .strict()
+  .optional();
+
 export const ConfigSetActiveParamsSchema = z.object({
   providerId: z.string(),
   model: z.string().optional(),
@@ -102,3 +114,70 @@ export const DiagnosticsRequestResultSchema = z.object({
 });
 
 export type DiagnosticsRequestResult = z.infer<typeof DiagnosticsRequestResultSchema>;
+
+export const ConfigResolveModelTargetParamsSchema = z
+  .object({
+    cwd: z.string().optional(),
+    model: z.string().min(1),
+  })
+  .strict();
+
+export type ConfigResolveModelTargetParams = z.infer<typeof ConfigResolveModelTargetParamsSchema>;
+
+export const ConfigResolveModelTargetResultSchema = z
+  .object({
+    model: z.string(),
+    providerId: z.string().optional(),
+  })
+  .passthrough();
+
+export type ConfigResolveModelTargetResult = z.infer<typeof ConfigResolveModelTargetResultSchema>;
+
+export const ConfigSelectableModelsParamsSchema = z.object({ cwd: z.string().optional() }).strict().optional();
+
+export type ConfigSelectableModelsParams = z.infer<typeof ConfigSelectableModelsParamsSchema>;
+
+export const ConfigSelectableModelsResultSchema = z.object({ models: z.array(SelectableModelSchema) }).passthrough();
+
+export type ConfigSelectableModelsResult = { models: SelectableModel[] };
+
+export const ConfigStartupNoticesResultSchema = z
+  .object({
+    network: z.string().optional(),
+    secretStorage: z.string().optional(),
+  })
+  .passthrough();
+
+export type ConfigStartupNoticesResult = z.infer<typeof ConfigStartupNoticesResultSchema>;
+
+export const ChatGptAuthSnapshotSchema = z
+  .object({
+    state: CopilotAuthStateSchema,
+    url: z.string().optional(),
+    error: z.string().optional(),
+  })
+  .passthrough();
+
+export type ChatGptAuthSnapshot = z.infer<typeof ChatGptAuthSnapshotSchema>;
+
+export const ProviderChatGptAuthSubmitParamsSchema = z.object({ input: z.string() }).strict();
+
+export type ProviderChatGptAuthSubmitParams = z.infer<typeof ProviderChatGptAuthSubmitParamsSchema>;
+
+export const McpExposureSchema = z.enum(["direct", "codemode", "deferred", "hidden"]);
+
+export type McpExposure = z.infer<typeof McpExposureSchema>;
+
+export const McpResolveToolExposureParamsSchema = z
+  .object({
+    serverExposure: McpExposureSchema.optional(),
+    toolExposure: z.record(z.string(), McpExposureSchema).optional(),
+    tool: z.string().min(1),
+  })
+  .strict();
+
+export type McpResolveToolExposureParams = z.infer<typeof McpResolveToolExposureParamsSchema>;
+
+export const McpResolveToolExposureResultSchema = z.object({ exposure: McpExposureSchema }).passthrough();
+
+export type McpResolveToolExposureResult = z.infer<typeof McpResolveToolExposureResultSchema>;

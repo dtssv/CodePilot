@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { filterSessions, fuzzyMatch, parseSearchQuery, scoreSession } from "../src/ui/sessionSearch.js";
 
-const T = (id: string, title: string, cwd = "/work/proj", corpus = "") => ({ id, title, cwd, corpus });
+const T = (id: string, title: string, cwd = "/work/proj", corpus = "") => ({
+  id,
+  title,
+  cwd,
+  corpus,
+});
 
 describe("parseSearchQuery", () => {
   it("splits bare tokens and quoted phrases", () => {

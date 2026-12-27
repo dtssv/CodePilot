@@ -19,11 +19,13 @@ function status(patch: Partial<SandboxStatusInfo>): SandboxStatusInfo {
 
 describe("sandbox status presentation", () => {
   it("explains partial Landlock enforcement and missing network confinement", () => {
-    const hint = sandboxStatusHint(status({
-      backend: "landlock",
-      enforcement: "partial",
-      missing: ["network-namespace", "sensitive-read-floor-unverified"],
-    }));
+    const hint = sandboxStatusHint(
+      status({
+        backend: "landlock",
+        enforcement: "partial",
+        missing: ["network-namespace", "sensitive-read-floor-unverified"],
+      }),
+    );
     expect(hint).toContain("landlock");
     expect(hint).toContain("partial enforcement");
     expect(hint).toContain("network namespace");
@@ -32,36 +34,52 @@ describe("sandbox status presentation", () => {
   });
 
   it("warns when no backend enforces an active sandbox", () => {
-    expect(sandboxStatusWarning(status({
-      backend: "none",
-      enforcement: "unavailable",
-      missing: ["os-sandbox"],
-    }))).toContain("restrictions are not enforced");
+    expect(
+      sandboxStatusWarning(
+        status({
+          backend: "none",
+          enforcement: "unavailable",
+          missing: ["os-sandbox"],
+        }),
+      ),
+    ).toContain("restrictions are not enforced");
   });
 
   it("warns when a proxy is only cooperative even on a full backend", () => {
-    const warning = sandboxStatusWarning(status({
-      network: { mode: "proxy", enforcement: "best-effort", allowCount: 2 },
-    }));
+    const warning = sandboxStatusWarning(
+      status({
+        network: { mode: "proxy", enforcement: "best-effort", allowCount: 2 },
+      }),
+    );
     expect(warning).toContain("cooperative");
     expect(warning).toContain("raw sockets");
   });
 
   it("warns when proxy mode cannot be enforced", () => {
-    const warning = sandboxStatusWarning(status({
-      network: { mode: "proxy", enforcement: "unavailable", allowCount: 1 },
-    }));
+    const warning = sandboxStatusWarning(
+      status({
+        network: { mode: "proxy", enforcement: "unavailable", allowCount: 1 },
+      }),
+    );
     expect(warning).toContain("cannot be enforced");
     expect(warning).toContain("refused");
   });
 
   it("includes the network posture in the persistent hint", () => {
-    expect(sandboxStatusHint(status({
-      network: { mode: "proxy", enforcement: "enforced", allowCount: 2 },
-    }))).toContain("network proxied through allowlist (2)");
-    expect(sandboxStatusHint(status({
-      network: { mode: "off", allowCount: 0 },
-    }))).toContain("network blocked");
+    expect(
+      sandboxStatusHint(
+        status({
+          network: { mode: "proxy", enforcement: "enforced", allowCount: 2 },
+        }),
+      ),
+    ).toContain("network proxied through allowlist (2)");
+    expect(
+      sandboxStatusHint(
+        status({
+          network: { mode: "off", allowCount: 0 },
+        }),
+      ),
+    ).toContain("network blocked");
   });
 
   it("does not claim full enforcement for an older status shape", () => {

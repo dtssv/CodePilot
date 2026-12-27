@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { runAgent } from "@codepilot/agentloop/agent.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import { z } from "zod";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
@@ -50,16 +50,10 @@ function makeWriteTool() {
 }
 
 function toolResultContents(events: Event[], name: string): string[] {
-  return events
-    .filter((e): e is Extract<Event, { type: "tool_result" }> => e.type === "tool_result" && e.name === name)
-    .map((e) => e.content);
+  return events.filter((e): e is Extract<Event, { type: "tool_result" }> => e.type === "tool_result" && e.name === name).map((e) => e.content);
 }
 
-function makeDeps(
-  cwd: string,
-  provider: MockProvider,
-  onPermissionRequest: (req: { toolName: string }) => Promise<PermissionResolution>,
-): AgentDeps {
+function makeDeps(cwd: string, provider: MockProvider, onPermissionRequest: (req: { toolName: string }) => Promise<PermissionResolution>): AgentDeps {
   const tools = new ToolRegistry();
   tools.register(makeWriteTool());
   const artifacts = new ArtifactStore(join(cwd, ".codepilot", "artifacts"));
@@ -85,12 +79,21 @@ describe("decline-with-feedback", () => {
         {
           kind: "tool_call",
           messageId: "m1",
-          toolCall: { type: "tool_use", id: "t1", name: "patch", input: { path: "a.txt" } },
+          toolCall: {
+            type: "tool_use",
+            id: "t1",
+            name: "patch",
+            input: { path: "a.txt" },
+          },
         },
         { kind: "done", finishReason: "stop" },
       ],
       [
-        { kind: "text_delta", messageId: "m2", text: "ok, editing b.txt instead" },
+        {
+          kind: "text_delta",
+          messageId: "m2",
+          text: "ok, editing b.txt instead",
+        },
         { kind: "done", finishReason: "stop" },
       ],
     ];
@@ -115,7 +118,12 @@ describe("decline-with-feedback", () => {
         {
           kind: "tool_call",
           messageId: "m1",
-          toolCall: { type: "tool_use", id: "t1", name: "patch", input: { path: "a.txt" } },
+          toolCall: {
+            type: "tool_use",
+            id: "t1",
+            name: "patch",
+            input: { path: "a.txt" },
+          },
         },
         { kind: "done", finishReason: "stop" },
       ],

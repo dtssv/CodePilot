@@ -14,10 +14,10 @@ import { z } from "zod";
 import { runAgent } from "@codepilot/agentloop/agent-run/runAgent.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import type { StepPolicy } from "@codepilot/agentloop/stepPolicy.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "../src/types.js";
-import type { AgentDeps } from "@codepilot/agentkernel/types.js";
+import type { AgentDeps } from "@codepilot/kernel/agentTypes.js";
 import { redactSecrets } from "@codepilot/trust/redact.js";
 
 class MockProvider implements ChatProvider {
@@ -71,7 +71,16 @@ describe("public step-policy extension point", () => {
       const provider = new MockProvider();
       provider.responses = [
         [
-          { kind: "tool_call", messageId: "m0", toolCall: { type: "tool_use", id: "t0", name: "echo", input: { x: "1" } } },
+          {
+            kind: "tool_call",
+            messageId: "m0",
+            toolCall: {
+              type: "tool_use",
+              id: "t0",
+              name: "echo",
+              input: { x: "1" },
+            },
+          },
           { kind: "done", finishReason: "stop" },
         ],
       ];
@@ -92,16 +101,12 @@ describe("public step-policy extension point", () => {
       deps.onEvent = async (e) => {
         auxEvents.push(e as never);
       };
-      const r = await runAgent(
-        { history: [], userText: "go" },
-        deps,
-        { policies: [custom] },
-      );
+      const r = await runAgent({ history: [], userText: "go" }, deps, {
+        policies: [custom],
+      });
       void r;
       // (1) verdict attribution: the aux stream names the host policy
-      const verdictEvent = auxEvents.find(
-        (e) => e.type === "policy_verdict" && (e as { policy?: string }).policy === "hostCustom",
-      );
+      const verdictEvent = auxEvents.find((e) => e.type === "policy_verdict" && (e as { policy?: string }).policy === "hostCustom");
       expect(verdictEvent).toBeTruthy();
       // (2) the notice verdict reaches the wire as steering text on a later call
       const wireText = JSON.stringify(provider.calls);

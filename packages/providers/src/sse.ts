@@ -12,11 +12,11 @@ const decoder = new TextDecoder("utf-8");
 /** A read error from the underlying stream (TCP reset, proxy disconnect).
  * Distinct from a clean EOF: adapters can classify it as transient and resume. */
 export class StreamReadError extends Error {
-  constructor(message: string, options?: { cause?: unknown }) {
+  constructor(message: string, options?: { cause?: unknown | undefined }) {
     super(message);
     this.name = "StreamReadError";
     if (options && "cause" in options) {
-      (this as { cause?: unknown }).cause = options.cause;
+      (this as { cause?: unknown | undefined }).cause = options.cause;
     }
   }
 }
@@ -48,26 +48,26 @@ export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 90_000;
 export async function* parseSse(
   stream: ReadableStream<Uint8Array>,
   signal?: AbortSignal,
-  opts?: { idleTimeoutMs?: number }
+  opts?: { idleTimeoutMs?: number | undefined },
 ): AsyncIterable<SseFrame> {
   const reader = stream.getReader();
   let buffer = "";
   let currentEvent = "message";
   let dataLines: string[] = [];
 
- // Abort must interrupt a blocked `reader.read` immediately — not only
- // between chunks. The model often stalls mid-generation (slow token, or no
- // first token yet); if we only checked the flag at the top of the loop, a
- // cancel would sit parked inside `await reader.read` until the next chunk
- // happened to arrive, so the "stop" button appeared dead. We race each read
- // against an abort promise and cancel the reader the moment the signal fires.
+  // Abort must interrupt a blocked `reader.read` immediately — not only
+  // between chunks. The model often stalls mid-generation (slow token, or no
+  // first token yet); if we only checked the flag at the top of the loop, a
+  // cancel would sit parked inside `await reader.read` until the next chunk
+  // happened to arrive, so the "stop" button appeared dead. We race each read
+  // against an abort promise and cancel the reader the moment the signal fires.
   let abortReject: ((e: unknown) => void) | null = null;
   const abortPromise = new Promise<never>((_, reject) => {
     abortReject = reject;
   });
- // Never let this promise surface as an unhandled rejection: when the normal
- // read path wins the race (or the stream ends), nothing awaits abortPromise,
- // so a later reject would otherwise be reported as unhandled.
+  // Never let this promise surface as an unhandled rejection: when the normal
+  // read path wins the race (or the stream ends), nothing awaits abortPromise,
+  // so a later reject would otherwise be reported as unhandled.
   abortPromise.catch(() => {});
   const onAbort = (): void => {
     abortReject?.(new DOMException("aborted", "AbortError"));
@@ -93,7 +93,7 @@ export async function* parseSse(
         try {
           await reader.cancel();
         } catch {
- /* ignore */
+          /* ignore */
         }
         return;
       }
@@ -104,19 +104,20 @@ export async function* parseSse(
       const stallPromise =
         budgetMs !== undefined
           ? new Promise<never>((_, reject) => {
-              stallTimer = setTimeout(() => {
-                reject(new StreamStallError(`stream stalled: no progress frames for ${budgetMs}ms`));
-              }, Math.max(1, stallRemaining()));
+              stallTimer = setTimeout(
+                () => {
+                  reject(new StreamStallError(`stream stalled: no progress frames for ${budgetMs}ms`));
+                },
+                Math.max(1, stallRemaining()),
+              );
             })
           : null;
       // Same unhandled-rejection guard as abortPromise: the losing promise of
       // the race must never surface as an unhandled rejection.
       stallPromise?.catch(() => {});
       try {
- // Whichever settles first: the next chunk, an abort, or the stall watchdog.
-        const r = await Promise.race(
-          stallPromise ? [reader.read(), abortPromise, stallPromise] : [reader.read(), abortPromise],
-        );
+        // Whichever settles first: the next chunk, an abort, or the stall watchdog.
+        const r = await Promise.race(stallPromise ? [reader.read(), abortPromise, stallPromise] : [reader.read(), abortPromise]);
         value = r.value;
         done = r.done;
       } catch (err) {
@@ -135,25 +136,22 @@ export async function* parseSse(
         // A stall is already the diagnostic error — do not rewrap it as a
         // generic read failure (its identity drives transient classification).
         if (err instanceof StreamStallError) throw err;
-        throw new StreamReadError(
-          `stream read failed: ${err instanceof Error ? err.message : String(err)}`,
-          { cause: err },
-        );
+        throw new StreamReadError(`stream read failed: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
       } finally {
         if (stallTimer) clearTimeout(stallTimer);
       }
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
 
- // Process complete lines.
+      // Process complete lines.
       let idx: number;
       while ((idx = buffer.indexOf("\n")) >= 0) {
         let line = buffer.slice(0, idx);
         if (line.endsWith("\r")) line = line.slice(0, -1);
         buffer = buffer.slice(idx + 1);
         if (line === "") {
- // Dispatch the event. Keep-alive pings carry no response progress:
- // they prove the TCP pipe is warm, nothing more.
+          // Dispatch the event. Keep-alive pings carry no response progress:
+          // they prove the TCP pipe is warm, nothing more.
           if (dataLines.length > 0) {
             if (currentEvent !== "ping") progressAt = Date.now();
             yield { event: currentEvent, data: dataLines.join("\n") };
@@ -163,7 +161,7 @@ export async function* parseSse(
           continue;
         }
         if (line.startsWith(":")) {
- // Comment, ignore.
+          // Comment, ignore.
           continue;
         }
         const colon = line.indexOf(":");
@@ -176,11 +174,11 @@ export async function* parseSse(
         } else if (field === "data") {
           dataLines.push(valuePart);
         } else if (field === "id" || field === "retry") {
- // Not used.
+          // Not used.
         }
       }
     }
- // Flush any trailing event without a final blank line.
+    // Flush any trailing event without a final blank line.
     if (dataLines.length > 0) {
       yield { event: currentEvent, data: dataLines.join("\n") };
     }
@@ -189,7 +187,7 @@ export async function* parseSse(
     try {
       reader.releaseLock();
     } catch {
- /* ignore */
+      /* ignore */
     }
   }
 }

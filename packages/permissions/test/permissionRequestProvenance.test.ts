@@ -18,9 +18,19 @@ function deps() {
 
 describe("permission request provenance", () => {
   it("carries the decision provenance onto the wire payload, rule scope included", () => {
-    const req = buildPermissionRequest(deps() as never, "r1", bashTool as never, { command: "make deploy" }, {
-      provenance: { kind: "ask-rule", detail: "bash(make *)", ruleScope: "user" },
-    });
+    const req = buildPermissionRequest(
+      deps() as never,
+      "r1",
+      bashTool as never,
+      { command: "make deploy" },
+      {
+        provenance: {
+          kind: "ask-rule",
+          detail: "bash(make *)",
+          ruleScope: "user",
+        },
+      },
+    );
     expect((req as { provenance?: unknown }).provenance).toMatchObject({
       kind: "ask-rule",
       detail: "bash(make *)",

@@ -13,6 +13,13 @@ export default defineConfig({
       reporter: ["text", "lcov", "html", "json-summary"],
       reportsDirectory: "./coverage",
       include: ["src/**/*.ts"],
+      exclude: ["src/**/*.test.ts"],
+      thresholds: {
+        lines: 6,
+        functions: 49,
+        statements: 6,
+        branches: 68,
+      },
     },
   },
 });

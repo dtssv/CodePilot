@@ -16,18 +16,9 @@ import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
 import type { Codepilot } from "../state/useCodepilot.js";
-import {
-  describeError,
-  type ModelCapabilities,
-  type SelectableModelInfo,
-} from "../protocol/client.js";
+import { describeError, type ModelCapabilities, type SelectableModelInfo } from "../protocol/client.js";
 import { loadDefaultReasoningEffort, loadReasoningEffortChoice } from "../prefs.js";
-import {
-  REASONING_EFFORTS,
-  type ReasoningEffort,
-  type ReasoningEffortCaps,
-  type ReasoningEffortChoice,
-} from "../reasoningEffort.js";
+import { REASONING_EFFORTS, type ReasoningEffort, type ReasoningEffortCaps, type ReasoningEffortChoice } from "../reasoningEffort.js";
 import { capsKey, effortChoices, effortLabel } from "./thinkingEffortChoices.js";
 import { t } from "../i18n.js";
 import { ChevronIcon } from "./Icons.js";
@@ -38,7 +29,9 @@ type CapsByKey = Record<string, ReasoningEffortCaps>;
 
 export function ThinkingEffortPicker({ cp }: { cp: Codepilot }): React.ReactElement | null {
   const { state, client } = cp;
-  const { open, setOpen, pos, btnRef, menuRef } = useAnchoredMenu({ minWidth: 260 });
+  const { open, setOpen, pos, btnRef, menuRef } = useAnchoredMenu({
+    minWidth: 260,
+  });
   const [models, setModels] = useState<SelectableModelInfo[]>([]);
   const [capsByKey, setCapsByKey] = useState<CapsByKey>({});
   // Bumped after a save so the values read from prefs below are re-read; an
@@ -58,7 +51,9 @@ export function ThinkingEffortPicker({ cp }: { cp: Codepilot }): React.ReactElem
         for (const [m, caps] of Object.entries(preset.modelCapabilities ?? {})) {
           const mc: ModelCapabilities = caps;
           if (mc.reasoningEffortChoices) {
-            next[capsKey(id, m)] = { reasoningEffortChoices: mc.reasoningEffortChoices };
+            next[capsKey(id, m)] = {
+              reasoningEffortChoices: mc.reasoningEffortChoices,
+            };
           }
         }
       }
@@ -80,13 +75,9 @@ export function ThinkingEffortPicker({ cp }: { cp: Codepilot }): React.ReactElem
 
   // `state.providerId` can be the `_active` sentinel; fall back to matching the
   // model alone so the provider label (and thus the wire dialect) still resolves.
-  const row =
-    models.find((m) => m.model === model && m.providerId === providerId) ??
-    models.find((m) => m.model === model);
+  const row = models.find((m) => m.model === model && m.providerId === providerId) ?? models.find((m) => m.model === model);
   const label = row?.providerLabel ?? providerId;
-  const choices: ReasoningEffortChoice[] = model
-    ? effortChoices(model, label, row?.providerId ?? providerId, capsByKey)
-    : [];
+  const choices: ReasoningEffortChoice[] = model ? effortChoices(model, label, row?.providerId ?? providerId, capsByKey) : [];
   // No tiers → the model exposes no knob, so a chip would be noise.
   if (!model || choices.length === 0) return null;
 
@@ -114,12 +105,7 @@ export function ThinkingEffortPicker({ cp }: { cp: Codepilot }): React.ReactElem
     }
   };
 
-  const chip = (
-    key: string,
-    text: string,
-    on: boolean,
-    onClick: () => void,
-  ) => (
+  const chip = (key: string, text: string, on: boolean, onClick: () => void) => (
     <button
       key={key}
       type="button"
@@ -148,34 +134,13 @@ export function ThinkingEffortPicker({ cp }: { cp: Codepilot }): React.ReactElem
       >
         <div className="cp-eyebrow px-1 pb-1">{t("Default intensity")}</div>
         <div className="mb-2 flex flex-wrap items-center gap-1 px-1">
-          {chip(
-            "default-unset",
-            t("Not set"),
-            defaultEffort === undefined,
-            () => void chooseDefault(undefined),
-          )}
-          {REASONING_EFFORTS.map((tier) =>
-            chip(
-              `default-${tier}`,
-              effortLabel(tier),
-              defaultEffort === tier,
-              () => void chooseDefault(tier),
-            ),
-          )}
+          {chip("default-unset", t("Not set"), defaultEffort === undefined, () => void chooseDefault(undefined))}
+          {REASONING_EFFORTS.map((tier) => chip(`default-${tier}`, effortLabel(tier), defaultEffort === tier, () => void chooseDefault(tier)))}
         </div>
         <div className="cp-eyebrow px-1 pb-1">{t("This model")}</div>
         <div className="flex flex-wrap items-center gap-1 px-1">
-          {chip(t("Follow default"), t("Follow default"), followsDefault, () =>
-            void chooseForModel(undefined),
-          )}
-          {choices.map((c) =>
-            chip(
-              `model-${c}`,
-              effortLabel(c),
-              !followsDefault && override === c,
-              () => void chooseForModel(c),
-            ),
-          )}
+          {chip(t("Follow default"), t("Follow default"), followsDefault, () => void chooseForModel(undefined))}
+          {choices.map((c) => chip(`model-${c}`, effortLabel(c), !followsDefault && override === c, () => void chooseForModel(c)))}
         </div>
       </div>,
       document.body,
@@ -188,9 +153,7 @@ export function ThinkingEffortPicker({ cp }: { cp: Codepilot }): React.ReactElem
         type="button"
         className="flex h-7 max-w-full min-w-0 items-center gap-1 rounded-sm bg-[var(--color-surface-sunken)] px-2 text-left text-[12px] font-medium text-[var(--color-ink-dim)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
         onClick={() => setOpen((v) => !v)}
-        title={`${t("Thinking intensity")}: ${effortLabel(effective)}${
-          followsDefault ? ` (${t("Default")})` : ""
-        }`}
+        title={`${t("Thinking intensity")}: ${effortLabel(effective)}${followsDefault ? ` (${t("Default")})` : ""}`}
         aria-haspopup="menu"
         aria-expanded={open}
       >

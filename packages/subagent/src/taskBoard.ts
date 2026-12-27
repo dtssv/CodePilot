@@ -11,11 +11,25 @@ import { appendFile, mkdir, readFile, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 export type TaskBoardEntry =
-  | { kind: "create"; id: string; title: string; detail?: string; blockedBy?: string[]; writeScopes?: string[]; at: number }
+  | {
+      kind: "create";
+      id: string;
+      title: string;
+      detail?: string | undefined;
+      blockedBy?: string[] | undefined;
+      writeScopes?: string[] | undefined;
+      at: number;
+    }
   | { kind: "claim"; id: string; owner: string; at: number }
   | { kind: "release"; id: string; owner: string; at: number }
   | { kind: "update"; id: string; owner: string; note: string; at: number }
-  | { kind: "complete"; id: string; owner: string; result?: string; at: number }
+  | {
+      kind: "complete";
+      id: string;
+      owner: string;
+      result?: string | undefined;
+      at: number;
+    }
   | { kind: "reopen"; id: string; at: number }
   | { kind: "delete"; id: string; at: number };
 
@@ -24,10 +38,10 @@ type TaskStatus = "open" | "claimed" | "done";
 export interface TaskSnapshot {
   id: string;
   title: string;
-  detail?: string;
+  detail?: string | undefined;
   status: TaskStatus;
-  owner?: string;
-  result?: string;
+  owner?: string | undefined;
+  result?: string | undefined;
   notes: string[];
   /** Tasks that must be done before this one can be claimed. */
   blockedBy: string[];
@@ -40,9 +54,9 @@ export interface TaskSnapshot {
 interface TaskBoardResult {
   ok: boolean;
   reason: string;
-  task?: TaskSnapshot;
+  task?: TaskSnapshot | undefined;
   /** Non-fatal coordination hints (e.g. write-scope overlap with a peer). */
-  warnings?: string[];
+  warnings?: string[] | undefined;
 }
 
 /** Two scopes overlap when either is a prefix of the other (normalised). */
@@ -50,7 +64,7 @@ function scopePairOverlap(a: string, b: string): boolean {
   const na = a.replace(/\/+$/, "");
   const nb = b.replace(/\/+$/, "");
   if (na === "" || nb === "") return false;
-  return na === nb || na.startsWith(nb + "/") || nb.startsWith(na + "/");
+  return na === nb || na.startsWith(`${nb}/`) || nb.startsWith(`${na}/`);
 }
 
 function scopesOverlap(a: readonly string[], b: readonly string[]): boolean {
@@ -65,8 +79,7 @@ function scopesOverlap(a: readonly string[], b: readonly string[]): boolean {
  * the write-path check. */
 export function foldTasks(entries: TaskBoardEntry[]): Map<string, TaskSnapshot> {
   const tasks = new Map<string, TaskSnapshot>();
-  const blockersDone = (blockedBy: readonly string[]): boolean =>
-    blockedBy.every((dep) => tasks.get(dep)?.status === "done");
+  const blockersDone = (blockedBy: readonly string[]): boolean => blockedBy.every((dep) => tasks.get(dep)?.status === "done");
   for (const e of entries) {
     switch (e.kind) {
       case "create": {
@@ -142,7 +155,7 @@ export class TaskBoard {
 
   constructor(projectStateDir: string) {
     this.file = join(projectStateDir, "taskboard.jsonl");
-    this.lockDir = this.file + ".lock";
+    this.lockDir = `${this.file}.lock`;
   }
 
   async list(): Promise<TaskSnapshot[]> {
@@ -158,7 +171,10 @@ export class TaskBoard {
   async create(
     title: string,
     detail?: string,
-    opts: { blockedBy?: string[]; writeScopes?: string[] } = {},
+    opts: {
+      blockedBy?: string[] | undefined;
+      writeScopes?: string[] | undefined;
+    } = {},
   ): Promise<TaskBoardResult> {
     return this.withLock(async (tasks) => {
       for (const dep of opts.blockedBy ?? []) {
@@ -192,39 +208,29 @@ export class TaskBoard {
       if (task.status !== "open") {
         return {
           ok: false,
-          reason:
-            task.status === "claimed"
-              ? `task ${id} is already claimed by ${task.owner}`
-              : `task ${id} is already done`,
+          reason: task.status === "claimed" ? `task ${id} is already claimed by ${task.owner}` : `task ${id} is already done`,
           task,
         };
       }
-      const blockers = task.blockedBy
-        .map((dep) => ({ dep, t: tasks.get(dep) }))
-        .filter((x) => x.t && x.t.status !== "done");
+      const blockers = task.blockedBy.map((dep) => ({ dep, t: tasks.get(dep) })).filter((x) => x.t && x.t.status !== "done");
       if (blockers.length > 0) {
         return {
           ok: false,
-          reason:
-            `task ${id} is blocked by unfinished dependencies: ` +
-            blockers.map((x) => `${x.dep} (${x.t!.status})`).join(", "),
+          reason: `task ${id} is blocked by unfinished dependencies: ${blockers.map((x) => `${x.dep} (${x.t!.status})`).join(", ")}`,
           task,
         };
       }
-      const wrote = await this.append({ kind: "claim", id, owner, at: Date.now() });
+      const wrote = await this.append({
+        kind: "claim",
+        id,
+        owner,
+        at: Date.now(),
+      });
       if (!wrote) return { ok: false, reason: "could not record the claim", task };
       const warnings: string[] = [];
       for (const other of tasks.values()) {
-        if (
-          other.id !== id &&
-          other.status === "claimed" &&
-          other.writeScopes.length > 0 &&
-          scopesOverlap(task.writeScopes, other.writeScopes)
-        ) {
-          warnings.push(
-            `write scopes overlap with ${other.id} (owner ${other.owner}): ` +
-              `coordinate before editing shared paths`,
-          );
+        if (other.id !== id && other.status === "claimed" && other.writeScopes.length > 0 && scopesOverlap(task.writeScopes, other.writeScopes)) {
+          warnings.push(`write scopes overlap with ${other.id} (owner ${other.owner}): coordinate before editing shared paths`);
         }
       }
       const next = await this.get(id);
@@ -242,10 +248,13 @@ export class TaskBoard {
   async release(id: string, owner: string): Promise<TaskBoardResult> {
     return this.guardedWrite(id, owner, async (task) => {
       if (task.status !== "claimed") return { ok: false, reason: `task ${id} is not claimed`, task };
-      const wrote = await this.append({ kind: "release", id, owner, at: Date.now() });
-      return wrote
-        ? { ok: true, reason: `released ${id}` }
-        : { ok: false, reason: "could not record the release", task };
+      const wrote = await this.append({
+        kind: "release",
+        id,
+        owner,
+        at: Date.now(),
+      });
+      return wrote ? { ok: true, reason: `released ${id}` } : { ok: false, reason: "could not record the release", task };
     });
   }
 
@@ -254,20 +263,28 @@ export class TaskBoard {
     return this.guardedWrite(id, owner, async (task) => {
       if (task.status === "done") return { ok: false, reason: `task ${id} is already done`, task };
       if (task.status !== "claimed") return { ok: false, reason: `task ${id} is not claimed`, task };
-      const wrote = await this.append({ kind: "complete", id, owner, result, at: Date.now() });
-      return wrote
-        ? { ok: true, reason: `completed ${id}` }
-        : { ok: false, reason: "could not record completion", task };
+      const wrote = await this.append({
+        kind: "complete",
+        id,
+        owner,
+        result,
+        at: Date.now(),
+      });
+      return wrote ? { ok: true, reason: `completed ${id}` } : { ok: false, reason: "could not record completion", task };
     });
   }
 
   /** Append a progress note to a task. Only its current owner may update it. */
   async update(id: string, owner: string, note: string): Promise<TaskBoardResult> {
     return this.guardedWrite(id, owner, async (task) => {
-      const wrote = await this.append({ kind: "update", id, owner, note, at: Date.now() });
-      return wrote
-        ? { ok: true, reason: `updated ${id}` }
-        : { ok: false, reason: "could not record the note", task };
+      const wrote = await this.append({
+        kind: "update",
+        id,
+        owner,
+        note,
+        at: Date.now(),
+      });
+      return wrote ? { ok: true, reason: `updated ${id}` } : { ok: false, reason: "could not record the note", task };
     });
   }
 
@@ -279,9 +296,7 @@ export class TaskBoard {
       if (!task) return { ok: false, reason: `unknown task ${id}` };
       if (task.status !== "done") return { ok: false, reason: `task ${id} is not done`, task };
       const wrote = await this.append({ kind: "reopen", id, at: Date.now() });
-      return wrote
-        ? { ok: true, reason: `reopened ${id}` }
-        : { ok: false, reason: "could not record the reopen", task };
+      return wrote ? { ok: true, reason: `reopened ${id}` } : { ok: false, reason: "could not record the reopen", task };
     });
   }
 
@@ -293,19 +308,13 @@ export class TaskBoard {
       const task = tasks.get(id);
       if (!task) return { ok: false, reason: `unknown task ${id}` };
       const wrote = await this.append({ kind: "delete", id, at: Date.now() });
-      return wrote
-        ? { ok: true, reason: `deleted ${id}` }
-        : { ok: false, reason: "could not record the deletion", task };
+      return wrote ? { ok: true, reason: `deleted ${id}` } : { ok: false, reason: "could not record the deletion", task };
     });
   }
 
   /** Owner-gated mutation helper: reads under the lock, checks ownership,
    * then runs the specific write. */
-  private async guardedWrite(
-    id: string,
-    owner: string,
-    write: (task: TaskSnapshot) => Promise<TaskBoardResult>,
-  ): Promise<TaskBoardResult> {
+  private async guardedWrite(id: string, owner: string, write: (task: TaskSnapshot) => Promise<TaskBoardResult>): Promise<TaskBoardResult> {
     return this.withLock(async (tasks) => {
       const task = tasks.get(id);
       if (!task) return { ok: false, reason: `unknown task ${id}` };
@@ -375,7 +384,7 @@ export class TaskBoard {
   private async append(entry: TaskBoardEntry): Promise<boolean> {
     try {
       await mkdir(dirname(this.file), { recursive: true });
-      await appendFile(this.file, JSON.stringify(entry) + "\n", "utf-8");
+      await appendFile(this.file, `${JSON.stringify(entry)}\n`, "utf-8");
       return true;
     } catch {
       return false;

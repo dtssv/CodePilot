@@ -1,16 +1,8 @@
 import { describe, expect, it } from "vitest";
-import {
-  SESSION_FORMAT_VERSION,
-  UnsupportedSessionVersionError,
-  migrateSessionEvents,
-} from "@codepilot/session-store/migrate.js";
-import {
-  formatSessionHeaderLine,
-  parseSessionFormatHeader,
-  parseSessionForkOrigin,
-} from "@codepilot/session-store/format.js";
+import { SESSION_FORMAT_VERSION, UnsupportedSessionVersionError, migrateSessionEvents } from "@codepilot/session-store/migrate.js";
+import { formatSessionHeaderLine, parseSessionFormatHeader, parseSessionForkOrigin } from "@codepilot/session-store/format.js";
 import type { Event } from "../src/types.js";
-import { buildProviderMessages } from "@codepilot/agentloop/agent-messages.js";
+import { buildProviderMessages } from "@codepilot/agentloop/agentMessages.js";
 import { projectContextEdits } from "@codepilot/context/contextTransform.js";
 import { rewoundIndices, visibleHistory } from "@codepilot/context/transcriptView.js";
 
@@ -48,8 +40,18 @@ describe("session format compatibility corpus", () => {
 
   it("header corpus: current and fork headers parse; malformed fork fields are dropped", () => {
     expect(parseSessionFormatHeader(JSON.parse(formatSessionHeaderLine()))).toBe(SESSION_FORMAT_VERSION);
-    const forked = JSON.parse(formatSessionHeaderLine({ sessionId: "parent", atEventIndex: 3, fullHistory: true }));
-    expect(parseSessionForkOrigin(forked)).toEqual({ sessionId: "parent", atEventIndex: 3, fullHistory: true });
+    const forked = JSON.parse(
+      formatSessionHeaderLine({
+        sessionId: "parent",
+        atEventIndex: 3,
+        fullHistory: true,
+      }),
+    );
+    expect(parseSessionForkOrigin(forked)).toEqual({
+      sessionId: "parent",
+      atEventIndex: 3,
+      fullHistory: true,
+    });
     const malformed = JSON.parse(formatSessionHeaderLine({ sessionId: "parent" }));
     malformed.forkedFrom.atEventIndex = -1;
     malformed.forkedFrom.fullHistory = false;
@@ -62,12 +64,27 @@ describe("session format compatibility corpus", () => {
   });
 
   const msg = (id: string, text: string): Event =>
-    ({ type: "message", id, role: "user", content: [{ type: "text", text }] }) as unknown as Event;
+    ({
+      type: "message",
+      id,
+      role: "user",
+      content: [{ type: "text", text }],
+    }) as unknown as Event;
 
   it("net_proxy corpus: control evidence migrates untouched and never enters the model view", () => {
     const proxyEvents = [
-      { type: "net_proxy", kind: "refusal", host: "evil.example", port: 443 } as unknown as Event,
-      { type: "net_proxy", kind: "tunnel", host: "api.github.com", port: 443 } as unknown as Event,
+      {
+        type: "net_proxy",
+        kind: "refusal",
+        host: "evil.example",
+        port: 443,
+      } as unknown as Event,
+      {
+        type: "net_proxy",
+        kind: "tunnel",
+        host: "api.github.com",
+        port: 443,
+      } as unknown as Event,
       {
         type: "net_proxy",
         kind: "secret_failure",
@@ -83,7 +100,11 @@ describe("session format compatibility corpus", () => {
     const result = migrateSessionEvents(proxyEvents, 1, SESSION_FORMAT_VERSION);
     expect(result.migrated).toBe(false);
     const failure = result.events[2] as Extract<Event, { type: "net_proxy" }>;
-    expect(failure).toMatchObject({ attempts: 7, failures: 3, source: "command" });
+    expect(failure).toMatchObject({
+      attempts: 7,
+      failures: 3,
+      source: "command",
+    });
     // visibleHistory is the UI display log (control rows stay visible for
     // renderers that understand them); the model-view boundary is the provider
     // message build. Control evidence never converts into a provider message,
@@ -117,10 +138,27 @@ describe("session format compatibility corpus", () => {
   it("context_edit corpus: last edit wins, null hides a message but only redacts a tool result", () => {
     const events = [
       msg("m1", "original"),
-      { type: "context_edit", target: "m1", replacement: "first" } as unknown as Event,
-      { type: "context_edit", target: "m1", replacement: "second" } as unknown as Event,
-      { type: "tool_result", toolCallId: "tc1", name: "bash", content: "secret" } as unknown as Event,
-      { type: "context_edit", target: "tc1", replacement: null } as unknown as Event,
+      {
+        type: "context_edit",
+        target: "m1",
+        replacement: "first",
+      } as unknown as Event,
+      {
+        type: "context_edit",
+        target: "m1",
+        replacement: "second",
+      } as unknown as Event,
+      {
+        type: "tool_result",
+        toolCallId: "tc1",
+        name: "bash",
+        content: "secret",
+      } as unknown as Event,
+      {
+        type: "context_edit",
+        target: "tc1",
+        replacement: null,
+      } as unknown as Event,
     ];
     const projected = projectContextEdits(events);
     const m1 = projected.find((e) => e.type === "message" && (e as { id?: string }).id === "m1") as Extract<Event, { type: "message" }>;
@@ -130,13 +168,20 @@ describe("session format compatibility corpus", () => {
     // Projection is non-destructive: the edit rows themselves stay in the event
     // stream (append-only log) but never render as transcript content.
     expect(projected.some((e) => e.type === "context_edit")).toBe(true);
-    expect(events[1]).toMatchObject({ type: "context_edit", replacement: "first" });
+    expect(events[1]).toMatchObject({
+      type: "context_edit",
+      replacement: "first",
+    });
   });
 
   it("context_edit corpus: a null edit removes the message from the model view entirely", () => {
     const events = [
       msg("m1", "sensitive"),
-      { type: "context_edit", target: "m1", replacement: null } as unknown as Event,
+      {
+        type: "context_edit",
+        target: "m1",
+        replacement: null,
+      } as unknown as Event,
       msg("m2", "kept"),
     ];
     const projected = projectContextEdits(events);
@@ -147,7 +192,11 @@ describe("session format compatibility corpus", () => {
     const events = [
       msg("m1", "keep"),
       msg("m2", "drop"),
-      { type: "context_edit", target: "m2", replacement: "edited" } as unknown as Event,
+      {
+        type: "context_edit",
+        target: "m2",
+        replacement: "edited",
+      } as unknown as Event,
       { type: "rewind", toMessageId: "m2" } as unknown as Event,
     ];
     const visible = visibleHistory(events);
@@ -156,8 +205,14 @@ describe("session format compatibility corpus", () => {
   });
 
   it("control corpus: tool-surface events and branch_summary round-trip migration without rewriting", () => {
-    const surface = { type: "tool_surface", names: ["bash", "read_file"] } as unknown as Event;
-    const activation = { type: "tool_activation", names: ["web_fetch"] } as unknown as Event;
+    const surface = {
+      type: "tool_surface",
+      names: ["bash", "read_file"],
+    } as unknown as Event;
+    const activation = {
+      type: "tool_activation",
+      names: ["web_fetch"],
+    } as unknown as Event;
     const summary = {
       type: "branch_summary",
       nodeId: "n1",

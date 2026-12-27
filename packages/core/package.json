@@ -1,5 +1,6 @@
 {
   "name": "@codepilot/core",
+  "private": true,
   "version": "1.0.0",
   "description": "CodePilot core engine: providers, tools, agent loop, compaction, sessions, memory, permissions, MCP.",
   "type": "module",
@@ -10,16 +11,6 @@
       "source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    },
-    "./reasoning": {
-      "source": "./src/config/reasoningEffort.ts",
-      "types": "./dist/config/reasoningEffort.d.ts",
-      "import": "./dist/config/reasoningEffort.js"
-    },
-    "./invocation-ledger": {
-      "source": "./src/session/invocationLedger.ts",
-      "types": "./dist/session/invocationLedger.d.ts",
-      "import": "./dist/session/invocationLedger.js"
     },
     "./package.json": "./package.json"
   },
@@ -35,17 +26,15 @@
     "test:coverage": "cd ../.. && vitest run --config vitest.coverage.config.ts --coverage"
   },
   "dependencies": {
-    "@codepilot/agentkernel": "workspace:*",
+    "@codepilot/config": "workspace:*",
+    "@codepilot/kernel": "workspace:*",
     "@codepilot/agentloop": "workspace:*",
-    "@codepilot/browser": "workspace:*",
     "@codepilot/context": "workspace:*",
     "@codepilot/contracts": "workspace:*",
-    "@codepilot/environment": "workspace:*",
-    "@codepilot/gitops": "workspace:*",
+    "@codepilot/platform": "workspace:*",
     "@codepilot/hooks": "workspace:*",
     "@codepilot/mcp": "workspace:*",
     "@codepilot/memory": "workspace:*",
-    "@codepilot/paths": "workspace:*",
     "@codepilot/permissions": "workspace:*",
     "@codepilot/plugins": "workspace:*",
     "@codepilot/providers": "workspace:*",
@@ -55,7 +44,6 @@
     "@codepilot/subagent": "workspace:*",
     "@codepilot/system-prompt": "workspace:*",
     "@codepilot/telemetry": "workspace:*",
-    "@codepilot/toolkernel": "workspace:*",
     "@codepilot/tools": "workspace:*",
     "@codepilot/trust": "workspace:*",
     "@codepilot/workspace": "workspace:*",
@@ -65,7 +53,8 @@
     "turndown": "^7.2.5",
     "undici": "7.16.0",
     "zod": "^3.23.8",
-    "zod-to-json-schema": "^3.25.2"
+    "zod-to-json-schema": "^3.25.2",
+    "@codepilot/session": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

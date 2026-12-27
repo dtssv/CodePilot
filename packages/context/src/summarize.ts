@@ -1,8 +1,6 @@
 // Summarisation, transcript views, and hard-trim compaction pipeline.
 
-export {
-  compact,
-} from "./compactRun.js";
+export { compact } from "./compactRun.js";
 export {
   buildLocalHandoffSummary,
   extractPlan,

@@ -4,7 +4,7 @@
  * description, and failure handling lives in `# Doing tasks`. */
 
 interface PolicyBullet {
-  requires?: string[];
+  requires?: string[] | undefined;
   text: string;
 }
 
@@ -32,17 +32,13 @@ export function toolUsePolicy(toolNames: string[]): string {
     },
     {
       text: `- **Keep output small.** It is re-sent every later turn: read a window, not a whole log or fixture${
-        have.has("read_artifact")
-          ? "; leave large output as an artifact and pull slices with `read_artifact`"
-          : ""
+        have.has("read_artifact") ? "; leave large output as an artifact and pull slices with `read_artifact`" : ""
       }.`,
     },
     {
       requires: ["read_file"],
       text: `- **Content no longer visible is unread.** ${
-        have.has("read_artifact")
-          ? "`art_<hash>` → `read_artifact`; otherwise `read_file` again."
-          : "`read_file` it again."
+        have.has("read_artifact") ? "`art_<hash>` → `read_artifact`; otherwise `read_file` again." : "`read_file` it again."
       } Never reconstruct it from memory.`,
     },
     {

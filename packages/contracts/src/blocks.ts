@@ -1,6 +1,3 @@
-import type { ProviderFailureKind } from "./provider.js";
-import type { CustomSearchTemplate, WebSearchProvider } from "./config.js";
-
 export interface TextBlock {
   type: "text";
   text: string;
@@ -16,9 +13,9 @@ export interface ToolUseBlock {
 /** Origin metadata for a model-visible tool invocation, persisted on lifecycle events. */
 export interface ToolInvocationInfo {
   source: "builtin" | "mcp" | "plugin";
-  mcpServer?: string;
-  mcpToolName?: string;
-  pluginName?: string;
+  mcpServer?: string | undefined;
+  mcpToolName?: string | undefined;
+  pluginName?: string | undefined;
 }
 
 type ToolErrorCode =
@@ -46,27 +43,28 @@ export interface ToolResultBlock {
   type: "tool_result";
   toolCallId: string;
   content: string;
-  isError?: boolean;
-  error?: ToolErrorInfo;
-  artifactRef?: string;
+  isError?: boolean | undefined;
+  error?: ToolErrorInfo | undefined;
+  artifactRef?: string | undefined;
   /** Tool (function) name — providers whose wire format keys responses by
    * function name (e.g. Gemini functionResponse.name) need this, since the
    * call id alone does not identify the function. */
-  name?: string;
+  name?: string | undefined;
 }
 
 /** Extended-thinking / chain-of-thought text (Anthropic thinking, Gemini
  * thought parts, etc.). Persisted on the assistant `message` for replay and
- * export; stripped when rebuilding provider messages so it is not re-sent. */
+ * export; adapters put signature, encrypted content, or thought text back on
+ * the wire when the same model continues the turn. */
 export interface ReasoningBlock {
   type: "reasoning";
   text: string;
   /** Provider-issued signature over this thinking block (Anthropic). Required
    * to replay the block on later turns once tool results follow. */
-  signature?: string;
+  signature?: string | undefined;
   /** Provider item id for OpenAI Responses reasoning items; required to replay
    * encrypted reasoning on later stateless turns. */
-  id?: string;
+  id?: string | undefined;
 }
 
 export type ContentBlock = TextBlock | ToolUseBlock | ToolResultBlock | ReasoningBlock;
@@ -101,19 +99,19 @@ export interface UsageInfo {
   output: number;
   /** Tokens served FROM cache (subset of the prompt, billed at the
    * discounted cache-read rate). Never overlapping `input`. */
-  cacheRead?: number;
+  cacheRead?: number | undefined;
   /** Tokens written TO cache this request (billed at the write premium). */
-  cacheWrite?: number;
+  cacheWrite?: number | undefined;
   /** Total prompt size in tokens (input + cacheRead + cacheWrite) when the
    * provider report allows deriving it. Consumers measuring CONTEXT SIZE
    * (compaction pressure, window utilization) must use this — `input` alone
    * misses the cached bulk of a warm prompt. */
-  promptTokens?: number;
-  costUSD?: number;
+  promptTokens?: number | undefined;
+  costUSD?: number | undefined;
   /** Number of prompt-cache breakpoints the request placed (Anthropic inline
    * cache_control). Telemetry only; undefined for providers that do not place
    * inline markers (OpenAI/Gemini implicit caching). */
-  cacheBreakpoints?: number;
+  cacheBreakpoints?: number | undefined;
 }
 
 type TextDelta = { type: "text"; text: string };
@@ -124,7 +122,7 @@ type ToolInputJsonDelta = {
   partialJson: string;
   /** Tool name as announced at block open, when the provider adapter knows
    * it — consumers shape per-tool input previews before the call seals. */
-  toolName?: string;
+  toolName?: string | undefined;
 };
 export type MessageDelta = TextDelta | ReasoningDelta | ToolInputJsonDelta;
 
@@ -132,25 +130,30 @@ export interface ImageAttachment {
   mediaType: string;
   base64: string;
   /** Original file name — providers carrying document parts label them. */
-  fileName?: string;
+  fileName?: string | undefined;
   /** UI-only image: rendered inline for the user but never sent to the model
    * (e.g. a generated image — the model can read_image the saved file when it
    * needs to inspect its own output). */
-  displayOnly?: boolean;
+  displayOnly?: boolean | undefined;
+}
+
+export interface AudioAttachment {
+  mediaType: string;
+  base64: string;
 }
 
 /** A file the user uploaded with a prompt, after it was written to disk. */
 export interface SavedUpload {
   name: string;
- /** Path relative to the session cwd. */
+  /** Path relative to the session cwd. */
   path: string;
-  mediaType?: string;
+  mediaType?: string | undefined;
   bytes: number;
 }
 
 /** Raw file payload accepted by `prompt/send` / `Session.prompt`. */
 export interface PromptFile {
   name: string;
-  mediaType?: string;
+  mediaType?: string | undefined;
   base64: string;
 }

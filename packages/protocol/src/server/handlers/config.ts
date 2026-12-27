@@ -1,11 +1,7 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type {
-  CustomSearchTemplate,
-  ImageGenConfig,
-  WebSearchConfig,
-} from "@codepilot/core";
+import type { CustomSearchTemplate, ImageGenConfig, WebSearchConfig } from "@codepilot/core";
 import {
   collectPluginProviderTemplates,
   deleteUserProvider,
@@ -15,44 +11,60 @@ import {
   listSearchEngines,
   listSelectableModels,
   loadConfigWithSources,
-  redactProviderPreset,
-  setUserActiveEndpoint,
-  templateToPreset,
-  upsertUserProvider,
-  readUserConfigFile,
-  writeUserConfigFile,
   type ProviderName,
   type ProviderPreset,
+  persistDiscoveredLocalRuntimes,
   type ResolvedCodepilotConfig,
+  readUserConfigFile,
+  redactProviderPreset,
+  resolveModelTarget,
+  setUserActiveEndpoint,
+  takeNetworkDefaultsNotice,
+  takeSecretStorageNotice,
+  templateToPreset,
+  upsertUserProvider,
+  writeUserConfigFile,
 } from "@codepilot/core";
 import { ErrorCode, RpcError } from "../../rpc.js";
 import { assertInitialized, requireSession, type ServerContext } from "../context.js";
 import { loadConfigSafe } from "../loadConfigSafe.js";
-import { probeSandboxStatusWire, toSandboxStatusWire, type SandboxStatusWire } from "../sandboxWire.js";
-import type {
-  ConfigDeleteProviderParams,
-  ConfigSetActiveParams,
-  ConfigUpsertProviderParams,
-} from "../wireTypes.js";
+import { probeSandboxStatusWire, type SandboxStatusWire, toSandboxStatusWire } from "../sandboxWire.js";
+import type { ConfigDeleteProviderParams, ConfigSetActiveParams, ConfigUpsertProviderParams } from "../wireTypes.js";
+
+async function loadConfigForCtx(ctx: ServerContext, cwd: string) {
+  const opts = {
+    ...(ctx.configProfile !== undefined ? { profile: ctx.configProfile } : {}),
+    ...(ctx.configPatch !== undefined ? { patch: ctx.configPatch } : {}),
+  };
+  if (opts.profile !== undefined || opts.patch !== undefined) {
+    return await loadConfigWithSources(cwd, undefined, opts);
+  }
+  return await loadConfigWithSources(cwd);
+}
 
 export async function handleConfigGet(
   ctx: ServerContext,
-  params: { cwd?: string } = {},
+  params: { cwd?: string | undefined } = {},
 ): Promise<{
   active: {
-    provider?: string;
-    model?: string;
-    smallModel?: string;
-    baseURL?: string;
-    providerId?: string;
+    provider?: string | undefined;
+    model?: string | undefined;
+    smallModel?: string | undefined;
+    baseURL?: string | undefined;
+    providerId?: string | undefined;
     hasApiKey: boolean;
-    apiKeyHint?: string;
-    onboardedAt?: string;
+    apiKeyHint?: string | undefined;
+    onboardedAt?: string | undefined;
   };
   providers: Record<string, ReturnType<typeof redactProviderPreset>>;
   selectableModels: ReturnType<typeof listSelectableModels>;
   templates: Awaited<ReturnType<typeof listProviderTemplates>>;
-  imageGen: { baseURL?: string; model?: string; enabled: boolean; hasApiKey: boolean };
+  imageGen: {
+    baseURL?: string | undefined;
+    model?: string | undefined;
+    enabled: boolean;
+    hasApiKey: boolean;
+  };
   browser: {
     enabled: boolean;
     backend: "auto" | "playwright" | "desktop";
@@ -64,28 +76,34 @@ export async function handleConfigGet(
     extensions: string[];
   };
   webSearch: {
-    provider?: string;
+    provider?: string | undefined;
     hasApiKey: boolean;
-    customUrl?: string;
-    engineId?: string;
-    custom?: CustomSearchTemplate;
-    env?: Record<string, string>;
+    customUrl?: string | undefined;
+    engineId?: string | undefined;
+    custom?: CustomSearchTemplate | undefined;
+    env?: Record<string, string> | undefined;
     engines: Awaited<ReturnType<typeof listSearchEngines>>;
   };
   sandbox: SandboxStatusWire;
+  statusLine?: unknown;
 }> {
   assertInitialized(ctx);
   const cwd = params?.cwd ?? ctx.defaultCwd;
+  await persistDiscoveredLocalRuntimes().catch(() => []);
   let config: ResolvedCodepilotConfig;
   try {
-    const loaded = await loadConfigWithSources(cwd);
+    const loaded = await loadConfigForCtx(ctx, cwd);
     config = loaded.config;
     logConfigGetDiagnostics("ok", cwd, config);
   } catch (loadErr) {
     // The fallback must not swallow the reason silently — an empty config
     // response with no diagnosable cause is how load failures hid for days.
     logConfigGetDiagnostics("error", cwd, undefined, loadErr);
-    config = (await loadConfigSafe(cwd)) as ResolvedCodepilotConfig ?? {};
+    config =
+      ((await loadConfigSafe(cwd, {
+        ...(ctx.configProfile !== undefined ? { profile: ctx.configProfile } : {}),
+        ...(ctx.configPatch !== undefined ? { patch: ctx.configPatch } : {}),
+      })) as ResolvedCodepilotConfig) ?? {};
   }
   const providers: Record<string, ReturnType<typeof redactProviderPreset>> = {};
   for (const [id, preset] of Object.entries(config.providers ?? {})) {
@@ -149,6 +167,7 @@ export async function handleConfigGet(
     },
     // Default mirrors core's resolveSandbox default (workspace-write).
     sandbox: probeSandboxStatusWire(config.sandbox?.mode ?? "workspace-write", config.sandbox, cwd),
+    ...(config.statusLine !== undefined ? { statusLine: config.statusLine } : {}),
   };
 }
 
@@ -159,22 +178,30 @@ export async function handleConfigGet(
 export async function handleConfigSetBrowser(
   ctx: ServerContext,
   params: {
-    enabled?: boolean;
-    backend?: "auto" | "playwright" | "desktop";
-    headless?: boolean;
-    profile?: "isolated" | "persistent";
-    allowLocal?: boolean;
-    tunnel?: boolean;
-    openLinksIn?: "system" | "browser";
-    extensions?: string[];
+    enabled?: boolean | undefined;
+    backend?: "auto" | "playwright" | "desktop" | undefined;
+    headless?: boolean | undefined;
+    profile?: "isolated" | "persistent" | undefined;
+    allowLocal?: boolean | undefined;
+    tunnel?: boolean | undefined;
+    openLinksIn?: "system" | "browser" | undefined;
+    extensions?: string[] | undefined;
   },
-): Promise<{ browser: { enabled: boolean; backend: string; headless: boolean; profile: string; allowLocal: boolean; tunnel: boolean; openLinksIn: string; extensions: string[] } }> {
+): Promise<{
+  browser: {
+    enabled: boolean;
+    backend: string;
+    headless: boolean;
+    profile: string;
+    allowLocal: boolean;
+    tunnel: boolean;
+    openLinksIn: string;
+    extensions: string[];
+  };
+}> {
   assertInitialized(ctx);
   const { raw } = await readUserConfigFile();
-  const prev =
-    raw.browser && typeof raw.browser === "object"
-      ? { ...(raw.browser as Record<string, unknown>) }
-      : {};
+  const prev = raw.browser && typeof raw.browser === "object" ? { ...(raw.browser as Record<string, unknown>) } : {};
   for (const key of ["enabled", "backend", "headless", "profile", "allowLocal", "tunnel", "openLinksIn", "extensions"] as const) {
     if (params?.[key] !== undefined) prev[key] = params[key];
   }
@@ -196,23 +223,20 @@ export async function handleConfigSetBrowser(
 
 export async function handleConfigSetSandbox(
   ctx: ServerContext,
-  params: { mode?: "off" | "workspace-write" | "read-only"; sessionId?: string },
+  params: {
+    mode?: "off" | "workspace-write" | "read-only" | undefined;
+    sessionId?: string | undefined;
+  },
 ): Promise<{ sandbox: SandboxStatusWire }> {
   assertInitialized(ctx);
   const mode = params?.mode;
   if (mode !== "off" && mode !== "workspace-write" && mode !== "read-only") {
-    throw new RpcError(
-      ErrorCode.InvalidParams,
-      `sandbox mode must be one of: off, workspace-write, read-only`,
-    );
+    throw new RpcError(ErrorCode.InvalidParams, `sandbox mode must be one of: off, workspace-write, read-only`);
   }
   // Persist to the user config (next session inherits it) — same merge-and-write
   // pattern as config/setImageGen; other sandbox settings are preserved.
   const { raw } = await readUserConfigFile();
-  const prev =
-    raw.sandbox && typeof raw.sandbox === "object"
-      ? { ...(raw.sandbox as Record<string, unknown>) }
-      : {};
+  const prev = raw.sandbox && typeof raw.sandbox === "object" ? { ...(raw.sandbox as Record<string, unknown>) } : {};
   prev.mode = mode;
   raw.sandbox = prev;
   await writeUserConfigFile(raw);
@@ -231,7 +255,9 @@ export async function handleConfigSetSandbox(
 export async function handleConfigUpsertProvider(
   ctx: ServerContext,
   params: ConfigUpsertProviderParams,
-): Promise<{ providers: Record<string, ReturnType<typeof redactProviderPreset>> }> {
+): Promise<{
+  providers: Record<string, ReturnType<typeof redactProviderPreset>>;
+}> {
   assertInitialized(ctx);
   if (!params?.id || !params.preset?.provider) {
     throw new RpcError(ErrorCode.InvalidParams, "id and preset.provider required");
@@ -272,17 +298,12 @@ export async function handleConfigUpsertProvider(
     // a payload scalar echoing ANY same-provider template's default is an
     // untouched field either way.
     const templateId = (preset as Record<string, unknown>).fromTemplate;
-    const candidates = templates.filter((t) =>
-      (typeof templateId === "string" && templateId ? t.id === templateId : false) ||
-      t.provider === preset.provider,
-    );
+    const candidates = templates.filter((t) => (typeof templateId === "string" && templateId ? t.id === templateId : false) || t.provider === preset.provider);
     for (const key of ["baseURL", "smallModel", "apiStyle", "bedrockApi"] as const) {
       const incoming = (preset as Record<string, unknown>)[key];
       const storedValue = storedRaw[key];
       if (incoming === undefined || storedValue === undefined || incoming === storedValue) continue;
-      const echoesTemplate = candidates.some(
-        (t) => (t as unknown as Record<string, unknown>)[key] === incoming,
-      );
+      const echoesTemplate = candidates.some((t) => (t as unknown as Record<string, unknown>)[key] === incoming);
       if (echoesTemplate) {
         (preset as Record<string, unknown>)[key] = storedValue;
       }
@@ -301,9 +322,7 @@ export async function handleConfigUpsertProvider(
       apiStyle: preset.apiStyle,
       bedrockApi: preset.bedrockApi,
       headers: preset.headers,
-      contextWindow: activeModel
-        ? preset.modelCapabilities?.[activeModel]?.contextWindow
-        : undefined,
+      contextWindow: activeModel ? preset.modelCapabilities?.[activeModel]?.contextWindow : undefined,
     });
     if (params.sessionId) {
       const session = ctx.sessions.get(params.sessionId);
@@ -325,7 +344,9 @@ export async function handleConfigUpsertProvider(
 export async function handleConfigDeleteProvider(
   ctx: ServerContext,
   params: ConfigDeleteProviderParams,
-): Promise<{ providers: Record<string, ReturnType<typeof redactProviderPreset>> }> {
+): Promise<{
+  providers: Record<string, ReturnType<typeof redactProviderPreset>>;
+}> {
   assertInitialized(ctx);
   if (!params?.id) {
     throw new RpcError(ErrorCode.InvalidParams, "id required");
@@ -341,18 +362,18 @@ export async function handleConfigDeleteProvider(
 export async function handleConfigListRemoteModels(
   ctx: ServerContext,
   params: {
-    providerId?: string;
-    provider?: ProviderName;
-    baseURL?: string;
-    apiKey?: string;
-    headers?: Record<string, string>;
+    providerId?: string | undefined;
+    provider?: ProviderName | undefined;
+    baseURL?: string | undefined;
+    apiKey?: string | undefined;
+    headers?: Record<string, string> | undefined;
   } = {},
 ): Promise<{
   models: Array<{
     id: string;
-    contextWindowMax?: number;
-    modalities?: Array<"text" | "image" | "audio" | "video">;
-    maxOutputTokens?: number;
+    contextWindowMax?: number | undefined;
+    modalities?: Array<"text" | "image" | "audio" | "video"> | undefined;
+    maxOutputTokens?: number | undefined;
   }>;
 }> {
   assertInitialized(ctx);
@@ -376,37 +397,49 @@ export async function handleConfigListRemoteModels(
         if (!headers) headers = saved.headers;
       }
     } catch {
- /* ignore */
+      /* ignore */
     }
   }
   if (provider === "openai" && !baseURL) {
     throw new RpcError(
       ErrorCode.InvalidParams,
-      "baseURL required to list models for OpenAI-compatible providers " +
-        "(they have no fixed endpoint; Anthropic/Copilot/Gemini use their vendor default)",
+      "baseURL required to list models for OpenAI-compatible providers " + "(they have no fixed endpoint; Anthropic/Copilot/Gemini use their vendor default)",
     );
   }
   try {
-    const models = await listRemoteModels({ provider, baseURL, apiKey, headers });
+    const models = await listRemoteModels({
+      provider,
+      baseURL,
+      apiKey,
+      headers,
+    });
     return { models };
   } catch (err) {
-    throw new RpcError(
-      ErrorCode.InternalError,
-      err instanceof Error ? err.message : String(err),
-    );
+    throw new RpcError(ErrorCode.InternalError, err instanceof Error ? err.message : String(err));
   }
 }
 
 export async function handleConfigSetImageGen(
   ctx: ServerContext,
-  params: { baseURL?: string; apiKey?: string; model?: string; enabled?: boolean },
-): Promise<{ imageGen: { baseURL?: string; model?: string; enabled: boolean; hasApiKey: boolean } }> {
+  params: {
+    baseURL?: string | undefined;
+    apiKey?: string | undefined;
+    model?: string | undefined;
+    enabled?: boolean | undefined;
+  },
+): Promise<{
+  imageGen: {
+    baseURL?: string | undefined;
+    model?: string | undefined;
+    enabled: boolean;
+    hasApiKey: boolean;
+  };
+}> {
   assertInitialized(ctx);
   const { raw } = await readUserConfigFile();
   const prev = (raw.imageGen as ImageGenConfig | undefined) ?? {};
   // Preserve the stored key when the client sends an empty placeholder.
-  const apiKey =
-    params.apiKey === undefined || params.apiKey === "" ? prev.apiKey : params.apiKey.trim();
+  const apiKey = params.apiKey === undefined || params.apiKey === "" ? prev.apiKey : params.apiKey.trim();
   const next: ImageGenConfig = {
     baseURL: params.baseURL?.trim() || prev.baseURL,
     apiKey,
@@ -434,28 +467,27 @@ export async function handleConfigSetImageGen(
 export async function handleConfigSetWebSearch(
   ctx: ServerContext,
   params: {
-    provider?: WebSearchConfig["provider"] | null;
-    apiKey?: string;
-    cx?: string;
-    engineId?: string | null;
-    env?: Record<string, string> | null;
-    custom?: CustomSearchTemplate | null;
+    provider?: WebSearchConfig["provider"] | null | undefined;
+    apiKey?: string | undefined;
+    cx?: string | undefined;
+    engineId?: string | null | undefined;
+    env?: Record<string, string> | null | undefined;
+    custom?: CustomSearchTemplate | null | undefined;
   },
 ): Promise<{
   webSearch: {
-    provider?: string;
+    provider?: string | undefined;
     hasApiKey: boolean;
-    customUrl?: string;
-    engineId?: string;
-    custom?: CustomSearchTemplate;
-    env?: Record<string, string>;
+    customUrl?: string | undefined;
+    engineId?: string | undefined;
+    custom?: CustomSearchTemplate | undefined;
+    env?: Record<string, string> | undefined;
   };
 }> {
   assertInitialized(ctx);
   const { raw } = await readUserConfigFile();
   const prev = (raw.webSearch as WebSearchConfig | undefined) ?? {};
-  const apiKey =
-    params.apiKey === undefined || params.apiKey === "" ? prev.apiKey : params.apiKey.trim();
+  const apiKey = params.apiKey === undefined || params.apiKey === "" ? prev.apiKey : params.apiKey.trim();
   const next: WebSearchConfig = { ...prev };
   if (params.provider !== undefined) {
     next.provider = params.provider === null ? undefined : params.provider;
@@ -507,10 +539,7 @@ export async function handleConfigSetWebSearch(
  * web / desktop) following the same daemon knows onboarding is done and does
  * not re-show its setup guide. Idempotent; keeps an existing marker.
  */
-export async function handleConfigSetOnboarded(
-  ctx: ServerContext,
-  params: { onboardedAt?: string },
-): Promise<{ onboardedAt: string }> {
+export async function handleConfigSetOnboarded(ctx: ServerContext, params: { onboardedAt?: string | undefined }): Promise<{ onboardedAt: string }> {
   assertInitialized(ctx);
   const { raw } = await readUserConfigFile();
   const existing = typeof raw.onboardedAt === "string" ? raw.onboardedAt : undefined;
@@ -520,10 +549,7 @@ export async function handleConfigSetOnboarded(
   return { onboardedAt: stamp };
 }
 
-export async function handleConfigSetActive(
-  ctx: ServerContext,
-  params: ConfigSetActiveParams,
-): Promise<{ model: string; providerId: string }> {
+export async function handleConfigSetActive(ctx: ServerContext, params: ConfigSetActiveParams): Promise<{ model: string; providerId: string }> {
   assertInitialized(ctx);
   if (!params?.providerId) {
     throw new RpcError(ErrorCode.InvalidParams, "providerId required");
@@ -534,11 +560,11 @@ export async function handleConfigSetActive(
     const loaded = await loadConfigWithSources(cwd);
     preset = loaded.config.providers?.[params.providerId];
   } catch {
- /* ignore */
+    /* ignore */
   }
   if (!preset) {
- // Allow activating a freshly-templated id that isn't saved yet by
- // looking up catalog templates.
+    // Allow activating a freshly-templated id that isn't saved yet by
+    // looking up catalog templates.
     const tmpl = (await listProviderTemplates()).find((t) => t.id === params.providerId);
     if (tmpl) {
       preset = templateToPreset(tmpl);
@@ -546,17 +572,11 @@ export async function handleConfigSetActive(
     }
   }
   if (!preset) {
-    throw new RpcError(
-      ErrorCode.InvalidParams,
-      `unknown provider preset: ${params.providerId}`,
-    );
+    throw new RpcError(ErrorCode.InvalidParams, `unknown provider preset: ${params.providerId}`);
   }
   const model = params.model ?? preset.model ?? preset.models?.[0];
   if (!model) {
-    throw new RpcError(
-      ErrorCode.InvalidParams,
-      `no model specified for provider "${params.providerId}"; pass a model or set one in the provider preset`,
-    );
+    throw new RpcError(ErrorCode.InvalidParams, `no model specified for provider "${params.providerId}"; pass a model or set one in the provider preset`);
   }
   const contextWindow = preset.modelCapabilities?.[model]?.contextWindow;
   if (params.persist !== false) {
@@ -584,12 +604,7 @@ export async function handleConfigSetActive(
 /** Load diagnostics land in a file because a packaged Electron main process
  * has no recoverable stdout — console output never reaches anywhere the
  * operator can read. Append-only, best-effort, never throws. */
-function logConfigGetDiagnostics(
-  outcome: "ok" | "error",
-  cwd: string | undefined,
-  config?: ResolvedCodepilotConfig,
-  error?: unknown,
-): void {
+function logConfigGetDiagnostics(outcome: "ok" | "error", cwd: string | undefined, config?: ResolvedCodepilotConfig, error?: unknown): void {
   try {
     const home = join(process.env.CODEPILOT_HOME?.trim() || homedir(), ".codepilot");
     const logsDir = join(home, "logs");
@@ -602,8 +617,40 @@ function logConfigGetDiagnostics(
       providers: config ? Object.keys(config.providers ?? {}) : undefined,
       error: error ? String(error).slice(0, 500) : undefined,
     });
-    appendFileSync(join(logsDir, "config-get.log"), line + "\n");
+    appendFileSync(join(logsDir, "config-get.log"), `${line}\n`);
   } catch {
     /* diagnostics must never break the RPC */
   }
+}
+
+export async function handleConfigResolveModelTarget(
+  ctx: ServerContext,
+  params: { cwd?: string | undefined; model: string },
+): Promise<{ model: string; providerId?: string | undefined }> {
+  assertInitialized(ctx);
+  if (!params?.model?.trim()) {
+    throw new RpcError(ErrorCode.InvalidParams, "model required");
+  }
+  const loaded = await loadConfigForCtx(ctx, params.cwd ?? ctx.defaultCwd);
+  return resolveModelTarget(loaded.config, params.model);
+}
+
+export async function handleConfigSelectableModels(
+  ctx: ServerContext,
+  params: { cwd?: string | undefined } = {},
+): Promise<{ models: ReturnType<typeof listSelectableModels> }> {
+  assertInitialized(ctx);
+  const loaded = await loadConfigForCtx(ctx, params?.cwd ?? ctx.defaultCwd);
+  return { models: listSelectableModels(loaded.config) };
+}
+
+export async function handleConfigStartupNotices(ctx: ServerContext): Promise<{ network?: string | undefined; secretStorage?: string | undefined }> {
+  assertInitialized(ctx);
+  const loaded = await loadConfigForCtx(ctx, ctx.defaultCwd);
+  const network = await takeNetworkDefaultsNotice(loaded.config);
+  const secretStorage = await takeSecretStorageNotice();
+  return {
+    ...(network !== undefined ? { network } : {}),
+    ...(secretStorage !== undefined ? { secretStorage } : {}),
+  };
 }

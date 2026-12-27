@@ -3,14 +3,11 @@
 // `@codepilot/core` imports are `import type` (build-time erased) so no Node
 // code reaches the bundle; runtime import is the dep-free `@codepilot/protocol/rpc`.
 
-import { executeBrowserHostCommand } from "../browser/hostClient.js";
 import type {
   AgentMode,
   Event,
   ImageAttachment,
   PermissionDecision,
-  PermissionMode,
-  PluginCapabilityReport,
   PromptFile,
   ProviderName,
   QuestionAnswers,
@@ -28,11 +25,13 @@ import type {
 } from "@codepilot/protocol";
 import { Peer, PROTOCOL_VERSION, RpcError } from "@codepilot/protocol/rpc";
 import { WireClient } from "@codepilot/protocol/wire-client";
+import { installClientWireValidation } from "@codepilot/protocol/wire-validation";
+import { executeBrowserHostCommand } from "../browser/hostClient.js";
 import * as clientConfig from "./clientConfig.js";
 import { buildUrl } from "./clientErrors.js";
 import * as clientGateway from "./clientGateway.js";
-import * as clientPlugins from "./clientPlugins.js";
 import * as clientSession from "./clientSession.js";
+import { ClientSurfaceMethods } from "./clientSurfaceMethods.js";
 import type {
   ClientCallbacks,
   ClientRpcHost,
@@ -44,6 +43,7 @@ import type {
   CopilotAuthSnapshot,
   CustomSearchTemplateInfo,
   OpenedTransport,
+  PendingPermission,
   RemoteModelInfo,
   SessionOptions,
   TransportOpener,
@@ -59,7 +59,7 @@ export * from "./clientTypes.js";
 // local literal that could drift on a version bump. Re-exported for callers.
 export { PROTOCOL_VERSION };
 
-export class CodepilotClient {
+export class CodepilotClient extends ClientSurfaceMethods {
   private peer: Peer | null = null;
   private transport: OpenedTransport | null = null;
   private capabilities: InitializeResult["capabilities"] | null = null;
@@ -67,35 +67,34 @@ export class CodepilotClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
   private manualDisconnect = false;
- /** UI-level workspace-change sink (the panel swaps this per render). */
+  private eventCursors = new Map<string, { instanceId: string; seq: number }>();
+  /** UI-level workspace-change sink (the panel swaps this per render). */
   private workspaceChangedHandler: ((p: WorkspaceChangedParams) => void) | null = null;
   private mcpOauthRequiredHandler: ((p: { name: string; url: string }) => void) | null = null;
-  private terminalDataHandler:
-    | ((p: { terminalId: string; data: string }) => void)
-    | null = null;
-  private terminalExitHandler:
-    | ((p: { terminalId: string; exitCode: number }) => void)
-    | null = null;
+  private terminalDataHandler: ((p: { terminalId: string; data: string }) => void) | null = null;
+  private terminalExitHandler: ((p: { terminalId: string; exitCode: number }) => void) | null = null;
 
   setWorkspaceChangedHandler(handler: ((p: WorkspaceChangedParams) => void) | null): void {
     this.workspaceChangedHandler = handler;
   }
 
-  setMcpOauthRequiredHandler(
-    handler: ((p: { name: string; url: string }) => void) | null,
-  ): void {
+  setMcpOauthRequiredHandler(handler: ((p: { name: string; url: string }) => void) | null): void {
     this.mcpOauthRequiredHandler = handler;
   }
 
-  setTerminalHandlers(handlers: {
-    onData?: ((p: { terminalId: string; data: string }) => void) | null;
-    onExit?: ((p: { terminalId: string; exitCode: number }) => void) | null;
-  } | null): void {
+  setTerminalHandlers(
+    handlers: {
+      onData?: ((p: { terminalId: string; data: string }) => void) | null;
+      onExit?: ((p: { terminalId: string; exitCode: number }) => void) | null;
+    } | null,
+  ): void {
     this.terminalDataHandler = handlers?.onData ?? null;
     this.terminalExitHandler = handlers?.onExit ?? null;
   }
 
-  constructor(private readonly callbacks: ClientCallbacks) {}
+  constructor(private readonly callbacks: ClientCallbacks) {
+    super();
+  }
 
   get connected(): boolean {
     return this.peer !== null;
@@ -121,7 +120,7 @@ export class CodepilotClient {
     return true;
   }
 
- /** Connect over WebSocket to `codepilot serve --web`. */
+  /** Connect over WebSocket to `codepilot serve --web`. */
   async connect(opts: ConnectOptions): Promise<InitializeResult> {
     // The opener captures the endpoint, so it has to read a mutable copy: a
     // restarted daemon mints a new token and `rediscover` swaps it in.
@@ -154,10 +153,10 @@ export class CodepilotClient {
     );
   }
 
- /**
- * Connect through any transport (the IDE host bridge, a test double). The
- * opener is kept and reused for automatic reconnects.
- */
+  /**
+   * Connect through any transport (the IDE host bridge, a test double). The
+   * opener is kept and reused for automatic reconnects.
+   */
   async connectTransport(open: TransportOpener, opts: SessionOptions): Promise<InitializeResult> {
     this.manualDisconnect = false;
     this.lastConnect = { open, opts: { ...opts } };
@@ -165,14 +164,21 @@ export class CodepilotClient {
     await this.disconnect({ markManual: false });
     const opened = await open();
     const peer = new Peer({ transport: opened.transport, debug: false });
+    installClientWireValidation(peer);
     this.transport = opened;
     this.peer = peer;
 
     peer.onNotification<EventParams>("event", (p) => {
+      if (typeof p.seq === "number" && typeof p.instanceId === "string" && p.instanceId.length > 0) {
+        this.eventCursors.set(p.sessionId, {
+          instanceId: p.instanceId,
+          seq: p.seq,
+        });
+      }
       this.callbacks.onEvent(p.sessionId, p.event);
     });
- // `session/usage` duplicates the `usage` event; the reducer already sums
- // those, so acknowledging it here just keeps Peer from logging a warning.
+    // `session/usage` duplicates the `usage` event; the reducer already sums
+    // those, so acknowledging it here just keeps Peer from logging a warning.
     peer.onNotification("session/usage", () => {});
     peer.onNotification<WorkspaceChangedParams>("workspace/changed", (p) => {
       this.workspaceChangedHandler?.(p);
@@ -194,58 +200,54 @@ export class CodepilotClient {
     peer.onNotification<{ requestId: string }>("question/resolved", (p) => {
       this.callbacks.onPromptResolved?.("question", p.requestId);
     });
-    peer.onRequest<PermissionRequestParams, Record<string, never>>(
-      "permission/request",
-      (p) => {
-        this.callbacks.onPermission({
-          requestId: p.requestId,
-          sessionId: p.sessionId,
-          toolName: p.toolName,
-          input: p.input,
-          reason: p.reason,
-          ...(p.sandboxExpand ? { sandboxExpand: p.sandboxExpand } : {}),
-          ...(p.sandboxEscalation ? { sandboxEscalation: true as const } : {}),
-          ...(p.preview ? { preview: p.preview } : {}),
-          ...(p.networkDomain ? { networkDomain: p.networkDomain } : {}),
-          ...(p.alwaysProposal ? { alwaysProposal: p.alwaysProposal } : {}),
-          ...(p.profile ? { profile: p.profile } : {}),
-        });
- // The server waits for a separate `permission/respond` call, so the
- // reverse request itself is answered immediately.
-        return {};
-      },
-    );
-    peer.onRequest<QuestionRequestParams, Record<string, never>>(
-      "question/request",
-      (p) => {
-        this.callbacks.onQuestion({
-          requestId: p.requestId,
-          sessionId: p.sessionId,
-          questions: p.questions,
-        });
-        return {};
-      },
-    );
-    peer.onRequest<{ attachmentId?: string; command?: Record<string, unknown> }, unknown>(
-      "browserHost/command",
-      (p) => executeBrowserHostCommand(p),
-    );
-    peer.onRequest<DiagnosticsRequestParams, DiagnosticsRequestResult>(
-      "diagnostics/request",
-      async (p) => {
-        // Diagnostics reply inline (unlike permission/question). A browser has
-        // no language server, so without a host-provided callback we report it
-        // unavailable and let the tool fall back to running the checker in bash.
-        if (this.callbacks.onDiagnosticsRequest) {
-          return this.callbacks.onDiagnosticsRequest(p);
-        }
-        return { unavailable: true };
-      },
-    );
+    peer.onRequest<PermissionRequestParams, Record<string, never>>("permission/request", (p) => {
+      this.callbacks.onPermission({
+        requestId: p.requestId,
+        sessionId: p.sessionId,
+        toolName: p.toolName,
+        input: p.input,
+        reason: p.reason,
+        ...(p.sandboxExpand ? { sandboxExpand: p.sandboxExpand } : {}),
+        ...(p.sandboxEscalation ? { sandboxEscalation: true as const } : {}),
+        ...(p.sandboxEscalationScope ? { sandboxEscalationScope: p.sandboxEscalationScope } : {}),
+        ...(p.preview ? { preview: p.preview } : {}),
+        ...(p.networkDomain ? { networkDomain: p.networkDomain } : {}),
+        ...(p.alwaysProposal ? { alwaysProposal: p.alwaysProposal } : {}),
+        ...(p.profile ? { profile: p.profile } : {}),
+        ...(p.provenance ? { provenance: p.provenance as PendingPermission["provenance"] } : {}),
+        ...(p.pluginName ? { pluginName: p.pluginName } : {}),
+      });
+      // The server waits for a separate `permission/respond` call, so the
+      // reverse request itself is answered immediately.
+      return {};
+    });
+    peer.onRequest<QuestionRequestParams, Record<string, never>>("question/request", (p) => {
+      this.callbacks.onQuestion({
+        requestId: p.requestId,
+        sessionId: p.sessionId,
+        questions: p.questions,
+        ...(p.source ? { source: p.source } : {}),
+      });
+      return {};
+    });
+    peer.onRequest<{ attachmentId?: string; command?: Record<string, unknown> }, unknown>("browserHost/command", (p) => executeBrowserHostCommand(p));
+    peer.onRequest<DiagnosticsRequestParams, DiagnosticsRequestResult>("diagnostics/request", async (p) => {
+      // Diagnostics reply inline (unlike permission/question). A browser has
+      // no language server, so without a host-provided callback we report it
+      // unavailable and let the tool fall back to running the checker in bash.
+      if (this.callbacks.onDiagnosticsRequest) {
+        return this.callbacks.onDiagnosticsRequest(p);
+      }
+      return { unavailable: true };
+    });
 
     void peer.loopDone.then(
-      () => { if (this.peer === peer) this.handleClosed("transport ended"); },
-      () => { if (this.peer === peer) this.handleClosed("transport ended"); },
+      () => {
+        if (this.peer === peer) this.handleClosed("transport ended");
+      },
+      () => {
+        if (this.peer === peer) this.handleClosed("transport ended");
+      },
     );
     opened.onClose(() => {
       if (this.peer === peer) this.handleClosed("socket closed");
@@ -255,7 +257,10 @@ export class CodepilotClient {
       protocolVersion: PROTOCOL_VERSION,
       cwd: opts.cwd,
       permissionMode: opts.permissionMode ?? "ask",
-      clientInfo: { name: opts.clientName ?? "codepilot-web", version: "2.0.0" },
+      clientInfo: {
+        name: opts.clientName ?? "codepilot-web",
+        version: "2.0.0",
+      },
     });
     this.capabilities = init.capabilities;
     return init;
@@ -293,9 +298,9 @@ export class CodepilotClient {
   private async reconnect(): Promise<void> {
     const last = this.lastConnect;
     if (!last || this.manualDisconnect) return;
- // `connectTransport` remembers these options again and clears stale
- // state; if it throws, the failure callbacks below keep the retry loop
- // alive.
+    // `connectTransport` remembers these options again and clears stale
+    // state; if it throws, the failure callbacks below keep the retry loop
+    // alive.
     try {
       const init = await this.connectTransport(last.open, last.opts);
       this.reconnectAttempt = 0;
@@ -315,39 +320,67 @@ export class CodepilotClient {
     }
   }
 
- // ----- protocol methods -----
+  // ----- protocol methods -----
 
-  private rpcHost(): ClientRpcHost {
+  protected rpcHost(): ClientRpcHost {
     return {
       call: (method, params) => this.call(method, params),
       wire: new WireClient({
-        request: <TParams, TResult>(method: string, params: TParams): Promise<TResult> =>
-          this.call<TResult>(method, params),
+        request: <TParams, TResult>(method: string, params: TParams): Promise<TResult> => this.call<TResult>(method, params),
       }),
     };
   }
 
-  async newSession(params: {
-    cwd?: string;
-    model?: string;
-    agentMode?: AgentMode;
-    systemPromptExtra?: string;
-  }): Promise<string> {
+  async newSession(params: { cwd?: string; model?: string; agentMode?: AgentMode; systemPromptExtra?: string }): Promise<string> {
     return clientSession.newSession(this.rpcHost(), params);
   }
 
-  async resumeSession(
+  async resumeSession(sessionId: string, opts?: { readOnly?: boolean; historyLimit?: number }): Promise<SessionResumeResult> {
+    const res = await clientSession.resumeSession(this.rpcHost(), sessionId, opts);
+    if (res.instanceId && res.currentSeq !== undefined) {
+      this.eventCursors.set(sessionId, {
+        instanceId: res.instanceId,
+        seq: res.currentSeq,
+      });
+    }
+    return res;
+  }
+
+  eventCursor(sessionId: string): { instanceId: string; seq: number } | undefined {
+    return this.eventCursors.get(sessionId);
+  }
+
+  async sessionEventsSince(
     sessionId: string,
-    opts?: { readOnly?: boolean; historyLimit?: number },
-  ): Promise<SessionResumeResult> {
-    return clientSession.resumeSession(this.rpcHost(), sessionId, opts);
+    sinceSeq: number,
+    instanceId?: string,
+  ): Promise<{
+    events: Array<{ seq: number; event: Event }>;
+    currentSeq: number;
+    reset: boolean;
+    instanceId: string;
+  }> {
+    const res = await this.rpcHost().wire.sessionEventsSince({
+      sessionId,
+      sinceSeq,
+      ...(instanceId ? { instanceId } : {}),
+    });
+    this.eventCursors.set(sessionId, {
+      instanceId: res.instanceId,
+      seq: res.currentSeq,
+    });
+    return res;
   }
 
   /** Current plugin-UI frame mirror — fetched once per session open since
    * frames never replay from history. */
-  async sessionPluginUiState(
-    sessionId: string,
-  ): Promise<Array<{ plugin: string; panelId: string; frame: import("@codepilot/contracts/pluginUi.js").PluginUiFrame }>> {
+  async sessionPluginUiState(sessionId: string): Promise<
+    Array<{
+      plugin: string;
+      panelId: string;
+      frame: import("@codepilot/contracts/pluginUi.js").PluginUiFrame;
+    }>
+  > {
     return clientSession.sessionPluginUiState(this.rpcHost(), sessionId);
   }
 
@@ -366,7 +399,11 @@ export class CodepilotClient {
     sessionId: string,
     before: number,
     limit?: number,
-  ): Promise<{ events: Event[]; historyTruncated: boolean; historyBefore?: number }> {
+  ): Promise<{
+    events: Event[];
+    historyTruncated: boolean;
+    historyBefore?: number;
+  }> {
     return clientSession.sessionHistory(this.rpcHost(), sessionId, before, limit);
   }
 
@@ -385,11 +422,24 @@ export class CodepilotClient {
     tunnel?: boolean;
     openLinksIn?: "system" | "browser";
     extensions?: string[];
-  }): Promise<{ browser: { enabled: boolean; backend: string; headless: boolean; profile: string; allowLocal: boolean; tunnel: boolean; openLinksIn: string; extensions: string[] } }> {
+  }): Promise<{
+    browser: {
+      enabled: boolean;
+      backend: string;
+      headless: boolean;
+      profile: string;
+      allowLocal: boolean;
+      tunnel: boolean;
+      openLinksIn: string;
+      extensions: string[];
+    };
+  }> {
     return clientConfig.setBrowser(this.rpcHost(), patch);
   }
 
-  async browserListImportSources(): Promise<{ sources: Array<{ id: string; name: string }> }> {
+  async browserListImportSources(): Promise<{
+    sources: Array<{ id: string; name: string }>;
+  }> {
     return clientConfig.listBrowserImportSources(this.rpcHost());
   }
 
@@ -397,16 +447,27 @@ export class CodepilotClient {
     return clientConfig.importBrowserLoginState(this.rpcHost(), sourceId);
   }
 
-  async listWorkspace(path = ".", cwd?: string): Promise<{ path: string; entries: Array<{ name: string; path: string; kind: "file" | "directory"; size?: number }> }> {
+  async listWorkspace(
+    path = ".",
+    cwd?: string,
+  ): Promise<{
+    path: string;
+    entries: Array<{
+      name: string;
+      path: string;
+      kind: "file" | "directory";
+      size?: number;
+    }>;
+  }> {
     return clientWorkspace.listWorkspace(this.rpcHost(), path, cwd);
   }
 
- /** Native folder dialog on the serve host (may return null if cancelled). */
+  /** Native folder dialog on the serve host (may return null if cancelled). */
   async pickFolder(): Promise<{ path: string | null; supported: boolean }> {
     return clientWorkspace.pickFolder(this.rpcHost());
   }
 
- /** Browse absolute directories on the serve host (folder picker UI). */
+  /** Browse absolute directories on the serve host (folder picker UI). */
   async browseWorkspace(path?: string): Promise<{
     path: string;
     parent?: string;
@@ -416,8 +477,36 @@ export class CodepilotClient {
     return clientWorkspace.browseWorkspace(this.rpcHost(), path);
   }
 
-  async workspaceStat(path: string, cwd?: string): Promise<{ path: string; exists: boolean; size: number; hash: string; modifiedAt?: number }> {
+  async workspaceStat(
+    path: string,
+    cwd?: string,
+  ): Promise<{
+    path: string;
+    exists: boolean;
+    size: number;
+    hash: string;
+    modifiedAt?: number;
+  }> {
     return clientWorkspace.workspaceStat(this.rpcHost(), path, cwd);
+  }
+
+  async workspaceTrust(cwd: string): Promise<{
+    trusted: boolean;
+    undecided: boolean;
+    resourcesPresent: boolean;
+  }> {
+    return this.rpcHost().wire.workspaceTrust({ cwd });
+  }
+
+  async workspaceSetTrust(
+    cwd: string,
+    trusted: boolean,
+  ): Promise<{
+    trusted: boolean;
+    undecided: boolean;
+    resourcesPresent: boolean;
+  }> {
+    return this.rpcHost().wire.workspaceSetTrust({ cwd, trusted });
   }
 
   /** Manual compaction (`/compact`): summarise now, keep going on the task. */
@@ -426,7 +515,9 @@ export class CodepilotClient {
   }
 
   /** Task boundary (`/clear`): archive context, continue with a clean slate. */
-  async sessionClearContext(sessionId: string, reason?: string): Promise<{ cleared: boolean }> { return clientSession.sessionClearContext(this.rpcHost(), sessionId, reason); }
+  async sessionClearContext(sessionId: string, reason?: string): Promise<{ cleared: boolean }> {
+    return clientSession.sessionClearContext(this.rpcHost(), sessionId, reason);
+  }
 
   /** Context-window usage report for the live session: totals + a semantic
    * breakdown (system prompt, skills, tool/MCP schemas, conversation,
@@ -435,612 +526,15 @@ export class CodepilotClient {
     return clientSession.sessionContextReport(this.rpcHost(), sessionId);
   }
 
-  async sessionUsage(sessionId: string): ReturnType<typeof clientSession.sessionUsage> { return clientSession.sessionUsage(this.rpcHost(), sessionId); }
+  async sessionUsage(sessionId: string): ReturnType<typeof clientSession.sessionUsage> {
+    return clientSession.sessionUsage(this.rpcHost(), sessionId);
+  }
 
   /** Exact prompt token count via the server's provider count-tokens API,
    * returned when `context.preciseCount: "on-demand"` and the provider supports
    * it; `null` otherwise. Opt-in only — never a hot path. */
-  async sessionContextCountPrecise(
-    sessionId: string,
-  ): Promise<{ inputTokens: number } | null> {
+  async sessionContextCountPrecise(sessionId: string): Promise<{ inputTokens: number } | null> {
     return clientSession.sessionContextCountPrecise(this.rpcHost(), sessionId);
-  }
-
-  /** List slash commands for the `/` menu (shared built-ins + md commands).
-   * `kind` tells local actions ("local") apart from prompt-expanding markdown
-   * commands ("prompt") without a hard-coded name list. */
-  async commandsList(cwd?: string): Promise<{
-    commands: Array<{
-      name: string;
-      description: string;
-      argumentHint?: string;
-      source: "builtin" | "project" | "user" | "plugin" | "mcp";
-      kind: "local" | "prompt";
-    }>;
-    warnings: string[];
-  }> {
-    return clientWorkspace.commandsList(this.rpcHost(), cwd);
-  }
-
-  async commandsExpand(
-    name: string,
-    args?: string,
-    cwd?: string,
-  ): Promise<{
-    prompt: string;
-    model?: string;
-    allowedTools?: string[];
-    source: "builtin" | "project" | "user" | "plugin" | "mcp";
-  }> {
-    return clientWorkspace.commandsExpand(this.rpcHost(), name, args, cwd);
-  }
-
-  /** `@`-mention completion candidates (file/dir/mcp/git/skill). */
-  async workspaceComplete(
-    query: string,
-    opts: { kinds?: Array<"file" | "dir" | "mcp" | "git" | "skill">; maxResults?: number; cwd?: string } = {},
-  ): Promise<{
-    candidates: Array<{ kind: "file" | "dir" | "mcp" | "git" | "skill"; value: string; label: string; detail?: string }>;
-    truncated?: boolean;
-  }> {
-    return clientWorkspace.workspaceComplete(this.rpcHost(), query, opts);
-  }
-
- /** Subscribe to debounced disk-change notifications for a directory. */
-  async watchWorkspace(path = ".", cwd?: string): Promise<{ watching: boolean; path: string }> {
-    return clientWorkspace.watchWorkspace(this.rpcHost(), path, cwd);
-  }
-
-  async gitDiff(path?: string, staged = false, cwd?: string): Promise<{ path?: string; diff: string; truncated: boolean }> {
-    return clientWorkspace.gitDiff(this.rpcHost(), path, staged, cwd);
-  }
-
-  async gitStatus(cwd?: string): Promise<{ branch: string; files: Array<{ path: string; index: string; worktree: string; status: string }> }> {
-    return clientWorkspace.gitStatus(this.rpcHost(), cwd);
-  }
-
-  async gitBranches(cwd?: string): Promise<{ current: string; branches: Array<{ name: string; current: boolean; upstream?: string; ahead?: number; behind?: number }>; tags: string[]; detached: boolean }> {
-    return clientWorkspace.gitBranches(this.rpcHost(), cwd);
-  }
-
-  async gitInit(cwd?: string): Promise<{ ok: boolean; output: string }> {
-    return clientWorkspace.gitInit(this.rpcHost(), cwd);
-  }
-
-  async gitStage(paths?: string[], cwd?: string): Promise<{ ok: boolean; output: string }> {
-    return clientWorkspace.gitStage(this.rpcHost(), paths, cwd);
-  }
-
-  async gitUnstage(paths?: string[], cwd?: string): Promise<{ ok: boolean; output: string }> {
-    return clientWorkspace.gitUnstage(this.rpcHost(), paths, cwd);
-  }
-
-  async gitCommit(message: string, all = false, cwd?: string): Promise<{ ok: boolean; output: string }> {
-    return clientWorkspace.gitCommit(this.rpcHost(), message, all, cwd);
-  }
-
-  async gitPush(opts: { remote?: string; branch?: string; setUpstream?: boolean; cwd?: string } = {}): Promise<{ ok: boolean; output: string }> {
-    return clientWorkspace.gitPush(this.rpcHost(), opts);
-  }
-
-  async gitPull(opts: { remote?: string; branch?: string; cwd?: string } = {}): Promise<{ ok: boolean; output: string }> {
-    return clientWorkspace.gitPull(this.rpcHost(), opts);
-  }
-
-  async gitFetch(cwd?: string): Promise<{ ok: boolean; output: string }> {
-    return clientWorkspace.gitFetch(this.rpcHost(), cwd);
-  }
-
-  async gitCheckout(branch: string, create = false, cwd?: string): Promise<{ ok: boolean; output: string }> {
-    return clientWorkspace.gitCheckout(this.rpcHost(), branch, create, cwd);
-  }
-
-  async gitCommitMessage(cwd?: string, sessionId?: string): Promise<{ message: string }> {
-    return clientWorkspace.gitCommitMessage(this.rpcHost(), cwd, sessionId);
-  }
-
-  async writeWorkspace(path: string, content: string, expectedSize?: number, expectedHash?: string, cwd?: string): Promise<{ path: string; size: number; hash: string }> {
-    return clientWorkspace.writeWorkspace(this.rpcHost(), path, content, expectedSize, expectedHash, cwd);
-  }
-
-  async searchWorkspace(query: string, path = ".", maxResults = 100, cwd?: string): Promise<{ matches: Array<{ path: string; line: number; text: string }>; truncated: boolean }> {
-    return clientWorkspace.searchWorkspace(this.rpcHost(), query, path, maxResults, cwd);
-  }
-
-  async readWorkspace(path: string, cwd?: string): Promise<{
-    path: string;
-    content: string;
-    size: number;
-    hash: string;
-    truncated: boolean;
-    encoding?: "utf8" | "base64";
-    mediaType?: string;
-    /** `"directory"` when `path` is a folder: `content` is empty and `entries`
-     * holds one level of the listing (the preview renders it as a file list). */
-    kind?: "file" | "directory";
-    entries?: Array<{ name: string; path: string; kind: "file" | "directory"; size?: number }>;
-  }> {
-    return clientWorkspace.readWorkspace(this.rpcHost(), path, cwd);
-  }
-
-  /** Resolve a (bare/relative) path to an absolute one the host can open,
-   * using the server's workspace basename fallback. */
-  async resolveWorkspace(path: string, cwd?: string): Promise<{
-    path: string;
-    absolute: string;
-    exists: boolean;
-  }> {
-    return clientWorkspace.resolveWorkspace(this.rpcHost(), path, cwd);
-  }
-
-  /** Engine (CLI/daemon) update channel — not the IDE plugin / VSIX. */
-  async checkEngineUpdate(): Promise<{
-    engine: {
-      channel: "engine";
-      current: string;
-      latest: string | null;
-      available: boolean;
-      tag?: string;
-      installRoot: string | null;
-      canAutoApply: boolean;
-    };
-  }> {
-    return clientPlugins.checkEngineUpdate(this.rpcHost());
-  }
-
-  async applyEngineUpdate(): Promise<{
-    applied: boolean;
-    version: string;
-    message?: string;
-  }> {
-    return clientPlugins.applyEngineUpdate(this.rpcHost());
-  }
-
-  async mintRemotePairing(opts: {
-    serveUrl: string;
-    cwd?: string;
-    cwds?: string[];
-    sessionId?: string;
-  }): Promise<{
-    code: string;
-    url: string;
-    qrPayload: string;
-    expiresAt: number;
-    qrDataUrl: string;
-    rewritten?: boolean;
-    warning?: string;
-    lanIp?: string;
-  }> {
-    return clientPlugins.mintRemotePairing(this.rpcHost(), opts);
-  }
-
-  async listMcpMarkets(): Promise<{
-    markets: Array<{ id: string; name: string; description: string; url: string }>;
-  }> {
-    return clientPlugins.listMcpMarkets(this.rpcHost());
-  }
-
-  async installMcpJson(json: string, name?: string): Promise<{
-    mcpConfigPath: string;
-    names: string[];
-    message: string;
-  }> {
-    return clientPlugins.installMcpJson(this.rpcHost(), json, name);
-  }
-
-  async listInstalledMcp(): Promise<{
-    servers: Array<{
-      name: string;
-      enabled: boolean;
-      summary: string;
-      command?: string;
-      url?: string;
-      type?: string;
-    }>;
-  }> {
-    return clientPlugins.listInstalledMcp(this.rpcHost());
-  }
-
-  async setMcpEnabled(
-    name: string,
-    enabled: boolean,
-  ): Promise<{ name: string; enabled: boolean; message: string }> {
-    return clientPlugins.setMcpEnabled(this.rpcHost(), name, enabled);
-  }
-
-  async inspectMcp(name: string): Promise<{
-    name: string;
-    connected: boolean;
-    tools: Array<{ name: string; description: string }>;
-    resources: Array<{ uri: string; name: string; description?: string }>;
-    prompts: Array<{ name: string; description?: string }>;
-    error?: string;
-    needsAuth?: boolean;
-  }> {
-    return clientPlugins.inspectMcp(this.rpcHost(), name);
-  }
-
-  async startMcpOauth(name: string): Promise<{
-    state: "idle" | "pending" | "authorized" | "error";
-    url?: string;
-    error?: string;
-  }> {
-    return clientPlugins.startMcpOauth(this.rpcHost(), name);
-  }
-
-  async mcpOauthStatus(name: string): Promise<{
-    state: "idle" | "pending" | "authorized" | "error";
-    url?: string;
-    error?: string;
-  }> {
-    return clientPlugins.mcpOauthStatus(this.rpcHost(), name);
-  }
-
-  async cancelMcpOauth(name: string): Promise<{ state: "idle" | "pending" | "authorized" | "error" }> {
-    return clientPlugins.cancelMcpOauth(this.rpcHost(), name);
-  }
-
-  async listPluginMarket(query?: string): Promise<{
-    plugins: Array<{
-      name: string;
-      description: string;
-      source: string;
-      version?: string;
-      author?: string;
-      tags?: string[];
-    }>;
-    describe: Record<string, string>;
-  }> {
-    return clientPlugins.listPluginMarket(this.rpcHost(), query);
-  }
-
-  async listInstalledPlugins(): Promise<{
-    plugins: Array<{
-      name: string;
-      description: string;
-      version: string;
-      source: string;
-      enabled: boolean;
-      /** False when the plugin's hooks / MCP servers / runtime await approval. */
-      trusted?: boolean;
-      userConfig?: Record<string, clientPlugins.PluginUserConfigField>;
-      userConfigValues?: Record<string, string | number | boolean>;
-    }>;
-  }> {
-    return clientPlugins.listInstalledPlugins(this.rpcHost());
-  }
-
-  async trustPlugin(name: string): Promise<{ trusted: boolean }> {
-    return clientPlugins.trustPlugin(this.rpcHost(), name);
-  }
-
-  async inspectPlugin(source: string): Promise<PluginCapabilityReport> {
-    return clientPlugins.inspectPlugin(this.rpcHost(), source);
-  }
-
-  async installPlugin(source: string, force?: boolean): Promise<{ name: string; path: string }> {
-    return clientPlugins.installPlugin(this.rpcHost(), source, force);
-  }
-
-  async uninstallPlugin(name: string): Promise<{ removed: boolean }> {
-    return clientPlugins.uninstallPlugin(this.rpcHost(), name);
-  }
-
-  async setPluginUserConfig(
-    plugin: string,
-    key: string,
-    value: string | number | boolean | null,
-  ): Promise<{ ok: true }> {
-    return clientPlugins.setPluginUserConfig(this.rpcHost(), plugin, key, value);
-  }
-
-  async revokeAllRemote(): Promise<{ revoked: boolean }> {
-    return clientPlugins.revokeAllRemote(this.rpcHost());
-  }
-
-  async initWorkspace(opts?: {
-    force?: boolean;
-    filename?: "AGENTS.md" | "CODEPILOT.md";
-  }): Promise<{ path: string; created: boolean; skipped: boolean }> {
-    return clientWorkspace.initWorkspace(this.rpcHost(), opts);
-  }
-
-  async undoSession(sessionId: string): Promise<{ restored: string[]; deleted: string[]; label: string }> {
-    return clientSession.undoSession(this.rpcHost(), sessionId);
-  }
-
-  async redoSession(sessionId: string): Promise<{ restored: string[]; deleted: string[]; label: string }> {
-    return clientSession.redoSession(this.rpcHost(), sessionId);
-  }
-
-  async rewindTargets(sessionId: string): Promise<Array<{ messageId: string; text: string; ts?: number }>> {
-    return clientSession.rewindTargets(this.rpcHost(), sessionId);
-  }
-
-  async rewindSession(
-    sessionId: string,
-    opts?: { messageId?: string; files?: boolean },
-  ): Promise<{ messageId: string; text: string; turns: number; restored: string[]; deleted: string[] }> {
-    return clientSession.rewindSession(this.rpcHost(), sessionId, opts);
-  }
-
-  async gcSessionArtifacts(
-    sessionId: string,
-    dryRun?: boolean,
-  ): Promise<{ removed: number; bytesReclaimed: number; scanned: number; referenced: number }> {
-    return clientSession.gcSessionArtifacts(this.rpcHost(), sessionId, dryRun);
-  }
-
-  async sessionIntrospectionInvocationLedger(
-    sessionId: string,
-  ): Promise<{ entries: import("@codepilot/core").ToolInvocationLedgerEntry[] }> {
-    return clientSession.sessionIntrospectionInvocationLedger(this.rpcHost(), sessionId);
-  }
-
-  async sessionSubagentList(sessionId: string): Promise<{ jobs: import("@codepilot/core").BackgroundSubagentJob[] }> {
-    return clientSession.sessionSubagentList(this.rpcHost(), sessionId);
-  }
-
-  async sessionSubagentWait(
-    sessionId: string,
-    subagentSessionId: string,
-  ): Promise<{ job: import("@codepilot/core").BackgroundSubagentJob | null }> {
-    return clientSession.sessionSubagentWait(this.rpcHost(), sessionId, subagentSessionId);
-  }
-
-  async sessionSubagentInterrupt(
-    sessionId: string,
-    subagentSessionId: string,
-  ): Promise<{ interrupted: boolean; job: import("@codepilot/core").BackgroundSubagentJob | null }> {
-    return clientSession.sessionSubagentInterrupt(this.rpcHost(), sessionId, subagentSessionId);
-  }
-
-  async exportSessionTranscript(
-    sessionId: string,
-    format?: "markdown" | "jsonl" | "invocations" | "html",
-  ): Promise<{ format: "markdown" | "jsonl" | "invocations" | "html"; body: string; suggestedName: string }> {
-    return clientSession.exportSessionTranscript(this.rpcHost(), sessionId, format);
-  }
-
-  async startSessionGoal(
-    sessionId: string,
-    objective: string,
-    maxRounds?: number,
-  ): Promise<{ accepted: true; running: boolean }> {
-    return clientSession.startSessionGoal(this.rpcHost(), sessionId, objective, maxRounds);
-  }
-
-  async setPermissionMode(
-    sessionId: string,
-    mode: import("@codepilot/core").PermissionMode,
-  ): Promise<{ mode: import("@codepilot/core").PermissionMode }> {
-    return clientSession.setPermissionMode(this.rpcHost(), sessionId, mode);
-  }
-
-  async setPreset(
-    sessionId: string,
-    preset: import("@codepilot/core").PermissionPresetName,
-  ): Promise<{
-    preset: import("@codepilot/core").PermissionPresetName;
-    permissionMode: import("@codepilot/core").PermissionMode;
-    sandbox: import("./clientTypes.js").SandboxStatusInfo;
-  }> {
-    return clientSession.setPreset(this.rpcHost(), sessionId, preset);
-  }
-
-  async getSandboxStatus(sessionId: string): Promise<{
-    sandbox: import("./clientTypes.js").SandboxStatusInfo;
-  }> {
-    return clientSession.getSandboxStatus(this.rpcHost(), sessionId);
-  }
-
-  async getEnvironment(sessionId: string): Promise<import("@codepilot/protocol").SessionGetEnvironmentResult> {
-    return clientSession.getEnvironment(this.rpcHost(), sessionId);
-  }
-
-  async describeSessionHooks(sessionId: string): Promise<{ text: string }> {
-    return clientSession.describeSessionHooks(this.rpcHost(), sessionId);
-  }
-
-  async describeSessionAgents(opts?: {
-    sessionId?: string;
-    cwd?: string;
-  }): Promise<{ text: string }> {
-    return clientSession.describeSessionAgents(this.rpcHost(), opts);
-  }
-
-  async listConnectors(opts?: {
-    q?: string;
-    tab?: "all" | "installed" | "available";
-    offset?: number;
-    limit?: number;
-  }): Promise<{
-    connectors: unknown[];
-    total: number;
-    offset: number;
-    limit: number;
-  }> {
-    return clientPlugins.listConnectors(this.rpcHost(), opts);
-  }
-
-  async installConnector(
-    connectorId: string,
-    values: Record<string, string>,
-  ): Promise<{ mcpName?: string; skillPath?: string; mcpConfigPath: string; message: string }> {
-    return clientPlugins.installConnector(this.rpcHost(), connectorId, values);
-  }
-
-  async updateConnector(
-    connectorId: string,
-    values: Record<string, string>,
-  ): Promise<{ mcpName?: string; skillPath?: string; mcpConfigPath: string; message: string }> {
-    return clientPlugins.updateConnector(this.rpcHost(), connectorId, values);
-  }
-
-  async setConnectorEnabled(
-    connectorId: string,
-    enabled: boolean,
-  ): Promise<{ connectorId: string; enabled: boolean; message: string }> {
-    return clientPlugins.setConnectorEnabled(this.rpcHost(), connectorId, enabled);
-  }
-
-  async listSkills(opts?: {
-    q?: string;
-    tab?: "all" | "installed" | "available";
-    offset?: number;
-    limit?: number;
-  }): Promise<{
-    skills: Array<{
-      name: string;
-      description: string;
-      state: "installed" | "available";
-      enabled: boolean;
-      source?: string;
-      connectorId?: string;
-      when?: string;
-    }>;
-    total: number;
-    offset: number;
-    limit: number;
-  }> {
-    return clientPlugins.listSkills(this.rpcHost(), opts);
-  }
-
-  async installSkill(connectorId: string): Promise<{ skillPath: string; message: string }> {
-    return clientPlugins.installSkill(this.rpcHost(), connectorId);
-  }
-
-  async installSkillArchive(
-    filename: string,
-    dataBase64: string,
-  ): Promise<{
-    names: string[];
-    replaced: string[];
-    skillPaths: string[];
-    message: string;
-  }> {
-    return clientPlugins.installSkillArchive(this.rpcHost(), filename, dataBase64);
-  }
-
-  /**
-   * Install a skill from a git URL, remote archive URL, or local path (the
-   * same source vector as plugin install). Complements the connector-catalog
-   * and zip-upload paths with a "paste a repo/URL" entry.
-   */
-  async installSkillSource(source: string): Promise<{
-    names: string[];
-    replaced: string[];
-    skillPaths: string[];
-    message: string;
-  }> {
-    return clientPlugins.installSkillSource(this.rpcHost(), source);
-  }
-
-  async setSkillEnabled(
-    name: string,
-    enabled: boolean,
-  ): Promise<{ name: string; enabled: boolean; message: string }> {
-    return clientPlugins.setSkillEnabled(this.rpcHost(), name, enabled);
-  }
-
-  async getSkillContent(name: string): Promise<{
-    name: string;
-    markdown: string;
-    path: string;
-    source?: string;
-    editablePath: string;
-    readOnlySource: boolean;
-    rootDir?: string;
-    files?: string[];
-  }> {
-    return clientPlugins.getSkillContent(this.rpcHost(), name);
-  }
-
-  async getSkillFile(
-    name: string,
-    relativePath: string,
-  ): Promise<{
-    name: string;
-    relativePath: string;
-    content: string;
-    rootDir: string;
-    readOnlySource: boolean;
-  }> {
-    return clientPlugins.getSkillFile(this.rpcHost(), name, relativePath);
-  }
-
-  async saveSkillContent(
-    name: string,
-    markdown: string,
-  ): Promise<{ name: string; path: string; message: string }> {
-    return clientPlugins.saveSkillContent(this.rpcHost(), name, markdown);
-  }
-
-  async saveSkillFile(
-    name: string,
-    relativePath: string,
-    content: string,
-  ): Promise<{ name: string; path: string; message: string }> {
-    return clientPlugins.saveSkillFile(this.rpcHost(), name, relativePath, content);
-  }
-
-  async skillCreatorPrompt(): Promise<{ prompt: string }> {
-    return clientPlugins.skillCreatorPrompt(this.rpcHost());
-  }
-
-  async listScheduledTasks(): Promise<{ tasks: unknown[] }> {
-    return clientPlugins.listScheduledTasks(this.rpcHost());
-  }
-
-  async addScheduledTask(task: {
-    title: string;
-    prompt: string;
-    cwd?: string;
-    kind: "idle" | "once" | "daily" | "weekly" | "interval" | "cron";
-    at?: string;
-    daysOfWeek?: number[];
-    cron?: string;
-    timezone?: string;
-    runAt?: number;
-    everyMinutes?: number;
-    idleAfterMs?: number;
-    delivery?: "new_session" | { sessionId: string };
-    paused?: boolean;
-    endsAt?: number;
-    model?: string;
-    providerId?: string;
-    agentMode?: "chat" | "plan" | "agent";
-  }): Promise<{ task: unknown }> {
-    return clientPlugins.addScheduledTask(this.rpcHost(), task);
-  }
-
-  async updateScheduledTask(
-    id: string,
-    patch: {
-      title?: string;
-      prompt?: string;
-      cwd?: string;
-      at?: string;
-      daysOfWeek?: number[];
-      cron?: string;
-      timezone?: string;
-      runAt?: number;
-      everyMinutes?: number;
-      idleAfterMs?: number;
-      delivery?: "new_session" | { sessionId: string };
-      paused?: boolean;
-      endsAt?: number;
-      model?: string;
-      providerId?: string;
-      agentMode?: "chat" | "plan" | "agent";
-      enabled?: boolean;
-    },
-  ): Promise<{ task: unknown }> {
-    return clientPlugins.updateScheduledTask(this.rpcHost(), id, patch);
-  }
-
-  async removeScheduledTask(id: string): Promise<{ removed: boolean }> {
-    return clientPlugins.removeScheduledTask(this.rpcHost(), id);
   }
 
   async listTerminalShells(): Promise<{
@@ -1050,12 +544,7 @@ export class CodepilotClient {
     return clientSession.listTerminalShells(this.rpcHost());
   }
 
-  async openTerminal(opts: {
-    shell?: string;
-    cwd?: string;
-    cols?: number;
-    rows?: number;
-  }): Promise<{ terminalId: string; shell: string }> {
+  async openTerminal(opts: { shell?: string; cwd?: string; cols?: number; rows?: number }): Promise<{ terminalId: string; shell: string }> {
     return clientSession.openTerminal(this.rpcHost(), opts);
   }
 
@@ -1071,10 +560,10 @@ export class CodepilotClient {
     return clientSession.closeTerminal(this.rpcHost(), terminalId);
   }
 
- /**
- * List sessions. Pass `cwd` to filter; omit to return every session
- * (client groups them by workspace).
- */
+  /**
+   * List sessions. Pass `cwd` to filter; omit to return every session
+   * (client groups them by workspace).
+   */
   async listSessions(cwd?: string): Promise<SessionSummary[]> {
     return clientSession.listSessions(this.rpcHost(), cwd);
   }
@@ -1088,17 +577,19 @@ export class CodepilotClient {
    * session list — absent on hosts without the method (degrade to empty). */
   async listWaitingSessions(): Promise<{ sessionId: string; kinds: ("permission" | "question")[] }[]> {
     try {
-      const res = await this.call<{ waiting: { sessionId: string; kinds: ("permission" | "question")[] }[] }>("session/waiting");
+      const res = await this.call<{
+        waiting: { sessionId: string; kinds: ("permission" | "question")[] }[];
+      }>("session/waiting");
       return res.waiting;
     } catch {
       return [];
     }
   }
 
- /**
- * Re-run `initialize` with a new default cwd (workspace focus) without
- * dropping the WebSocket. Used when the user opens / switches folders.
- */
+  /**
+   * Re-run `initialize` with a new default cwd (workspace focus) without
+   * dropping the WebSocket. Used when the user opens / switches folders.
+   */
   async setActiveCwd(cwd: string): Promise<void> {
     const peer = this.peer;
     if (!peer) throw new RpcError(-32603, "not connected");
@@ -1147,7 +638,9 @@ export class CodepilotClient {
   async sendFollowUpNow(
     sessionId: string,
     id: string,
-  ): Promise<{ delivery: "steered" | "started" | "queued" | "rejected" | "missing" }> {
+  ): Promise<{
+    delivery: "steered" | "started" | "queued" | "rejected" | "missing";
+  }> {
     return clientSession.sendFollowUpNow(this.rpcHost(), sessionId, id);
   }
 
@@ -1156,9 +649,7 @@ export class CodepilotClient {
    * it stopped. `noop` means nothing to resume; the caller should re-send the
    * last prompt.
    */
-  async resumeTurn(
-    sessionId: string,
-  ): Promise<{ delivery: "started" | "queued" | "noop" }> {
+  async resumeTurn(sessionId: string): Promise<{ delivery: "started" | "queued" | "noop" }> {
     return clientSession.resumeTurn(this.rpcHost(), sessionId);
   }
 
@@ -1184,10 +675,7 @@ export class CodepilotClient {
   }
 
   /** Change thinking intensity only; the model stays put. */
-  async setReasoningEffort(
-    sessionId: string,
-    reasoningEffort: ReasoningEffort | null,
-  ): Promise<{ reasoningEffort?: ReasoningEffort }> {
+  async setReasoningEffort(sessionId: string, reasoningEffort: ReasoningEffort | null): Promise<{ reasoningEffort?: ReasoningEffort }> {
     return clientSession.setReasoningEffort(this.rpcHost(), sessionId, reasoningEffort);
   }
 
@@ -1216,13 +704,16 @@ export class CodepilotClient {
   async createGatewayToken(
     label?: string,
     expiresInDays?: number,
-  ): Promise<{ token: string; id: string; hint: string; gateway: clientGateway.GatewayInfo }> {
+  ): Promise<{
+    token: string;
+    id: string;
+    hint: string;
+    gateway: clientGateway.GatewayInfo;
+  }> {
     return clientGateway.createGatewayToken(this.rpcHost(), label, expiresInDays);
   }
 
-  async revealGatewayToken(
-    id: string,
-  ): Promise<{ id: string; token: string; hint?: string }> {
+  async revealGatewayToken(id: string): Promise<{ id: string; token: string; hint?: string }> {
     return clientGateway.revealGatewayToken(this.rpcHost(), id);
   }
 
@@ -1234,12 +725,14 @@ export class CodepilotClient {
     return clientGateway.getGatewayStats(this.rpcHost(), days);
   }
 
-  async setImageGen(patch: {
-    baseURL?: string;
-    apiKey?: string;
-    model?: string;
-    enabled?: boolean;
-  }): Promise<{ imageGen: { baseURL?: string; model?: string; enabled: boolean; hasApiKey: boolean } }> {
+  async setImageGen(patch: { baseURL?: string; apiKey?: string; model?: string; enabled?: boolean }): Promise<{
+    imageGen: {
+      baseURL?: string;
+      model?: string;
+      enabled: boolean;
+      hasApiKey: boolean;
+    };
+  }> {
     return clientConfig.setImageGen(this.rpcHost(), patch);
   }
 
@@ -1278,10 +771,7 @@ export class CodepilotClient {
    * inherits it); pass `sessionId` to also hot-apply it to that live session so
    * the switch takes effect from the next bash command.
    */
-  async setSandbox(patch: {
-    mode: "off" | "workspace-write" | "read-only";
-    sessionId?: string;
-  }): Promise<{
+  async setSandbox(patch: { mode: "off" | "workspace-write" | "read-only"; sessionId?: string }): Promise<{
     sandbox: import("./clientTypes.js").SandboxStatusInfo;
   }> {
     return clientConfig.setSandbox(this.rpcHost(), patch);
@@ -1317,10 +807,7 @@ export class CodepilotClient {
   }
 
   /** Start the GitHub Copilot device flow; returns the code to show the user. */
-  async startCopilotAuth(opts?: {
-    providerId?: string;
-    clientId?: string;
-  }): Promise<CopilotAuthSnapshot> {
+  async startCopilotAuth(opts?: { providerId?: string; clientId?: string }): Promise<CopilotAuthSnapshot> {
     return clientConfig.startCopilotAuth(this.rpcHost(), opts);
   }
 
@@ -1345,17 +832,14 @@ export class CodepilotClient {
     return clientSession.branch(this.rpcHost(), sessionId, nodeId);
   }
 
-  async branchTree(
-    sessionId: string,
-  ): Promise<{ leaf?: string; nodes: import("./clientSession.js").BranchTreeNode[] }> {
+  async branchTree(sessionId: string): Promise<{
+    leaf?: string;
+    nodes: import("./clientSession.js").BranchTreeNode[];
+  }> {
     return clientSession.branchTree(this.rpcHost(), sessionId);
   }
 
-  async respondPermission(
-    requestId: string,
-    decision: PermissionDecision | "abort",
-    feedback?: string,
-  ): Promise<void> {
+  async respondPermission(requestId: string, decision: PermissionDecision | "abort", feedback?: string): Promise<void> {
     return clientSession.respondPermission(this.rpcHost(), requestId, decision, feedback);
   }
 
@@ -1363,50 +847,46 @@ export class CodepilotClient {
   async listPermissions(
     sessionId: string,
     scope: "repo" | "user" | "session" = "repo",
-  ): Promise<{ scope: "repo" | "user" | "session"; allow: string[]; ask: string[]; deny: string[]; escalation?: string[] }> {
+  ): Promise<{
+    scope: "repo" | "user" | "session";
+    allow: string[];
+    ask: string[];
+    deny: string[];
+    escalation?: string[];
+  }> {
     return clientSession.listPermissions(this.rpcHost(), sessionId, scope);
   }
 
   /** Persist a permission rule and hot-apply it to the live session. */
-  async addPermission(
-    sessionId: string,
-    rule: string,
-    effect: "allow" | "ask" | "deny",
-    scope: "repo" | "user" = "repo",
-  ): Promise<{ path: string }> {
+  async addPermission(sessionId: string, rule: string, effect: "allow" | "ask" | "deny", scope: "repo" | "user" = "repo"): Promise<{ path: string }> {
     return clientSession.addPermission(this.rpcHost(), sessionId, rule, effect, scope);
   }
 
   /** Delete a persisted permission rule and hot-apply the removal. */
-  async removePermission(
-    sessionId: string,
-    rule: string,
-    effect: "allow" | "ask" | "deny",
-    scope: "repo" | "user" = "repo",
-  ): Promise<{ removed: boolean }> {
+  async removePermission(sessionId: string, rule: string, effect: "allow" | "ask" | "deny", scope: "repo" | "user" = "repo"): Promise<{ removed: boolean }> {
     return clientSession.removePermission(this.rpcHost(), sessionId, rule, effect, scope);
   }
 
-  async respondQuestion(
-    requestId: string,
-    answers: QuestionAnswers,
-  ): Promise<void> {
+  async respondQuestion(requestId: string, answers: QuestionAnswers): Promise<void> {
     return clientSession.respondQuestion(this.rpcHost(), requestId, answers);
   }
 
- private endpoint: { url: string; token: string } | undefined;
+  private endpoint: { url: string; token: string } | undefined;
 
- /** The endpoint of the live connection — the tunnel activation reads the
-  * daemon's network coordinates from it. Undefined for in-process bridge
-  * transports, which have no network position to share. */
- daemonEndpoint(): { url: string; token: string } | undefined {
-   return this.endpoint;
- }
+  /** The endpoint of the live connection — the tunnel activation reads the
+   * daemon's network coordinates from it. Undefined for in-process bridge
+   * transports, which have no network position to share. */
+  daemonEndpoint(): { url: string; token: string } | undefined {
+    return this.endpoint;
+  }
 
- /** Transport seam for the browser-host reverse channel: raw request/notify
-  * over the live peer. Null while disconnected — attachments can only ever be
-  * offered on a live connection, and the daemon drops them when it dies. */
- browserHostTransport(): { request(method: string, params: unknown): Promise<unknown>; notify(method: string, params: unknown): void } | null {
+  /** Transport seam for the browser-host reverse channel: raw request/notify
+   * over the live peer. Null while disconnected — attachments can only ever be
+   * offered on a live connection, and the daemon drops them when it dies. */
+  browserHostTransport(): {
+    request(method: string, params: unknown): Promise<unknown>;
+    notify(method: string, params: unknown): void;
+  } | null {
     const peer = this.peer;
     if (!peer) return null;
     return {

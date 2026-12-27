@@ -39,19 +39,19 @@ const MIN_TRANSCRIPT_CHARS = 400;
 
 export interface MemoryConsolidationConfig extends AutoMemoryConfig {
   /** Minimum hours between Phase 2 runs (default 6). */
-  minHoursBetweenConsolidation?: number;
+  minHoursBetweenConsolidation?: number | undefined;
   /** Minimum accumulated drafts before Phase 2 runs (default 5). */
-  minDraftsForConsolidation?: number;
+  minDraftsForConsolidation?: number | undefined;
 }
 
 export interface MemoryPipelineDeps {
   cwd: string;
   provider: ChatProvider;
   /** Extraction / consolidation model (falls back to the provider's small model). */
-  model?: string;
+  model?: string | undefined;
   config: MemoryConsolidationConfig;
   /** Deployment redaction patterns applied on top of the built-in floor. */
-  redactPatterns?: readonly RedactionPattern[];
+  redactPatterns?: readonly RedactionPattern[] | undefined;
 }
 
 interface ExtractedNote {
@@ -125,10 +125,7 @@ async function writeSchedule(dir: string, state: ScheduleState): Promise<void> {
 /** Render a transcript into redacted, role-labelled text for the extractor.
  * Only model-facing content is included; stream deltas, usage and status are
  * noise. Large tool output is trimmed. */
-function renderTranscriptForExtraction(
-  events: Event[],
-  extra?: readonly RedactionPattern[],
-): string {
+function renderTranscriptForExtraction(events: readonly Event[], extra?: readonly RedactionPattern[]): string {
   const parts: string[] = [];
   for (const e of events) {
     if (e.type === "message") {
@@ -138,20 +135,14 @@ function renderTranscriptForExtraction(
         .join("\n");
       if (text.trim()) parts.push(`${e.role.toUpperCase()}: ${text.trim()}`);
     } else if (e.type === "tool_result") {
-      const body =
-        e.content.length > 1_500
-          ? `${e.content.slice(0, 1_500)}\n… [trimmed]`
-          : e.content;
+      const body = e.content.length > 1_500 ? `${e.content.slice(0, 1_500)}\n… [trimmed]` : e.content;
       parts.push(`TOOL ${e.name}${e.isError ? " (error)" : ""}: ${body}`);
     } else if (e.type === "plan") {
       parts.push(`PLAN: ${e.steps.map((s) => `[${s.status}] ${s.title}`).join("; ")}`);
     }
   }
   const joined = parts.join("\n---\n");
-  const capped =
-    joined.length > EXTRACT_INPUT_CHARS
-      ? joined.slice(joined.length - EXTRACT_INPUT_CHARS)
-      : joined;
+  const capped = joined.length > EXTRACT_INPUT_CHARS ? joined.slice(joined.length - EXTRACT_INPUT_CHARS) : joined;
   return redactSecrets(capped, extra);
 }
 
@@ -159,10 +150,7 @@ function sanitizeCategory(raw: unknown): AutoMemoryCategory {
   return raw === "user" || raw === "feedback" || raw === "reference" ? raw : "project";
 }
 
-function parseExtraction(
-  text: string,
-  extra?: readonly RedactionPattern[],
-): ExtractedNote[] {
+function parseExtraction(text: string, extra?: readonly RedactionPattern[]): ExtractedNote[] {
   const start = text.indexOf("[");
   const end = text.lastIndexOf("]");
   if (start < 0 || end <= start) return [];
@@ -194,13 +182,7 @@ function parseExtraction(
   return out;
 }
 
-async function callModel(
-  provider: ChatProvider,
-  model: string | undefined,
-  systemPrompt: string,
-  userText: string,
-  maxTokens: number,
-): Promise<string> {
+async function callModel(provider: ChatProvider, model: string | undefined, systemPrompt: string, userText: string, maxTokens: number): Promise<string> {
   const collected: string[] = [];
   const stream = provider.stream({
     model: model ?? provider.smallModel,
@@ -218,20 +200,14 @@ async function callModel(
 
 /** Append extracted notes as append-only draft files under the memory dir.
  * Idempotent per content hash: the same fact drafted twice is one file. */
-async function writeDrafts(
-  dir: string,
-  notes: ExtractedNote[],
-): Promise<number> {
+async function writeDrafts(dir: string, notes: ExtractedNote[]): Promise<number> {
   if (notes.length === 0) return 0;
   const dd = draftsDir(dir);
   await mkdir(dd, { recursive: true });
   let written = 0;
   await withMemoryWriteLock(dd, async () => {
     for (const n of notes) {
-      const id = createHash("sha1")
-        .update(`${n.topic}|${n.category}|${n.summary}`)
-        .digest("hex")
-        .slice(0, 12);
+      const id = createHash("sha1").update(`${n.topic}|${n.category}|${n.summary}`).digest("hex").slice(0, 12);
       const path = join(dd, `${id}.json`);
       try {
         await stat(path);
@@ -255,22 +231,13 @@ async function writeDrafts(
  * write them as draft notes. Fail-soft: any error is swallowed. Returns the
  * number of new drafts written (0 when nothing durable was learned).
  */
-export async function extractSessionMemory(
-  events: Event[],
-  deps: MemoryPipelineDeps,
-): Promise<number> {
+export async function extractSessionMemory(events: readonly Event[], deps: MemoryPipelineDeps): Promise<number> {
   if (deps.config.enabled === false) return 0;
   const transcript = renderTranscriptForExtraction(events, deps.redactPatterns);
   if (transcript.length < MIN_TRANSCRIPT_CHARS) return 0;
   const dir = autoMemoryDir(deps.cwd, deps.config.rootDir);
   try {
-    const raw = await callModel(
-      deps.provider,
-      deps.model,
-      EXTRACT_SYSTEM_PROMPT,
-      `Transcript:\n${transcript}`,
-      1_500,
-    );
+    const raw = await callModel(deps.provider, deps.model, EXTRACT_SYSTEM_PROMPT, `Transcript:\n${transcript}`, 1_500);
     const notes = parseExtraction(raw, deps.redactPatterns);
     if (notes.length === 0) return 0;
     await mkdir(dir, { recursive: true });
@@ -310,11 +277,7 @@ async function readDrafts(dir: string): Promise<Array<{ path: string; note: Extr
 }
 
 /** Decide whether Phase 2 should run now (dual gate). */
-function dueForConsolidation(
-  state: ScheduleState,
-  cfg: MemoryConsolidationConfig,
-  now: number,
-): boolean {
+function dueForConsolidation(state: ScheduleState, cfg: MemoryConsolidationConfig, now: number): boolean {
   const minHours = cfg.minHoursBetweenConsolidation ?? DEFAULT_MIN_HOURS_BETWEEN;
   const minDrafts = cfg.minDraftsForConsolidation ?? DEFAULT_MIN_DRAFTS;
   const ageMs = now - state.lastConsolidatedAt;
@@ -328,10 +291,7 @@ function dueForConsolidation(
  * then clear the drafts. Runs only when the dual gate is satisfied unless
  * `force` is set. Fail-soft throughout. Returns true when a consolidation ran.
  */
-export async function maybeConsolidateMemory(
-  deps: MemoryPipelineDeps,
-  opts: { force?: boolean } = {},
-): Promise<boolean> {
+export async function maybeConsolidateMemory(deps: MemoryPipelineDeps, opts: { force?: boolean | undefined } = {}): Promise<boolean> {
   if (deps.config.enabled === false) return false;
   const dir = autoMemoryDir(deps.cwd, deps.config.rootDir);
   const now = Date.now();
@@ -341,7 +301,10 @@ export async function maybeConsolidateMemory(
   const drafts = await readDrafts(dir);
   if (drafts.length === 0) {
     // Nothing to fold; still advance the clock so the gate resets.
-    await writeSchedule(dir, { lastConsolidatedAt: now, draftsSinceLastRun: 0 });
+    await writeSchedule(dir, {
+      lastConsolidatedAt: now,
+      draftsSinceLastRun: 0,
+    });
     return false;
   }
 
@@ -381,7 +344,12 @@ export async function maybeConsolidateMemory(
       try {
         await writeAutoMemoryNote(
           deps.cwd,
-          { category: e.note.category, topic, summary: e.note.summary, body: e.note.body },
+          {
+            category: e.note.category,
+            topic,
+            summary: e.note.summary,
+            body: e.note.body,
+          },
           deps.config,
         );
         consumed.add(e.path);
@@ -407,12 +375,7 @@ export async function maybeConsolidateMemory(
  * and rebuild happen under a single memory-write lock (the same key the normal
  * note writer uses) so a concurrent note cannot interleave. Returns true when
  * the topic file was updated. */
-async function reconcileTopic(
-  dir: string,
-  topic: string,
-  notes: ExtractedNote[],
-  deps: MemoryPipelineDeps,
-): Promise<boolean> {
+async function reconcileTopic(dir: string, topic: string, notes: ExtractedNote[], deps: MemoryPipelineDeps): Promise<boolean> {
   const topicPath = join(dir, `${topic}.md`);
   let current = "";
   try {
@@ -420,19 +383,9 @@ async function reconcileTopic(
   } catch {
     /* fresh topic */
   }
-  const draftBlock = notes
-    .map((n) => `- [${n.category}] ${n.summary}\n${n.body}`)
-    .join("\n\n");
-  const userText =
-    `CURRENT TOPIC FILE (${topic}.md):\n${current || "(empty)"}\n\n` +
-    `NEW DRAFTS:\n${draftBlock}`;
-  const reconciled = await callModel(
-    deps.provider,
-    deps.model,
-    CONSOLIDATE_SYSTEM_PROMPT,
-    userText,
-    2_000,
-  );
+  const draftBlock = notes.map((n) => `- [${n.category}] ${n.summary}\n${n.body}`).join("\n\n");
+  const userText = `CURRENT TOPIC FILE (${topic}.md):\n${current || "(empty)"}\n\n` + `NEW DRAFTS:\n${draftBlock}`;
+  const reconciled = await callModel(deps.provider, deps.model, CONSOLIDATE_SYSTEM_PROMPT, userText, 2_000);
   const cleaned = redactSecrets(reconciled, deps.redactPatterns).trim();
   if (!cleaned) return false;
   // A reconciliation that did not change anything is a no-op.
@@ -450,6 +403,3 @@ async function reconcileTopic(
   });
   return true;
 }
-
-/** Known topic slugs, for callers that want to validate against the set. */
-const KNOWN_MEMORY_TOPICS = MEMORY_TOPICS;

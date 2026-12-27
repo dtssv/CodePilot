@@ -8,15 +8,9 @@ import { runAgent, type AgentDeps } from "@codepilot/agentloop/agent.js";
 import { executeLeafTool } from "@codepilot/tools/executeLeaf.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import type { Event } from "../src/types.js";
-import {
-  emptyObjectSchema,
-  ScriptedChatProvider,
-  textTurn,
-  toolCallTurn,
-  unansweredToolUseIds,
-} from "./helpers/sessionTestkit.js";
+import { emptyObjectSchema, ScriptedChatProvider, textTurn, toolCallTurn, unansweredToolUseIds } from "./helpers/sessionTestkit.js";
 
 describe("execution durability ordering", () => {
   it("emits the dispatch marker before a mutating tool body runs", async () => {
@@ -38,7 +32,12 @@ describe("execution durability ordering", () => {
       } as never);
 
       const provider = new ScriptedChatProvider([
-        toolCallTurn({ type: "tool_use", id: "call_mutate", name: "mutate", input: {} }),
+        toolCallTurn({
+          type: "tool_use",
+          id: "call_mutate",
+          name: "mutate",
+          input: {},
+        }),
         textTurn("finished"),
       ]);
       const events: Event[] = [];
@@ -79,22 +78,28 @@ describe("execution durability ordering", () => {
           return { content: "mutated" };
         },
       } as never);
-      await expect(executeLeafTool("mutate", {}, {
-        tools,
-        mode: "agent",
-        permissions: new PermissionEngine({ permissionMode: "auto-edit" }),
-        ctx: {
-          cwd: dir,
-          artifact: async () => "artifact",
-          readArtifact: async () => "",
-          toolCallId: "outer_code",
-          emitEvent: async (e) => {
-            if (e.type === "tool_invocation" && e.phase === "started") {
-              throw new Error("write-ahead unavailable");
-            }
+      await expect(
+        executeLeafTool(
+          "mutate",
+          {},
+          {
+            tools,
+            mode: "agent",
+            permissions: new PermissionEngine({ permissionMode: "auto-edit" }),
+            ctx: {
+              cwd: dir,
+              artifact: async () => "artifact",
+              readArtifact: async () => "",
+              toolCallId: "outer_code",
+              emitEvent: async (e) => {
+                if (e.type === "tool_invocation" && e.phase === "started") {
+                  throw new Error("write-ahead unavailable");
+                }
+              },
+            },
           },
-        },
-      })).rejects.toThrow("write-ahead unavailable");
+        ),
+      ).rejects.toThrow("write-ahead unavailable");
       expect(sideEffects).toBe(0);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -116,22 +121,28 @@ describe("execution durability ordering", () => {
           return { content: "mutated" };
         },
       } as never);
-      await expect(executeLeafTool("mutate", {}, {
-        tools,
-        mode: "agent",
-        permissions: new PermissionEngine({ permissionMode: "auto-edit" }),
-        ctx: {
-          cwd: dir,
-          artifact: async () => "artifact",
-          readArtifact: async () => "",
-          toolCallId: "outer_code",
-          emitEvent: async (e) => {
-            if (e.type === "tool_invocation" && e.phase === "finished") {
-              throw new Error("terminal publication unavailable");
-            }
+      await expect(
+        executeLeafTool(
+          "mutate",
+          {},
+          {
+            tools,
+            mode: "agent",
+            permissions: new PermissionEngine({ permissionMode: "auto-edit" }),
+            ctx: {
+              cwd: dir,
+              artifact: async () => "artifact",
+              readArtifact: async () => "",
+              toolCallId: "outer_code",
+              emitEvent: async (e) => {
+                if (e.type === "tool_invocation" && e.phase === "finished") {
+                  throw new Error("terminal publication unavailable");
+                }
+              },
+            },
           },
-        },
-      })).rejects.toThrow("terminal publication unavailable");
+        ),
+      ).rejects.toThrow("terminal publication unavailable");
       // The side effect cannot be retracted; fail-closed means the caller must
       // not see a false success when its terminal evidence could not be written.
       expect(sideEffects).toBe(1);
@@ -139,5 +150,4 @@ describe("execution durability ordering", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
-
 });

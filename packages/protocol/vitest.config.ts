@@ -20,7 +20,7 @@ export default defineConfig({
         // CLI entrypoints are integration-tested elsewhere; including them
         // zeros out global coverage and fails CI without adding signal.
         "src/cli.ts",
-        "src/cli-connect.ts",
+        "src/cliConnect.ts",
       ],
       thresholds: {
         lines: 58,

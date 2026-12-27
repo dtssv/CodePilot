@@ -1,16 +1,15 @@
 import { describe, expect, it } from "vitest";
-import {
-  expandPasteTokens,
-  parsePasteChunk,
-  pasteCollapse,
-  pasteTokenLabel,
-} from "../src/ui/pasteTokens.js";
+import { expandPasteTokens, parsePasteChunk, pasteCollapse, pasteTokenLabel } from "../src/ui/pasteTokens.js";
 
 describe("parsePasteChunk", () => {
   it("extracts content from a complete bracketed paste as ink delivers it", () => {
     // ink strips only the leading ESC: "[200~…\x1b[201~" is the real shape.
     const r = parsePasteChunk("[200~line one\nline two\x1b[201~");
-    expect(r).toEqual({ content: "line one\nline two", complete: true, rest: "" });
+    expect(r).toEqual({
+      content: "line one\nline two",
+      complete: true,
+      rest: "",
+    });
   });
 
   it("flags chunked delivery missing the end marker", () => {
@@ -37,7 +36,10 @@ describe("pasteCollapse", () => {
   });
 
   it("collapses long single-line pastes with a char count", () => {
-    expect(pasteCollapse("x".repeat(300))).toEqual({ kind: "chars", chars: 300 });
+    expect(pasteCollapse("x".repeat(300))).toEqual({
+      kind: "chars",
+      chars: 300,
+    });
   });
 
   it("inserts short single-line pastes inline", () => {

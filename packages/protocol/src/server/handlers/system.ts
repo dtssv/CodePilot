@@ -1,10 +1,4 @@
-import {
-  applyUpdate,
-  checkEngineUpdate,
-  currentInstalledVersion,
-  initProjectGuidance,
-  listLanIPv4,
-} from "@codepilot/core";
+import { applyUpdate, checkEngineUpdate, currentInstalledVersion, initProjectGuidance, listLanIPv4 } from "@codepilot/core";
 import { assertInitialized, type ServerContext } from "../context.js";
 import type { SystemUpdateApplyResult, SystemUpdateCheckResult } from "../wireTypes.js";
 
@@ -35,7 +29,11 @@ export async function handleSystemUpdateApply(): Promise<SystemUpdateApplyResult
     };
   }
   if (!check.available || !check.latest || !check.tag) {
-    return { applied: false, version: check.current, message: "Already up to date" };
+    return {
+      applied: false,
+      version: check.current,
+      message: "Already up to date",
+    };
   }
   if (!check.canAutoApply || !check.installRoot) {
     return {
@@ -58,7 +56,10 @@ export async function handleSystemUpdateApply(): Promise<SystemUpdateApplyResult
   };
 }
 
-export function handleSystemLanIps(): { lanIps: string[]; bindHostHint: string } {
+export function handleSystemLanIps(): {
+  lanIps: string[];
+  bindHostHint: string;
+} {
   return {
     lanIps: listLanIPv4(),
     bindHostHint: "0.0.0.0",
@@ -67,11 +68,14 @@ export function handleSystemLanIps(): { lanIps: string[]; bindHostHint: string }
 
 export async function handleWorkspaceInit(
   ctx: ServerContext,
-  params: { force?: boolean; filename?: "AGENTS.md" | "CODEPILOT.md" },
+  params: {
+    force?: boolean | undefined;
+    filename?: "AGENTS.md" | "CODEPILOT.md" | undefined;
+  },
 ): Promise<{ path: string; created: boolean; skipped: boolean }> {
   assertInitialized(ctx);
   return initProjectGuidance(ctx.defaultCwd, {
     force: params?.force === true,
-    filename: params?.filename,
+    ...(params?.filename !== undefined ? { filename: params.filename } : {}),
   });
 }

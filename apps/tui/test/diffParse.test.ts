@@ -45,9 +45,23 @@ describe("parseGitDiff", () => {
   it("splits per-file sections with +/- counts", () => {
     const sections = parseGitDiff(SAMPLE);
     expect(sections).toHaveLength(3);
-    expect(sections[0]).toMatchObject({ path: "src/a.ts", added: 2, removed: 1 });
-    expect(sections[1]).toMatchObject({ path: "src/new.ts", added: 2, removed: 0, isNew: true });
-    expect(sections[2]).toMatchObject({ path: "src/gone.ts", added: 0, removed: 2, isDeleted: true });
+    expect(sections[0]).toMatchObject({
+      path: "src/a.ts",
+      added: 2,
+      removed: 1,
+    });
+    expect(sections[1]).toMatchObject({
+      path: "src/new.ts",
+      added: 2,
+      removed: 0,
+      isNew: true,
+    });
+    expect(sections[2]).toMatchObject({
+      path: "src/gone.ts",
+      added: 0,
+      removed: 2,
+      isDeleted: true,
+    });
   });
   it("does not count +++/--- header lines", () => {
     const [first] = parseGitDiff(SAMPLE);

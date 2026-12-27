@@ -48,7 +48,9 @@ export const SandboxConfigSchema = z
                         "upgrade",
                         "host",
                       ]).has((r.header ?? "authorization").toLowerCase()),
-                    { message: "hop-by-hop/framing headers cannot be injection targets" },
+                    {
+                      message: "hop-by-hop/framing headers cannot be injection targets",
+                    },
                   ),
               )
               .optional(),

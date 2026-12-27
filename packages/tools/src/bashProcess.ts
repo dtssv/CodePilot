@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noControlCharactersInRegex: matching ANSI/control bytes is the purpose
 // bash process machinery: spawn shell commands with timeout, stream
 // interleaving, byte-exact UTF-8 truncation, and binary-output elision.
 // Pure subprocess layer — no tool schema, permissions, or artifact logic.
@@ -14,9 +15,7 @@ import { recordBashProcess, releaseBashProcess } from "./bashProcessLedger.js";
  * heuristic — `\u001b` sits in C0 and colored Gradle/Maven/npm lines otherwise
  * look >10% "junk" and get replaced with `[binary data omitted]`.
  */
-// biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI ESC sequences
 const ANSI_RE = /\u001b\[[0-9;?]*[A-Za-z]|\u001b\][^\u0007]*\u0007|\u001b[@-Z\\-_]/g;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: strip binary / C0 junk from shell output
 const BINARY_JUNK_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\ufffd]/g;
 
 /** Collapse runs of mostly-unprintable lines (binary bytes decoded as UTF-8)
@@ -61,33 +60,33 @@ export function defaultShellArgs(): string[] {
 interface RunOpts {
   cwd: string;
   timeout: number;
-  signal?: AbortSignal;
+  signal?: AbortSignal | undefined;
   shell: string;
   shellArgs: string[];
-  shellEnv?: ShellEnvOptions;
+  shellEnv?: ShellEnvOptions | undefined;
   /**
    * Wall-clock timeout behaviour. `kill` (default): SIGTERM the process group.
    * `detach`: leave the process running and return it as `proc` so the caller
    * can adopt it into the background job registry.
    */
-  onTimeout?: "kill" | "detach";
+  onTimeout?: "kill" | "detach" | undefined;
   /** Fired synchronously as stdout/stderr chunks arrive — the live-preview
    * hook. Consumers must be cheap (throttle downstream); the process is never
    * blocked on this callback. */
-  onOutput?: (stream: "out" | "err", chunk: Buffer) => void;
+  onOutput?: ((stream: "out" | "err", chunk: Buffer) => void) | undefined;
 }
 
 interface RunResult {
   stdout: string;
   stderr: string;
   /** stdout/stderr merged in arrival order (stream switches annotated). */
-  interleaved?: string;
+  interleaved?: string | undefined;
   code: number | null;
   signal: NodeJS.Signals | null;
   /** Why the wait ended. "ok": process exited. "timeout": wall clock. "abort": AbortSignal. */
   reason: "ok" | "timeout" | "abort";
   /** Present when `onTimeout: "detach"` fired — process is still running. */
-  proc?: ChildProcess;
+  proc?: ChildProcess | undefined;
 }
 
 /** Byte caps must never manufacture mojibake: a cut that lands inside a
@@ -105,7 +104,10 @@ function joinInterleaved(chunks: { stream: "out" | "err"; data: Buffer }[]): str
   // One decoder per stream: a multi-byte character split across chunk
   // boundaries reassembles because each stream's bytes are logically
   // contiguous even when stderr interleaves between them.
-  const decoders = { out: new StringDecoder("utf-8"), err: new StringDecoder("utf-8") };
+  const decoders = {
+    out: new StringDecoder("utf-8"),
+    err: new StringDecoder("utf-8"),
+  };
   let out = "";
   let last: "out" | "err" | null = null;
   for (const c of chunks) {
@@ -124,7 +126,10 @@ function joinInterleaved(chunks: { stream: "out" | "err"; data: Buffer }[]): str
 }
 
 /** Keep the last `cap` bytes of a stream in memory. */
-export function createByteTail(cap: number): { push(b: Buffer): void; toBuffer(): Buffer } {
+export function createByteTail(cap: number): {
+  push(b: Buffer): void;
+  toBuffer(): Buffer;
+} {
   const chunks: Buffer[] = [];
   let size = 0;
   return {
@@ -242,7 +247,10 @@ function childPids(pid: number): number[] {
     try {
       const raw = readFileSync(`/proc/${pid}/task/${pid}/children`, "utf8").trim();
       if (!raw) return [];
-      return raw.split(/\s+/).map(Number).filter((n) => n > 0);
+      return raw
+        .split(/\s+/)
+        .map(Number)
+        .filter((n) => n > 0);
     } catch {
       return [];
     }
@@ -272,7 +280,9 @@ function darwinProcessTree(): Map<number, { comm: string; children: number[] }> 
     return row;
   };
   try {
-    const out = execFileSync("ps", ["-axo", "pid=,ppid=,comm="], { encoding: "utf8" });
+    const out = execFileSync("ps", ["-axo", "pid=,ppid=,comm="], {
+      encoding: "utf8",
+    });
     for (const line of out.split("\n")) {
       const match = line.trim().match(/^(\d+)\s+(\d+)\s+(\S+)/);
       if (!match) continue;
@@ -344,7 +354,7 @@ export function runCommand(cmd: string, opts: RunOpts): Promise<RunResult> {
 
     // Bounded in-memory tails; output volume does not stop the process.
     const OUT_CAP = Math.floor((50 * 1024) / 3);
-    const ERR_CAP = Math.floor((50 * 1024) * (2 / 3));
+    const ERR_CAP = Math.floor(50 * 1024 * (2 / 3));
     const outTail = createByteTail(OUT_CAP);
     const errTail = createByteTail(ERR_CAP);
     const INTERLEAVE_CAP = 50 * 1024;
@@ -452,10 +462,7 @@ export function runCommand(cmd: string, opts: RunOpts): Promise<RunResult> {
       });
     });
     child.on("close", (code, signal) => {
-      finish(
-        killed && code === null ? null : code,
-        signal as NodeJS.Signals | null,
-      );
+      finish(killed && code === null ? null : code, signal as NodeJS.Signals | null);
     });
   });
 }

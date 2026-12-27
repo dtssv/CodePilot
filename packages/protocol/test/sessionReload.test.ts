@@ -6,7 +6,10 @@ import { liveSessions } from "../src/server/liveSessions.js";
 import type { ServerContext } from "../src/server/context.js";
 
 describe("session reload RPC", () => {
-  const ctx = { initialized: true, sessions: new Map() } as unknown as ServerContext;
+  const ctx = {
+    initialized: true,
+    sessions: new Map(),
+  } as unknown as ServerContext;
 
   afterEach(() => {
     liveSessions.delete("stub-live");
@@ -17,8 +20,19 @@ describe("session reload RPC", () => {
   }
 
   it("forwards the reload report from the live session", async () => {
-    const report = { skills: 3, agents: 1, mcpStarted: ["a"], mcpStopped: [], mcpRestarted: [] };
-    liveSessions.set("stub-live", { session: stub(async () => report), holders: new Set(), prompts: new Map() } as never);
+    const report = {
+      skills: 3,
+      agents: 1,
+      mcpStarted: ["a"],
+      mcpStopped: [],
+      mcpRestarted: [],
+      runtimeNote: "reloaded",
+    };
+    liveSessions.set("stub-live", {
+      session: stub(async () => report),
+      holders: new Set(),
+      prompts: new Map(),
+    } as never);
     const res = await handleSessionReload(ctx, { sessionId: "stub-live" });
     expect(res).toEqual(report);
     // The wire shape is plain JSON.
@@ -27,8 +41,11 @@ describe("session reload RPC", () => {
 
   it("busy refusal propagates as an error", async () => {
     liveSessions.set("stub-live", {
-      session: stub(async () => { throw new Error("wait for the current turn to finish before reloading"); }),
-      holders: new Set(), prompts: new Map(),
+      session: stub(async () => {
+        throw new Error("wait for the current turn to finish before reloading");
+      }),
+      holders: new Set(),
+      prompts: new Map(),
     } as never);
     await expect(handleSessionReload(ctx, { sessionId: "stub-live" })).rejects.toThrow(/wait for the current turn/);
   });

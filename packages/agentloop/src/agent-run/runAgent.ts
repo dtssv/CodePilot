@@ -5,68 +5,21 @@ import type { Event } from "@codepilot/contracts/events.js";
 import { summarizeToolActivityForReview, type ReviewEvidence } from "@codepilot/permissions/permissionClassifier.js";
 import { buildTranscriptEvidence } from "@codepilot/permissions/reviewEvidence.js";
 import { redactForTranscript } from "../redaction.js";
-import { DoomLoopDetector } from "@codepilot/agentkernel/doomLoop.js";
-import {
-  sleepUnlessAborted,
-} from "../agent-resume.js";
-import type { AgentDeps, AgentRunInput, AgentRunResult } from "@codepilot/agentkernel/types.js";
+import { DoomLoopDetector } from "@codepilot/kernel/doomLoop.js";
+import { sleepUnlessAborted } from "../agentResume.js";
+import type { AgentDeps, AgentRunInput, AgentRunResult } from "@codepilot/kernel/agentTypes.js";
 import type { AgentFactoryOptions } from "../agent.js";
 import { resolveRunConfig } from "./runConfig.js";
-import {
-  type TurnProgressState,
-} from "./executeTurnTools.js";
-import { SealLadder } from "./sealLadder.js";
+import { type TurnProgressState } from "./executeTurnTools.js";
+import { SealState } from "./stepDecision.js";
 import { ResumeLadder } from "./resumePolicy.js";
-import { patchCarry, runStep, type StepCarry } from "./stepRunner.js";
+import { patchCarry, runStep, type StepCarry, type StepContext } from "./stepRunner.js";
 import { RunTranscriptState } from "./transcriptState.js";
 import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
 
-export async function runAgent(
-  rawInput: AgentRunInput,
-  deps: AgentDeps,
-  factoryOpts?: AgentFactoryOptions,
-): Promise<AgentRunResult> {
-  const input: AgentRunInput = { ...rawInput };
-  // Freeze the tool surface for the whole run: an MCP list_changed
-  // landing mid-turn must not change what the model was offered nor what a
-  // sealed call resolves to. The NEXT run picks up the new surface.
-  if (typeof deps.tools?.snapshot === "function") {
-    deps = { ...deps, tools: deps.tools.snapshot() };
-  }
-  const {
-    maxTurns,
-    maxCostUSD,
-    maxTokens,
-    configuredMax,
-    convergenceCap,
-    contextWindow,
-    windDownAt,
-    hardSlack,
-    noProgressSoft,
-    noProgressStrong,
-    noProgressLock,
-    noExplorationSoft,
-    noExplorationStrong,
-    noExplorationLock,
-    remainingNudgeAt,
-    agentMode,
-    turnRetries,
-    hardBudget,
-    autoTrigger,
-    policy,
-    contextBudget,
-    maxUnfoldedToolResults,
-    foldStubMemo,
-    planStallTurns: PLAN_STALL_TURNS,
-  } = resolveRunConfig(deps);
-  const transcript = RunTranscriptState.init(rawInput.history);
-  const doomLoop = new DoomLoopDetector(deps.dedupCache, deps.config.doomLoop);
- // Plan-progress tracking: if the model keeps calling tools but the plan
- // never advances (no step moves to completed/in_progress), it's spinning.
- // After PLAN_STALL_TURNS turns of no progress we surface a stall notice via
- // the live runtime_context (NOT as a fake user message — that pollutes the
- // persisted transcript and misleads anyone replaying the session).
-  const progress: TurnProgressState = {
+/** Mutable progress/stall state carried across turns by the agent loop. */
+function createInitialProgress(): TurnProgressState {
+  return {
     planProgressSig: "",
     turnsSincePlanProgress: 0,
     planStalled: false,
@@ -76,29 +29,12 @@ export async function runAgent(
     seenReadCommandSigs: new Set<string>(),
     priorIntentText: "",
     rewordedSpin: false,
+    doomLoopNotice: undefined,
   };
-  const emit = async (e: Event): Promise<void> => {
- // Stamp a wall-clock timestamp on content-bearing events (if not already
- // set) so UIs can show the real time of each message / tool call / result
- // — including after a replay, where the client-side receive time is wrong.
-    if (
-      (e.type === "message" || e.type === "tool_call" || e.type === "tool_result") &&
-      e.ts === undefined
-    ) {
-      e.ts = Date.now();
-    }
-    transcript.append(e);
-    if (deps.onEvent) await deps.onEvent(e);
-  };
- // Host-only notices (retries): shown to the user, never part of the run's
- // transcript.
-  const emitAux = async (e: Event): Promise<void> => {
-    if (deps.onEvent) await deps.onEvent(e);
-  };
- // Cross-step state of the run: every mutation the step pipeline makes to
- // one of these fields is visible to the next step. The orchestrator loop
- // below only reads carry for ceiling control and the final result shape.
-  let carry: StepCarry = {
+}
+
+function createInitialCarry(transcript: RunTranscriptState, input: AgentRunInput, deps: AgentDeps): StepCarry {
+  return {
     transcript,
     input,
     lastInputTokens: Math.max(0, deps.lastProviderInputTokens ?? 0),
@@ -111,11 +47,12 @@ export async function runAgent(
     sawToolCalls: false,
     reachedTurnBudget: false,
   };
+}
 
- // Evidence for the auto-permission reviewer: the objective plus a rolling
- // summary of what the run has actually done. Computed lazily — most tool
- // calls never reach the classifier.
-  const reviewEvidence = (): ReviewEvidence => {
+/** Build the lazy evidence provider for the auto-permission reviewer. */
+function makeReviewEvidence(deps: AgentDeps, transcript: RunTranscriptState, getCarry: () => StepCarry): () => ReviewEvidence {
+  return (): ReviewEvidence => {
+    const carry = getCarry();
     let goal = carry.input.userText?.trim();
     if (!goal) {
       for (let i = carry.transcript.history.length - 1; i >= 0; i--) {
@@ -157,12 +94,16 @@ export async function runAgent(
       ...(recentActivity ? { recentActivity } : {}),
     };
   };
- // Skip emitting a `role:"user"` transcript event for a Stop-hook continue
- // (systemContinue) or a resume: the continue feedback flows via
- // systemContinue, a resume reuses the existing history, and a new user
- // bubble would fake human input in the UI / persisted JSONL.
-  const suppressUserEvent =
-    !!input.systemContinue || !!input.resume || !!input.userAlreadyEmitted;
+}
+
+/** Emit the run's own user message unless it is a Stop-hook continue or a
+ * resume, and return the images that belong on that message. */
+async function emitInitialUserMessage(input: AgentRunInput, emit: (e: Event) => Promise<void>): Promise<AgentRunInput["images"]> {
+  // Skip emitting a `role:"user"` transcript event for a Stop-hook continue
+  // (systemContinue) or a resume: the continue feedback flows via
+  // systemContinue, a resume reuses the existing history, and a new user
+  // bubble would fake human input in the UI / persisted JSONL.
+  const suppressUserEvent = !!input.systemContinue || !!input.resume || !!input.userAlreadyEmitted;
   const userImages = suppressUserEvent ? undefined : input.images;
   if (!suppressUserEvent) {
     const userMessageId = `msg_${randomUUID()}`;
@@ -176,8 +117,243 @@ export async function runAgent(
     };
     await emit(userEvent);
   }
+  return userImages;
+}
 
-  const totalUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUSD: 0 };
+function buildStepCfg(args: {
+  agentMode: StepContext["config"]["agentMode"];
+  turnRetries: number;
+  autoTrigger: number;
+  contextWindow: number;
+  hardBudget: number;
+  policy: StepContext["config"]["policy"];
+  planStallTurns: number;
+  windDownAt: number;
+  remainingNudgeAt: number;
+  maxTurns: number;
+  noProgressSoft: number;
+  noProgressStrong: number;
+  noProgressLock: number;
+  noExplorationSoft: number;
+  noExplorationStrong: number;
+  noExplorationLock: number;
+  deps: AgentDeps;
+  factoryOpts: AgentFactoryOptions | undefined;
+}): StepContext["config"] {
+  const {
+    agentMode,
+    turnRetries,
+    autoTrigger,
+    contextWindow,
+    hardBudget,
+    policy,
+    planStallTurns,
+    windDownAt,
+    remainingNudgeAt,
+    maxTurns,
+    noProgressSoft,
+    noProgressStrong,
+    noProgressLock,
+    noExplorationSoft,
+    noExplorationStrong,
+    noExplorationLock,
+    deps,
+    factoryOpts,
+  } = args;
+  return {
+    agentMode,
+    turnRetries,
+    autoTrigger,
+    contextWindow,
+    hardBudget,
+    policy,
+    planStallTurns,
+    windDownAt,
+    remainingNudgeAt,
+    maxTurns,
+    subagentSynthesisBonus: false,
+    resteerStreak: 0,
+    subagentProfile: deps.subagentProfile,
+    isSubagent: deps.isSubagent === true,
+    noProgress: {
+      soft: noProgressSoft,
+      strong: noProgressStrong,
+      lock: noProgressLock,
+    },
+    noExploration: {
+      soft: noExplorationSoft,
+      strong: noExplorationStrong,
+      lock: noExplorationLock,
+    },
+    policies: factoryOpts?.policies,
+    headless: factoryOpts?.headless === true,
+  };
+}
+
+/** Emit the turn-boundary budget error event when a budget is breached. */
+async function emitBudgetExceededIfNeeded(args: {
+  totalUsage: { input: number; output: number; costUSD?: number | undefined };
+  maxCostUSD: number;
+  maxTokens: number;
+  turn: number;
+  emit: (e: Event) => Promise<void>;
+}): Promise<"cost" | "tokens" | null> {
+  const { totalUsage, maxCostUSD, maxTokens, turn, emit } = args;
+  // Cost/token budget gate, checked at the turn boundary BEFORE spending
+  // another request: the cumulative ledger already reflects every completed
+  // turn, so a breach here means the next turn would exceed the contracted
+  // budget. Ends the run with a persisted audit frame — never silent.
+  const observedCost = totalUsage.costUSD ?? 0;
+  const observedTokens = totalUsage.input + totalUsage.output;
+  const costHit = observedCost >= maxCostUSD;
+  const tokensHit = observedTokens >= maxTokens;
+  if (!(costHit || tokensHit) || turn <= 0) return null;
+  const which = costHit ? "cost" : "tokens";
+  await emit({
+    type: "budget_exceeded",
+    which,
+    limit: costHit ? maxCostUSD : maxTokens,
+    observed: costHit ? observedCost : observedTokens,
+    usage: {
+      input: totalUsage.input,
+      output: totalUsage.output,
+      ...(totalUsage.costUSD !== undefined ? { costUSD: totalUsage.costUSD } : {}),
+    },
+  }).catch(() => undefined);
+  return which;
+}
+
+/** Surface a recoverable error when the run stopped at a turn ceiling. */
+async function emitTurnCapError(args: {
+  hitMaxTurns: boolean;
+  deps: AgentDeps;
+  maxTurns: number;
+  convergenceCap: number;
+  configuredMax: number | undefined;
+  emit: (e: Event) => Promise<void>;
+}): Promise<void> {
+  const { hitMaxTurns, deps, maxTurns, convergenceCap, configuredMax, emit } = args;
+  // Turn-cap stops: main-session runs surface a recoverable error so the UI
+  // isn't a silent idle. Sub-agents do NOT — they already got wind-down on
+  // the last displayed turn; assessSubagentOutcome uses whatever conclusion
+  // text was produced. Emitting an error here made parents treat soft
+  // landings as failures ("Reached the sub-agent step budget").
+  if (!hitMaxTurns || deps.isSubagent === true) return;
+  // Distinguish which ceiling actually stopped the run so the guidance is
+  // accurate: a user-set maxTurns is raised in config, whereas the
+  // convergence backstop fired because the model kept calling tools even
+  // after tools were disabled for wind-down.
+  const stoppedByMaxTurns = Number.isFinite(maxTurns) && maxTurns <= convergenceCap;
+  const cap = stoppedByMaxTurns ? (Number.isFinite(maxTurns) ? String(maxTurns) : String(configuredMax)) : String(convergenceCap);
+  await emit(
+    withRecoveryHint({
+      type: "error",
+      message: stoppedByMaxTurns
+        ? `Reached maxTurns (${cap}): the model was still calling tools, so the run ` +
+          `stopped before finishing. Send another message to continue the conversation, ` +
+          `or raise/remove maxTurns in config for long tasks.`
+        : `Reached the convergence limit (${cap} turns): the model kept calling tools ` +
+          `instead of answering, so the run stopped. Send another message to continue, ` +
+          `or raise/disable convergenceCap in config for genuinely long tasks.`,
+      recoverable: true,
+    }),
+  );
+}
+
+/** Surface a recoverable error when spend or token budgets are exhausted. */
+async function emitBudgetExhaustedError(budgetExceeded: "cost" | "tokens", deps: AgentDeps, emit: (e: Event) => Promise<void>): Promise<void> {
+  // Budget exhaustion surfaces a recoverable error with the exact numbers:
+  // the session is out of its contracted spend, and silence here reads as a
+  // completed answer. Sub-agents report through their own budget channel —
+  // the parent's tree cap already prices them.
+  if (deps.isSubagent === true) return;
+  await emit(
+    withRecoveryHint({
+      type: "error",
+      message:
+        budgetExceeded === "cost"
+          ? `Session cost budget exhausted: cumulative spend reached the configured ` +
+            `maxCostUSD. Send another message to continue (the meter keeps running), ` +
+            `or raise the budget in config.`
+          : `Session token budget exhausted: cumulative input+output reached the configured ` +
+            `maxTokens. Send another message to continue (the meter keeps running), ` +
+            `or raise the budget in config.`,
+      recoverable: true,
+    }),
+  );
+}
+
+export async function runAgent(rawInput: AgentRunInput, deps: AgentDeps, factoryOpts?: AgentFactoryOptions): Promise<AgentRunResult> {
+  const input: AgentRunInput = { ...rawInput };
+  // Freeze the tool surface for the whole run: an MCP list_changed
+  // landing mid-turn must not change what the model was offered nor what a
+  // sealed call resolves to. The NEXT run picks up the new surface.
+  if (typeof deps.tools?.snapshot === "function") {
+    deps = { ...deps, tools: deps.tools.snapshot() };
+  }
+  const {
+    maxTurns,
+    maxCostUSD,
+    maxTokens,
+    configuredMax,
+    convergenceCap,
+    contextWindow,
+    windDownAt,
+    noProgressSoft,
+    noProgressStrong,
+    noProgressLock,
+    noExplorationSoft,
+    noExplorationStrong,
+    noExplorationLock,
+    remainingNudgeAt,
+    agentMode,
+    turnRetries,
+    hardBudget,
+    autoTrigger,
+    policy,
+    planStallTurns: PLAN_STALL_TURNS,
+  } = resolveRunConfig(deps);
+  const transcript = RunTranscriptState.init(rawInput.history);
+  const doomLoop = new DoomLoopDetector(deps.dedupCache, deps.config.doomLoop);
+  // Plan-progress tracking: if the model keeps calling tools but the plan
+  // never advances (no step moves to completed/in_progress), it's spinning.
+  // After PLAN_STALL_TURNS turns of no progress we surface a stall notice via
+  // the live runtime_context (NOT as a fake user message — that pollutes the
+  // persisted transcript and misleads anyone replaying the session).
+  const progress: TurnProgressState = createInitialProgress();
+  const emit = async (e: Event): Promise<void> => {
+    // Stamp a wall-clock timestamp on content-bearing events (if not already
+    // set) so UIs can show the real time of each message / tool call / result
+    // — including after a replay, where the client-side receive time is wrong.
+    if ((e.type === "message" || e.type === "tool_call" || e.type === "tool_result") && e.ts === undefined) {
+      e.ts = Date.now();
+    }
+    transcript.append(e);
+    if (deps.onEvent) await deps.onEvent(e);
+  };
+  // Host-only notices (retries): shown to the user, never part of the run's
+  // transcript.
+  const emitAux = async (e: Event): Promise<void> => {
+    if (deps.onEvent) await deps.onEvent(e);
+  };
+  // Cross-step state of the run: every mutation the step pipeline makes to
+  // one of these fields is visible to the next step. The orchestrator loop
+  // below only reads carry for ceiling control and the final result shape.
+  let carry: StepCarry = createInitialCarry(transcript, input, deps);
+
+  // Evidence for the auto-permission reviewer: the objective plus a rolling
+  // summary of what the run has actually done. Computed lazily — most tool
+  // calls never reach the classifier.
+  const reviewEvidence = makeReviewEvidence(deps, transcript, () => carry);
+  const userImages = await emitInitialUserMessage(input, emit);
+
+  const totalUsage = {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    costUSD: 0,
+  };
   const resumeLadder = new ResumeLadder();
 
   let hitMaxTurns = false;
@@ -186,88 +362,58 @@ export async function runAgent(
   // that does real work; capped inside runStep so a host whose peek/drain
   // disagree degrades to end-of-turn steering instead of spinning.
   let resteerStreak = 0;
-  /** Sub-agents get one extra synthesis turn after the configured cap so a
-   * budget hit becomes "finish writing your conclusion" instead of an error. */
-  let subagentSynthesisBonus = false;
   // Backoff and size-shrink state for failed attempts sealed after a tool started.
-  const sealLadder = new SealLadder();
+  const sealLadder = new SealState();
   // Static step configuration: everything resolveRunConfig computed plus the
-  // wind-down thresholds. `subagentSynthesisBonus` is re-synced each step.
-  const stepCfg = {
+  // wind-down thresholds.
+  const stepCfg = buildStepCfg({
     agentMode,
     turnRetries,
     autoTrigger,
     contextWindow,
     hardBudget,
     policy,
-    contextBudget,
-    maxUnfoldedToolResults,
-    foldStubMemo,
     planStallTurns: PLAN_STALL_TURNS,
     windDownAt,
     remainingNudgeAt,
     maxTurns,
-    subagentSynthesisBonus: false,
-    resteerStreak: 0,
-    subagentProfile: deps.subagentProfile,
-    isSubagent: deps.isSubagent === true,
-    noProgress: { soft: noProgressSoft, strong: noProgressStrong, lock: noProgressLock },
-    noExploration: { soft: noExplorationSoft, strong: noExplorationStrong, lock: noExplorationLock },
-    policies: factoryOpts?.policies,
-    headless: factoryOpts?.headless === true,
-  };
+    noProgressSoft,
+    noProgressStrong,
+    noProgressLock,
+    noExplorationSoft,
+    noExplorationStrong,
+    noExplorationLock,
+    deps,
+    factoryOpts,
+  });
   for (let turn = 0; ; turn++) {
     const sealBackoffWaitMs = sealLadder.takeBackoffWaitMs();
     if (sealBackoffWaitMs > 0) await sleepUnlessAborted(sealBackoffWaitMs, deps.signal);
     if (deps.signal?.aborted) {
       break;
     }
-    // Absolute ceiling. `maxTurns` is the configured hard cap; `windDownAt`
-    // adds the convergence backstop a few turns of slack above the wind-down
-    // point so that even a provider ignoring `toolChoice:"none"` cannot loop
-    // forever. Whichever fires first stops the run.
-    const hardCeiling = Math.min(
-      maxTurns,
-      Number.isFinite(windDownAt) ? windDownAt + hardSlack : Number.POSITIVE_INFINITY,
-    );
+    // Displayed stop cap is the execution cap. Wind-down may lock tools on
+    // the last turn, but the run does not continue past the number the
+    // status line shows.
+    const hardCeiling = Math.min(maxTurns, Number.isFinite(windDownAt) ? windDownAt : Number.POSITIVE_INFINITY);
     if (turn >= hardCeiling) {
-      if (deps.isSubagent === true && !subagentSynthesisBonus && Number.isFinite(hardCeiling)) {
-        // Soft landing: allow exactly one more turn dedicated to synthesizing.
-        subagentSynthesisBonus = true;
-        carry = patchCarry(carry, { reachedTurnBudget: true });
-      } else {
-        hitMaxTurns = true;
-        carry = patchCarry(carry, { reachedTurnBudget: true });
-        break;
-      }
-    }
-
-    // Cost/token budget gate, checked at the turn boundary BEFORE spending
-    // another request: the cumulative ledger already reflects every completed
-    // turn, so a breach here means the next turn would exceed the contracted
-    // budget. Ends the run with a persisted audit frame — never silent.
-    const observedCost = totalUsage.costUSD ?? 0;
-    const observedTokens = totalUsage.input + totalUsage.output;
-    const costHit = observedCost >= maxCostUSD;
-    const tokensHit = observedTokens >= maxTokens;
-    if ((costHit || tokensHit) && turn > 0) {
-      const which = costHit ? "cost" : "tokens";
-      await emit({
-        type: "budget_exceeded",
-        which,
-        limit: costHit ? maxCostUSD : maxTokens,
-        observed: costHit ? observedCost : observedTokens,
-        usage: {
-          input: totalUsage.input,
-          output: totalUsage.output,
-          ...(totalUsage.costUSD !== undefined ? { costUSD: totalUsage.costUSD } : {}),
-        },
-      }).catch(() => undefined);
-      budgetExceeded = which;
+      hitMaxTurns = true;
+      carry = patchCarry(carry, { reachedTurnBudget: true });
       break;
     }
 
-    stepCfg.subagentSynthesisBonus = subagentSynthesisBonus;
+    const budgetHit = await emitBudgetExceededIfNeeded({
+      totalUsage,
+      maxCostUSD,
+      maxTokens,
+      turn,
+      emit,
+    });
+    if (budgetHit) {
+      budgetExceeded = budgetHit;
+      break;
+    }
+
     stepCfg.resteerStreak = resteerStreak;
     const step = await runStep({
       deps,
@@ -299,50 +445,16 @@ export async function runAgent(
     if (step.kind === "break") break;
   }
 
-  // Turn-cap stops: main-session runs surface a recoverable error so the UI
-  // isn't a silent idle. Sub-agents do NOT — they already got wind-down + a
-  // synthesis bonus turn; assessSubagentOutcome uses whatever conclusion text
-  // was produced. Emitting an error here made parents treat soft landings as
-  // failures ("Reached the sub-agent step budget").
-  if (hitMaxTurns && deps.isSubagent !== true) {
-    // Distinguish which ceiling actually stopped the run so the guidance is
-    // accurate: a user-set maxTurns is raised in config, whereas the
-    // convergence backstop fired because the model kept calling tools even
-    // after tools were disabled for wind-down.
-    const stoppedByMaxTurns = Number.isFinite(maxTurns) && maxTurns <= convergenceCap;
-    const cap = stoppedByMaxTurns
-      ? Number.isFinite(maxTurns)
-        ? String(maxTurns)
-        : String(configuredMax)
-      : String(convergenceCap);
-    await emit(withRecoveryHint({
-      type: "error",
-      message: stoppedByMaxTurns
-        ? `Reached maxTurns (${cap}): the model was still calling tools, so the run ` +
-          `stopped before finishing. Send another message to continue the conversation, ` +
-          `or raise/remove maxTurns in config for long tasks.`
-        : `Reached the convergence limit (${cap} turns): the model kept calling tools ` +
-          `instead of answering, so the run stopped. Send another message to continue, ` +
-          `or raise/disable convergenceCap in config for genuinely long tasks.`,
-      recoverable: true,
-    }));
-  }
-  // Budget exhaustion surfaces a recoverable error with the exact numbers:
-  // the session is out of its contracted spend, and silence here reads as a
-  // completed answer. Sub-agents report through their own budget channel —
-  // the parent's tree cap already prices them.
-  if (budgetExceeded && deps.isSubagent !== true) {
-    await emit(withRecoveryHint({
-      type: "error",
-      message: budgetExceeded === "cost"
-        ? `Session cost budget exhausted: cumulative spend reached the configured ` +
-          `maxCostUSD. Send another message to continue (the meter keeps running), ` +
-          `or raise the budget in config.`
-        : `Session token budget exhausted: cumulative input+output reached the configured ` +
-          `maxTokens. Send another message to continue (the meter keeps running), ` +
-          `or raise the budget in config.`,
-      recoverable: true,
-    }));
+  await emitTurnCapError({
+    hitMaxTurns,
+    deps,
+    maxTurns,
+    convergenceCap,
+    configuredMax,
+    emit,
+  });
+  if (budgetExceeded) {
+    await emitBudgetExhaustedError(budgetExceeded, deps, emit);
   }
   // Intentional cancel (Stop): go idle quietly — do not emit an error row
   // ("Something went wrong" / AbortError). Follow-ups inject via steer;
@@ -354,5 +466,14 @@ export async function runAgent(
     hadToolCalls: carry.sawToolCalls,
     finalText: "",
     reachedTurnBudget: carry.reachedTurnBudget,
+    stopReason: deps.signal?.aborted
+      ? "user_stop"
+      : budgetExceeded === "cost"
+        ? "cost_budget"
+        : budgetExceeded === "tokens"
+          ? "token_budget"
+          : hitMaxTurns
+            ? "turn_budget"
+            : "completed",
   };
 }

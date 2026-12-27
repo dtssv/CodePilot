@@ -34,41 +34,89 @@ export const KEYMAP: readonly KeyGroup[] = [
     title: "Prompt",
     items: [
       { id: "prompt.palette", chords: ["/"], what: "command palette" },
-      { id: "prompt.fileComplete", chords: ["@"], what: "add files to the prompt" },
+      {
+        id: "prompt.fileComplete",
+        chords: ["@"],
+        what: "add files to the prompt",
+      },
       { id: "prompt.send", chords: ["enter"], what: "send · open a card" },
       // shift+enter needs modifyOtherKeys/kitty-aware terminals; ctrl+j is the
       // legacy-reachable fallback (LF byte, distinct from enter's CR).
-      { id: "prompt.newline", chords: ["shift+enter", "ctrl+j"], what: "newline" },
-      { id: "prompt.pasteImage", chords: ["ctrl+v", "alt+v"], what: "paste image from clipboard" },
+      {
+        id: "prompt.newline",
+        chords: ["shift+enter", "ctrl+j"],
+        what: "newline",
+      },
+      {
+        id: "prompt.pasteImage",
+        chords: ["ctrl+v", "alt+v"],
+        what: "paste image from clipboard",
+      },
       // ctrl+- reaches legacy terminals as the bare 0x1f byte.
       { id: "input.undo", chords: ["ctrl+-"], what: "undo" },
-      { id: "prompt.history", chords: ["ctrl+r"], what: "search prompt history" },
-      { id: "prompt.externalEditor", chords: ["ctrl+g"], what: "edit the prompt in $EDITOR" },
+      {
+        id: "prompt.history",
+        chords: ["ctrl+r"],
+        what: "search prompt history",
+      },
+      {
+        id: "prompt.externalEditor",
+        chords: ["ctrl+g"],
+        what: "edit the prompt in $EDITOR",
+      },
     ],
   },
   {
     title: "Queue (while busy)",
     items: [
       { id: "queue.steer", chords: ["enter"], what: "steer the running turn" },
-      { id: "queue.enqueue", chords: ["ctrl+q"], what: "queue the prompt for after this turn" },
-      { id: "queue.takeBack", chords: ["up"], what: "pull the last queued prompt back into the editor" },
+      {
+        id: "queue.enqueue",
+        chords: ["ctrl+q"],
+        what: "queue the prompt for after this turn",
+      },
+      {
+        id: "queue.takeBack",
+        chords: ["up"],
+        what: "pull the last queued prompt back into the editor",
+      },
     ],
   },
   {
     title: "Transcript",
     items: [
       { id: "transcript.focus", chords: ["tab"], what: "focus the transcript" },
-      { id: "transcript.move", chords: ["up", "down"], what: "move focus · scroll" },
-      { id: "transcript.page", chords: ["pgup", "pgdn"], what: "page the transcript" },
-      { id: "transcript.toolDetails", chords: ["ctrl+o"], what: "tool call details" },
+      {
+        id: "transcript.move",
+        chords: ["up", "down"],
+        what: "move focus · scroll",
+      },
+      {
+        id: "transcript.page",
+        chords: ["pgup", "pgdn"],
+        what: "page the transcript",
+      },
+      {
+        id: "transcript.toolDetails",
+        chords: ["ctrl+o"],
+        what: "tool call details",
+      },
     ],
   },
   {
     title: "Session",
     items: [
-      { id: "session.cycleMode", chords: ["shift+tab"], what: "cycle collaboration mode" },
+      {
+        id: "session.cycleMode",
+        chords: ["shift+tab"],
+        what: "cycle collaboration mode",
+      },
       { id: "session.palette", chords: ["ctrl+k"], what: "command palette" },
-      { id: "session.interrupt", chords: ["ctrl+c"], what: "cancel the running turn" },
+      {
+        id: "session.interrupt",
+        chords: ["ctrl+c"],
+        what: "cancel the running turn",
+      },
       { id: "overlay.close", chords: ["esc"], what: "close an overlay" },
     ],
   },
@@ -101,16 +149,16 @@ interface ParsedChord {
   key: string;
 }
 
-const NAMED_KEYS = new Set([
-  "enter", "esc", "escape", "tab", "up", "down", "left", "right",
-  "pgup", "pgdn", "space", "backspace", "delete",
-]);
+const NAMED_KEYS = new Set(["enter", "esc", "escape", "tab", "up", "down", "left", "right", "pgup", "pgdn", "space", "backspace", "delete"]);
 
 /** Parse a modifier-grammar chord ("ctrl+shift+x", "enter") into its parts.
  * Returns null for malformed chords (empty, unknown named key, multi-char
  * non-named key) — callers skip-and-warn rather than fail. */
 export function parseChord(chord: string): ParsedChord | null {
-  const parts = chord.toLowerCase().split("+").filter((p) => p.length > 0);
+  const parts = chord
+    .toLowerCase()
+    .split("+")
+    .filter((p) => p.length > 0);
   if (parts.length === 0) return null;
   const key = parts[parts.length - 1]!;
   const mods = new Set(parts.slice(0, -1));
@@ -148,19 +196,31 @@ export function matchesChord(input: string, key: InkKey, chord: string): boolean
   if (!!key.meta !== parsed.alt) return false;
   const k = parsed.key;
   switch (k) {
-    case "enter": return !!key.return && (!!key.shift === parsed.shift);
+    case "enter":
+      return !!key.return && !!key.shift === parsed.shift;
     case "esc":
-    case "escape": return !!key.escape;
-    case "tab": return !!key.tab && (!!key.shift === parsed.shift);
-    case "up": return !!key.upArrow;
-    case "down": return !!key.downArrow;
-    case "left": return !!key.leftArrow;
-    case "right": return !!key.rightArrow;
-    case "pgup": return !!key.pageUp;
-    case "pgdn": return !!key.pageDown;
-    case "space": return input === " ";
-    case "backspace": return input === "\x7f" || input === "\b";
-    case "delete": return input === "\x1b[3~";
+    case "escape":
+      return !!key.escape;
+    case "tab":
+      return !!key.tab && !!key.shift === parsed.shift;
+    case "up":
+      return !!key.upArrow;
+    case "down":
+      return !!key.downArrow;
+    case "left":
+      return !!key.leftArrow;
+    case "right":
+      return !!key.rightArrow;
+    case "pgup":
+      return !!key.pageUp;
+    case "pgdn":
+      return !!key.pageDown;
+    case "space":
+      return input === " ";
+    case "backspace":
+      return input === "\x7f" || input === "\b";
+    case "delete":
+      return input === "\x1b[3~";
     default:
       // shift+letter arrives as the capitalised character itself in most
       // terminals (the shift flag is unreliable for printable keys).
@@ -186,9 +246,7 @@ export interface KeybindingLoadResult {
 
 /** Merge user overrides over the KEYMAP defaults. `[]` unbinds; unknown ids
  * and malformed chords warn and are skipped (fail-soft). */
-export function resolveKeybindings(
-  overrides: Record<string, string | string[]>,
-): KeybindingLoadResult {
+export function resolveKeybindings(overrides: Record<string, string | string[]>): KeybindingLoadResult {
   const bindings = new Map<string, readonly string[]>();
   const warnings: string[] = [];
   const known = new Set<string>();
@@ -203,9 +261,7 @@ export function resolveKeybindings(
       warnings.push(`unknown keybinding id "${id}" (ignored)`);
       continue;
     }
-    const list = (Array.isArray(value) ? value : [value]).filter(
-      (c): c is string => typeof c === "string",
-    );
+    const list = (Array.isArray(value) ? value : [value]).filter((c): c is string => typeof c === "string");
     const valid = list.filter((c) => {
       if (!parseChord(c)) {
         warnings.push(`malformed chord "${c}" for ${id} (ignored)`);
@@ -223,18 +279,28 @@ export function resolveKeybindings(
 
 /** Load `~/.codepilot/keybindings.json` fail-soft: missing file means no
  * overrides; bad JSON or a non-object warns and is ignored entirely. */
-export function loadKeybindingOverrides(
-  path = join(homedir(), ".codepilot", "keybindings.json"),
-): { overrides: Record<string, string | string[]>; warnings: string[] } {
+export function loadKeybindingOverrides(path = join(homedir(), ".codepilot", "keybindings.json")): {
+  overrides: Record<string, string | string[]>;
+  warnings: string[];
+} {
   if (!existsSync(path)) return { overrides: {}, warnings: [] };
   try {
     const parsed: unknown = JSON.parse(readFileSync(path, "utf-8"));
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return { overrides: {}, warnings: ["keybindings.json must be an object (ignored)"] };
+      return {
+        overrides: {},
+        warnings: ["keybindings.json must be an object (ignored)"],
+      };
     }
-    return { overrides: parsed as Record<string, string | string[]>, warnings: [] };
+    return {
+      overrides: parsed as Record<string, string | string[]>,
+      warnings: [],
+    };
   } catch (err) {
-    return { overrides: {}, warnings: [`keybindings.json unreadable: ${(err as Error).message}`] };
+    return {
+      overrides: {},
+      warnings: [`keybindings.json unreadable: ${(err as Error).message}`],
+    };
   }
 }
 
@@ -242,7 +308,10 @@ export function loadKeybindingOverrides(
 // Process-wide resolved bindings (config is static for the session, like themes)
 // ---------------------------------------------------------------------------
 
-let cached: { bindings: Map<string, readonly string[]>; warnings: string[] } | null = null;
+let cached: {
+  bindings: Map<string, readonly string[]>;
+  warnings: string[];
+} | null = null;
 
 /** Resolved bindings for the session: KEYMAP defaults merged with the user's
  * keybindings.json, loaded once (the lookup path is synchronous and hot). */
@@ -250,7 +319,10 @@ export function getKeybindings(): Map<string, readonly string[]> {
   if (!cached) {
     const { overrides, warnings: loadWarnings } = loadKeybindingOverrides();
     const resolved = resolveKeybindings(overrides);
-    cached = { bindings: resolved.bindings, warnings: [...loadWarnings, ...resolved.warnings] };
+    cached = {
+      bindings: resolved.bindings,
+      warnings: [...loadWarnings, ...resolved.warnings],
+    };
   }
   return cached.bindings;
 }
@@ -266,7 +338,16 @@ export function keybindingWarnings(): string[] {
 export function displayKeys(id: string): string {
   const chords = getKeybindings().get(id) ?? [];
   if (chords.length === 0) return "—";
-  return chords.map((c) => (c.length === 1 ? c : c.split("+").map((p) => p[0]!.toUpperCase() + p.slice(1)).join("+"))).join(" ");
+  return chords
+    .map((c) =>
+      c.length === 1
+        ? c
+        : c
+            .split("+")
+            .map((p) => p[0]!.toUpperCase() + p.slice(1))
+            .join("+"),
+    )
+    .join(" ");
 }
 
 /** Test hook: reset the cached resolution (each test re-reads config). */

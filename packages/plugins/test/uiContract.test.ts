@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  PLUGIN_UI_MAX_NODES,
-  PLUGIN_UI_SCHEMA_VERSION,
-  validatePluginUiEvent,
-  validatePluginUiFrame,
-  type PluginUiNode,
-} from "../src/uiContract.js";
+import { PLUGIN_UI_MAX_NODES, PLUGIN_UI_SCHEMA_VERSION, validatePluginUiEvent, validatePluginUiFrame, type PluginUiNode } from "../src/uiContract.js";
 
 function frame(root: PluginUiNode, extra: Record<string, unknown> = {}): unknown {
   return { v: PLUGIN_UI_SCHEMA_VERSION, panelId: "p1", ...extra, root };
@@ -14,40 +8,58 @@ function frame(root: PluginUiNode, extra: Record<string, unknown> = {}): unknown
 
 describe("plugin UI frame validation", () => {
   it("accepts a representative tree covering every primitive", () => {
-    const result = validatePluginUiFrame(frame({
-      type: "card",
-      title: "Build report",
-      children: [
-        { type: "text", text: "status", tone: "success", bold: true },
-        { type: "markdown", text: "**bold** and `code`" },
-        { type: "code", text: "const x = 1;", language: "ts" },
-        {
-          type: "box",
-          direction: "row",
-          gap: "md",
-          children: [
-            { type: "progress", label: "half", value: 0.5 },
-            { type: "progress", label: "indeterminate" },
-          ],
-        },
-        {
-          type: "table",
-          columns: [{ key: "n", label: "Name" }, { key: "v", label: "Value" }],
-          rows: [["a", 1, true, null]],
-        },
-        { type: "keyValue", entries: [{ label: "commit", value: "abc123", tone: "dim" }] },
-        { type: "button", key: "retry", label: "Retry", tone: "primary" },
-        {
-          type: "form",
-          key: "confirm",
-          submitLabel: "Deploy",
-          children: [
-            { type: "input", key: "env", label: "Environment", placeholder: "prod" },
-            { type: "select", key: "region", options: [{ value: "us", label: "US" }], value: "us" },
-          ],
-        },
-      ],
-    }));
+    const result = validatePluginUiFrame(
+      frame({
+        type: "card",
+        title: "Build report",
+        children: [
+          { type: "text", text: "status", tone: "success", bold: true },
+          { type: "markdown", text: "**bold** and `code`" },
+          { type: "code", text: "const x = 1;", language: "ts" },
+          {
+            type: "box",
+            direction: "row",
+            gap: "md",
+            children: [
+              { type: "progress", label: "half", value: 0.5 },
+              { type: "progress", label: "indeterminate" },
+            ],
+          },
+          {
+            type: "table",
+            columns: [
+              { key: "n", label: "Name" },
+              { key: "v", label: "Value" },
+            ],
+            rows: [["a", 1, true, null]],
+          },
+          {
+            type: "keyValue",
+            entries: [{ label: "commit", value: "abc123", tone: "dim" }],
+          },
+          { type: "button", key: "retry", label: "Retry", tone: "primary" },
+          {
+            type: "form",
+            key: "confirm",
+            submitLabel: "Deploy",
+            children: [
+              {
+                type: "input",
+                key: "env",
+                label: "Environment",
+                placeholder: "prod",
+              },
+              {
+                type: "select",
+                key: "region",
+                options: [{ value: "us", label: "US" }],
+                value: "us",
+              },
+            ],
+          },
+        ],
+      }),
+    );
     expect(result).toMatchObject({ ok: true });
   });
 
@@ -69,37 +81,52 @@ describe("plugin UI frame validation", () => {
   it("rejects input/select outside a form with the parentage rule", () => {
     for (const root of [
       { type: "input", key: "i" },
-      { type: "box", children: [{ type: "select", key: "s", options: [{ value: "a", label: "a" }] }] },
-      { type: "card", children: [{ type: "card", children: [{ type: "input", key: "deep" }] }] },
+      {
+        type: "box",
+        children: [{ type: "select", key: "s", options: [{ value: "a", label: "a" }] }],
+      },
+      {
+        type: "card",
+        children: [{ type: "card", children: [{ type: "input", key: "deep" }] }],
+      },
     ]) {
       const result = validatePluginUiFrame(frame(root as PluginUiNode));
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.reason).toContain("outside a form");
     }
     // Inside a form at any depth is legal.
-    expect(validatePluginUiFrame(frame({
-      type: "form",
-      key: "f",
-      children: [{ type: "box", children: [{ type: "input", key: "i" }] }],
-    })).ok).toBe(true);
+    expect(
+      validatePluginUiFrame(
+        frame({
+          type: "form",
+          key: "f",
+          children: [{ type: "box", children: [{ type: "input", key: "i" }] }],
+        }),
+      ).ok,
+    ).toBe(true);
   });
 
   it("rejects duplicate element keys", () => {
-    const result = validatePluginUiFrame(frame({
-      type: "box",
-      children: [
-        { type: "button", key: "same", label: "a" },
-        { type: "form", key: "same", children: [] },
-      ],
-    }));
+    const result = validatePluginUiFrame(
+      frame({
+        type: "box",
+        children: [
+          { type: "button", key: "same", label: "a" },
+          { type: "form", key: "same", children: [] },
+        ],
+      }),
+    );
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toContain("duplicate element key");
   });
 
   it("enforces node-count and depth caps", () => {
-    let wide: PluginUiNode = { type: "box", children: [] };
+    const wide: PluginUiNode = { type: "box", children: [] };
     for (let i = 0; i < PLUGIN_UI_MAX_NODES; i++) {
-      (wide as { children: PluginUiNode[] }).children.push({ type: "text", text: "x" });
+      (wide as { children: PluginUiNode[] }).children.push({
+        type: "text",
+        text: "x",
+      });
     }
     expect(validatePluginUiFrame(frame(wide)).ok).toBe(false);
 
@@ -126,16 +153,17 @@ describe("plugin UI frame validation", () => {
 describe("plugin UI event validation", () => {
   it("accepts press and submit events", () => {
     expect(validatePluginUiEvent({ type: "press", key: "retry" }).ok).toBe(true);
-    expect(validatePluginUiEvent({ type: "submit", key: "confirm", values: { env: "prod" } }).ok).toBe(true);
+    expect(
+      validatePluginUiEvent({
+        type: "submit",
+        key: "confirm",
+        values: { env: "prod" },
+      }).ok,
+    ).toBe(true);
   });
 
   it("rejects malformed events", () => {
-    for (const bad of [
-      { type: "press" },
-      { type: "submit", key: "f" },
-      { type: "click", key: "x" },
-      { type: "press", key: "x", extra: true },
-    ]) {
+    for (const bad of [{ type: "press" }, { type: "submit", key: "f" }, { type: "click", key: "x" }, { type: "press", key: "x", extra: true }]) {
       expect(validatePluginUiEvent(bad).ok).toBe(false);
     }
   });

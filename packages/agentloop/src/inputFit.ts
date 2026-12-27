@@ -4,11 +4,7 @@
 // error that still leaves less physical room than the requested output cap.
 
 import type { InputFitResolution, StreamChatOptions } from "@codepilot/contracts/chatProvider.js";
-import {
-  estimateMessagesTokens,
-  estimateObjectTokens,
-  estimateTokens,
-} from "@codepilot/context/tokens.js";
+import { estimateMessagesTokens, estimateObjectTokens, estimateTokens } from "@codepilot/context/tokens.js";
 
 const MIN_OUTPUT_TOKENS = 1;
 const FIXED_SAFETY_TOKENS = 1_024;
@@ -34,10 +30,7 @@ export function estimateProviderInputTokens(call: StreamChatOptions): number {
  * estimated input. Returns undefined when there is no known ceiling to fit;
  * providers with implicit/unknown output defaults are not given an invented
  * budget here. */
-export function fitOutputBudgetToInput(
-  call: StreamChatOptions,
-  contextWindow: number | undefined,
-): InputFitResolution | undefined {
+export function fitOutputBudgetToInput(call: StreamChatOptions, contextWindow: number | undefined): InputFitResolution | undefined {
   if (typeof contextWindow !== "number" || !Number.isFinite(contextWindow) || contextWindow <= 0) {
     return undefined;
   }
@@ -46,15 +39,9 @@ export function fitOutputBudgetToInput(
     return undefined;
   }
   const inputTokensEstimate = estimateProviderInputTokens(call);
-  const safetyMarginTokens = Math.max(
-    FIXED_SAFETY_TOKENS,
-    Math.ceil(inputTokensEstimate * INPUT_SAFETY_RATIO),
-  );
+  const safetyMarginTokens = Math.max(FIXED_SAFETY_TOKENS, Math.ceil(inputTokensEstimate * INPUT_SAFETY_RATIO));
   const availableOutputTokens = contextWindow - inputTokensEstimate - safetyMarginTokens;
-  const effectiveMaxTokens = Math.max(
-    MIN_OUTPUT_TOKENS,
-    Math.min(candidate, availableOutputTokens),
-  );
+  const effectiveMaxTokens = Math.max(MIN_OUTPUT_TOKENS, Math.min(candidate, availableOutputTokens));
   const maxTokensFittedToInput = effectiveMaxTokens < candidate;
   const reasons: string[] = [];
   if (maxTokensFittedToInput) reasons.push("max_tokens_fitted_to_remaining_context");

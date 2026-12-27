@@ -18,6 +18,7 @@ Options:
                                agent — full autonomy (default)
   --resume <id>              Resume an existing session
   --mock                     Use an in-memory mock session (no core needed; for UI dev)
+  --screen-reader            Append-only linear transcript for screen readers
 
   Config composition:
   --profile <name>           Activate a named profile from the config's
@@ -65,14 +66,15 @@ Subcommands:
 
   Headless / print mode (for scripts & CI):
   -p, --print                Run a single prompt to completion and exit.
-                             No interactive UI. Requires a prompt (positional
-                             args or piped via stdin). Implies --yolo unless a
-                             permission mode is set, since there's no UI to
-                             approve tool calls interactively.
+                             Same path as run. Requires a prompt (positional
+                             args or piped via stdin). Tool calls that need
+                             approval are denied; they are never waited on.
   --output-format <fmt>      Print-mode output: text | json | stream-json
                                 text        — final assistant text only (default)
                                 json        — single result JSON object
                                 stream-json — NDJSON, one event per line (realtime)
+  --output-schema <json>     Structured-output JSON Schema, or a path to one
+  --resume <id>              Continue an existing session
   --allowed-tools <t1,t2>    Restrict which tools the agent can use
                               (comma-separated, e.g. bash,read_file,write_file)
   --max-turns <N>            Maximum number of agent turns (default: 50)

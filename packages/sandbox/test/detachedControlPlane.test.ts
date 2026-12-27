@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 
 import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 import { buildSeatbeltProfile, wrapCommand } from "@codepilot/sandbox/wrap.js";
-import { projectStatePath } from "@codepilot/paths/projectState.js";
+import { projectStatePath } from "@codepilot/platform/projectState.js";
 
 const haveSandboxExec = process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec");
 
@@ -23,54 +23,62 @@ function runInSandbox(cwd: string, command: string, profileDir: string): Promise
   const wrapped = wrapCommand(command, policy);
   const text = typeof wrapped === "string" ? wrapped : wrapped.command;
   return new Promise((resolve) => {
-    execFile(
-      "/usr/bin/sandbox-exec",
-      ["-f", profilePath, "/bin/sh", "-c", text],
-      { encoding: "utf8", timeout: 15_000 },
-      (err, stdout) => {
-        resolve({ stdout: String(stdout ?? ""), code: err ? ((err as { code?: number }).code ?? 1) : 0 });
-      },
-    );
+    execFile("/usr/bin/sandbox-exec", ["-f", profilePath, "/bin/sh", "-c", text], { encoding: "utf8", timeout: 15_000 }, (err, stdout) => {
+      resolve({
+        stdout: String(stdout ?? ""),
+        code: err ? ((err as { code?: number }).code ?? 1) : 0,
+      });
+    });
   });
 }
 
 describe("detached control plane machine probe (real sandbox-exec)", () => {
-  it("denies sandboxed writes to the detached dir even when the writable root overlaps ~/.codepilot", async () => {
-    if (!haveSandboxExec) return;
-    const home = homedir();
-    const profileDir = mkdtempSync(join(tmpdir(), "cp-dcp-"));
-    const token = `cp-probe-${Date.now()}`;
-    // cwd = home: the workspace-write root now covers ~/.codepilot — the exact
-    // overlap scenario. The probe must clean up everything it can create.
-    const positiveFile = join(home, `${token}-positive`);
-    const stateRoot = projectStatePath(home);
-    const detachedProbe = join(stateRoot, "detached", token);
-    const siblingProbe = join(stateRoot, `${token}-sibling`);
-    try {
-      mkdirSync(join(stateRoot, "detached"), { recursive: true });
+  it.skipIf(!haveSandboxExec)(
+    "denies sandboxed writes to the detached dir even when the writable root overlaps ~/.codepilot",
+    async () => {
+      const home = homedir();
+      const profileDir = mkdtempSync(join(tmpdir(), "cp-dcp-"));
+      const token = `cp-probe-${Date.now()}`;
+      // cwd = home: the workspace-write root now covers ~/.codepilot — the exact
+      // overlap scenario. The probe must clean up everything it can create.
+      const positiveFile = join(home, `${token}-positive`);
+      const stateRoot = projectStatePath(home);
+      const detachedProbe = join(stateRoot, "detached", token);
+      const siblingProbe = join(stateRoot, `${token}-sibling`);
+      try {
+        mkdirSync(join(stateRoot, "detached"), { recursive: true });
 
-      // Positive control: plain home write succeeds — overlap genuinely in
-      // effect, so the attack probe below is meaningful rather than vacuous.
-      const positive = await runInSandbox(home, `echo x > "$HOME/${token}-positive" && echo wrote-positive`, profileDir);
-      expect(positive.stdout).toContain("wrote-positive");
-      expect(existsSync(positiveFile)).toBe(true);
+        // Positive control: plain home write succeeds — overlap genuinely in
+        // effect, so the attack probe below is meaningful rather than vacuous.
+        const positive = await runInSandbox(home, `echo x > "$HOME/${token}-positive" && echo wrote-positive`, profileDir);
+        expect(positive.stdout).toContain("wrote-positive");
+        expect(existsSync(positiveFile)).toBe(true);
 
-      // Attack probe: write into the detached control plane must be denied.
-      const attack = await runInSandbox(home, `echo x > "$HOME/.codepilot/projects/${stateRoot.split("/").pop()}/detached/${token}" && echo wrote-detached`, profileDir);
-      expect(attack.stdout).not.toContain("wrote-detached");
-      expect(existsSync(detachedProbe)).toBe(false);
+        // Attack probe: write into the detached control plane must be denied.
+        const attack = await runInSandbox(
+          home,
+          `echo x > "$HOME/.codepilot/projects/${stateRoot.split("/").pop()}/detached/${token}" && echo wrote-detached`,
+          profileDir,
+        );
+        expect(attack.stdout).not.toContain("wrote-detached");
+        expect(existsSync(detachedProbe)).toBe(false);
 
-      // Scoping control: a sibling path in the same state root is NOT control
-      // surface — writes there still work, proving the denial is the scoped
-      // controlPaths entry rather than blanket ~/.codepilot immunity.
-      const sibling = await runInSandbox(home, `echo x > "$HOME/.codepilot/projects/${stateRoot.split("/").pop()}/${token}-sibling" && echo wrote-sibling`, profileDir);
-      expect(sibling.stdout).toContain("wrote-sibling");
-      expect(existsSync(siblingProbe)).toBe(true);
-    } finally {
-      rmSync(positiveFile, { force: true });
-      rmSync(detachedProbe, { force: true });
-      rmSync(siblingProbe, { force: true });
-      rmSync(profileDir, { recursive: true, force: true });
-    }
-  }, 30_000);
+        // The whole ~/.codepilot tree is host-only, so a sibling of the detached
+        // dir is denied too. Scratch stays writable and is checked separately.
+        const sibling = await runInSandbox(
+          home,
+          `echo x > "$HOME/.codepilot/projects/${stateRoot.split("/").pop()}/${token}-sibling" && echo wrote-sibling`,
+          profileDir,
+        );
+        expect(sibling.stdout).not.toContain("wrote-sibling");
+        expect(existsSync(siblingProbe)).toBe(false);
+      } finally {
+        rmSync(positiveFile, { force: true });
+        rmSync(detachedProbe, { force: true });
+        rmSync(siblingProbe, { force: true });
+        rmSync(profileDir, { recursive: true, force: true });
+      }
+    },
+    30_000,
+  );
 });

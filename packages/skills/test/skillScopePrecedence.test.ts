@@ -20,10 +20,7 @@ afterEach(async () => {
 async function writeSkill(dir: string, name: string, description: string): Promise<void> {
   const skillDir = join(dir, name);
   await mkdir(skillDir, { recursive: true });
-  await writeFile(
-    join(skillDir, "SKILL.md"),
-    `---\nname: ${name}\ndescription: ${description}\n---\n\nbody of ${name} from ${description}\n`,
-  );
+  await writeFile(join(skillDir, "SKILL.md"), `---\nname: ${name}\ndescription: ${description}\n---\n\nbody of ${name} from ${description}\n`);
 }
 
 function setupDirs() {

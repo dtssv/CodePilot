@@ -9,7 +9,13 @@ export interface EditorFile {
 }
 
 export function acceptSave(file: EditorFile, result: { size: number; hash: string }): EditorFile {
-  return { ...file, size: result.size, hash: result.hash, originalHash: result.hash, original: file.content };
+  return {
+    ...file,
+    size: result.size,
+    hash: result.hash,
+    originalHash: result.hash,
+    original: file.content,
+  };
 }
 
 export function changedExternally(file: EditorFile, stat: { exists: boolean; hash: string }): boolean {

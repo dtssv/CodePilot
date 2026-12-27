@@ -10,8 +10,9 @@
 // is the expected end state for every scenario; exiting 0 or 3 = harness failure.
 
 import { Session } from "../../src/index.ts";
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { sessionPath } from "../../../session-store/src/paths.ts";
 
 if (process.argv.includes("mid-background-subagent") || process.argv[2]?.includes("mid-background-subagent")) {
   process.env.OPENAI_API_KEY = process.env.OPENAI_API_KEY || "x";
@@ -19,6 +20,7 @@ if (process.argv.includes("mid-background-subagent") || process.argv[2]?.include
 const cfg = JSON.parse(process.argv[2]);
 const { sessionId, cwd, scenario } = cfg;
 const selfPid = process.pid;
+let deliverArmed = false;
 
 function die() {
   // SIGKILL: no finally, no cleanup handlers, no lease release — exactly what
@@ -35,7 +37,14 @@ class CrashScriptedProvider {
     this.smallModel = "mock";
     this.calls = 0;
   }
-  async *stream() {
+  async *stream(opts) {
+    // Title/summary/memory calls share this provider. They must not consume
+    // the crash script or the first-turn prompt never settles.
+    if (opts?.auxiliary) {
+      yield { kind: "text_delta", messageId: "aux", text: "aux" };
+      yield { kind: "done", finishReason: "stop" };
+      return;
+    }
     this.calls += 1;
     const n = this.calls;
     const mid = `m${n}`;
@@ -154,10 +163,34 @@ class CrashScriptedProvider {
       yield { kind: "done", finishReason: "stop" };
       return;
     }
+    if (scenario === "notice-complete" || scenario === "notice-deliver" || scenario === "notice-ack") {
+      if (n === 1 || scenario === "notice-ack") {
+        yield { kind: "text_delta", messageId: mid, text: "turn complete" };
+        yield { kind: "done", finishReason: "stop" };
+        return;
+      }
+      if (scenario === "notice-deliver") {
+        while (!deliverArmed) await new Promise((r) => setTimeout(r, 20));
+      }
+      // Delivery is in flight: notice-complete hangs so a wake cannot
+      // acknowledge the notice before the kill. notice-deliver hangs until the
+      // parent wait sees the durable delivery request_input, then SIGKILLs.
+      yield { kind: "text_delta", messageId: mid, text: "delivering notice" };
+      await new Promise(() => {});
+    }
     // Unknown scenario: fail loudly rather than silently pass.
     console.error(`unknown scenario ${scenario}`);
     process.exit(3);
   }
+}
+
+function persistedEvents() {
+  const path = sessionPath(sessionId);
+  if (!existsSync(path)) return [];
+  return readFileSync(path, "utf-8")
+    .split("\n")
+    .filter((line) => line.trim().length > 0)
+    .map((line) => JSON.parse(line));
 }
 
 const session = new Session(sessionId, {
@@ -215,13 +248,69 @@ console.log("READY");
 setTimeout(() => {
   console.error("TRIPWIRE_TIMEOUT");
   process.exit(3);
-}, 15000).unref();
+}, scenario.startsWith("notice-") ? 20000 : 15000).unref();
 
 if (cfg.killAfterMs) {
   setTimeout(() => { void die(); }, cfg.killAfterMs);
 }
 
-session.turns.prompt(cfg.prompt ?? "do the work").then(
-  () => console.log("PROMPT_ACCEPTED"),
-  (err) => console.error("PROMPT_REJECTED", err?.message ?? String(err)),
-);
+async function waitFor(pred, label) {
+  const started = Date.now();
+  while (Date.now() - started < 8000) {
+    if (pred()) return;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  console.error(label);
+  process.exit(3);
+}
+
+if (scenario === "notice-complete" || scenario === "notice-deliver" || scenario === "notice-ack") {
+  await session.turns.prompt(cfg.prompt ?? "do the work");
+  await waitFor(
+    () => persistedEvents().some((e) => e.type === "status" && e.status === "idle") && !session.turns.isBusy(),
+    `${scenario}: first turn never went idle`,
+  );
+  session.deliverBackgroundCompletion({
+    sessionId: "sub_notice",
+    objective: "crash matrix",
+    runSeq: 4,
+    summary: "crash-matrix result",
+    startedAt: Date.now(),
+    finishedAt: Date.now(),
+    status: "ok",
+  });
+  await waitFor(
+    () => persistedEvents().some((e) => e.type === "system_notice" && e.id === "bg_4_sub_notice"),
+    `${scenario}: notice never persisted`,
+  );
+  if (scenario === "notice-complete") {
+    await die();
+  }
+  deliverArmed = true;
+  // The completion wake may already own the turn; a user prompt would only steer.
+  if (!session.turns.isBusy()) void session.turns.prompt("deliver the notice");
+  if (scenario === "notice-deliver") {
+    await waitFor(
+      () => {
+        const events = persistedEvents();
+        const noticeIdx = events.findIndex((e) => e.type === "system_notice" && e.id === "bg_4_sub_notice");
+        return noticeIdx >= 0 && events.slice(noticeIdx + 1).some((e) => e.type === "status" && e.status === "running");
+      },
+      "notice-deliver: delivery turn never started",
+    );
+    await die();
+  }
+  await waitFor(
+    () =>
+      persistedEvents().some(
+        (e) => e.type === "request" && e.ok === true && Array.isArray(e.systemNoticeIds) && e.systemNoticeIds.includes("bg_4_sub_notice"),
+      ),
+    "notice-ack: receipt never persisted",
+  );
+  await die();
+} else {
+  session.turns.prompt(cfg.prompt ?? "do the work").then(
+    () => console.log("PROMPT_ACCEPTED"),
+    (err) => console.error("PROMPT_REJECTED", err?.message ?? String(err)),
+  );
+}

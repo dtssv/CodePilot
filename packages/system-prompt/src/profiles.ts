@@ -30,26 +30,10 @@ export const PARENT_BLOCKS: readonly BlockId[] = [
 ] as const;
 
 /** Explore sub-agent — read/search specialist (no SE framing / tone / git). */
-export const SUBAGENT_EXPLORE_BLOCKS: readonly BlockId[] = [
-  "identity.sub",
-  "role",
-  "system.sub",
-  "evidence",
-  "safety",
-  "using-tools",
-  "tool-use",
-] as const;
+export const SUBAGENT_EXPLORE_BLOCKS: readonly BlockId[] = ["identity.sub", "role", "system.sub", "evidence", "safety", "using-tools", "tool-use"] as const;
 
 /** Plan sub-agent — explore + plan conclusion contract. */
-export const SUBAGENT_PLAN_BLOCKS: readonly BlockId[] = [
-  "identity.sub",
-  "role",
-  "system.sub",
-  "evidence",
-  "safety",
-  "using-tools",
-  "tool-use",
-] as const;
+export const SUBAGENT_PLAN_BLOCKS: readonly BlockId[] = ["identity.sub", "role", "system.sub", "evidence", "safety", "using-tools", "tool-use"] as const;
 
 /** Worker sub-agent — can mutate; keeps conventions + testing. */
 export const SUBAGENT_WORKER_BLOCKS: readonly BlockId[] = [

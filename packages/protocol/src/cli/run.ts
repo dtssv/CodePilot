@@ -9,6 +9,4 @@ export {
   cmdRun,
   headlessHelpText,
 } from "./cliRunOneshot.js";
-export {
-  cmdRepl,
-} from "./cliRepl.js";
+export { cmdRepl } from "./cliRepl.js";

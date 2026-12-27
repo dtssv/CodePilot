@@ -36,11 +36,14 @@ export function isLoopbackHost(host: string): boolean {
  * Rewrite a serve URL's host from loopback to a LAN IP so phones can reach it.
  * Leaves non-loopback hosts unchanged. Port/path/query preserved.
  */
-export function advertiseUrl(serveUrl: string, lanIp?: string): {
+export function advertiseUrl(
+  serveUrl: string,
+  lanIp?: string,
+): {
   url: string;
   rewritten: boolean;
-  lanIp?: string;
-  warning?: string;
+  lanIp?: string | undefined;
+  warning?: string | undefined;
 } {
   let parsed: URL;
   try {
@@ -66,8 +69,7 @@ export function advertiseUrl(serveUrl: string, lanIp?: string): {
     return {
       url: serveUrl.replace(/\/+$/, ""),
       rewritten: false,
-      warning:
-        "No LAN IP found — phone cannot reach 127.0.0.1. Connect to Wi‑Fi or pass --host <lan-ip>.",
+      warning: "No LAN IP found — phone cannot reach 127.0.0.1. Connect to Wi‑Fi or pass --host <lan-ip>.",
     };
   }
   parsed.hostname = ip;
@@ -75,7 +77,6 @@ export function advertiseUrl(serveUrl: string, lanIp?: string): {
     url: parsed.toString().replace(/\/+$/, ""),
     rewritten: true,
     lanIp: ip,
-    warning:
-      "Phone QR uses your LAN IP. Start serve with --host 0.0.0.0 (or the LAN IP) so the phone can connect.",
+    warning: "Phone QR uses your LAN IP. Start serve with --host 0.0.0.0 (or the LAN IP) so the phone can connect.",
   };
 }

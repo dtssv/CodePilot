@@ -4,10 +4,7 @@
 // yield an incomplete think segment. Lone orphan tags are scrubbed.
 
 const TAG_NAMES = "think|thinking|redacted_reasoning";
-const THINK_BLOCK = new RegExp(
-  `<(?:${TAG_NAMES})\\b[^>]*>([\\s\\S]*?)<\\/(?:${TAG_NAMES})\\s*>`,
-  "gi",
-);
+const THINK_BLOCK = new RegExp(`<(?:${TAG_NAMES})\\b[^>]*>([\\s\\S]*?)<\\/(?:${TAG_NAMES})\\s*>`, "gi");
 const THINK_OPEN = new RegExp(`<(?:${TAG_NAMES})\\b[^>]*>`, "i");
 const THINK_TAG = new RegExp(`<\\/?(?:${TAG_NAMES})\\b[^>]*>`, "gi");
 
@@ -18,10 +15,7 @@ const THINK_TAG = new RegExp(`<\\/?(?:${TAG_NAMES})\\b[^>]*>`, "gi");
 // them at the display layer only; the stored JSONL keeps them verbatim so
 // `scanForStatus` and replay stay intact.
 const GOAL_TAG_NAMES = "goal_status|goal_blocked_reason|goal_completed_summary";
-const GOAL_BLOCK = new RegExp(
-  `<(?:${GOAL_TAG_NAMES})\\b[^>]*>[\\s\\S]*?<\\/(?:${GOAL_TAG_NAMES})\\s*>`,
-  "gi",
-);
+const GOAL_BLOCK = new RegExp(`<(?:${GOAL_TAG_NAMES})\\b[^>]*>[\\s\\S]*?<\\/(?:${GOAL_TAG_NAMES})\\s*>`, "gi");
 const GOAL_TAG = new RegExp(`<\\/?(?:${GOAL_TAG_NAMES})\\b[^>]*>`, "gi");
 
 /**
@@ -42,9 +36,7 @@ export function stripGoalStatus(text: string): string {
     .trim();
 }
 
-export type ThinkingSegment =
-  | { kind: "text"; text: string }
-  | { kind: "think"; text: string; incomplete?: boolean };
+export type ThinkingSegment = { kind: "text"; text: string } | { kind: "think"; text: string; incomplete?: boolean | undefined };
 
 function scrubOrphanTags(s: string): string {
   return s
@@ -65,10 +57,7 @@ function scrubOrphanTags(s: string): string {
  * that swallows the whole answer into a never-ending think fold. On `final` we
  * therefore treat the trailing open think as a completed `Thought`.
  */
-export function splitThinking(
-  text: string,
-  opts?: { final?: boolean },
-): ThinkingSegment[] {
+export function splitThinking(text: string, opts?: { final?: boolean | undefined }): ThinkingSegment[] {
   if (!text) return [];
   // Drop goal-loop control markers first (display-only). The goal loop detects
   // them on the raw stored text; here we strip them before rendering so they
@@ -168,8 +157,9 @@ function maskCodeSpans(text: string): string {
   let result = masked;
   while ((im = inline.exec(masked)) !== null) {
     if (inFenced(im.index)) continue;
-    const from = im.index + im[1].length;
-    const to = im.index + im[0].length - im[1].length;
+    const fence = im[1] ?? "";
+    const from = im.index + fence.length;
+    const to = im.index + im[0].length - fence.length;
     result = result.slice(0, from) + " ".repeat(to - from) + result.slice(to);
   }
   return result;

@@ -41,9 +41,7 @@ export type ProtocolNegotiateErr = {
 };
 
 /** Negotiate a client-advertised protocol version against this server's range. */
-export function negotiateProtocolVersion(
-  clientVersion: unknown,
-): ProtocolNegotiateOk | ProtocolNegotiateErr {
+export function negotiateProtocolVersion(clientVersion: unknown): ProtocolNegotiateOk | ProtocolNegotiateErr {
   const supported = { min: PROTOCOL_VERSION_MIN, max: PROTOCOL_VERSION_MAX };
   if (typeof clientVersion !== "number" || !Number.isInteger(clientVersion) || clientVersion < 0) {
     return {
@@ -99,9 +97,7 @@ export const CLIENT_CAPABILITY_KEYS = ["interactivePrompts"] as const;
 export type ClientCapabilityKey = (typeof CLIENT_CAPABILITY_KEYS)[number];
 
 /** True unless the connection explicitly opted out of interactive prompts. */
-export function clientAcceptsPrompts(
-  caps: Record<string, boolean> | undefined,
-): boolean {
+export function clientAcceptsPrompts(caps: Record<string, boolean> | undefined): boolean {
   return caps?.interactivePrompts !== false;
 }
 
@@ -109,7 +105,12 @@ export function clientAcceptsPrompts(
  * map, or a pre-features server (minor 0) all mean unsupported — the safe
  * direction for a new client talking to an old server. */
 export function featureSupported(
-  init: { capabilities?: { features?: Record<string, boolean> } } | null | undefined,
+  init:
+    | {
+        capabilities?: { features?: Record<string, boolean> | undefined } | undefined;
+      }
+    | null
+    | undefined,
   feature: FeatureKey,
 ): boolean {
   return init?.capabilities?.features?.[feature] === true;
@@ -118,7 +119,12 @@ export function featureSupported(
 /** The subset of `required` the server does not support — empty when the
  * client can use everything it asked for. */
 export function missingFeatures(
-  init: { capabilities?: { features?: Record<string, boolean> } } | null | undefined,
+  init:
+    | {
+        capabilities?: { features?: Record<string, boolean> | undefined } | undefined;
+      }
+    | null
+    | undefined,
   required: readonly FeatureKey[],
 ): FeatureKey[] {
   return required.filter((f) => !featureSupported(init, f));
@@ -130,13 +136,13 @@ export interface JsonRpcRequest<P = unknown> {
   jsonrpc: "2.0";
   id: JsonRpcId;
   method: string;
-  params?: P;
+  params?: P | undefined;
 }
 
 export interface JsonRpcNotification<P = unknown> {
   jsonrpc: "2.0";
   method: string;
-  params?: P;
+  params?: P | undefined;
 }
 
 export interface JsonRpcSuccess<R = unknown> {
@@ -147,16 +153,12 @@ export interface JsonRpcSuccess<R = unknown> {
 
 export interface JsonRpcError {
   jsonrpc: "2.0";
- /** `null` per JSON-RPC 2.0 §5.1 when the id can't be determined (e.g. parse error). */
+  /** `null` per JSON-RPC 2.0 §5.1 when the id can't be determined (e.g. parse error). */
   id: JsonRpcId | null;
-  error: { code: number; message: string; data?: unknown };
+  error: { code: number; message: string; data?: unknown | undefined };
 }
 
-export type JsonRpcMessage =
-  | JsonRpcRequest
-  | JsonRpcNotification
-  | JsonRpcSuccess
-  | JsonRpcError;
+export type JsonRpcMessage = JsonRpcRequest | JsonRpcNotification | JsonRpcSuccess | JsonRpcError;
 
 export const JSON_RPC_VERSION = "2.0" as const;
 
@@ -167,7 +169,7 @@ export const ErrorCode = {
   MethodNotFound: -32601,
   InvalidParams: -32602,
   InternalError: -32603,
- // Application-defined range: -32000 to -32099
+  // Application-defined range: -32000 to -32099
   // -32004 (own value): sharing -32602 collided with InvalidParams semantics —
   // a params-shape rejection and a version rejection were indistinguishable to
   // programmatic handlers. Safe to change: the error only fires when versions
@@ -208,42 +210,52 @@ export class RpcError extends Error {
 
 /** Abstraction over the byte stream — swappable for tests. */
 export interface RpcTransport {
- /** Write exactly one NDJSON line (no trailing newline expected in `line`). */
+  /** Write exactly one NDJSON line (no trailing newline expected in `line`). */
   write(line: string): Promise<void> | void;
- /**
- * Read the next NDJSON line, or `null` when the remote end closed cleanly.
- * Implementations should skip empty lines and strip the trailing `\n`.
- */
+  /**
+   * Read the next NDJSON line, or `null` when the remote end closed cleanly.
+   * Implementations should skip empty lines and strip the trailing `\n`.
+   */
   readLine(): Promise<string | null> | string | null;
- /** Optional close hook for graceful shutdown. */
+  /** Optional close hook for graceful shutdown. */
   close?(): Promise<void> | void;
 }
 
 /** Handler for a remote request (the peer is asking us to do something). */
-export type RequestHandler<P = unknown, R = unknown> = (
-  params: P,
-  ctx: RequestContext,
-) => Promise<R> | R;
+export type RequestHandler<P = unknown, R = unknown> = (params: P, ctx: RequestContext) => Promise<R> | R;
 
 export interface RequestContext {
- /** The JSON-RPC id of the incoming request (handy for permission flows). */
+  /** The JSON-RPC id of the incoming request (handy for permission flows). */
   readonly id: JsonRpcId;
 }
 
 /** Handler for an inbound notification (no reply expected). */
-export type NotificationHandler<P = unknown> = (
-  params: P,
-  ctx: RequestContext,
-) => Promise<void> | void;
+export type NotificationHandler<P = unknown> = (params: P, ctx: RequestContext) => Promise<void> | void;
+
+/**
+ * Optional protocol-schema validation hooks. Kept dependency-free in this
+ * module so schema-aware callers can install them without pulling Zod/core
+ * into browser transports.
+ */
+export interface RpcWireValidator {
+  /** Validate incoming request params (reverse requests included). */
+  validateRequestParams?(method: string, params: unknown): void;
+  /** Validate incoming/outgoing notification params. */
+  validateNotificationParams?(method: string, params: unknown): void;
+  /** Validate a response result (both client receive and server send). */
+  validateResult?(method: string, result: unknown): void;
+}
 
 export interface PeerOptions {
   transport: RpcTransport;
- /**
- * Whether to log wire errors to stderr. Defaults to true. Disable in tests.
- */
-  debug?: boolean;
- /** Custom logger; defaults to `console.error`. */
-  logger?: (msg: string, err?: unknown) => void;
+  /**
+   * Whether to log wire errors to stderr. Defaults to true. Disable in tests.
+   */
+  debug?: boolean | undefined;
+  /** Custom logger; defaults to `console.error`. */
+  logger?: ((msg: string, err?: unknown) => void) | undefined;
+  /** Optional runtime payload validator used on every boundary crossing. */
+  validator?: RpcWireValidator | undefined;
 }
 
 /**
@@ -255,26 +267,19 @@ export class Peer {
   private readonly transport: RpcTransport;
   private readonly debug: boolean;
   private readonly log: (msg: string, err?: unknown) => void;
-  private readonly requestHandlers = new Map<
-    string,
-    RequestHandler<unknown, unknown>
-  >();
-  private readonly notificationHandlers = new Map<
-    string,
-    NotificationHandler<unknown>
-  >();
-  private readonly pending = new Map<
-    JsonRpcId,
-    { resolve: (v: unknown) => void; reject: (e: unknown) => void }
-  >();
+  private readonly requestHandlers = new Map<string, RequestHandler<unknown, unknown>>();
+  private readonly notificationHandlers = new Map<string, NotificationHandler<unknown>>();
+  private readonly pending = new Map<JsonRpcId, { resolve: (v: unknown) => void; reject: (e: unknown) => void; method: string }>();
   private nextId = 1;
   private closed = false;
- /** Public so tests can await the loop's termination. */
+  private validator: RpcWireValidator | undefined;
+  /** Public so tests can await the loop's termination. */
   readonly loopDone: Promise<void>;
 
   constructor(opts: PeerOptions) {
     this.transport = opts.transport;
     this.debug = opts.debug ?? false;
+    this.validator = opts.validator;
     this.log =
       opts.logger ??
       ((msg, err) => {
@@ -283,27 +288,35 @@ export class Peer {
     this.loopDone = this.runLoop();
   }
 
- /** Register a remote-call handler. Replaces any previous one for the method. */
+  /** Install/replace runtime payload validation (or clear it with undefined). */
+  setWireValidator(validator: RpcWireValidator | undefined): void {
+    this.validator = validator;
+  }
+
+  /** Register a remote-call handler. Replaces any previous one for the method. */
   onRequest<P, R>(method: string, handler: RequestHandler<P, R>): void {
     this.requestHandlers.set(method, handler as RequestHandler<unknown, unknown>);
   }
 
- /** Register a notification handler. */
+  /** Register a notification handler. */
   onNotification<P>(method: string, handler: NotificationHandler<P>): void {
-    this.notificationHandlers.set(
-      method,
-      handler as NotificationHandler<unknown>,
-    );
+    this.notificationHandlers.set(method, handler as NotificationHandler<unknown>);
   }
 
- /** Remove a registered handler (mainly for tests). */
+  /** Remove a registered handler (mainly for tests). */
   off(method: string): void {
     this.requestHandlers.delete(method);
     this.notificationHandlers.delete(method);
   }
 
- /** Send a request, await the response. */
+  /** Send a request, await the response. */
   async request<P, R>(method: string, params?: P): Promise<R> {
+    try {
+      this.validator?.validateRequestParams?.(method, params);
+    } catch (err) {
+      if (err instanceof RpcError) throw err;
+      throw new RpcError(ErrorCode.InvalidParams, err instanceof Error ? err.message : String(err));
+    }
     const id = this.allocId();
     const wire: JsonRpcRequest<P> = {
       jsonrpc: JSON_RPC_VERSION,
@@ -315,6 +328,7 @@ export class Peer {
       this.pending.set(id, {
         resolve: (v) => resolve(v as R),
         reject,
+        method,
       });
     });
     try {
@@ -332,8 +346,14 @@ export class Peer {
     return promise;
   }
 
- /** Send a one-way notification (no response expected). */
+  /** Send a one-way notification (no response expected). */
   async notify<P>(method: string, params?: P): Promise<void> {
+    try {
+      this.validator?.validateNotificationParams?.(method, params);
+    } catch (err) {
+      if (err instanceof RpcError) throw err;
+      throw new RpcError(ErrorCode.InvalidParams, err instanceof Error ? err.message : String(err));
+    }
     const wire: JsonRpcNotification<P> = {
       jsonrpc: JSON_RPC_VERSION,
       method,
@@ -342,7 +362,7 @@ export class Peer {
     await this.sendWire(wire);
   }
 
- /** Reject every pending request and stop the read loop. */
+  /** Reject every pending request and stop the read loop. */
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
@@ -351,20 +371,20 @@ export class Peer {
     this.pending.clear();
     await this.transport.close?.();
     await this.loopDone.catch(() => {
- /* swallow — already settled */
+      /* swallow — already settled */
     });
   }
 
- // ----- internals -----
+  // ----- internals -----
 
   private allocId(): JsonRpcId {
- // Avoid clashing with `null` reserved for "unknown id" error replies.
+    // Avoid clashing with `null` reserved for "unknown id" error replies.
     return this.nextId++;
   }
 
   private async sendWire(msg: JsonRpcMessage): Promise<void> {
     try {
-      await this.transport.write(JSON.stringify(msg) + "\n");
+      await this.transport.write(`${JSON.stringify(msg)}\n`);
     } catch (err) {
       this.log("write failed", err);
       throw err;
@@ -380,8 +400,8 @@ export class Peer {
           line = raw;
         } catch (err) {
           this.log("read failed", err);
- // Fatal read error — emit a parse error for any pending ids? We
- // don't know which ids; just close gracefully.
+          // Fatal read error — emit a parse error for any pending ids? We
+          // don't know which ids; just close gracefully.
           this.closed = true;
           const e = new RpcError(ErrorCode.InternalError, "transport read failed");
           for (const [, p] of this.pending) p.reject(e);
@@ -389,7 +409,7 @@ export class Peer {
           return;
         }
         if (line === null) {
- // Remote closed.
+          // Remote closed.
           this.closed = true;
           const e = new RpcError(ErrorCode.InternalError, "peer disconnected");
           for (const [, p] of this.pending) p.reject(e);
@@ -423,14 +443,22 @@ export class Peer {
     // Cheap pre-parse: responses and notifications never wait on the gate.
     // Parse cost here is trivial next to the per-line JSON.parse in handleLine.
     let isRequest = false;
-    let probe: { id?: unknown; method?: unknown; result?: unknown; error?: unknown } | undefined;
+    let probe:
+      | {
+          id?: unknown | undefined;
+          method?: unknown | undefined;
+          result?: unknown | undefined;
+          error?: unknown | undefined;
+        }
+      | undefined;
     try {
-      probe = JSON.parse(line) as { id?: unknown; method?: unknown; result?: unknown; error?: unknown };
-      isRequest =
-        typeof probe?.method === "string" &&
-        probe.id !== undefined &&
-        !("result" in probe) &&
-        !("error" in probe);
+      probe = JSON.parse(line) as {
+        id?: unknown | undefined;
+        method?: unknown | undefined;
+        result?: unknown | undefined;
+        error?: unknown | undefined;
+      };
+      isRequest = typeof probe?.method === "string" && probe.id !== undefined && !("result" in probe) && !("error" in probe);
     } catch {
       // Unparseable lines go straight through — handleLine emits the parse error.
     }
@@ -440,12 +468,9 @@ export class Peer {
     }
     if (this.dispatchInFlight >= this.dispatchHardCap) {
       const id = typeof probe?.id === "number" || typeof probe?.id === "string" ? probe.id : null;
-      void this.sendWire(
-        new RpcError(
-          ErrorCode.ServerBusy,
-          "server busy: too many in-flight requests",
-        ).toWire(id),
-      ).catch((err) => this.log("busy reply write failed", err));
+      void this.sendWire(new RpcError(ErrorCode.ServerBusy, "server busy: too many in-flight requests").toWire(id)).catch((err) =>
+        this.log("busy reply write failed", err),
+      );
       return;
     }
     this.dispatchInFlight += 1;
@@ -461,23 +486,19 @@ export class Peer {
     try {
       msg = JSON.parse(line) as JsonRpcMessage;
     } catch {
- // Parse error → reply with id:null per JSON-RPC 2.0.
+      // Parse error → reply with id:null per JSON-RPC 2.0.
       await this.sendWire(
-        new RpcError(
-          ErrorCode.ParseError,
-          "Parse error",
-          { line: line.length > 200 ? line.slice(0, 200) + "…" : line },
-        ).toWire(null),
+        new RpcError(ErrorCode.ParseError, "Parse error", {
+          line: line.length > 200 ? `${line.slice(0, 200)}…` : line,
+        }).toWire(null),
       );
       return;
     }
-    if (!msg || typeof msg !== "object" || (msg as { jsonrpc?: unknown }).jsonrpc !== JSON_RPC_VERSION) {
-      await this.sendWire(
-        new RpcError(ErrorCode.InvalidRequest, "Invalid Request").toWire(null),
-      );
+    if (!msg || typeof msg !== "object" || (msg as { jsonrpc?: unknown | undefined }).jsonrpc !== JSON_RPC_VERSION) {
+      await this.sendWire(new RpcError(ErrorCode.InvalidRequest, "Invalid Request").toWire(null));
       return;
     }
- // Response → resolve a pending request.
+    // Response → resolve a pending request.
     if ("result" in msg || "error" in msg) {
       const id = (msg as JsonRpcSuccess | JsonRpcError).id;
       if (id === null) return; // error reply for unknown request — nothing to do
@@ -488,56 +509,73 @@ export class Peer {
         const e = msg.error;
         pending.reject(new RpcError(e.code, e.message, e.data));
       } else {
+        try {
+          this.validator?.validateResult?.(pending.method, msg.result);
+        } catch (err) {
+          pending.reject(
+            err instanceof RpcError
+              ? err
+              : new RpcError(ErrorCode.InternalError, `invalid result for ${pending.method}: ${err instanceof Error ? err.message : String(err)}`),
+          );
+          return;
+        }
         pending.resolve(msg.result);
       }
       return;
     }
- // Request or notification (must have `method`).
+    // Request or notification (must have `method`).
     const m = msg as JsonRpcRequest | JsonRpcNotification;
     if (typeof m.method !== "string") {
       const id = "id" in m ? (m.id as JsonRpcId) : null;
-      await this.sendWire(
-        new RpcError(ErrorCode.InvalidRequest, "Invalid Request").toWire(id),
-      );
+      await this.sendWire(new RpcError(ErrorCode.InvalidRequest, "Invalid Request").toWire(id));
       return;
     }
     const ctx: RequestContext = {
       id: ("id" in m ? (m.id as JsonRpcId) : 0) as JsonRpcId,
     };
     if ("id" in m && m.id !== undefined) {
- // Incoming request → we must reply.
+      // Incoming request → we must reply.
       const handler = this.requestHandlers.get(m.method);
       if (!handler) {
-        await this.sendWire(
-          new RpcError(
-            ErrorCode.MethodNotFound,
-            `Method not found: ${m.method}`,
-          ).toWire(m.id),
-        );
+        await this.sendWire(new RpcError(ErrorCode.MethodNotFound, `Method not found: ${m.method}`).toWire(m.id));
         return;
       }
       try {
+        try {
+          this.validator?.validateRequestParams?.(m.method, m.params);
+        } catch (err) {
+          if (err instanceof RpcError) throw err;
+          throw new RpcError(ErrorCode.InvalidParams, err instanceof Error ? err.message : String(err));
+        }
         const result = await handler(m.params, ctx);
+        try {
+          this.validator?.validateResult?.(m.method, result);
+        } catch (err) {
+          throw new RpcError(ErrorCode.InternalError, `invalid result for ${m.method}: ${err instanceof Error ? err.message : String(err)}`);
+        }
         await this.sendWire({
           jsonrpc: JSON_RPC_VERSION,
           id: m.id,
           result,
         });
       } catch (err) {
-        const wire = err instanceof RpcError
-          ? err.toWire(m.id)
-          : new RpcError(
-              ErrorCode.InternalError,
-              err instanceof Error ? err.message : String(err),
-            ).toWire(m.id);
+        const wire =
+          err instanceof RpcError ? err.toWire(m.id) : new RpcError(ErrorCode.InternalError, err instanceof Error ? err.message : String(err)).toWire(m.id);
         await this.sendWire(wire);
       }
       return;
     }
- // Notification — no reply.
+    // Notification — no reply. Invalid payloads are rejected fail-soft:
+    // logged and dropped rather than handed to a handler.
     const handler = this.notificationHandlers.get(m.method);
     if (!handler) {
       this.log(`no notification handler for ${m.method}`);
+      return;
+    }
+    try {
+      this.validator?.validateNotificationParams?.(m.method, m.params);
+    } catch (err) {
+      this.log(`invalid notification ${m.method} rejected`, err);
       return;
     }
     try {
@@ -551,7 +589,7 @@ export class Peer {
 /** Stdline transport around `process.stdin` / `process.stdout`. */
 export class StdioTransport implements RpcTransport {
   private closed = false;
- /** Input hit EOF — buffered lines are still drained before readLine reports null. */
+  /** Input hit EOF — buffered lines are still drained before readLine reports null. */
   private inputEnded = false;
   private buffer = "";
   private waiter: ((line: string | null) => void) | null = null;
@@ -561,7 +599,7 @@ export class StdioTransport implements RpcTransport {
   constructor(
     private readonly input: NodeJS.ReadableStream = process.stdin,
     private readonly output: NodeJS.WriteStream = process.stdout,
-    inputLimits: { maxBufferedBytes?: number } = {},
+    inputLimits: { maxBufferedBytes?: number | undefined } = {},
   ) {
     this.maxBufferedInputBytes = inputLimits.maxBufferedBytes ?? 32 * 1024 * 1024;
     input.setEncoding?.("utf8");
@@ -575,11 +613,11 @@ export class StdioTransport implements RpcTransport {
   /** Bytes accepted by the stream but not yet flushed — the backpressure
    * signal `output.write` alone never surfaces. */
   private pendingWriteBytes = 0;
- /** A wedged client must not pin unbounded server memory: past the hard cap
-  * the transport closes as unhealthy rather than buffering forever. 32 MiB is
-  * far beyond any healthy burst (event streams flush in milliseconds). */
+  /** A wedged client must not pin unbounded server memory: past the hard cap
+   * the transport closes as unhealthy rather than buffering forever. 32 MiB is
+   * far beyond any healthy burst (event streams flush in milliseconds). */
   private readonly hardWriteCapBytes = 32 * 1024 * 1024;
- private drainWaiter: (() => void) | null = null;
+  private drainWaiter: (() => void) | null = null;
   /** Bytes currently retained in the incomplete-input buffer. A peer that
    * never terminates a JSONL record cannot grow daemon memory without bound. */
   private bufferedInputBytes = 0;
@@ -616,8 +654,8 @@ export class StdioTransport implements RpcTransport {
   }
 
   readLine(): Promise<string | null> {
- // Drain any complete line already in the buffer — even after close, so a
- // final piped batch of lines is fully processed before EOF is reported.
+    // Drain any complete line already in the buffer — even after close, so a
+    // final piped batch of lines is fully processed before EOF is reported.
     const nl = this.buffer.indexOf("\n");
     if (nl >= 0) {
       const line = this.buffer.slice(0, nl);
@@ -662,10 +700,10 @@ export class StdioTransport implements RpcTransport {
         this.bufferedInputBytes = Math.max(0, this.bufferedInputBytes - Buffer.byteLength(line) - 1);
         w(line);
       } else {
- // Push back into buffer for the next readLine call. The waiter slot
- // can only hold one pending line at a time, but the SDK contract is
- // one-line-at-a-time and that's enforced by the caller.
-        this.buffer = line + "\n" + this.buffer;
+        // Push back into buffer for the next readLine call. The waiter slot
+        // can only hold one pending line at a time, but the SDK contract is
+        // one-line-at-a-time and that's enforced by the caller.
+        this.buffer = `${line}\n${this.buffer}`;
       }
     }
     if (this.bufferedInputBytes > this.maxBufferedInputBytes) {
@@ -674,8 +712,8 @@ export class StdioTransport implements RpcTransport {
   }
 
   private handleClose(): void {
- // Mark EOF but keep the transport writable: the peer may still be
- // dispatching buffered lines whose responses must go out (one-shot pipes).
+    // Mark EOF but keep the transport writable: the peer may still be
+    // dispatching buffered lines whose responses must go out (one-shot pipes).
     this.inputEnded = true;
     const w = this.waiter;
     this.waiter = null;

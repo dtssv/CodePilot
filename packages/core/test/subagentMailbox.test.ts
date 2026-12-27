@@ -8,10 +8,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 
-import { createSubagentRunner } from "../src/subagent/subagent.js";
+import { createSubagentRunner } from "@codepilot/session/subagent/subagent.js";
 import { BackgroundSubagentRegistry, type SubagentMailbox } from "@codepilot/subagent/subagentJobs.js";
 import { executeSubagentInterrupt, executeSubagentSteer } from "@codepilot/subagent/subagentControl.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
 
 const tempHome = process.env.HOME ?? tmpdir();
@@ -20,9 +20,7 @@ function sse(payload: object): string {
   return `data: ${JSON.stringify(payload)}\n\n`;
 }
 
-async function fakeOpenAi(
-  decide: (call: number, body: string) => "tool" | "final",
-): Promise<{ server: Server; url: string; bodies: string[] }> {
+async function fakeOpenAi(decide: (call: number, body: string) => "tool" | "final"): Promise<{ server: Server; url: string; bodies: string[] }> {
   const bodies: string[] = [];
   let call = 0;
   const server = createServer((req, res) => {
@@ -34,35 +32,44 @@ async function fakeOpenAi(
       res.writeHead(200, { "Content-Type": "text/event-stream" });
       if (decide(call, body) === "tool") {
         res.end(
-          sse({
+          `${sse({
             id: "tool",
             object: "chat.completion.chunk",
-            choices: [{
-              index: 0,
-              delta: {
-                role: "assistant",
-                tool_calls: [{
-                  index: 0,
-                  id: `tc_${call}`,
-                  type: "function",
-                  function: { name: "probe_noop", arguments: "{}" },
-                }],
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  role: "assistant",
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: `tc_${call}`,
+                      type: "function",
+                      function: { name: "probe_noop", arguments: "{}" },
+                    },
+                  ],
+                },
+                finish_reason: "tool_calls",
               },
-              finish_reason: "tool_calls",
-            }],
-          }) + "data: [DONE]\n\n",
+            ],
+          })}data: [DONE]\n\n`,
         );
       } else {
         res.end(
-          sse({
+          `${sse({
             id: "final",
             object: "chat.completion.chunk",
-            choices: [{
-              index: 0,
-              delta: { role: "assistant", content: "### Findings\nmailbox observed" },
-              finish_reason: "stop",
-            }],
-          }) + "data: [DONE]\n\n",
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  role: "assistant",
+                  content: "### Findings\nmailbox observed",
+                },
+                finish_reason: "stop",
+              },
+            ],
+          })}data: [DONE]\n\n`,
         );
       }
     });
@@ -97,9 +104,7 @@ describe("background sub-agent mailbox", () => {
     const dir = mkdtempSync(join(tempHome, "submail-"));
     dirs.push(dir);
     // Loop tool calls until the steer text shows up in the request body, then finish.
-    const fake = await fakeOpenAi((call, body) =>
-      body.includes("use the blue pipeline") || call > 500 ? "final" : "tool",
-    );
+    const fake = await fakeOpenAi((call, body) => (body.includes("use the blue pipeline") || call > 500 ? "final" : "tool"));
     servers.push(fake.server);
     const registry = new ToolRegistry();
     registry.register({
@@ -110,8 +115,11 @@ describe("background sub-agent mailbox", () => {
       execute: async () => ({ content: "step done" }),
     });
     const runner = createSubagentRunner({
-
-      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
+      buildSystemPrompt: async () => ({
+        staticPrefix: "",
+        dynamicSuffix: "",
+        full: "",
+      }),
       cwd: dir,
       config: configFor(fake.url),
       model: "fake",
@@ -145,7 +153,13 @@ describe("background sub-agent mailbox", () => {
     const reg = new BackgroundSubagentRegistry();
     const mailbox: SubagentMailbox = { items: [] };
     let settle!: (v: { conclusion: string; steps: number; ok: boolean }) => void;
-    const done = new Promise<{ conclusion: string; steps: number; ok: boolean }>((r) => { settle = r; });
+    const done = new Promise<{
+      conclusion: string;
+      steps: number;
+      ok: boolean;
+    }>((r) => {
+      settle = r;
+    });
     reg.register({
       sessionId: "sub_x",
       objective: "obj",
@@ -183,7 +197,11 @@ describe("background sub-agent mailbox", () => {
 
   it("executeSubagentSteer explains team entries and reports successful delivery", async () => {
     const reg = new BackgroundSubagentRegistry();
-    const runningDone = new Promise<{ conclusion: string; steps: number; ok: boolean }>(() => undefined);
+    const runningDone = new Promise<{
+      conclusion: string;
+      steps: number;
+      ok: boolean;
+    }>(() => undefined);
     reg.register({
       sessionId: "sub_live",
       objective: "obj",
@@ -196,7 +214,11 @@ describe("background sub-agent mailbox", () => {
     expect(ok.isError).toBeFalsy();
     expect(ok.content).toContain("steered background sub-agent");
 
-    const teamDone = new Promise<{ conclusion: string; steps: number; ok: boolean }>(() => undefined);
+    const teamDone = new Promise<{
+      conclusion: string;
+      steps: number;
+      ok: boolean;
+    }>(() => undefined);
     reg.register({
       sessionId: "team_entry",
       objective: "team",
@@ -211,7 +233,11 @@ describe("background sub-agent mailbox", () => {
 
   it("executeSubagentInterrupt reports success and terminal/unknown states", async () => {
     const reg = new BackgroundSubagentRegistry();
-    const runningDone = new Promise<{ conclusion: string; steps: number; ok: boolean }>(() => undefined);
+    const runningDone = new Promise<{
+      conclusion: string;
+      steps: number;
+      ok: boolean;
+    }>(() => undefined);
     reg.register({
       sessionId: "sub_interrupt",
       objective: "obj",

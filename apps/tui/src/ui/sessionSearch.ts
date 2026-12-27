@@ -29,14 +29,23 @@ export function parseSearchQuery(query: string): ParsedSearchQuery {
     try {
       return { mode: "regex", tokens: [], regex: new RegExp(pattern, "i") };
     } catch (err) {
-      return { mode: "regex", tokens: [], regex: null, error: err instanceof Error ? err.message : String(err) };
+      return {
+        mode: "regex",
+        tokens: [],
+        regex: null,
+        error: err instanceof Error ? err.message : String(err),
+      };
     }
   }
   const tokens: { kind: "fuzzy" | "phrase"; value: string }[] = [];
   const re = /"([^"]+)"|(\S+)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(trimmed)) !== null) {
-    if (m[1] !== undefined) tokens.push({ kind: "phrase", value: m[1].toLowerCase().replace(/\s+/g, " ").trim() });
+    if (m[1] !== undefined)
+      tokens.push({
+        kind: "phrase",
+        value: m[1].toLowerCase().replace(/\s+/g, " ").trim(),
+      });
     else tokens.push({ kind: "fuzzy", value: m[2]!.toLowerCase() });
   }
   return { mode: "tokens", tokens, regex: null };
@@ -127,10 +136,7 @@ export function scoreSession(target: SessionSearchTarget, query: ParsedSearchQue
 /** Filter and rank sessions for the picker. With an empty query the input
  * order is preserved verbatim (the caller's same-cwd/recency grouping);
  * with a query, matches sort by score. */
-export function filterSessions<T extends SessionSearchTarget>(
-  sessions: readonly T[],
-  queryText: string,
-): { sessions: T[]; error?: string } {
+export function filterSessions<T extends SessionSearchTarget>(sessions: readonly T[], queryText: string): { sessions: T[]; error?: string } {
   const query = parseSearchQuery(queryText);
   if (query.mode === "tokens" && query.tokens.length === 0) return { sessions: [...sessions] };
   const scored: { s: T; score: number }[] = [];
@@ -139,5 +145,8 @@ export function filterSessions<T extends SessionSearchTarget>(
     if (score !== undefined) scored.push({ s, score });
   }
   scored.sort((a, b) => a.score - b.score);
-  return { sessions: scored.map((x) => x.s), ...(query.error ? { error: query.error } : {}) };
+  return {
+    sessions: scored.map((x) => x.s),
+    ...(query.error ? { error: query.error } : {}),
+  };
 }

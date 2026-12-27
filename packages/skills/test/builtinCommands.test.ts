@@ -7,11 +7,7 @@
 // filter advertising exactly the non-terminal-only commands.
 
 import { describe, expect, it } from "vitest";
-import {
-  BUILTIN_COMMANDS,
-  sharedBuiltinCommands,
-  type BuiltinCommand,
-} from "@codepilot/skills/builtinCommands.js";
+import { BUILTIN_COMMANDS, sharedBuiltinCommands, type BuiltinCommand } from "@codepilot/skills/builtinCommands.js";
 
 describe("built-in command catalog", () => {
   it("has a unique name for every command", () => {

@@ -11,7 +11,11 @@ describe("model truncation policy capabilities", () => {
         toolResults: { unit: "tokens", budget: 12_000, omission: "tail" },
       },
     });
-    expect(parsed.truncationPolicy?.toolResults).toEqual({ unit: "tokens", budget: 12_000, omission: "tail" });
+    expect(parsed.truncationPolicy?.toolResults).toEqual({
+      unit: "tokens",
+      budget: 12_000,
+      omission: "tail",
+    });
   });
 
   it("preserves the configured policy when catalog capabilities are refreshed", () => {
@@ -22,6 +26,10 @@ describe("model truncation policy capabilities", () => {
         toolResults: { unit: "tokens", budget: 12_000, omission: "middle" },
       },
     });
-    expect(resolved.truncationPolicy?.toolResults).toEqual({ unit: "tokens", budget: 12_000, omission: "middle" });
+    expect(resolved.truncationPolicy?.toolResults).toEqual({
+      unit: "tokens",
+      budget: 12_000,
+      omission: "middle",
+    });
   });
 });

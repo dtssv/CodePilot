@@ -42,7 +42,7 @@ export class BrowserWebSocketTransport implements RpcTransport {
     try {
       this.socket.close(1000, "client closing");
     } catch {
- /* already gone */
+      /* already gone */
     }
   }
 
@@ -85,13 +85,10 @@ export function waitForOpen(socket: WebSocket): Promise<void> {
     };
     const onFail = (): void => {
       cleanup();
- // The browser deliberately hides *why* a handshake failed (status code
- // included), so the message can only point at the usual causes.
+      // The browser deliberately hides *why* a handshake failed (status code
+      // included), so the message can only point at the usual causes.
       reject(
-        new Error(
-          "could not open the WebSocket — check that `codepilot serve --web` is " +
-            "running, that the token matches, and that this origin is allowed",
-        ),
+        new Error("could not open the WebSocket — check that `codepilot serve --web` is " + "running, that the token matches, and that this origin is allowed"),
       );
     };
     const cleanup = (): void => {

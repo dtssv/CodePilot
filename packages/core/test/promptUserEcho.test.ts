@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Session } from "../src/session/session.js";
+import { Session } from "@codepilot/session/session.js";
 import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 
@@ -96,9 +96,7 @@ describe("user message is surfaced before the model responds", () => {
     // Crucially, the transcript the agent sees + what gets persisted holds the
     // user message EXACTLY ONCE: the placeholder is notify-only (never pushed),
     // so the append-only JSONL stays single-line and replay yields no dup.
-    const persisted = (s as unknown as { events: Event[] }).events.filter(
-      (e) => e.type === "message" && e.role === "user",
-    );
+    const persisted = (s as unknown as { events: Event[] }).events.filter((e) => e.type === "message" && e.role === "user");
     expect(persisted).toHaveLength(1);
     expect((persisted[0] as Extract<Event, { type: "message" }>).id).toBe(last.id);
   });

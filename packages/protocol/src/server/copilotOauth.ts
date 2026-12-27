@@ -2,20 +2,14 @@
 // `start` hands back a user code + verification URL, `status` is polled by the
 // UI, `cancel` aborts. Copilot is a single provider, so one flow runs per daemon.
 
-import {
-  CopilotAuthError,
-  pollCopilotDeviceFlow,
-  startCopilotDeviceFlow,
-  type CopilotAuthResult,
-  type CopilotDeviceCode,
-} from "@codepilot/core";
+import { CopilotAuthError, pollCopilotDeviceFlow, startCopilotDeviceFlow, type CopilotAuthResult, type CopilotDeviceCode } from "@codepilot/core";
 import type { CopilotAuthSnapshot } from "./wireTypes.js";
 
 export type { CopilotAuthSnapshot, CopilotAuthState } from "./wireTypes.js";
 
 interface Entry extends CopilotAuthSnapshot {
-  controller?: AbortController;
-  running?: Promise<void>;
+  controller?: AbortController | undefined;
+  running?: Promise<void> | undefined;
 }
 
 /** One entry per daemon: the flow always targets the `copilot` provider. */
@@ -30,8 +24,8 @@ interface StartCopilotAuthOptions {
   /** Persists the minted token; injected so the handler owns config writes. */
   onToken: (accessToken: string) => Promise<void>;
   /** Optional callback receiving full auth metadata including expiry and refresh token. */
-  onAuthResult?: (result: CopilotAuthResult) => Promise<void>;
-  clientId?: string;
+  onAuthResult?: ((result: CopilotAuthResult) => Promise<void>) | undefined;
+  clientId?: string | undefined;
 }
 
 /**
@@ -39,9 +33,7 @@ interface StartCopilotAuthOptions {
  * token poll continues in the background so the UI can show the code right
  * away. `status` reports the outcome.
  */
-export async function startCopilotAuth(
-  opts: StartCopilotAuthOptions,
-): Promise<CopilotAuthSnapshot> {
+export async function startCopilotAuth(opts: StartCopilotAuthOptions): Promise<CopilotAuthSnapshot> {
   // A second start while one is pending just re-reports the live code.
   if (entry.state === "pending" && entry.userCode) return getCopilotAuthSnapshot();
   cancelCopilotAuth();
@@ -77,10 +69,8 @@ export async function startCopilotAuth(
     } catch (err) {
       if (entry !== next) return;
       // A cancel is not an error the UI should shout about.
-      const cancelled = err instanceof CopilotAuthError && err.code === "cancelled";
-      entry = cancelled
-        ? { state: "idle" }
-        : { state: "error", error: (err as Error).message };
+      const cancelled = err instanceof CopilotAuthError && (err as { code?: string }).code === "cancelled";
+      entry = cancelled ? { state: "idle" } : { state: "error", error: err instanceof Error ? err.message : String(err) };
     }
   })();
   // The poll outlives this request; a caller waiting on it would hang the RPC.

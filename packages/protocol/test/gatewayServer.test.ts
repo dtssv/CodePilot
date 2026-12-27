@@ -66,11 +66,7 @@ afterEach(async () => {
 
 async function harness(
   cfg: CodepilotConfig | undefined,
-  events: StreamEvent[] = [
-    { kind: "text_delta", messageId: "m", text: "hi" },
-    usage,
-    done,
-  ],
+  events: StreamEvent[] = [{ kind: "text_delta", messageId: "m", text: "hi" }, usage, done],
   failAfter?: number,
 ): Promise<Harness> {
   const logs = await mkdtemp(join(tmpdir(), "cp-gateway-"));
@@ -106,7 +102,10 @@ const chatBody = (extra: Record<string, unknown> = {}) => ({
 async function firstRecord(dir: string, timeoutMs = 2000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const records = await readUsage({ dir, now: Date.parse("2026-11-20T04:00:00.000Z") });
+    const records = await readUsage({
+      dir,
+      now: Date.parse("2026-11-20T04:00:00.000Z"),
+    });
     if (records.length > 0) return records[0];
     await new Promise((r) => setTimeout(r, 10));
   }
@@ -116,7 +115,10 @@ async function firstRecord(dir: string, timeoutMs = 2000) {
 describe("gateway server", () => {
   it("declines paths it does not own so the caller can fall through", async () => {
     const h = await harness(config());
-    const res = await fetch(`${h.url}/somewhere-else`, { method: "POST", body: "{}" });
+    const res = await fetch(`${h.url}/somewhere-else`, {
+      method: "POST",
+      body: "{}",
+    });
     expect(res.status).toBe(426);
     expect(await res.text()).toContain("requires upgrade");
   });
@@ -152,7 +154,10 @@ describe("gateway server", () => {
 
   it("rejects a body that is not JSON", async () => {
     const h = await harness(config());
-    const res = await fetch(`${h.url}/v1/gateway`, { method: "POST", body: "not json" });
+    const res = await fetch(`${h.url}/v1/gateway`, {
+      method: "POST",
+      body: "not json",
+    });
     expect(res.status).toBe(400);
     const body = (await res.json()) as { error: { type: string } };
     expect(body.error.type).toBe("invalid_request_error");
@@ -160,7 +165,9 @@ describe("gateway server", () => {
 
   it("requires a token once one is configured", async () => {
     const h = await harness(
-      config({ tokens: [{ id: "t1", hash: HASH, createdAt: "2026-01-01T00:00:00.000Z" }] }),
+      config({
+        tokens: [{ id: "t1", hash: HASH, createdAt: "2026-01-01T00:00:00.000Z" }],
+      }),
     );
     const none = await fetch(`${h.url}/v1/gateway`, {
       method: "POST",
@@ -186,7 +193,9 @@ describe("gateway server", () => {
 
   it("accepts x-api-key, which is what Anthropic SDKs send", async () => {
     const h = await harness(
-      config({ tokens: [{ id: "t1", hash: HASH, createdAt: "2026-01-01T00:00:00.000Z" }] }),
+      config({
+        tokens: [{ id: "t1", hash: HASH, createdAt: "2026-01-01T00:00:00.000Z" }],
+      }),
     );
     const res = await fetch(`${h.url}/v1/gateway`, {
       method: "POST",
@@ -195,7 +204,11 @@ describe("gateway server", () => {
         "content-type": "application/json",
         "x-codepilot-dialect": "anthropic",
       },
-      body: JSON.stringify({ model: "openai/gpt-x", max_tokens: 32, messages: [] }),
+      body: JSON.stringify({
+        model: "openai/gpt-x",
+        max_tokens: 32,
+        messages: [],
+      }),
     });
     expect(res.status).toBe(200);
     await res.text();
@@ -206,20 +219,34 @@ describe("gateway server", () => {
     const h = await harness(
       config({
         tokens: [
-          { id: "t1", hash: HASH, createdAt: "2026-01-01T00:00:00.000Z", expiresAt: past },
+          {
+            id: "t1",
+            hash: HASH,
+            createdAt: "2026-01-01T00:00:00.000Z",
+            expiresAt: past,
+          },
           // A live token keeps the gateway in "auth required" mode, so the
           // expired one is rejected instead of falling back to loopback-free.
-          { id: "t2", hash: `sha256:${"a".repeat(64)}`, createdAt: "2026-01-01T00:00:00.000Z" },
+          {
+            id: "t2",
+            hash: `sha256:${"a".repeat(64)}`,
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
         ],
       }),
     );
     const res = await fetch(`${h.url}/v1/gateway`, {
       method: "POST",
-      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+      headers: {
+        authorization: `Bearer ${TOKEN}`,
+        "content-type": "application/json",
+      },
       body: JSON.stringify(chatBody()),
     });
     expect(res.status).toBe(401);
-    const body = (await res.json()) as { error: { type: string; message: string } };
+    const body = (await res.json()) as {
+      error: { type: string; message: string };
+    };
     expect(body.error.type).toBe("authentication_error");
     expect(body.error.message).toMatch(/expired/);
   });
@@ -228,12 +255,22 @@ describe("gateway server", () => {
     const future = new Date(Date.now() + 60_000).toISOString();
     const h = await harness(
       config({
-        tokens: [{ id: "t1", hash: HASH, createdAt: "2026-01-01T00:00:00.000Z", expiresAt: future }],
+        tokens: [
+          {
+            id: "t1",
+            hash: HASH,
+            createdAt: "2026-01-01T00:00:00.000Z",
+            expiresAt: future,
+          },
+        ],
       }),
     );
     const res = await fetch(`${h.url}/v1/gateway`, {
       method: "POST",
-      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+      headers: {
+        authorization: `Bearer ${TOKEN}`,
+        "content-type": "application/json",
+      },
       body: JSON.stringify(chatBody()),
     });
     expect(res.status).toBe(200);
@@ -244,7 +281,14 @@ describe("gateway server", () => {
     const past = new Date(Date.now() - 60_000).toISOString();
     const h = await harness(
       config({
-        tokens: [{ id: "t1", hash: HASH, createdAt: "2026-01-01T00:00:00.000Z", expiresAt: past }],
+        tokens: [
+          {
+            id: "t1",
+            hash: HASH,
+            createdAt: "2026-01-01T00:00:00.000Z",
+            expiresAt: past,
+          },
+        ],
       }),
     );
     // No live token ⇒ the no-token rule applies: local calls need no bearer,
@@ -328,11 +372,7 @@ describe("gateway server", () => {
   });
 
   it("records an upstream failure as not-ok without echoing its message", async () => {
-    const h = await harness(
-      config(),
-      [{ kind: "text_delta", messageId: "m", text: "partial" }, usage, done],
-      1,
-    );
+    const h = await harness(config(), [{ kind: "text_delta", messageId: "m", text: "partial" }, usage, done], 1);
     const res = await fetch(`${h.url}/v1/gateway`, {
       method: "POST",
       body: JSON.stringify(chatBody({ stream: true })),
@@ -387,12 +427,19 @@ describe("gateway server", () => {
     await res.text();
 
     const rec = await firstRecord(logs);
-    expect(rec).toMatchObject({ ok: false, err: "upstream", p: "openai", m: "gpt-x" });
+    expect(rec).toMatchObject({
+      ok: false,
+      err: "upstream",
+      p: "openai",
+      m: "gpt-x",
+    });
   });
 
   it("records a failed call when the token is missing", async () => {
     const h = await harness(
-      config({ tokens: [{ id: "t1", hash: HASH, createdAt: "2026-01-01T00:00:00.000Z" }] }),
+      config({
+        tokens: [{ id: "t1", hash: HASH, createdAt: "2026-01-01T00:00:00.000Z" }],
+      }),
     );
     const res = await fetch(`${h.url}/v1/gateway`, {
       method: "POST",
@@ -411,19 +458,31 @@ describe("gateway server", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       object: string;
-      data: { id: string; object: string; type: string; created: number; owned_by: string }[];
+      data: {
+        id: string;
+        object: string;
+        type: string;
+        created: number;
+        owned_by: string;
+      }[];
     };
     expect(body.object).toBe("list");
     expect(body.data.map((m) => m.id)).toContain("openai/gpt-x");
     // Both vendor shapes ride on one entry: OpenAI reads `object`/`created`,
     // Anthropic reads `type`/`created_at`.
-    expect(body.data[0]).toMatchObject({ object: "model", type: "model", owned_by: "openai" });
+    expect(body.data[0]).toMatchObject({
+      object: "model",
+      type: "model",
+      owned_by: "openai",
+    });
     expect(typeof body.data[0]!.created).toBe("number");
   });
 
   it("gates the model list behind the same tokens as the endpoint", async () => {
     const h = await harness(
-      config({ tokens: [{ id: "t1", hash: HASH, createdAt: "2026-01-01T00:00:00.000Z" }] }),
+      config({
+        tokens: [{ id: "t1", hash: HASH, createdAt: "2026-01-01T00:00:00.000Z" }],
+      }),
     );
     const none = await fetch(`${h.url}/v1/models`);
     expect(none.status).toBe(401);
@@ -437,7 +496,10 @@ describe("gateway server", () => {
 
   it("refuses non-GET on the model list and answers JSON when disabled", async () => {
     const h = await harness(config());
-    const post = await fetch(`${h.url}/v1/models`, { method: "POST", body: "{}" });
+    const post = await fetch(`${h.url}/v1/models`, {
+      method: "POST",
+      body: "{}",
+    });
     expect(post.status).toBe(405);
     expect(post.headers.get("content-type")).toContain("application/json");
     await post.text();

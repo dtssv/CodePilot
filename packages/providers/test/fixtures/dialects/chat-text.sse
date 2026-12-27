@@ -1,0 +1,6 @@
+data: {"id":"chatcmpl_1","choices":[{"delta":{"content":"hello"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl_1","choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":4}}}
+
+data: [DONE]
+

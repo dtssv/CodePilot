@@ -12,8 +12,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { taskTool, type SubagentRunSpec, type SubagentRunResult } from "@codepilot/subagent/task.js";
-import { createSubagentRunner } from "../src/subagent/subagent.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { createSubagentRunner } from "@codepilot/session/subagent/subagent.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import type { Event, CodepilotConfig } from "../src/types.js";
 
 const tempHome = process.env.HOME ?? tmpdir();
@@ -48,19 +48,23 @@ function ctxWith(events: Event[]) {
 }
 
 function resetTool() {
-  taskTool._sem = undefined;
-  taskTool._spawned = 0;
+  taskTool.admission = undefined;
+
   taskTool._runSeq = 0;
 }
 
 describe("task tool — context fork (spec wiring)", () => {
-  it("threads context:\"fork\" and fork_max_tokens into the spec", async () => {
+  it('threads context:"fork" and fork_max_tokens into the spec', async () => {
     const mock = makeMockRunner();
     taskTool.runner = mock.runner;
     resetTool();
     const events: Event[] = [];
     await taskTool.execute(
-      { objective: "use the context", context: "fork", fork_max_tokens: 8000 } as never,
+      {
+        objective: "use the context",
+        context: "fork",
+        fork_max_tokens: 8000,
+      } as never,
       ctxWith(events) as never,
     );
     expect(mock.specs).toHaveLength(1);
@@ -77,13 +81,17 @@ describe("task tool — context fork (spec wiring)", () => {
     expect(mock.specs[0]!.context).toBeUndefined();
   });
 
-  it("rejects context:\"fork\" together with continue_session_id", async () => {
+  it('rejects context:"fork" together with continue_session_id', async () => {
     const mock = makeMockRunner();
     taskTool.runner = mock.runner;
     resetTool();
     const events: Event[] = [];
     const r = await taskTool.execute(
-      { objective: "x", context: "fork", continue_session_id: "sub_abc" } as never,
+      {
+        objective: "x",
+        context: "fork",
+        continue_session_id: "sub_abc",
+      } as never,
       ctxWith(events) as never,
     );
     expect(r.isError).toBe(true);
@@ -107,7 +115,7 @@ function fakeModel(reply: string): Promise<{ server: Server; url: string; bodies
       res.writeHead(200, { "Content-Type": "text/event-stream" });
       const chunk = (delta: object, finish: string | null): string =>
         `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
-      res.end(chunk({ role: "assistant", content: reply }, null) + chunk({}, "stop") + "data: [DONE]\n\n");
+      res.end(`${chunk({ role: "assistant", content: reply }, null) + chunk({}, "stop")}data: [DONE]\n\n`);
     });
   });
   return new Promise((done) =>
@@ -143,8 +151,11 @@ describe("sub-agent context fork (provider messages)", () => {
       smallModel: "fake",
     } as unknown as CodepilotConfig;
     return createSubagentRunner({
-
-      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
+      buildSystemPrompt: async () => ({
+        staticPrefix: "",
+        dynamicSuffix: "",
+        full: "",
+      }),
       cwd: dir,
       config,
       model: "fake",
@@ -172,8 +183,15 @@ describe("sub-agent context fork (provider messages)", () => {
   it("fork seeds the parent prefix AND keeps the task + footer", async () => {
     const before = bodies.length;
     const runner = makeRunner(parentHistory);
-    await runner.run({ objective: "use alpha", cwd: dir, ownerId: "sub_fork_1", context: "fork" });
-    const body = bodies[before] as { messages: Array<{ role: string; content: unknown }> };
+    await runner.run({
+      objective: "use alpha",
+      cwd: dir,
+      ownerId: "sub_fork_1",
+      context: "fork",
+    });
+    const body = bodies[before] as {
+      messages: Array<{ role: string; content: unknown }>;
+    };
     const all = JSON.stringify(body.messages);
     // The parent's prior content is inherited…
     expect(all).toMatch(/PARENT_MARKER_read file alpha.ts/);
@@ -188,8 +206,14 @@ describe("sub-agent context fork (provider messages)", () => {
   it("fresh (no context) does NOT seed the parent prefix", async () => {
     const before = bodies.length;
     const runner = makeRunner(parentHistory);
-    await runner.run({ objective: "standalone", cwd: dir, ownerId: "sub_fresh_1" });
-    const body = bodies[before] as { messages: Array<{ role: string; content: unknown }> };
+    await runner.run({
+      objective: "standalone",
+      cwd: dir,
+      ownerId: "sub_fresh_1",
+    });
+    const body = bodies[before] as {
+      messages: Array<{ role: string; content: unknown }>;
+    };
     const all = JSON.stringify(body.messages);
     expect(all).not.toMatch(/PARENT_MARKER_read file alpha.ts/);
     expect(all).toMatch(/standalone/);

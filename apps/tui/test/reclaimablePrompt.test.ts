@@ -9,7 +9,10 @@ function user(id: string, text: string, steer = false): Row {
   return { kind: "user", id, text, ...(steer ? { steer: true as const } : {}) };
 }
 function assistant(): Row {
-  return { kind: "assistant", msg: { role: "assistant", text: "hi", blocks: [] } as never };
+  return {
+    kind: "assistant",
+    msg: { role: "assistant", text: "hi", blocks: [] } as never,
+  };
 }
 function tool(): Row {
   return { kind: "tool", tool: { name: "bash" } as never };

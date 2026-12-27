@@ -9,12 +9,20 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@codepilot/core", () => ({
   GoalLoopDriver: class {
-    record(): boolean { return true; }
-    queue(): { accepted: true; running: boolean } { return { accepted: true, running: false }; }
+    record(): boolean {
+      return true;
+    }
+    queue(): { accepted: true; running: boolean } {
+      return { accepted: true, running: false };
+    }
     maybeStart(): void {}
     discard(): void {}
-    isActive(): boolean { return false; }
-    hasPending(): boolean { return false; }
+    isActive(): boolean {
+      return false;
+    }
+    hasPending(): boolean {
+      return false;
+    }
   },
   startCopilotDeviceFlow: mocks.start,
   pollCopilotDeviceFlow: mocks.poll,
@@ -29,11 +37,7 @@ vi.mock("@codepilot/core", () => ({
 }));
 
 import { CopilotAuthError } from "@codepilot/core";
-import {
-  cancelCopilotAuth,
-  getCopilotAuthSnapshot,
-  startCopilotAuth,
-} from "../src/server/copilotOauth.js";
+import { cancelCopilotAuth, getCopilotAuthSnapshot, startCopilotAuth } from "../src/server/copilotOauth.js";
 
 const CODE = {
   deviceCode: "device-secret",
@@ -99,7 +103,10 @@ describe("startCopilotAuth", () => {
 
     const snapshot = await startCopilotAuth({ onToken: vi.fn() });
 
-    expect(snapshot).toEqual({ state: "error", error: "GitHub is unreachable" });
+    expect(snapshot).toEqual({
+      state: "error",
+      error: "GitHub is unreachable",
+    });
     expect(mocks.poll).not.toHaveBeenCalled();
   });
 
@@ -115,7 +122,10 @@ describe("startCopilotAuth", () => {
 
   it("reports a failed token persist so the UI does not claim success", async () => {
     mocks.start.mockResolvedValue(CODE);
-    mocks.poll.mockResolvedValue({ accessToken: "gho_test", tokenType: "bearer" });
+    mocks.poll.mockResolvedValue({
+      accessToken: "gho_test",
+      tokenType: "bearer",
+    });
 
     await startCopilotAuth({
       onToken: async () => {
@@ -134,11 +144,7 @@ describe("cancelCopilotAuth", () => {
     mocks.poll.mockImplementation(
       (_code: unknown, opts: { signal: AbortSignal }) =>
         new Promise((_, reject) => {
-          opts.signal.addEventListener(
-            "abort",
-            () => reject(new CopilotAuthError("Copilot authorization cancelled", "cancelled")),
-            { once: true },
-          );
+          opts.signal.addEventListener("abort", () => reject(new CopilotAuthError("Copilot authorization cancelled", "cancelled")), { once: true });
         }),
     );
 

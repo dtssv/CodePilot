@@ -52,12 +52,7 @@ export class FauxProvider implements ChatProvider {
     if (step === undefined) {
       this.extraCalls += 1;
     }
-    const reply: FauxReply =
-      step === undefined
-        ? { text: "" }
-        : typeof step === "function"
-          ? step(opts, callIndex)
-          : step;
+    const reply: FauxReply = step === undefined ? { text: "" } : typeof step === "function" ? step(opts, callIndex) : step;
     const messageId = `faux_m${callIndex}`;
     if (reply.error) {
       yield { kind: "error", message: reply.error };
@@ -81,9 +76,15 @@ export class FauxProvider implements ChatProvider {
     }
     yield {
       kind: "usage",
-      usage: { input: reply.inputTokens ?? 100, output: reply.outputTokens ?? 20 },
+      usage: {
+        input: reply.inputTokens ?? 100,
+        output: reply.outputTokens ?? 20,
+      },
     };
-    yield { kind: "done", finishReason: reply.toolCalls?.length ? "tool_use" : "stop" };
+    yield {
+      kind: "done",
+      finishReason: reply.toolCalls?.length ? "tool_use" : "stop",
+    };
   }
 }
 

@@ -8,26 +8,22 @@
 import type { SubagentRunner } from "./task.js";
 
 interface WorkerStartOptions {
-  agent?: string;
-  model?: string;
-}
-
-interface WorkerAskResult {
-  value: unknown;
+  agent?: string | undefined;
+  model?: string | undefined;
 }
 
 interface WorkerState {
   id: string;
   cwd: string;
-  agentType?: string;
-  model?: string;
+  agentType?: string | undefined;
+  model?: string | undefined;
   depth: number;
-  sessionId?: string;
+  sessionId?: string | undefined;
   closed: boolean;
   /** FIFO chain: asks serialize so the worker's transcript order matches
    * invocation order even under Promise.all fan-in from the script. */
   queue: Promise<unknown>;
-  abort?: AbortController;
+  abort?: AbortController | undefined;
 }
 
 /** Parse a schema-bound conclusion the same way agent() does: the runner
@@ -50,6 +46,7 @@ interface CodeModeWorkerRegistry {
 
 export function createWorkerRegistry(
   getRunner: () => SubagentRunner | undefined,
+  getAdmission?: () => import("./subagentAdmission.js").SubagentAdmission | undefined,
 ): CodeModeWorkerRegistry {
   const workers = new Map<string, WorkerState>();
   let seq = 0;
@@ -66,25 +63,39 @@ export function createWorkerRegistry(
     if (w.closed) throw new Error("agents: worker is closed");
     const controller = new AbortController();
     w.abort = controller;
+    const admission = getAdmission?.();
+    const admitted = admission?.admit({
+      via: "code_mode",
+      count: 1,
+      depth: Math.max(0, w.depth - 1),
+      atomic: true,
+      signal: controller.signal,
+    });
+    if (admitted && !admitted.ok) throw new Error(admitted.reason);
     try {
       const first = w.sessionId === undefined;
-      const res = await runner.run({
-        objective: first ? prompt : "",
-        cwd: w.cwd,
-        ...(w.agentType ? { agentType: w.agentType } : {}),
-        ...(w.model ? { model: w.model } : {}),
-        ...(schema ? { outputSchema: schema } : {}),
-        depth: w.depth,
-        signal: controller.signal,
-        ...(first
-          ? {}
-          : { resumeSessionId: w.sessionId, continueText: prompt }),
-      });
+      const run = () =>
+        runner.run({
+          objective: first ? prompt : "",
+          cwd: w.cwd,
+          ...(w.agentType ? { agentType: w.agentType } : {}),
+          ...(w.model ? { model: w.model } : {}),
+          ...(schema ? { outputSchema: schema } : {}),
+          depth: w.depth,
+          signal: controller.signal,
+          ...(first ? {} : { resumeSessionId: w.sessionId, continueText: prompt }),
+        });
+      const res = admission
+        ? await admission.semaphore.withPermit(run, {
+            signal: controller.signal,
+          })
+        : await run();
       if (!res.sessionId && first) throw new Error("agents: worker run produced no session id");
       if (first) w.sessionId = res.sessionId;
       if (!res.ok) throw new Error("agents: worker turn finished without a usable result");
       return parseConclusion(res.conclusion, schema !== undefined);
     } finally {
+      if (admitted?.ok) admitted.lease.release();
       if (w.abort === controller) w.abort = undefined;
     }
   }

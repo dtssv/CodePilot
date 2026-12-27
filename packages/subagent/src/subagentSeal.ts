@@ -3,10 +3,9 @@
 // never replays a dangling call.
 
 import type { Event } from "@codepilot/contracts/events.js";
-import { INTERRUPTED_RESULT, INTERRUPTED_SAFE_RESULT } from "@codepilot/agentloop/agent-messages.js";
-import { STREAM_INTERRUPTED_CALL } from "@codepilot/agentloop/agent-resume.js";
-import type { ToolReplayPolicy } from "@codepilot/toolkernel/types.js";
-
+import { INTERRUPTED_RESULT, INTERRUPTED_SAFE_RESULT } from "@codepilot/agentloop/agentMessages.js";
+import { STREAM_INTERRUPTED_CALL } from "@codepilot/agentloop/agentResume.js";
+import type { ToolReplayPolicy } from "@codepilot/kernel/types.js";
 
 /**
  * Decide the PermissionEngine a sub-agent runs under: a fresh independent
@@ -49,11 +48,7 @@ export function sealUnansweredToolCallsDetailed(
       type: "tool_result",
       toolCallId: id,
       name,
-      content: began
-        ? replaySafe
-          ? INTERRUPTED_SAFE_RESULT
-          : INTERRUPTED_RESULT
-        : STREAM_INTERRUPTED_CALL,
+      content: began ? (replaySafe ? INTERRUPTED_SAFE_RESULT : INTERRUPTED_RESULT) : STREAM_INTERRUPTED_CALL,
       isError: true,
       error: began
         ? replaySafe

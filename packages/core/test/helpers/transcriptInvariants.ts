@@ -3,6 +3,7 @@
 // died — if one breaks, recovery logic downstream is reasoning about a lie.
 
 import type { Event } from "../../src/types.js";
+import { hashVolatileText } from "@codepilot/system-prompt";
 
 export interface InvariantViolation {
   invariant: string;
@@ -29,6 +30,15 @@ export function transcriptViolations(events: readonly Event[]): InvariantViolati
       v("chain-order", `${nodeId} chains to ${treeParent}, which does not appear earlier`);
     }
     seen.add(nodeId);
+  }
+
+  for (const e of events) {
+    if (e.type !== "context_injection") continue;
+    const text = (e as { text?: unknown }).text;
+    const hash = (e as { hash?: unknown }).hash;
+    if (typeof text !== "string" || typeof hash !== "string" || hash !== hashVolatileText(text)) {
+      v("injection-hash", `context_injection hash does not match its text`);
+    }
   }
 
   // 2. Input uniqueness: the same user message id never appears twice, and no
@@ -96,12 +106,7 @@ export function unansweredAfterReconcile(events: readonly Event[]): string[] {
   }
   // A superseded raw call legitimately has no model-visible pairing.
   for (const e of events) {
-    if (
-      e.type === "tool_invocation" &&
-      e.phase === "finished" &&
-      e.parentToolCallId === undefined &&
-      e.error?.code === "superseded"
-    ) {
+    if (e.type === "tool_invocation" && e.phase === "finished" && e.parentToolCallId === undefined && e.error?.code === "superseded") {
       calls.delete(e.invocationId);
     }
   }

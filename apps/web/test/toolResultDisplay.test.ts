@@ -2,12 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { formatInput, shellCommandText } from "../src/components/transcript/Steps.js";
 import type { ToolRow } from "../src/state/rows.js";
-import {
-  classifyInterruptedResult,
-  collapseStructuredReport,
-  formatToolResultForDisplay,
-  interruptedResultKey,
-} from "../src/state/toolResultDisplay.js";
+import { classifyInterruptedResult, collapseStructuredReport, formatToolResultForDisplay, interruptedResultKey } from "../src/state/toolResultDisplay.js";
 
 const identity = (k: string) => k;
 
@@ -20,16 +15,13 @@ describe("classifyInterruptedResult", () => {
   });
 
   it("detects not-started seal", () => {
-    const body =
-      "[interrupted: the turn was cut off before this tool started running, so it had no effect. " +
-      "It is safe to re-issue the call.]";
+    const body = "[interrupted: the turn was cut off before this tool started running, so it had no effect. " + "It is safe to re-issue the call.]";
     expect(classifyInterruptedResult(body)).toBe("not_started");
   });
 
   it("detects steer-skipped seal", () => {
     const body =
-      "[interrupted: a user message was injected before this tool started, so it had no effect. " +
-      "It is safe to re-issue the call if still needed.]";
+      "[interrupted: a user message was injected before this tool started, so it had no effect. " + "It is safe to re-issue the call if still needed.]";
     expect(classifyInterruptedResult(body)).toBe("steer_skipped");
   });
 
@@ -47,10 +39,11 @@ describe("classifyInterruptedResult", () => {
 describe("formatToolResultForDisplay", () => {
   it("localizes invalid-arguments wrapper and keeps issue lines", () => {
     const raw =
-      "invalid arguments for tool bash:\n" +
-      "  - timeout: Number must be less than or equal to 600000\n" +
-      "Fix the arguments and call the tool again.";
-    const d = formatToolResultForDisplay(raw, { status: "error", translate: identity });
+      "invalid arguments for tool bash:\n" + "  - timeout: Number must be less than or equal to 600000\n" + "Fix the arguments and call the tool again.";
+    const d = formatToolResultForDisplay(raw, {
+      status: "error",
+      translate: identity,
+    });
     expect(d.kind).toBe("harness_error");
     expect(d.labelKey).toBe("error");
     expect(d.text).toContain("Invalid arguments for tool $TOOL:".replace("$TOOL", "bash"));
@@ -77,17 +70,19 @@ describe("formatToolResultForDisplay", () => {
     const raw =
       'apply failed (no files written): packages/core/src/providers/copilot.ts hunk #1: hunk did not apply: context/removed lines not found. Expected: ["const COPILOT_TOKEN_URL=[REDACTED]","const COPILOT_BASE_URL = \\"https://api.githubcopilot.com\\";"]…\n' +
       "Closest in file:\n" +
-      'const COPILOT_TOKEN_URL=[REDACTED];\n' +
+      "const COPILOT_TOKEN_URL=[REDACTED];\n" +
       'const COPILOT_BASE_URL = "https://api.githubcopilot.com";';
     const zh = (k: string) =>
       ({
         "apply failed (no files written): $1": "应用失败（未写入文件）：$1",
         "$PATH hunk #$N: $DETAIL": "$PATH hunk #$N：$DETAIL",
-        "hunk did not apply: context/removed lines not found. Expected: $1":
-          "hunk 未应用：找不到上下文/删除行。期望：$1",
+        "hunk did not apply: context/removed lines not found. Expected: $1": "hunk 未应用：找不到上下文/删除行。期望：$1",
         "Closest in file:": "文件中最接近的内容：",
       })[k] ?? k;
-    const d = formatToolResultForDisplay(raw, { status: "error", translate: zh });
+    const d = formatToolResultForDisplay(raw, {
+      status: "error",
+      translate: zh,
+    });
     expect(d.kind).toBe("harness_error");
     expect(d.text).toContain("应用失败（未写入文件）：");
     expect(d.text).toContain("hunk 未应用：找不到上下文/删除行。期望：");
@@ -96,25 +91,26 @@ describe("formatToolResultForDisplay", () => {
   });
 
   it("localizes edit_file identical search/replace", () => {
-    const raw =
-      "edit_file failed (validate): edit #1 validate: search and replace are identical — no changes to apply. No changes were written.";
+    const raw = "edit_file failed (validate): edit #1 validate: search and replace are identical — no changes to apply. No changes were written.";
     const zh = (k: string) =>
       ({
-        "edit_file failed ($STRATEGY): $DETAIL. No changes were written.":
-          "edit_file 失败（$STRATEGY）：$DETAIL。未写入任何更改。",
+        "edit_file failed ($STRATEGY): $DETAIL. No changes were written.": "edit_file 失败（$STRATEGY）：$DETAIL。未写入任何更改。",
         "edit #$N $STRATEGY: $DETAIL": "编辑 #$N $STRATEGY：$DETAIL",
-        "search and replace are identical — no changes to apply":
-          "search 与 replace 相同 — 没有可应用的更改",
+        "search and replace are identical — no changes to apply": "search 与 replace 相同 — 没有可应用的更改",
       })[k] ?? k;
-    const d = formatToolResultForDisplay(raw, { status: "error", translate: zh });
+    const d = formatToolResultForDisplay(raw, {
+      status: "error",
+      translate: zh,
+    });
     expect(d.kind).toBe("harness_error");
-    expect(d.text).toBe(
-      "edit_file 失败（validate）：编辑 #1 validate：search 与 replace 相同 — 没有可应用的更改。未写入任何更改。",
-    );
+    expect(d.text).toBe("edit_file 失败（validate）：编辑 #1 validate：search 与 replace 相同 — 没有可应用的更改。未写入任何更改。");
   });
 
   it("passes through ordinary output", () => {
-    const d = formatToolResultForDisplay("exit 0\nok", { status: "ok", translate: identity });
+    const d = formatToolResultForDisplay("exit 0\nok", {
+      status: "ok",
+      translate: identity,
+    });
     expect(d.kind).toBe("raw");
     expect(d.text).toBe("exit 0\nok");
   });
@@ -155,7 +151,11 @@ describe("formatToolResultForDisplay", () => {
   it("leaves a JSON file read verbatim — only task/team reports are flattened", () => {
     const raw = '```json\n{ "repo": "x", "a": 1 }\n```';
     expect(
-      formatToolResultForDisplay(raw, { status: "ok", translate: identity, toolName: "read_file" }).text,
+      formatToolResultForDisplay(raw, {
+        status: "ok",
+        translate: identity,
+        toolName: "read_file",
+      }).text,
     ).toBe(raw);
     expect(collapseStructuredReport("plain prose, no braces")).toBe("plain prose, no braces");
   });
@@ -174,7 +174,11 @@ describe("formatToolResultForDisplay", () => {
       '      "name": "loop",',
       "      [... 139,330 chars omitted; full output in artifact art_3eba9957",
     ].join("\n");
-    const out = formatToolResultForDisplay(raw, { status: "ok", translate: identity, toolName: "task" }).text;
+    const out = formatToolResultForDisplay(raw, {
+      status: "ok",
+      translate: identity,
+      toolName: "task",
+    }).text;
     expect(out).toContain("repo: alpha");
     expect(out).toContain("name: loop");
     expect(out).toContain("dimensions:");
@@ -188,11 +192,12 @@ describe("formatToolResultForDisplay", () => {
     const unread =
       "fs_guard: refusing to modify D:\\workspace\\app\\LoopStatus.java — you have not read it in this session. " +
       "Call read_file on it first so your edit is based on its actual current contents, not on memory.";
-    const shown = formatToolResultForDisplay(unread, { status: "error", translate: identity });
+    const shown = formatToolResultForDisplay(unread, {
+      status: "error",
+      translate: identity,
+    });
     expect(shown.kind).toBe("harness_error");
-    expect(shown.text).toBe(
-      "Could not change D:\\workspace\\app\\LoopStatus.java: this session has not read the file yet.",
-    );
+    expect(shown.text).toBe("Could not change D:\\workspace\\app\\LoopStatus.java: this session has not read the file yet.");
     expect(shown.text).not.toContain("read_file");
 
     const wrapped = formatToolResultForDisplay(`edit_file failed: ${unread}`, {
@@ -204,9 +209,7 @@ describe("formatToolResultForDisplay", () => {
   });
 
   it("maps empty to (no output)", () => {
-    expect(formatToolResultForDisplay("", { status: "ok", translate: identity }).text).toBe(
-      "(no output)",
-    );
+    expect(formatToolResultForDisplay("", { status: "ok", translate: identity }).text).toBe("(no output)");
   });
 
   it("maps common tool error prefixes (not raw passthrough)", () => {
@@ -225,14 +228,18 @@ describe("formatToolResultForDisplay", () => {
       "file too large: big.bin is 99 bytes (0.0 MiB), over the read limit of 10 bytes (0.0 MiB). Use a tighter `startLine`/`maxLines` window, bash (`sed -n`), or raise `maxReadBytes`.",
     ];
     for (const s of samples) {
-      const d = formatToolResultForDisplay(s, { status: "error", translate: identity });
+      const d = formatToolResultForDisplay(s, {
+        status: "error",
+        translate: identity,
+      });
       expect(d.kind === "harness_error" || d.kind === "raw", s).toBeTruthy();
       // Mapped stubs either change kind or rewrite via key (identity keeps English).
       if (d.kind === "raw") {
         // only short ok-stubs like (no matches) are raw+mapped via key equality
-        expect(["(no matches)", "(no output)"].some((x) => s === x || d.text.includes(x)), s).toBe(
-          true,
-        );
+        expect(
+          ["(no matches)", "(no output)"].some((x) => s === x || d.text.includes(x)),
+          s,
+        ).toBe(true);
       }
     }
   });
@@ -240,15 +247,11 @@ describe("formatToolResultForDisplay", () => {
 
 describe("formatInput meta", () => {
   it("appends timeout when present", () => {
-    expect(formatInput({ command: "echo hi", timeout: 900000 })).toBe(
-      "echo hi\n\n(timeout: 900000ms)",
-    );
+    expect(formatInput({ command: "echo hi", timeout: 900000 })).toBe("echo hi\n\n(timeout: 900000ms)");
   });
 
   it("appends path meta for read/edit tools", () => {
-    expect(formatInput({ path: "a.ts", offset: 10, limit: 20 })).toBe(
-      "a.ts\n\n(offset: 10 · limit: 20)",
-    );
+    expect(formatInput({ path: "a.ts", offset: 10, limit: 20 })).toBe("a.ts\n\n(offset: 10 · limit: 20)");
   });
 
   it("leaves bare command alone", () => {
@@ -262,8 +265,7 @@ describe("formatInput meta", () => {
 });
 
 describe("shellCommandText", () => {
-  const row = (tool: Partial<ToolRow>): ToolRow =>
-    ({ id: "t1", name: "bash", status: "ok", ...tool }) as ToolRow;
+  const row = (tool: Partial<ToolRow>): ToolRow => ({ id: "t1", name: "bash", status: "ok", ...tool }) as ToolRow;
 
   it("uses the command when the call input is present", () => {
     expect(shellCommandText(row({ input: { command: "echo hi" } }))).toBe("echo hi");
@@ -275,7 +277,12 @@ describe("shellCommandText", () => {
         row({
           inputStream: {
             bytes: 8,
-            content: { member: "command", chars: 7, lines: 1, tail: " echo hi " },
+            content: {
+              member: "command",
+              chars: 7,
+              lines: 1,
+              tail: " echo hi ",
+            },
           } as ToolRow["inputStream"],
         }),
       ),

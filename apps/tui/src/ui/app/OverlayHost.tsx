@@ -1,12 +1,6 @@
 import { Box } from "ink";
 import React from "react";
-import {
-  type SelectAction,
-  SelectMenu,
-  type SelectMenuSearch,
-  type SelectOption,
-  TextPrompt,
-} from "../SelectMenu.js";
+import { type SelectAction, SelectMenu, type SelectMenuSearch, type SelectOption, TextPrompt } from "../SelectMenu.js";
 
 export interface SelectOverlayState {
   title: string;

@@ -50,10 +50,7 @@ export async function applyPanelPositionContext(position: PanelPosition): Promis
  * Persist + apply dock position. Optionally move the workbench panel to top/bottom
  * when docking CodePilot into the panel area.
  */
-export async function setPanelPosition(
-  position: PanelPosition,
-  opts?: { focus?: boolean },
-): Promise<PanelPosition> {
+export async function setPanelPosition(position: PanelPosition, opts?: { focus?: boolean }): Promise<PanelPosition> {
   const cfg = vscode.workspace.getConfiguration();
   const inspect = cfg.inspect<string>(CONFIG_KEY);
   // Prefer updating wherever the user already set it; else User settings.

@@ -3,11 +3,7 @@
 
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 
-import {
-  clearPathResolutionCache,
-  resetPathResolutionScope,
-  resolveWorkspacePathCached,
-} from "../src/state/pathResolution.js";
+import { clearPathResolutionCache, resetPathResolutionScope, resolveWorkspacePathCached } from "../src/state/pathResolution.js";
 import type { CodepilotClient } from "../src/protocol/client.js";
 
 function fakeClient(impl: (path: string) => Promise<{ path: string; absolute: string; exists: boolean }>) {
@@ -33,10 +29,7 @@ describe("resolveWorkspacePathCached", () => {
 
   it("dedupes concurrent lookups of the same key into one RPC", async () => {
     const { client, calls } = fakeClient(hit);
-    const [a, b] = await Promise.all([
-      resolveWorkspacePathCached(client, "/ws", "src/a.ts"),
-      resolveWorkspacePathCached(client, "/ws", "src/a.ts"),
-    ]);
+    const [a, b] = await Promise.all([resolveWorkspacePathCached(client, "/ws", "src/a.ts"), resolveWorkspacePathCached(client, "/ws", "src/a.ts")]);
     expect(calls).toHaveLength(1);
     expect(a?.exists).toBe(true);
     expect(b?.exists).toBe(true);
@@ -96,9 +89,7 @@ describe("resolveWorkspacePathCached", () => {
         return { path, absolute: `/ws/${path}`, exists: true };
       }),
     } as unknown as CodepilotClient;
-    await Promise.all(
-      Array.from({ length: 12 }, (_, i) => resolveWorkspacePathCached(client, "/ws", `src/f${i}.ts`)),
-    );
+    await Promise.all(Array.from({ length: 12 }, (_, i) => resolveWorkspacePathCached(client, "/ws", `src/f${i}.ts`)));
     expect(peak).toBeLessThanOrEqual(6);
     expect(client.resolveWorkspace).toHaveBeenCalledTimes(12);
   });
@@ -116,9 +107,7 @@ describe("resolveWorkspacePathCached", () => {
         return { path, absolute: `/ws/${path}`, exists: true };
       }),
     } as unknown as CodepilotClient;
-    const pending = Array.from({ length: 8 }, (_, i) =>
-      resolveWorkspacePathCached(client, "/ws", `old/${i}.ts`),
-    );
+    const pending = Array.from({ length: 8 }, (_, i) => resolveWorkspacePathCached(client, "/ws", `old/${i}.ts`));
     await vi.waitFor(() => expect(started.length).toBe(6));
     resetPathResolutionScope();
     release();

@@ -1,0 +1,438 @@
+[
+  {
+    "type": "format",
+    "version": 1
+  },
+  {
+    "type": "message",
+    "id": "<id0>",
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "go"
+      }
+    ],
+    "ts": "<ts>",
+    "turnStart": true,
+    "inboxItemId": "<id1>",
+    "nodeId": "<id2>",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "claim": {
+      "executionId": "<id3>",
+      "turn": 1,
+      "model": "mock",
+      "fingerprint": "1:<id0>",
+      "startedAt": "<ts>",
+      "lastSeq": 1,
+      "phase": "sampling"
+    },
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id4>",
+    "treeParent": "n_test_golden_approval-denied_1",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "context_injection",
+    "channel": "runtime",
+    "hash": "7894345b3ecc3659",
+    "text": "<runtime>\nsession_id: test_golden_approval-denied\nscratch_dir: <project-state>/scratch/test_golden_approval-denied\ntoday: <today>\nmode: agent\npermission: ask\noutput_style: concise\ndelivery_roots: <cwd>\n</runtime>",
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id5>",
+    "treeParent": "n_test_golden_approval-denied_2",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "context_injection",
+    "channel": "collaboration-modes",
+    "hash": "b249bef467254835",
+    "text": "## Collaboration Modes\n\n**Mode: `agent` (full autonomy).** Keep calling tools while work remains. **Least surprise:** smallest verifiable change.\n\n### Output Style: `concise` (default)\n- One word when one word suffices. Do not teach unless asked.",
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id6>",
+    "treeParent": "n_test_golden_approval-denied_3",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "context_injection",
+    "channel": "session_notes",
+    "hash": "34bb738dcdba6353",
+    "text": "<session_notes>\nSandbox: mode=off (no OS confinement).\n</session_notes>",
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id7>",
+    "treeParent": "n_test_golden_approval-denied_4",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "context_injection",
+    "channel": "skills",
+    "hash": "f50a68713d875b14",
+    "text": "<skills>\nReusable instruction sets, loaded on demand with the `skill` tool (if it is not in your tool list: `code_mode` → `tools.call(\"skill\", { name })`). Load when the user request matches a description — pick the **single best** match (a second only if scopes do not overlap); **no match → do not load**. The tool returns the full body: **append** it to your instructions. Core Safety / Evidence / Git always win over any skill; if two loaded skills conflict, the later load wins for workflow steps only.\n- `commit`: Generate a Conventional Commits message and create a single logical commit for the current staged/unstaged work. — when: The user asks to commit, save, or record the current change.\n- `review`: Read a diff (staged, unstaged, or branch-vs-base) and produce a structured code review with severity-tagged findings. — when: The user asks to review, audit, or critique a change.\n- `skill-creator`: Create, improve, and edit CodePilot skills (SKILL.md). Use whenever the user wants to create a skill, write /skill-creator, turn a workflow into a skill, or edit an existing skill under ~/.codepilot/skills or .codepilot/skills. — when: The user asks to create or improve a skill, mentions skill-creator, or wants to capture a repeatable workflow as a skill.\n- `verify`: Run the project's relevant verification (test, build, lint, or acceptance check) and report the command plus exit outcome before claiming work is done. — when: At a milestone or before claiming the task done (not after every tiny edit); or when the user asks to verify / check / confirm the change.\n</skills>",
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id8>",
+    "treeParent": "n_test_golden_approval-denied_5",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id9>",
+    "treeParent": "n_test_golden_approval-denied_6",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_surface",
+    "names": [
+      "ask_user_question",
+      "bash",
+      "bash_kill",
+      "bash_output",
+      "code_mode",
+      "edit_file",
+      "glob",
+      "grep",
+      "plan",
+      "read_artifact",
+      "read_file",
+      "task",
+      "write_file"
+    ],
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id10>",
+    "treeParent": "n_test_golden_approval-denied_7",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "request_input",
+    "inputFingerprint": "42be7b20b95d15c4",
+    "wireMessagesHash": "216c8314bc4fb1ed",
+    "baseMessagesHash": "fcd658c740b7829c",
+    "systemPromptHash": "e26de0f9a8a57a0d",
+    "toolsHash": "037fed4c2067ff16",
+    "controlsHash": "2a9e74a842b7222c",
+    "systemPromptArtifactRef": "<art0>",
+    "toolsArtifactRef": "<art1>",
+    "controlsArtifactRef": "<art2>",
+    "generatedSuffixArtifactRef": "<art>",
+    "providerConfigArtifactRef": "<art4>",
+    "promptCompositionArtifactRef": "<art5>",
+    "contextTransform": "absent",
+    "transcriptProjection": "live",
+    "runtimeContext": "generated",
+    "trailingUser": "absent",
+    "nativePrefixState": "absent",
+    "providerOnlyTrailingCount": 0,
+    "messageCount": 2,
+    "toolCount": 13,
+    "systemPromptBlockCount": 2,
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id11>",
+    "treeParent": "n_test_golden_approval-denied_8",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_call",
+    "id": "<id12>",
+    "name": "write_file",
+    "input": {
+      "path": "no.txt",
+      "content": "x"
+    },
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id13>",
+    "treeParent": "n_test_golden_approval-denied_9",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "request",
+    "startedAt": "<ts>",
+    "finishedAt": "<ts>",
+    "durationMs": "<ts>",
+    "model": "mock",
+    "ok": true,
+    "inputFingerprint": "42be7b20b95d15c4",
+    "ts": "<ts>",
+    "parentId": "<id12>",
+    "nodeId": "<id14>",
+    "treeParent": "n_test_golden_approval-denied_10",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "message",
+    "id": "<id15>",
+    "role": "assistant",
+    "content": [
+      {
+        "type": "tool_use",
+        "id": "<id12>",
+        "name": "write_file",
+        "input": {
+          "path": "no.txt",
+          "content": "x"
+        }
+      }
+    ],
+    "model": "mock",
+    "provider": "scripted",
+    "ts": "<ts>",
+    "parentId": "<id16>",
+    "nodeId": "<id17>",
+    "treeParent": "n_test_golden_approval-denied_11",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "claim": {
+      "executionId": "<id3>",
+      "turn": 1,
+      "model": "mock",
+      "fingerprint": "1:<id0>",
+      "startedAt": "<ts>",
+      "lastSeq": 12,
+      "phase": "tools"
+    },
+    "ts": "<ts>",
+    "parentId": "<id15>",
+    "nodeId": "<id18>",
+    "treeParent": "n_test_golden_approval-denied_12",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "waiting_permission",
+    "ts": "<ts>",
+    "parentId": "<id15>",
+    "nodeId": "<id19>",
+    "treeParent": "n_test_golden_approval-denied_13",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "ts": "<ts>",
+    "parentId": "<id15>",
+    "nodeId": "<id20>",
+    "treeParent": "n_test_golden_approval-denied_14",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "permission_decision",
+    "invocationId": "<id12>",
+    "requestId": "<id21>",
+    "toolCallId": "<id12>",
+    "tool": "write_file",
+    "decision": "deny",
+    "source": "user",
+    "scope": "once",
+    "reason": "user deny",
+    "cause": {
+      "kind": "default"
+    },
+    "matrixStep": "mode-network-sandbox-defaults",
+    "policyVersion": 4,
+    "inputHash": "sha256:bf8e2f63b01d550c",
+    "ts": "<ts>",
+    "parentId": "<id15>",
+    "nodeId": "<id22>",
+    "treeParent": "n_test_golden_approval-denied_15",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_invocation",
+    "invocationId": "<id12>",
+    "name": "write_file",
+    "phase": "finished",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ok": false,
+    "error": {
+      "code": "permission_denied",
+      "retryable": false,
+      "origin": "permission"
+    },
+    "durationMs": "<ts>",
+    "ts": "<ts>",
+    "parentId": "<id23>",
+    "nodeId": "<id24>",
+    "treeParent": "n_test_golden_approval-denied_16",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_result",
+    "toolCallId": "<id12>",
+    "name": "write_file",
+    "content": "permission denied for tool write_file",
+    "isError": true,
+    "error": {
+      "code": "permission_denied",
+      "retryable": false,
+      "origin": "permission"
+    },
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id23>",
+    "nodeId": "<id25>",
+    "treeParent": "n_test_golden_approval-denied_17",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "ts": "<ts>",
+    "parentId": "<id26>",
+    "nodeId": "<id27>",
+    "treeParent": "n_test_golden_approval-denied_18",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "request_input",
+    "inputFingerprint": "3e8ba72a450281c0",
+    "wireMessagesHash": "881931cf64a86120",
+    "baseMessagesHash": "dc27872c94e6e349",
+    "systemPromptHash": "e26de0f9a8a57a0d",
+    "toolsHash": "037fed4c2067ff16",
+    "controlsHash": "2a9e74a842b7222c",
+    "systemPromptArtifactRef": "<art0>",
+    "toolsArtifactRef": "<art1>",
+    "controlsArtifactRef": "<art2>",
+    "generatedSuffixArtifactRef": "<art>",
+    "providerConfigArtifactRef": "<art4>",
+    "promptCompositionArtifactRef": "<art5>",
+    "contextTransform": "absent",
+    "transcriptProjection": "live",
+    "runtimeContext": "generated",
+    "trailingUser": "absent",
+    "nativePrefixState": "absent",
+    "providerOnlyTrailingCount": 0,
+    "messageCount": 4,
+    "toolCount": 13,
+    "systemPromptBlockCount": 2,
+    "ts": "<ts>",
+    "parentId": "<id26>",
+    "nodeId": "<id28>",
+    "treeParent": "n_test_golden_approval-denied_19",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "request",
+    "startedAt": "<ts>",
+    "finishedAt": "<ts>",
+    "durationMs": "<ts>",
+    "ttftMs": "<ts>",
+    "model": "mock",
+    "ok": true,
+    "inputFingerprint": "3e8ba72a450281c0",
+    "ts": "<ts>",
+    "parentId": "<id26>",
+    "nodeId": "<id29>",
+    "treeParent": "n_test_golden_approval-denied_20",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "message",
+    "id": "<id30>",
+    "role": "assistant",
+    "content": [
+      {
+        "type": "text",
+        "text": "Understood, not writing it."
+      }
+    ],
+    "model": "mock",
+    "provider": "scripted",
+    "ts": "<ts>",
+    "parentId": "<id31>",
+    "nodeId": "<id32>",
+    "treeParent": "n_test_golden_approval-denied_21",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "idle",
+    "ts": "<ts>",
+    "parentId": "<id30>",
+    "nodeId": "<id33>",
+    "treeParent": "n_test_golden_approval-denied_22",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "undo_boundary",
+    "action": "push",
+    "baselineId": "<id34>",
+    "afterId": "<id35>",
+    "label": "turn 1",
+    "ts": "<ts>",
+    "parentId": "<id30>",
+    "nodeId": "<id36>",
+    "treeParent": "n_test_golden_approval-denied_23",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  }
+]

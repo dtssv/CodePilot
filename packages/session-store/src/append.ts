@@ -3,7 +3,7 @@
 // authoritative write path of the session store — every durable fact about a
 // session passes through appendSessionEvent exactly once.
 
-import { appendFile, mkdir, open, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, stat, truncate, writeFile } from "node:fs/promises";
 import { linkIdForEvent, readGitBranch, stampEventMeta } from "./eventMeta.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import { formatSessionHeaderLine } from "./format.js";
@@ -21,7 +21,64 @@ export async function ensureSessionFormatHeader(host: StoreWriteHost): Promise<v
     .catch(() => 0);
   if (existingSize > 0) return;
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, formatSessionHeaderLine(host.forkedFrom) + "\n", { mode: 0o600 });
+  await writeFile(path, `${formatSessionHeaderLine(host.forkedFrom)}\n`, {
+    mode: 0o600,
+  });
+}
+
+function reportPersistHalt(host: StoreWriteHost): void {
+  if (host._persistHaltReported) return;
+  host._persistHaltReported = true;
+  host.notify({
+    type: "system_notice",
+    id: `persist-halt-${host.id}`,
+    kind: "session_persist_halted",
+    text: "This session stopped writing because a failed append could not be rolled back. Reopen the session after repairing the log.",
+  });
+}
+
+/** Test-only: fail the next append after this many payload bytes have landed. */
+let failAppendAfterBytes: number | undefined;
+/** Test-only: make the rollback truncate fail. */
+let failAppendTruncate = false;
+
+export function _setAppendFaultForTests(opts: { failAfterBytes?: number | undefined; failTruncate?: boolean | undefined }): void {
+  failAppendAfterBytes = opts.failAfterBytes;
+  failAppendTruncate = opts.failTruncate === true;
+}
+
+export class SessionPersistHaltedError extends Error {
+  readonly code = "SESSION_PERSIST_HALTED";
+  constructor(message: string) {
+    super(message);
+    this.name = "SessionPersistHaltedError";
+  }
+}
+
+async function writePayload(fh: Awaited<ReturnType<typeof open>>, payload: string): Promise<void> {
+  const buf = Buffer.from(payload, "utf-8");
+  if (failAppendAfterBytes === undefined) {
+    await fh.appendFile(buf);
+    return;
+  }
+  const n = Math.max(0, Math.min(failAppendAfterBytes, buf.length));
+  failAppendAfterBytes = undefined;
+  if (n > 0) await fh.write(buf.subarray(0, n));
+  throw new Error(`injected append failure after ${n} bytes`);
+}
+
+async function rollbackAppend(path: string, size: number): Promise<void> {
+  if (failAppendTruncate) {
+    failAppendTruncate = false;
+    throw new Error("injected truncate failure");
+  }
+  await truncate(path, size);
+  const fh = await open(path, "r+");
+  try {
+    await fh.sync();
+  } finally {
+    await fh.close();
+  }
 }
 
 /** Best-effort directory fsync after creating a session file: file fsync
@@ -45,11 +102,15 @@ export async function sessionPersistEvent(host: StoreWriteHost, e: Event): Promi
   // maintained by callers (they push to this.events); only the durable write
   // is suppressed, since this process does not hold the write lease.
   if (host.readOnly) return;
+  if (host._persistHalted) {
+    reportPersistHalt(host);
+    throw new SessionPersistHaltedError(`session ${host.id} stopped writing after an append rollback failed`);
+  }
   // Probe git branch once per session instead of spawning git on the append hot path.
   if (host.gitBranchCache === undefined) {
-    host.gitBranchCache = readGitBranch(host.cwd);
+    host.setGitBranchCache(readGitBranch(host.cwd));
   }
-  host.nodeSeq = (host.nodeSeq ?? 0) + 1;
+  host.setNodeSeq((host.nodeSeq ?? 0) + 1);
   const nodeId = `n_${host.id}_${host.nodeSeq}`;
   const treeParent = host.treeLeafNodeId;
   const stamped = stampEventMeta(e, {
@@ -62,7 +123,7 @@ export async function sessionPersistEvent(host: StoreWriteHost, e: Event): Promi
   });
   const prevLinkId = host.lastPersistedLinkId;
   const link = linkIdForEvent(stamped);
-  if (link) host.lastPersistedLinkId = link;
+  if (link) host.setLastPersistedLinkId(link);
   // Advance the tree leaf synchronously, at stamp time. Persist callers are
   // fire-and-forget (`void this.persistEvent(...)`), so the write queue — not
   // the call order — is the only total order, and every event must chain off
@@ -71,8 +132,8 @@ export async function sessionPersistEvent(host: StoreWriteHost, e: Event): Promi
   // branches that the branch projection then silently drops (taking write-
   // ahead tool_started / invocation evidence with them).
   const prevTreeLeaf = host.treeLeafNodeId;
-  host.treeLeafNodeId = nodeId;
-  host.persisted.push(stamped);
+  host.setTreeLeafNodeId(nodeId);
+  host.appendPersisted(stamped);
   const path = sessionPath(host.id);
   const gateIn = host._insertionGate ?? Promise.resolve();
   let releaseGate!: () => void;
@@ -99,10 +160,10 @@ export async function sessionPersistEvent(host: StoreWriteHost, e: Event): Promi
   // format+model zombie behind. The lines are held in memory and flush — in
   // order — when the first substantive event materializes the session, so a
   // prompted session's file is byte-identical to eager persistence.
-  const isStartupNoise = e.type === "model" || e.type === "system_notice";
+  const isStartupNoise = e.type === "model" || e.type === "system_notice" || e.type === "context_injection";
   if (!host._materialized && isStartupNoise) {
     (host._deferredLines ??= []).push(line);
-    host.allPersisted?.push(stamped);
+    if (host.allPersisted) host.appendAllPersisted(stamped);
     releaseGate();
     return;
   }
@@ -130,9 +191,12 @@ export async function sessionPersistEvent(host: StoreWriteHost, e: Event): Promi
         .then((s) => s.size)
         .catch(() => 0);
       if (existingSize === 0) {
-        prefix = formatSessionHeaderLine(host.forkedFrom) + "\n";
+        prefix = `${formatSessionHeaderLine(host.forkedFrom)}\n`;
       }
     }
+    const before = await stat(path)
+      .then((s) => s.size)
+      .catch(() => 0);
     const fh = await open(path, "a", 0o600);
     try {
       if (needHeaderCheck) {
@@ -140,12 +204,23 @@ export async function sessionPersistEvent(host: StoreWriteHost, e: Event): Promi
         // `open("a", mode)` only applies the mode at creation time.
         await fh.chmod(0o600).catch(() => undefined);
       }
-      const body = flushedLines.length > 0 ? flushedLines.map((l) => l + "\n").join("") : "";
-      await fh.appendFile(prefix + body + line + "\n", "utf-8");
+      const body = flushedLines.length > 0 ? flushedLines.map((l) => `${l}\n`).join("") : "";
+      await writePayload(fh, `${prefix + body + line}\n`);
       await fh.sync();
-    } finally {
-      await fh.close();
+    } catch (err) {
+      await fh.close().catch(() => undefined);
+      try {
+        await rollbackAppend(path, before);
+      } catch (rollbackErr) {
+        host._persistHalted = true;
+        reportPersistHalt(host);
+        throw new SessionPersistHaltedError(
+          `session ${host.id} append failed and rollback could not restore the previous length (${(rollbackErr as Error).message})`,
+        );
+      }
+      throw err;
     }
+    await fh.close();
     if (prefix) await syncDirectoryEntry(dirname(path));
     // The workspace sidecar materializes with the session file so an
     // unprompted draft leaves no on-disk trace of any kind.
@@ -159,15 +234,14 @@ export async function sessionPersistEvent(host: StoreWriteHost, e: Event): Promi
   releaseGate();
   try {
     await write;
-    host.allPersisted?.push(stamped);
+    if (host.allPersisted) host.appendAllPersisted(stamped);
   } catch (err) {
     // Roll back the in-memory markers so memory and disk don't fork. Splice
     // by identity (not pop): a later event may already sit behind this one,
     // and the link/leaf heads must only rewind when nothing newer claimed them.
-    const idx = host.persisted.lastIndexOf(stamped);
-    if (idx >= 0) host.persisted.splice(idx, 1);
-    if (link && host.lastPersistedLinkId === link) host.lastPersistedLinkId = prevLinkId;
-    if (host.treeLeafNodeId === nodeId) host.treeLeafNodeId = prevTreeLeaf;
+    host.removePersistedEvent(stamped);
+    if (link && host.lastPersistedLinkId === link) host.setLastPersistedLinkId(prevLinkId);
+    if (host.treeLeafNodeId === nodeId) host.setTreeLeafNodeId(prevTreeLeaf);
     throw err;
   }
   // Additive mirror: hand the exact JSONL line to an optional external sink

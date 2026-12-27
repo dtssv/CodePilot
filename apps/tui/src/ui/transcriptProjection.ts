@@ -16,11 +16,7 @@ function closeFinishedSubagents(
   finishedAt: number | undefined,
 ): SubagentRun[] | undefined {
   if (status === "running" || status === "streaming" || subagents === undefined) return subagents;
-  return subagents.map((run) =>
-    run.state === "running"
-      ? { ...run, state: status === "error" ? "failed" : "ok", finishedAt }
-      : run,
-  );
+  return subagents.map((run) => (run.state === "running" ? { ...run, state: status === "error" ? "failed" : "ok", finishedAt } : run));
 }
 
 export function newTuiToolRow(id: string, name: string, input: unknown, at?: number): ToolRow {
@@ -37,11 +33,7 @@ export function newTuiToolRow(id: string, name: string, input: unknown, at?: num
   };
 }
 
-export function finishTuiToolRow(
-  tool: ToolRow,
-  result: { content: string; isError?: boolean; artifactRef?: string },
-  at?: number,
-): ToolRow {
+export function finishTuiToolRow(tool: ToolRow, result: { content: string; isError?: boolean; artifactRef?: string }, at?: number): ToolRow {
   const finishedAt = at ?? Date.now();
   return {
     ...tool,
@@ -51,30 +43,19 @@ export function finishTuiToolRow(
     status: result.isError ? "error" : "ok",
     finishedAt,
     liveOutput: undefined,
-    subagents: closeFinishedSubagents(
-      tool.subagents,
-      result.isError ? "error" : "ok",
-      finishedAt,
-    ),
+    subagents: closeFinishedSubagents(tool.subagents, result.isError ? "error" : "ok", finishedAt),
   };
 }
 
-function materializeTool(
-  tool: ToolSkeleton,
-  previous: ToolRow | undefined,
-): ToolRow {
+function materializeTool(tool: ToolSkeleton, previous: ToolRow | undefined): ToolRow {
   const input = tool.input !== undefined ? tool.input : previous?.input;
   const counts = input !== undefined ? changeCounts(tool.name, input) : undefined;
   return {
     id: tool.id,
     name: tool.name,
-    inputSummary:
-      input !== undefined ? summarizeInput(tool.name, input) : previous?.inputSummary ?? "",
+    inputSummary: input !== undefined ? summarizeInput(tool.name, input) : (previous?.inputSummary ?? ""),
     category: toolCategory(tool.name),
-    target:
-      input !== undefined
-        ? toolTarget(input)
-        : tool.inputStream?.path ?? previous?.target ?? "",
+    target: input !== undefined ? toolTarget(input) : (tool.inputStream?.path ?? previous?.target ?? ""),
     added: counts?.added ?? previous?.added,
     removed: counts?.removed ?? previous?.removed,
     startedAt: tool.startedAt ?? previous?.startedAt,
@@ -104,10 +85,7 @@ export const tuiTranscriptProjection = createTranscriptProjectionAdapter<Row>({
       };
     }
     const prev = context.previous?.kind === "assistant" ? context.previous.msg : undefined;
-    const content =
-      context.event.type === "message" && context.event.id === skeleton.message.id
-        ? context.event.content
-        : prev?.blocks;
+    const content = context.event.type === "message" && context.event.id === skeleton.message.id ? context.event.content : prev?.blocks;
     return {
       kind: "assistant",
       msg: {
@@ -120,10 +98,7 @@ export const tuiTranscriptProjection = createTranscriptProjectionAdapter<Row>({
   materializeTool(skeleton, context): Row | undefined {
     return {
       kind: "tool",
-      tool: materializeTool(
-        skeleton.tool,
-        context.previous?.kind === "tool" ? context.previous.tool : undefined,
-      ),
+      tool: materializeTool(skeleton.tool, context.previous?.kind === "tool" ? context.previous.tool : undefined),
     };
   },
 

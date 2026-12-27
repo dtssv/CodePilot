@@ -25,9 +25,7 @@ export function SessionList({
   const [query, setQuery] = useState("");
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const filtered = sessions
-      .filter((s) => !q || (s.title || s.id).toLowerCase().includes(q))
-      .sort((a, b) => b.updatedAt - a.updatedAt);
+    const filtered = sessions.filter((s) => !q || (s.title || s.id).toLowerCase().includes(q)).sort((a, b) => b.updatedAt - a.updatedAt);
     const out: Array<{ bucket: DateBucket; items: SessionSummary[] }> = [];
     for (const s of filtered) {
       const bucket = dateBucket(s.updatedAt);
@@ -148,9 +146,7 @@ export function SessionRow({
           <button
             type="button"
             className={`cp-icon-btn ${
-              menuOpen
-                ? "pointer-events-auto opacity-100"
-                : "pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100"
+              menuOpen ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100"
             }`}
             title={t("More")}
             aria-label={t("More")}
@@ -170,7 +166,10 @@ export function SessionRow({
                 <button
                   type="button"
                   className="block w-full px-3 py-1.5 text-left text-[12px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
-                  onClick={(e) => { e.stopPropagation(); onPin(); }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onPin();
+                  }}
                 >
                   {s.pinned ? t("Unpin") : t("Pin")}
                 </button>
@@ -179,7 +178,10 @@ export function SessionRow({
                 <button
                   type="button"
                   className="block w-full px-3 py-1.5 text-left text-[12px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
-                  onClick={(e) => { e.stopPropagation(); onArchive(); }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onArchive();
+                  }}
                 >
                   {t("Archive")}
                 </button>
@@ -188,7 +190,10 @@ export function SessionRow({
                 <button
                   type="button"
                   className="block w-full px-3 py-1.5 text-left text-[12px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
-                  onClick={(e) => { e.stopPropagation(); onUnarchive(); }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onUnarchive();
+                  }}
                 >
                   {t("Unarchive")}
                 </button>

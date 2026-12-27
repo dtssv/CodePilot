@@ -29,14 +29,14 @@ import type { Event, TeamMessageEvent } from "../src/types.js";
 // ---------------------------------------------------------------------------
 
 interface FakeRunnerOptions {
- /** conclusion per call, matched by objective substring; else `fallback`. */
+  /** conclusion per call, matched by objective substring; else `fallback`. */
   replies?: Array<{ match: RegExp; conclusion: string }>;
   fallback?: string;
- /** Simulate write_file tool calls, keyed by objective substring. */
+  /** Simulate write_file tool calls, keyed by objective substring. */
   writes?: Array<{ match: RegExp; files: string[] }>;
- /** Objectives matching this reject. */
+  /** Objectives matching this reject. */
   failOn?: RegExp;
- /** Record concurrency: max simultaneous runs observed. */
+  /** Record concurrency: max simultaneous runs observed. */
   track?: { active: number; max: number; order: string[] };
 }
 
@@ -54,7 +54,7 @@ function fakeRunner(opts: FakeRunnerOptions = {}): SubagentRunner & {
         opts.track.order.push(spec.objective.slice(0, 24));
       }
       try {
- // Yield so parallel runs actually overlap.
+        // Yield so parallel runs actually overlap.
         await new Promise((r) => setTimeout(r, 1));
         if (opts.failOn?.test(spec.objective)) {
           throw new Error("member exploded");
@@ -121,25 +121,24 @@ describe("validateTeam", () => {
   });
 
   it("rejects a leader with nobody to lead", () => {
-    expect(validateTeam({ objective: "g", members: [{ role: "leader" }] })).toMatch(
-      /only a leader/,
-    );
+    expect(validateTeam({ objective: "g", members: [{ role: "leader" }] })).toMatch(/only a leader/);
   });
 
   it("rejects an oversized team", () => {
     expect(
       validateTeam({
         objective: "g",
-        members: Array.from({ length: 9 }, () => ({ role: "worker" as const, objective: "x" })),
+        members: Array.from({ length: 9 }, () => ({
+          role: "worker" as const,
+          objective: "x",
+        })),
       }),
     ).toMatch(/maximum is 8/);
   });
 
   it("requires either per-member objectives or a leader plus a team objective", () => {
-    expect(validateTeam({ members: [{ role: "worker" }, { role: "worker" }] })).toMatch(
-      /every member needs an `objective`/,
-    );
- // A leader + team objective is enough.
+    expect(validateTeam({ members: [{ role: "worker" }, { role: "worker" }] })).toMatch(/every member needs an `objective`/);
+    // A leader + team objective is enough.
     expect(
       validateTeam({
         objective: "g",
@@ -151,24 +150,20 @@ describe("validateTeam", () => {
 
 describe("nameMembers", () => {
   it("numbers members per role", () => {
-    expect(
-      nameMembers([
-        { role: "leader" },
-        { role: "worker" },
-        { role: "worker" },
-        { role: "specialist" },
-      ]),
-    ).toEqual(["leader-1", "worker-1", "worker-2", "specialist-1"]);
+    expect(nameMembers([{ role: "leader" }, { role: "worker" }, { role: "worker" }, { role: "specialist" }])).toEqual([
+      "leader-1",
+      "worker-1",
+      "worker-2",
+      "specialist-1",
+    ]);
   });
 
   it("keeps explicit names and de-duplicates collisions", () => {
-    expect(
-      nameMembers([
-        { role: "worker", name: "frontend" },
-        { role: "worker", name: "frontend" },
-        { role: "worker" },
-      ]),
-    ).toEqual(["frontend", "frontend#2", "worker-1"]);
+    expect(nameMembers([{ role: "worker", name: "frontend" }, { role: "worker", name: "frontend" }, { role: "worker" }])).toEqual([
+      "frontend",
+      "frontend#2",
+      "worker-1",
+    ]);
   });
 });
 
@@ -200,11 +195,7 @@ describe("detectConflicts", () => {
   });
 
   it("reports files written by more than one member", () => {
-    const conflicts = detectConflicts([
-      member("a", ["src/x.ts", "src/y.ts"]),
-      member("b", ["src/y.ts", "src/z.ts"]),
-      member("c", ["src/y.ts"]),
-    ]);
+    const conflicts = detectConflicts([member("a", ["src/x.ts", "src/y.ts"]), member("b", ["src/y.ts", "src/z.ts"]), member("c", ["src/y.ts"])]);
     expect(conflicts).toEqual([{ file: "src/y.ts", members: ["a", "b", "c"] }]);
   });
 
@@ -219,19 +210,13 @@ describe("detectConflicts", () => {
 
 describe("parseAssignments", () => {
   it("parses a fenced JSON assignment list", () => {
-    const m = parseAssignments(
-      '```json\n{"assignments":[{"member":"worker-1","objective":"do A"},' +
-        '{"member":"worker-2","objective":"do B"}]}\n```',
-    );
+    const m = parseAssignments('```json\n{"assignments":[{"member":"worker-1","objective":"do A"},' + '{"member":"worker-2","objective":"do B"}]}\n```');
     expect(m.get("worker-1")).toBe("do A");
     expect(m.get("worker-2")).toBe("do B");
   });
 
   it("skips malformed and empty entries", () => {
-    const m = parseAssignments(
-      '{"assignments":[{"member":"a","objective":""},{"member":"b"},{"objective":"x"},' +
-        '{"member":"c","objective":"real"}]}',
-    );
+    const m = parseAssignments('{"assignments":[{"member":"a","objective":""},{"member":"b"},{"objective":"x"},' + '{"member":"c","objective":"real"}]}');
     expect(m.size).toBe(1);
     expect(m.get("c")).toBe("real");
   });
@@ -244,7 +229,11 @@ describe("parseAssignments", () => {
 describe("parseVote", () => {
   it("parses a vote", () => {
     const v = parseVote('{"winner":"w-2","rationale":"best evidence","agreed_with_winner":["w-3"]}');
-    expect(v).toEqual({ winner: "w-2", rationale: "best evidence", agreedWith: ["w-3"] });
+    expect(v).toEqual({
+      winner: "w-2",
+      rationale: "best evidence",
+      agreedWith: ["w-3"],
+    });
   });
 
   it("defaults a missing rationale", () => {
@@ -290,7 +279,7 @@ describe("runTeam", () => {
     expect(result.summary).toMatch(/BE done/);
     expect(result.conflicts).toEqual([]);
 
- // Each member's conclusion is narrated, plus the final summary.
+    // Each member's conclusion is narrated, plus the final summary.
     const kinds = teamMessages(events).map((m) => m.kind);
     expect(kinds.filter((k) => k === "conclusion")).toHaveLength(2);
     expect(kinds.filter((k) => k === "summary")).toHaveLength(1);
@@ -301,11 +290,12 @@ describe("runTeam", () => {
       replies: [
         {
           match: /LEADER of an agent team working on this goal/,
-          conclusion:
-            '{"assignments":[{"member":"fe","objective":"build the form"},' +
-            '{"member":"be","objective":"add the endpoint"}]}',
+          conclusion: '{"assignments":[{"member":"fe","objective":"build the form"},' + '{"member":"be","objective":"add the endpoint"}]}',
         },
-        { match: /LEADER of an agent team\. The team's goal/, conclusion: "TEAM REPORT" },
+        {
+          match: /LEADER of an agent team\. The team's goal/,
+          conclusion: "TEAM REPORT",
+        },
         { match: /build the form/, conclusion: "form built" },
         { match: /add the endpoint/, conclusion: "endpoint added" },
       ],
@@ -323,31 +313,23 @@ describe("runTeam", () => {
       { runner, cwd: "/repo", emitEvent },
     );
 
- // Leader decomposition + 2 members + leader summary = 4 runs.
+    // Leader decomposition + 2 members + leader summary = 4 runs.
     expect(runner.calls).toHaveLength(4);
-    expect(result.members.map((m) => m.objective.split("\n")[0])).toEqual([
-      "build the form",
-      "add the endpoint",
-    ]);
+    expect(result.members.map((m) => m.objective.split("\n")[0])).toEqual(["build the form", "add the endpoint"]);
     expect(result.mergeStrategy).toBe("leader_summary");
     expect(result.summary).toBe("TEAM REPORT");
     // The only note (if any) is the git-evidence-unavailable advisory, since
     // "/repo" is not a git repo; no orchestration notes.
     expect(
-      result.notes.filter(
-        (n) =>
-          !/git evidence unavailable/.test(n) &&
-          !/shared worktree unavailable/.test(n) &&
-          !/per-member isolation unavailable/.test(n),
-      ),
+      result.notes.filter((n) => !/git evidence unavailable/.test(n) && !/shared worktree unavailable/.test(n) && !/per-member isolation unavailable/.test(n)),
     ).toEqual([]);
 
- // Assignments are addressed to the right members.
+    // Assignments are addressed to the right members.
     const assignments = teamMessages(events).filter((m) => m.kind === "assignment");
     expect(assignments.map((a) => a.to)).toEqual(["fe", "be"]);
     expect(assignments[0]?.from).toBe("lead");
 
- // The leader plans read-only; workers may write.
+    // The leader plans read-only; workers may write.
     expect(runner.calls[0]?.agentType).toBe("explore");
     expect(runner.calls.slice(1, 3).map((c) => c.agentType)).toEqual(["worker", "worker"]);
   });
@@ -374,11 +356,8 @@ describe("runTeam", () => {
       },
       { runner, cwd: "/repo" },
     );
-    expect(result.members.map((m) => m.objective.split("\n")[0])).toEqual([
-      "my own work",
-      "assigned work",
-    ]);
- // The roster tells the leader which member is already covered.
+    expect(result.members.map((m) => m.objective.split("\n")[0])).toEqual(["my own work", "assigned work"]);
+    // The roster tells the leader which member is already covered.
     expect(runner.calls[0]?.objective).toMatch(/fe \(worker\): already assigned/);
     expect(runner.calls[0]?.objective).toMatch(/be \(worker\): NEEDS-ASSIGNMENT/);
   });
@@ -444,7 +423,10 @@ describe("runTeam", () => {
   it("picks a winner under the voting strategy", async () => {
     const runner = fakeRunner({
       replies: [
-        { match: /which single answer/, conclusion: '{"winner":"b","rationale":"most evidence","agreed_with_winner":["c"]}' },
+        {
+          match: /which single answer/,
+          conclusion: '{"winner":"b","rationale":"most evidence","agreed_with_winner":["c"]}',
+        },
         { match: /same question/, conclusion: "answer" },
       ],
       fallback: "an answer",
@@ -454,9 +436,21 @@ describe("runTeam", () => {
         objective: "which cache should we use",
         merge_strategy: "voting",
         members: [
-          { role: "specialist", name: "a", objective: "same question, angle 1" },
-          { role: "specialist", name: "b", objective: "same question, angle 2" },
-          { role: "specialist", name: "c", objective: "same question, angle 3" },
+          {
+            role: "specialist",
+            name: "a",
+            objective: "same question, angle 1",
+          },
+          {
+            role: "specialist",
+            name: "b",
+            objective: "same question, angle 2",
+          },
+          {
+            role: "specialist",
+            name: "c",
+            objective: "same question, angle 3",
+          },
         ],
       },
       { runner, cwd: "/repo" },
@@ -464,7 +458,7 @@ describe("runTeam", () => {
     expect(result.mergeStrategy).toBe("voting");
     expect(result.summary).toMatch(/\*\*b\*\* wins \(2\/3 in agreement\)/);
     expect(result.summary).toMatch(/most evidence/);
- // No leader in the team, so an implicit judge was used — and said so.
+    // No leader in the team, so an implicit judge was used — and said so.
     expect(result.notes.join(" ")).toMatch(/implicit read-only team-judge/);
   });
 
@@ -507,9 +501,7 @@ describe("runTeam", () => {
 
   it("falls back to concat when the leader summary fails", async () => {
     const runner = fakeRunner({
-      replies: [
-        { match: /LEADER of an agent team\. The team's goal/, conclusion: "x" },
-      ],
+      replies: [{ match: /LEADER of an agent team\. The team's goal/, conclusion: "x" }],
       failOn: /The team's goal was/,
       fallback: "member output",
     });
@@ -557,9 +549,13 @@ describe("runTeam", () => {
     let aborted = false;
     const runner: SubagentRunner = {
       async run(spec) {
-        spec.signal?.addEventListener("abort", () => {
-          aborted = true;
-        }, { once: true });
+        spec.signal?.addEventListener(
+          "abort",
+          () => {
+            aborted = true;
+          },
+          { once: true },
+        );
         return new Promise(() => {});
       },
     };
@@ -576,10 +572,7 @@ describe("runTeam", () => {
         subagentTimeoutMs: 15,
       },
     );
-    const winner = await Promise.race([
-      timed.then(() => "finished"),
-      new Promise<string>((resolve) => setTimeout(() => resolve("still-running"), 1_800)),
-    ]);
+    const winner = await Promise.race([timed.then(() => "finished"), new Promise<string>((resolve) => setTimeout(() => resolve("still-running"), 1_800))]);
     expect(winner).toBe("finished");
     expect(aborted).toBe(true);
     await expect(timed).resolves.toMatchObject({
@@ -608,23 +601,25 @@ describe("runTeam", () => {
       expect(memberIds).toContain(call.ownerId);
     }
     const lifecycle = events.filter((e) => e.type === "subagent");
-    expect(lifecycle.some((e) =>
-      e.type === "subagent" && e.parentToolCallId === "team_call" && e.state === "running" &&
-      memberIds.includes(e.sessionId ?? ""),
-    )).toBe(true);
-    expect(lifecycle.some((e) =>
-      e.type === "subagent" && e.parentToolCallId === "team_call" && e.state === "ok" &&
-      memberIds.includes(e.sessionId ?? ""),
-    )).toBe(true);
+    expect(
+      lifecycle.some((e) => e.type === "subagent" && e.parentToolCallId === "team_call" && e.state === "running" && memberIds.includes(e.sessionId ?? "")),
+    ).toBe(true);
+    expect(
+      lifecycle.some((e) => e.type === "subagent" && e.parentToolCallId === "team_call" && e.state === "ok" && memberIds.includes(e.sessionId ?? "")),
+    ).toBe(true);
   });
 
   it("honours a member timeout even without a shared semaphore", async () => {
     let aborted = false;
     const runner: SubagentRunner = {
       async run(spec) {
-        spec.signal?.addEventListener("abort", () => {
-          aborted = true;
-        }, { once: true });
+        spec.signal?.addEventListener(
+          "abort",
+          () => {
+            aborted = true;
+          },
+          { once: true },
+        );
         return new Promise(() => {});
       },
     };
@@ -640,10 +635,7 @@ describe("runTeam", () => {
         subagentTimeoutMs: 15,
       },
     );
-    const winner = await Promise.race([
-      timed.then(() => "finished"),
-      new Promise<string>((resolve) => setTimeout(() => resolve("still-running"), 1_800)),
-    ]);
+    const winner = await Promise.race([timed.then(() => "finished"), new Promise<string>((resolve) => setTimeout(() => resolve("still-running"), 1_800))]);
     expect(winner).toBe("finished");
     expect(aborted).toBe(true);
     await expect(timed).resolves.toMatchObject({
@@ -656,9 +648,13 @@ describe("runTeam", () => {
     const runner: SubagentRunner = {
       async run(spec) {
         return await new Promise((_, reject) => {
-          spec.signal?.addEventListener("abort", () => {
-            reject(new Error("aborted"));
-          }, { once: true });
+          spec.signal?.addEventListener(
+            "abort",
+            () => {
+              reject(new Error("aborted"));
+            },
+            { once: true },
+          );
         });
       },
     };
@@ -672,7 +668,10 @@ describe("runTeam", () => {
     );
     setTimeout(() => controller.abort(), 20);
     const result = await timed;
-    expect(result.members[0]).toMatchObject({ ok: false, failureKind: "cancelled" });
+    expect(result.members[0]).toMatchObject({
+      ok: false,
+      failureKind: "cancelled",
+    });
     expect(result.members[0]?.sessionId).toMatch(/^sub_/);
   });
 
@@ -680,9 +679,19 @@ describe("runTeam", () => {
     // A real git repo with a committed file both members will rewrite via a
     // runner that writes directly (no write_file tool call — only git sees it).
     const repo = mkdtempSync(join(tmpdir(), "team-git-"));
-    const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+    const env = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "t",
+      GIT_AUTHOR_EMAIL: "t@t",
+      GIT_COMMITTER_NAME: "t",
+      GIT_COMMITTER_EMAIL: "t@t",
+    };
     const git = (args: string[]) =>
-      execFileSync("git", args, { cwd: repo, env, stdio: ["ignore", "ignore", "ignore"] });
+      execFileSync("git", args, {
+        cwd: repo,
+        env,
+        stdio: ["ignore", "ignore", "ignore"],
+      });
     try {
       git(["init", "-q", "-b", "main"]);
       git(["config", "user.name", "t"]);
@@ -740,9 +749,17 @@ describe("runTeam", () => {
   it("passes the shared worktree path to each member so writes are re-anchored", async () => {
     // A real git repo so createWorktree succeeds.
     const repo = mkdtempSync(join(tmpdir(), "team-wt-"));
-    const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+    const env = {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_SYSTEM: "/dev/null",
+    };
     const git = (args: string[]) =>
-      execFileSync("git", args, { cwd: repo, env, stdio: ["ignore", "ignore", "ignore"] });
+      execFileSync("git", args, {
+        cwd: repo,
+        env,
+        stdio: ["ignore", "ignore", "ignore"],
+      });
     try {
       git(["init", "-q", "-b", "main"]);
       git(["config", "user.name", "test"]);
@@ -783,9 +800,17 @@ describe("runTeam", () => {
 
   it("preserves uncommitted and untracked shared-worktree edits on the team branch", async () => {
     const repo = mkdtempSync(join(tmpdir(), "team-wt-preserve-"));
-    const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+    const env = {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_SYSTEM: "/dev/null",
+    };
     const git = (args: string[]) =>
-      execFileSync("git", args, { cwd: repo, env, stdio: ["ignore", "pipe", "ignore"] });
+      execFileSync("git", args, {
+        cwd: repo,
+        env,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
     try {
       git(["init", "-q", "-b", "main"]);
       git(["config", "user.name", "test"]);
@@ -814,10 +839,18 @@ describe("runTeam", () => {
 
       expect(result.worktree).toBeDefined();
       const branch = result.worktree!.branch;
-      expect(execFileSync("git", ["show", `${branch}:new-feature.ts`], { cwd: repo, env }).toString())
-        .toContain("worker-a");
-      expect(execFileSync("git", ["show", `${branch}:README.md`], { cwd: repo, env }).toString())
-        .toContain("changed by worker-a");
+      expect(
+        execFileSync("git", ["show", `${branch}:new-feature.ts`], {
+          cwd: repo,
+          env,
+        }).toString(),
+      ).toContain("worker-a");
+      expect(
+        execFileSync("git", ["show", `${branch}:README.md`], {
+          cwd: repo,
+          env,
+        }).toString(),
+      ).toContain("changed by worker-a");
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }
@@ -825,9 +858,17 @@ describe("runTeam", () => {
 
   it("removes an empty team branch when no deliverable changes were produced", async () => {
     const repo = mkdtempSync(join(tmpdir(), "team-wt-empty-"));
-    const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+    const env = {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_SYSTEM: "/dev/null",
+    };
     const git = (args: string[]) =>
-      execFileSync("git", args, { cwd: repo, env, stdio: ["ignore", "ignore", "ignore"] });
+      execFileSync("git", args, {
+        cwd: repo,
+        env,
+        stdio: ["ignore", "ignore", "ignore"],
+      });
     try {
       git(["init", "-q", "-b", "main"]);
       git(["config", "user.name", "test"]);
@@ -849,9 +890,7 @@ describe("runTeam", () => {
       );
       expect(result.worktree?.branchKept).toBe(false);
       expect(renderTeamResult(result)).toContain("[shared worktree — no changes]");
-      expect(() =>
-        execFileSync("git", ["rev-parse", "--verify", result.worktree!.branch], { cwd: repo, env, stdio: "ignore" }),
-      ).toThrow();
+      expect(() => execFileSync("git", ["rev-parse", "--verify", result.worktree!.branch], { cwd: repo, env, stdio: "ignore" })).toThrow();
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }
@@ -930,7 +969,7 @@ describe("runTeam", () => {
         shared_worktree: true,
         members: [{ role: "worker", name: "w", objective: "work" }],
       },
- // Not a git repo: worktree creation fails and members run in the cwd.
+      // Not a git repo: worktree creation fails and members run in the cwd.
       { runner, cwd: "/nonexistent-path-for-team-test" },
     );
     expect(result.worktree).toBeUndefined();
@@ -940,9 +979,7 @@ describe("runTeam", () => {
 
   it("rejects an invalid team before running anything", async () => {
     const runner = fakeRunner();
-    await expect(
-      runTeam({ members: [{ role: "leader" }] }, { runner, cwd: "/repo" }),
-    ).rejects.toThrow(/only a leader/);
+    await expect(runTeam({ members: [{ role: "leader" }] }, { runner, cwd: "/repo" })).rejects.toThrow(/only a leader/);
     expect(runner.calls).toHaveLength(0);
   });
 
@@ -957,7 +994,7 @@ describe("runTeam", () => {
       },
       { runner, cwd: "/repo", signal: controller.signal },
     );
- // No decomposition pass, no summary pass — just the member runs.
+    // No decomposition pass, no summary pass — just the member runs.
     expect(result.mergeStrategy).toBe("concat");
     expect(runner.calls).toHaveLength(1);
   });
@@ -1000,8 +1037,24 @@ describe("renderTeamResult", () => {
   it("leads with the outcome and appends notes", () => {
     const text = renderTeamResult({
       members: [
-        { name: "a", role: "worker", objective: "o", conclusion: "c", steps: 2, ok: true, filesTouched: [] },
-        { name: "b", role: "worker", objective: "o", conclusion: "c", steps: 0, ok: false, filesTouched: [] },
+        {
+          name: "a",
+          role: "worker",
+          objective: "o",
+          conclusion: "c",
+          steps: 2,
+          ok: true,
+          filesTouched: [],
+        },
+        {
+          name: "b",
+          role: "worker",
+          objective: "o",
+          conclusion: "c",
+          steps: 0,
+          ok: false,
+          filesTouched: [],
+        },
       ],
       conflicts: [{ file: "x.ts", members: ["a", "b"] }],
       summary: "THE SUMMARY",
@@ -1021,7 +1074,11 @@ describe("renderTeamResult", () => {
       conflicts: [],
       summary: "s",
       mergeStrategy: "concat",
-      worktree: { path: "/tmp/wt", branch: "cp-team-1", diffStat: " 2 files changed" },
+      worktree: {
+        path: "/tmp/wt",
+        branch: "cp-team-1",
+        diffStat: " 2 files changed",
+      },
       notes: [],
     });
     expect(text).toMatch(/branch cp-team-1/);
@@ -1033,7 +1090,15 @@ describe("concatSummary", () => {
   it("labels each member and appends conflicts", () => {
     const text = concatSummary(
       [
-        { name: "a", role: "worker", objective: "do a", conclusion: "A!", steps: 1, ok: true, filesTouched: [] },
+        {
+          name: "a",
+          role: "worker",
+          objective: "do a",
+          conclusion: "A!",
+          steps: 1,
+          ok: true,
+          filesTouched: [],
+        },
       ],
       [{ file: "f.ts", members: ["a", "b"] }],
     );

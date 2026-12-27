@@ -9,14 +9,13 @@ import { DEFAULT_FORK_MAX_TOKENS, FORK_CONTEXT_MARKER } from "./prompts.js";
 
 /** Build the inherited-context prefix for a fork run, or [] when there is
  * nothing worth inheriting. */
-export function buildForkPrefix(
-  getParentEvents: (() => Event[]) | undefined,
-  forkMaxTokens: number | undefined,
-): Event[] {
+export function buildForkPrefix(getParentEvents: (() => Event[]) | undefined, forkMaxTokens: number | undefined): Event[] {
   const parentEvents = getParentEvents?.() ?? [];
   if (parentEvents.length === 0) return [];
   const budget = forkMaxTokens ?? DEFAULT_FORK_MAX_TOKENS;
-  const trimmed = trimEventsToBudget(parentEvents, budget, { keepRecentMessages: 6 });
+  const trimmed = trimEventsToBudget(parentEvents, budget, {
+    keepRecentMessages: 6,
+  });
   const marker: Event = {
     type: "message",
     id: `msg_${randomUUID()}`,

@@ -4,47 +4,49 @@
  * @module plugins
  */
 
-export type {
-  PluginTrustGate,
-  PluginPermission,
-  PluginProviderTemplate,
-  PluginManifest,
-  Plugin,
-  MarketplaceEntry,
-  DiscoverPluginsOptions,
-  PluginPermissionReport,
-  PluginCapabilityReport,
-  InstallOptions,
-  PluginRuntimeLoadResult,
-  PluginRuntimeInit,
-  InitPluginRuntimesOptions,
-} from "./types.js";
-
-export { PLUGIN_PERMISSIONS } from "./types.js";
-
-export { pluginSensitiveTrusted, pluginPermissionReport, describePluginCapabilities } from "./capabilities.js";
-
 export {
-  discoverPlugins,
-  trustPlugin,
-  pluginResourcePaths,
+  describePluginCapabilities,
+  inProcessRuntimeRefusal,
+  pluginPermissionReport,
+  pluginSensitiveTrusted,
+  runtimeIsolationOf,
+} from "./capabilities.js";
+export {
   collectPluginProviderTemplates,
+  discoverPlugins,
   mergePluginConfig,
   pluginDefaultRuntime,
+  pluginResourcePaths,
+  trustPlugin,
 } from "./discover.js";
-
-export { loadPluginRuntimes, initPluginRuntimes } from "./runtime.js";
-
 export {
-  installPlugin,
-  inspectPluginSource,
-  uninstallPlugin,
   derivePluginName,
+  inspectPluginSource,
+  installPlugin,
+  uninstallPlugin,
 } from "./install.js";
-
 export {
+  describeMarketplaceEntry,
   fetchMarketplaceIndex,
   listPluginMarket,
   searchMarketplace,
-  describeMarketplaceEntry,
 } from "./marketplace.js";
+
+export { initPluginRuntimes, loadPluginRuntimes } from "./runtime.js";
+export type {
+  DiscoverPluginsOptions,
+  InitPluginRuntimesOptions,
+  InstallOptions,
+  MarketplaceEntry,
+  Plugin,
+  PluginCapabilityReport,
+  PluginManifest,
+  PluginPermission,
+  PluginPermissionReport,
+  PluginProviderTemplate,
+  PluginRuntimeInit,
+  PluginRuntimeIsolation,
+  PluginRuntimeLoadResult,
+  PluginTrustGate,
+} from "./types.js";
+export { PLUGIN_PERMISSIONS } from "./types.js";

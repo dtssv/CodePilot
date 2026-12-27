@@ -1,0 +1,95 @@
+{
+  "name": "@codepilot/config",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Configuration schema, loading, merging, bundles, and self-update checks.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./bundle.js": {
+      "source": "./src/bundle.ts",
+      "types": "./dist/bundle.d.ts",
+      "import": "./dist/bundle.js"
+    },
+    "./config.js": {
+      "source": "./src/config.ts",
+      "types": "./dist/config.d.ts",
+      "import": "./dist/config.js"
+    },
+    "./jsonSchema.js": {
+      "source": "./src/jsonSchema.ts",
+      "types": "./dist/jsonSchema.d.ts",
+      "import": "./dist/jsonSchema.js"
+    },
+    "./load.js": {
+      "source": "./src/load.ts",
+      "types": "./dist/load.d.ts",
+      "import": "./dist/load.js"
+    },
+    "./projectLayer.js": {
+      "source": "./src/projectLayer.ts",
+      "types": "./dist/projectLayer.d.ts",
+      "import": "./dist/projectLayer.js"
+    },
+    "./reasoningEffort.js": {
+      "source": "./src/reasoningEffort.ts",
+      "types": "./dist/reasoningEffort.d.ts",
+      "import": "./dist/reasoningEffort.js"
+    },
+    "./schema.js": {
+      "source": "./src/schema.ts",
+      "types": "./dist/schema.d.ts",
+      "import": "./dist/schema.js"
+    },
+    "./selfUpdate.js": {
+      "source": "./src/selfUpdate.ts",
+      "types": "./dist/selfUpdate.d.ts",
+      "import": "./dist/selfUpdate.js"
+    },
+    "./sessionConfig.js": {
+      "source": "./src/sessionConfig.ts",
+      "types": "./dist/sessionConfig.d.ts",
+      "import": "./dist/sessionConfig.js"
+    },
+    "./statusLine.js": {
+      "source": "./src/statusLine.ts",
+      "types": "./dist/statusLine.d.ts",
+      "import": "./dist/statusLine.js"
+    },
+    "./version.js": {
+      "source": "./src/version.ts",
+      "types": "./dist/version.d.ts",
+      "import": "./dist/version.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@codepilot/browser": "workspace:*",
+    "@codepilot/contracts": "workspace:*",
+    "@codepilot/hooks": "workspace:*",
+    "@codepilot/mcp": "workspace:*",
+    "@codepilot/permissions": "workspace:*",
+    "@codepilot/platform": "workspace:*",
+    "@codepilot/providers": "workspace:*",
+    "@codepilot/sandbox": "workspace:*",
+    "@codepilot/subagent": "workspace:*",
+    "@codepilot/tools": "workspace:*",
+    "@codepilot/trust": "workspace:*",
+    "zod": "^3.23.8",
+    "zod-to-json-schema": "^3.25.2"
+  },
+  "license": "Apache-2.0"
+}

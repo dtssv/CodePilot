@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -14,7 +14,8 @@ import {
   resolveBestDaemonCandidate,
   type Spawner,
 } from "../src/engineConnect.js";
-import { shouldReplaceDaemonByBuildTime, clearServeInfo, writeServeInfo } from "../src/serve-info.js";
+import { shouldReplaceDaemonByBuildTime, clearServeInfo, writeServeInfo, type ServeInfo } from "../src/serveInfo.js";
+import { readProcessIdentity } from "../src/processIdentity.js";
 
 describe("splitDaemonArgs", () => {
   it("splits a bare binary launch at the serve token", () => {
@@ -32,7 +33,10 @@ describe("splitDaemonArgs", () => {
   });
 
   it("treats args without a serve token as all serve args", () => {
-    expect(splitDaemonArgs(["--daemon"])).toEqual({ prefixArgs: [], serveArgs: ["--daemon"] });
+    expect(splitDaemonArgs(["--daemon"])).toEqual({
+      prefixArgs: [],
+      serveArgs: ["--daemon"],
+    });
   });
 });
 
@@ -174,6 +178,16 @@ describe("discoverOrSpawnDaemon voting integration", () => {
     return v;
   }
 
+  function victimInfo(victim: ChildProcess, extra: Omit<ServeInfo, "pid" | "procStart" | "executable">): ServeInfo {
+    const pid = victim.pid!;
+    const live = readProcessIdentity(pid);
+    return {
+      ...extra,
+      pid,
+      ...(live ? { procStart: live.started, executable: live.executable } : {}),
+    };
+  }
+
   function pidAlive(pid: number): boolean {
     try {
       process.kill(pid, 0);
@@ -222,15 +236,16 @@ describe("discoverOrSpawnDaemon voting integration", () => {
   it("replaces a daemon hosting an older build and spawns the newer candidate", async () => {
     await clearServeInfo();
     const victim = spawnVictim();
-    await writeServeInfo({
-      url: "ws://127.0.0.1:18765/rpc",
-      token: "old",
-      pid: victim.pid!,
-      host: "127.0.0.1",
-      port: 18765,
-      startedAt: new Date().toISOString(),
-      buildTime: 1000,
-    });
+    await writeServeInfo(
+      victimInfo(victim, {
+        url: "ws://127.0.0.1:18765/rpc",
+        token: "old",
+        host: "127.0.0.1",
+        port: 18765,
+        startedAt: new Date().toISOString(),
+        buildTime: 1000,
+      }),
+    );
     const { spawner, calls } = fakeSpawner();
     const { info } = await discoverOrSpawnDaemon({
       command: process.execPath,
@@ -238,8 +253,16 @@ describe("discoverOrSpawnDaemon voting integration", () => {
       waitMs: 2000,
       spawner,
       candidates: [
-        { command: process.execPath, prefixArgs: [olderScript], label: "older" },
-        { command: process.execPath, prefixArgs: [newerScript], label: "newer" },
+        {
+          command: process.execPath,
+          prefixArgs: [olderScript],
+          label: "older",
+        },
+        {
+          command: process.execPath,
+          prefixArgs: [newerScript],
+          label: "newer",
+        },
       ],
     });
     expect(info.token).toBe("spawned");
@@ -254,15 +277,16 @@ describe("discoverOrSpawnDaemon voting integration", () => {
   it("reuses a daemon hosting an equal-or-newer build (no kill, no spawn)", async () => {
     await clearServeInfo();
     const victim = spawnVictim();
-    await writeServeInfo({
-      url: "ws://127.0.0.1:18765/rpc",
-      token: "fresh",
-      pid: victim.pid!,
-      host: "127.0.0.1",
-      port: 18765,
-      startedAt: new Date().toISOString(),
-      buildTime: 9000,
-    });
+    await writeServeInfo(
+      victimInfo(victim, {
+        url: "ws://127.0.0.1:18765/rpc",
+        token: "fresh",
+        host: "127.0.0.1",
+        port: 18765,
+        startedAt: new Date().toISOString(),
+        buildTime: 9000,
+      }),
+    );
     const { spawner, calls } = fakeSpawner();
     const { info } = await discoverOrSpawnDaemon({
       command: process.execPath,
@@ -270,8 +294,16 @@ describe("discoverOrSpawnDaemon voting integration", () => {
       waitMs: 2000,
       spawner,
       candidates: [
-        { command: process.execPath, prefixArgs: [olderScript], label: "older" },
-        { command: process.execPath, prefixArgs: [newerScript], label: "newer" },
+        {
+          command: process.execPath,
+          prefixArgs: [olderScript],
+          label: "older",
+        },
+        {
+          command: process.execPath,
+          prefixArgs: [newerScript],
+          label: "newer",
+        },
       ],
     });
     expect(info.token).toBe("fresh");
@@ -282,15 +314,16 @@ describe("discoverOrSpawnDaemon voting integration", () => {
   it("never replaces a dev daemon (buildTime 0) even with a newer candidate", async () => {
     await clearServeInfo();
     const victim = spawnVictim();
-    await writeServeInfo({
-      url: "ws://127.0.0.1:18765/rpc",
-      token: "devdaemon",
-      pid: victim.pid!,
-      host: "127.0.0.1",
-      port: 18765,
-      startedAt: new Date().toISOString(),
-      buildTime: 0,
-    });
+    await writeServeInfo(
+      victimInfo(victim, {
+        url: "ws://127.0.0.1:18765/rpc",
+        token: "devdaemon",
+        host: "127.0.0.1",
+        port: 18765,
+        startedAt: new Date().toISOString(),
+        buildTime: 0,
+      }),
+    );
     const { spawner, calls } = fakeSpawner();
     const { info } = await discoverOrSpawnDaemon({
       command: process.execPath,
@@ -298,7 +331,11 @@ describe("discoverOrSpawnDaemon voting integration", () => {
       waitMs: 2000,
       spawner,
       candidates: [
-        { command: process.execPath, prefixArgs: [newerScript], label: "newer" },
+        {
+          command: process.execPath,
+          prefixArgs: [newerScript],
+          label: "newer",
+        },
       ],
     });
     expect(info.token).toBe("devdaemon");
@@ -309,14 +346,15 @@ describe("discoverOrSpawnDaemon voting integration", () => {
   it("replaces a legacy daemon (no buildTime field) with a build-aware candidate", async () => {
     await clearServeInfo();
     const victim = spawnVictim();
-    await writeServeInfo({
-      url: "ws://127.0.0.1:18765/rpc",
-      token: "legacy",
-      pid: victim.pid!,
-      host: "127.0.0.1",
-      port: 18765,
-      startedAt: new Date().toISOString(),
-    });
+    await writeServeInfo(
+      victimInfo(victim, {
+        url: "ws://127.0.0.1:18765/rpc",
+        token: "legacy",
+        host: "127.0.0.1",
+        port: 18765,
+        startedAt: new Date().toISOString(),
+      }),
+    );
     const { spawner, calls } = fakeSpawner();
     const { info } = await discoverOrSpawnDaemon({
       command: process.execPath,
@@ -324,7 +362,11 @@ describe("discoverOrSpawnDaemon voting integration", () => {
       waitMs: 2000,
       spawner,
       candidates: [
-        { command: process.execPath, prefixArgs: [newerScript], label: "newer" },
+        {
+          command: process.execPath,
+          prefixArgs: [newerScript],
+          label: "newer",
+        },
       ],
     });
     expect(info.token).toBe("spawned");
@@ -335,15 +377,16 @@ describe("discoverOrSpawnDaemon voting integration", () => {
   it("reuses a newer daemon even when it is newer than every candidate", async () => {
     await clearServeInfo();
     const victim = spawnVictim();
-    await writeServeInfo({
-      url: "ws://127.0.0.1:18765/rpc",
-      token: "newest",
-      pid: victim.pid!,
-      host: "127.0.0.1",
-      port: 18765,
-      startedAt: new Date().toISOString(),
-      buildTime: 99999,
-    });
+    await writeServeInfo(
+      victimInfo(victim, {
+        url: "ws://127.0.0.1:18765/rpc",
+        token: "newest",
+        host: "127.0.0.1",
+        port: 18765,
+        startedAt: new Date().toISOString(),
+        buildTime: 99999,
+      }),
+    );
     const { spawner, calls } = fakeSpawner();
     const { info } = await discoverOrSpawnDaemon({
       command: process.execPath,
@@ -351,7 +394,11 @@ describe("discoverOrSpawnDaemon voting integration", () => {
       waitMs: 2000,
       spawner,
       candidates: [
-        { command: process.execPath, prefixArgs: [newerScript], label: "newer" },
+        {
+          command: process.execPath,
+          prefixArgs: [newerScript],
+          label: "newer",
+        },
       ],
     });
     expect(info.token).toBe("newest");

@@ -8,10 +8,14 @@
  * they cannot appear in a typed client until they are schema-first named.
  *
  * `--check` verifies the committed artifact is current (CI drift gate).
+ * The runtime/JSON-schema side lives in the Zod registries; `check:schema`
+ * additionally runs check-wire-coverage.mjs to prove request/response/event
+ * schema coverage for every registration and the generated method surface.
  */
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -255,7 +259,30 @@ lines.push(` * typed client until their generics become schema-first named types
 lines.push(`export const UNTYPED_METHODS: readonly string[] = ${JSON.stringify(untyped.map((u) => u.method).sort(), null, 2)};`);
 lines.push("");
 
-const rendered = lines.join("\n");
+function formatGenerated(text, filePath) {
+  const root = join(pkgRoot, "..", "..");
+  const biomeBin = join(root, "node_modules", ".bin", process.platform === "win32" ? "biome.cmd" : "biome");
+  if (!existsSync(biomeBin)) return text;
+  let current = text;
+  for (let pass = 0; pass < 3; pass++) {
+    const res = spawnSync(biomeBin, ["format", "--config-path", join(root, "biome.json"), "--stdin-file-path", filePath], {
+      input: current,
+      encoding: "utf8",
+      cwd: root,
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    if (res.status !== 0 || typeof res.stdout !== "string" || res.stdout.length === 0) {
+      process.stderr.write(`biome format failed for ${filePath}: ${res.stderr ?? res.error ?? "unknown error"}\n`);
+      process.exit(1);
+    }
+    if (res.stdout === current) return current;
+    current = res.stdout;
+  }
+  return current;
+}
+
+const rendered = formatGenerated(lines.join("\n"), outPath);
+
 
 if (checkOnly) {
   if (!existsSync(outPath)) {

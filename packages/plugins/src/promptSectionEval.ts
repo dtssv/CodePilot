@@ -16,17 +16,17 @@ export const PROMPT_SECTION_EVAL_BUDGET_MS = 200;
 export interface PromptSectionContribution {
   name: string;
   order: number;
-  text?: string;
-  dynamicModule?: string;
-  requires?: string[];
-  provenance?: { kind: string; name?: string; path?: string };
+  text?: string | undefined;
+  dynamicModule?: string | undefined;
+  requires?: string[] | undefined;
+  provenance?: { kind: string; name?: string | undefined; path?: string | undefined } | undefined;
 }
 
 export interface EvaluatedPromptSection {
   name: string;
   order: number;
   source: "plugin";
-  requires?: string[];
+  requires?: string[] | undefined;
   text: string;
 }
 
@@ -44,10 +44,7 @@ function pickRenderExport(mod: Record<string, unknown>): ((ctx: unknown) => unkn
  * when the module is unusable — callers omit the section. The module URL is
  * cache-busted by content mtime so an edited module re-imports on the next
  * assembly instead of serving the stale first import for the process's life. */
-async function evaluateDynamicModule(
-  modulePath: string,
-  ctx: { cwd: string; toolNames: string[] },
-): Promise<string | null> {
+async function evaluateDynamicModule(modulePath: string, ctx: { cwd: string; toolNames: string[] }): Promise<string | null> {
   let version = "0";
   try {
     const st = statSync(modulePath);
@@ -103,10 +100,7 @@ export async function evaluatePluginPromptSections(
     try {
       const text = await evaluateDynamicModule(modulePath, ctx);
       if (text === null) {
-        onWarn(
-          `[promptSections] dynamic section "${c.name}" from plugin "${plugin}" produced nothing ` +
-            `(timeout, error, or no render export) — section omitted`,
-        );
+        onWarn(`[promptSections] dynamic section "${c.name}" from plugin "${plugin}" produced nothing (timeout, error, or no render export) — section omitted`);
         continue;
       }
       out.push({

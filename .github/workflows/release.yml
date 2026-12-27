@@ -2,7 +2,7 @@ name: Release
 
 # Triggered by pushing a tag matching `v*.*.*` (e.g. v2.0.1, v3.0.0).
 # Builds and publishes:
-#   - @codepilot leaf packages/core/protocol/tui → npm (public)
+#   - @codepilot/sdk (one self-contained tarball) → npm (public)
 #   - the unified codepilot binary (6 targets, built per-OS/arch via Bun
 #     --compile; the web SPA is embedded in it)
 #   - codepilot-vscode → GitHub Release as .vsix
@@ -76,14 +76,25 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # --- npm packages (tarballs) ---
-      - name: Pack npm packages
+      # --- npm package (SDK tarball) ---
+      - name: Pack SDK tarball
+        shell: bash
+        env:
+          CODEPILOT_SDK_PACK_DIR: dist/release/sdk
         run: pnpm package:npm
 
       - name: Collect npm tarballs
+        shell: bash
         run: |
+          set -euo pipefail
           mkdir -p artifacts/npm
-          find packages apps/tui -name "*.tgz" -exec cp {} artifacts/npm/ \;
+          shopt -s nullglob
+          tgz=(dist/release/sdk/*.tgz)
+          if [ ${#tgz[@]} -eq 0 ]; then
+            echo "no SDK tarballs found in dist/release/sdk" >&2
+            exit 1
+          fi
+          cp "${tgz[@]}" artifacts/npm/
           ls -la artifacts/npm/
 
       # --- VSCode extension (.vsix) ---
@@ -214,12 +225,15 @@ jobs:
 
 # ---------------------------------------------------------------------
 # CLI + TUI binaries (self-contained — no Node needed at runtime). These
-# are what scripts/install.{sh,ps1} download. Both are built per-OS/arch on
-# arch-native runners:
+# are what scripts/install.{sh,ps1} download. Built per-OS/arch:
 #   - the unified binary: Bun --compile (ESM + top-level await + native addons).
-#     Bun can cross-compile, but embeds host-arch native addons, so we build on
-#     the native runner for a correct better-sqlite3 (the session index).
-# The web SPA is embedded in the binary (no separate web asset).
+#     Bun can cross-compile, but native addons (better-sqlite3) are embedded
+#     host-arch, so cross-compiled targets degrade fail-soft for the optional
+#     session index. The embedded ripgrep binary IS target-specific: each
+#     target compiles with its @vscode/ripgrep-<platform-arch> package, which
+#     the step below installs for both arches of the OS family.
+# The web SPA (plus tree-sitter wasm, code_mode wasm, ripgrep) is embedded in
+# the binary (no separate assets).
 # ---------------------------------------------------------------------
   binaries:
     name: Binaries (${{ matrix.target }})
@@ -232,17 +246,21 @@ jobs:
           - os: macos-latest
             target: darwin
             package_targets: mac
+            ripgrep_targets: "@vscode/ripgrep-darwin-arm64@1.18.0 @vscode/ripgrep-darwin-x64@1.18.0"
           - os: ubuntu-latest
             target: linux-x64
             package_targets: linux-x64
+            ripgrep_targets: "@vscode/ripgrep-linux-x64@1.18.0"
           - os: ubuntu-24.04-arm
             target: linux-arm64
             package_targets: linux-arm64
+            ripgrep_targets: "@vscode/ripgrep-linux-arm64@1.18.0"
           # Cross-compile both Windows arches on windows-latest (x64).
           # windows-11-arm runners also have long queue times.
           - os: windows-latest
             target: win
             package_targets: win
+            ripgrep_targets: "@vscode/ripgrep-win32-x64@1.18.0 @vscode/ripgrep-win32-arm64@1.18.0"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -313,11 +331,26 @@ jobs:
             pnpm install --frozen-lockfile
           fi
 
+      # Cross-compiled targets embed a ripgrep binary for the target arch, not
+      # the runner's. The host platform package comes from pnpm; install the
+      # OS family's target packages into a separate npm prefix for the rest.
+      - name: Install target ripgrep packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          targets="${{ matrix.ripgrep_targets }}"
+          mkdir -p "$RUNNER_TEMP/rg-targets"
+          # --force is required for cross-arch platform packages on npm.
+          # shellcheck disable=SC2086
+          npm install --prefix "$RUNNER_TEMP/rg-targets" --no-package-lock --no-save --force $targets
+          ls "$RUNNER_TEMP/rg-targets/node_modules/@vscode"
+
       # PACKAGE_TARGETS cross-compiles all arches for this OS family on a
       # single runner, avoiding slow Intel/ARM-specific runners.
       - name: Package unified binary
         env:
           PACKAGE_TARGETS: ${{ matrix.package_targets }}
+          CODEPILOT_RIPGREP_TARGETS_DIR: ${{ runner.temp }}/rg-targets
         run: pnpm package:cli
 
       # Every shipped binary must at least start on a machine with no Node
@@ -425,8 +458,8 @@ jobs:
 
 # ---------------------------------------------------------------------
 # Publish to npm. Separate job so a publish failure doesn't block the
-# GitHub Release. Each package is published with `--access public` and
-# `--no-git-checks` (the tag checkout is detached, not on a branch).
+# GitHub Release. The SDK tarball is published with `--access public`
+# (the tag checkout is detached, not on a branch).
 # ---------------------------------------------------------------------
   publish-npm:
     name: Publish to npm
@@ -453,15 +486,22 @@ jobs:
           path: ./tarballs
 
       - name: Publish each tarball
+        shell: bash
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
           if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
-            echo "NPM_TOKEN not set — skipping npm publish (tarballs remain on the GitHub Release)"
+            echo "NPM_TOKEN not set — skipping npm publish (SDK tarball remains in the workflow artifact)"
             exit 0
           fi
-          for tgz in tarballs/*.tgz; do
+          shopt -s nullglob
+          tgz_files=(tarballs/*.tgz)
+          if [ ${#tgz_files[@]} -eq 0 ]; then
+            echo "no SDK tarball found in tarballs/ — nothing to publish" >&2
+            exit 1
+          fi
+          for tgz in "${tgz_files[@]}"; do
             echo "Publishing $tgz …"
             npm publish "$tgz" --access public
           done
@@ -507,8 +547,8 @@ jobs:
 
   # ---------------------------------------------------------------------
   # Create the GitHub Release with the final installable artifacts.
-  # npm packages are published to the npm registry by the publish-npm
-  # job and are not duplicated as release assets.
+  # The SDK tarball is published to the npm registry by the publish-npm
+  # job and is not duplicated as a release asset.
   # ---------------------------------------------------------------------
   github-release:
     name: GitHub Release

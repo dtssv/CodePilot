@@ -5,7 +5,7 @@
 interface ToolSearchDocument {
   name: string;
   description: string;
-  namespace?: string;
+  namespace?: string | undefined;
 }
 
 const NAME_WEIGHT = 3;
@@ -62,16 +62,11 @@ function termFrequency(doc: PreparedDocument, term: string): number {
 
 function exactFrequency(doc: PreparedDocument, term: string): number {
   return (
-    NAME_WEIGHT * countMatches(doc.nameTokens, term) +
-    NAMESPACE_WEIGHT * countMatches(doc.namespaceTokens, term) +
-    countMatches(doc.descriptionTokens, term)
+    NAME_WEIGHT * countMatches(doc.nameTokens, term) + NAMESPACE_WEIGHT * countMatches(doc.namespaceTokens, term) + countMatches(doc.descriptionTokens, term)
   );
 }
 
-export function rankToolSearchDocuments<T extends ToolSearchDocument>(
-  documents: readonly T[],
-  query: string | undefined,
-): T[] {
+export function rankToolSearchDocuments<T extends ToolSearchDocument>(documents: readonly T[], query: string | undefined): T[] {
   const q = query?.trim().toLowerCase();
   if (!q) return [...documents];
   const terms = [...new Set(toolSearchTokens(q))];
@@ -87,10 +82,7 @@ export function rankToolSearchDocuments<T extends ToolSearchDocument>(
       nameTokens,
       namespaceTokens,
       descriptionTokens,
-      length:
-        NAME_WEIGHT * nameTokens.length +
-        NAMESPACE_WEIGHT * namespaceTokens.length +
-        descriptionTokens.length,
+      length: NAME_WEIGHT * nameTokens.length + NAMESPACE_WEIGHT * namespaceTokens.length + descriptionTokens.length,
     } satisfies PreparedDocument;
   });
   const documentFrequency = new Map<string, number>();

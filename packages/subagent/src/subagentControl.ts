@@ -1,7 +1,7 @@
 // Background sub-agent control helpers (list / wait / interrupt). Prefer calling
 // these via `task` with `action: "list"|"wait"|"interrupt"`.
 
-import type { ToolResult } from "@codepilot/toolkernel/types.js";
+import type { ToolResult } from "@codepilot/kernel/types.js";
 import type { BackgroundSubagentRegistry, BackgroundSubagentMeta } from "./subagentJobs.js";
 
 function fmtAge(meta: BackgroundSubagentMeta): string {
@@ -18,16 +18,15 @@ function describe(meta: BackgroundSubagentMeta): string {
 export function executeSubagentList(registry: BackgroundSubagentRegistry): ToolResult {
   const list = registry.list();
   if (list.length === 0) {
-    return { content: "No background sub-agents have been dispatched this session." };
+    return {
+      content: "No background sub-agents have been dispatched this session.",
+    };
   }
   const lines = list.map(describe).join("\n");
   return { content: `Background sub-agents (${list.length}):\n\n${lines}` };
 }
 
-export async function executeSubagentWait(
-  registry: BackgroundSubagentRegistry,
-  sessionId: string,
-): Promise<ToolResult> {
+export async function executeSubagentWait(registry: BackgroundSubagentRegistry, sessionId: string): Promise<ToolResult> {
   const meta = await registry.wait(sessionId);
   if (!meta) {
     return {
@@ -43,11 +42,7 @@ export async function executeSubagentWait(
   };
 }
 
-export function executeSubagentSteer(
-  registry: BackgroundSubagentRegistry,
-  sessionId: string,
-  text: string,
-): ToolResult {
+export function executeSubagentSteer(registry: BackgroundSubagentRegistry, sessionId: string, text: string): ToolResult {
   const ok = registry.steer(sessionId, text);
   if (!ok) {
     const meta = registry.get(sessionId);
@@ -79,10 +74,7 @@ export function executeSubagentSteer(
   };
 }
 
-export function executeSubagentInterrupt(
-  registry: BackgroundSubagentRegistry,
-  sessionId: string,
-): ToolResult {
+export function executeSubagentInterrupt(registry: BackgroundSubagentRegistry, sessionId: string): ToolResult {
   const ok = registry.interrupt(sessionId);
   if (!ok) {
     const meta = registry.get(sessionId);

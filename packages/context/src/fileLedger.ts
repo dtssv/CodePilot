@@ -1,13 +1,10 @@
 // Deterministic file ledger for compaction handoffs: which paths were read
- // vs modified in a dropped window. Survives as structured lists so a resuming
- // model does not have to re-discover them from prose Key-files bullets.
+// vs modified in a dropped window. Survives as structured lists so a resuming
+// model does not have to re-discover them from prose Key-files bullets.
 
-import { pathsFromPatchHeaders } from "@codepilot/paths/patchPaths.js";
+import { pathsFromPatchHeaders } from "@codepilot/platform/patchPaths.js";
 import type { Event } from "@codepilot/contracts/events.js";
-import {
-  FILE_MUTATION_TOOLS,
-  readFilesWrittenManifest,
-} from "@codepilot/contracts/fileWrites.js";
+import { FILE_MUTATION_TOOLS, readFilesWrittenManifest } from "@codepilot/contracts/fileWrites.js";
 
 export interface FileLedger {
   read: string[];

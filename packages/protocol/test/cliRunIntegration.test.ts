@@ -33,9 +33,20 @@ async function fakeOpenAiFinal(text: string): Promise<string> {
         sse({
           id: "final",
           object: "chat.completion.chunk",
-          choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: "stop" }],
+          choices: [
+            {
+              index: 0,
+              delta: { role: "assistant", content: text },
+              finish_reason: "stop",
+            },
+          ],
         }) +
-          sse({ id: "u", object: "chat.completion.chunk", choices: [], usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 } }) +
+          sse({
+            id: "u",
+            object: "chat.completion.chunk",
+            choices: [],
+            usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+          }) +
           "data: [DONE]\n\n",
       );
     });
@@ -49,7 +60,7 @@ async function fakeOpenAiFinal(text: string): Promise<string> {
 /** Non-transient provider failure: 401 fails fast (no transport retry grind),
  * exercising the same dead-provider contract path in milliseconds. */
 async function fakeOpenAiUnauthorized(): Promise<string> {
-  const server = createServer((req, res) => {
+  const server = createServer((_req, res) => {
     res.writeHead(401, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: { message: "invalid api key" } }));
   });
@@ -61,9 +72,7 @@ async function fakeOpenAiUnauthorized(): Promise<string> {
 
 /** One written response per request, chosen by request ordinal — for
  * multi-turn scripts where the second answer depends on the tool result. */
-async function fakeOpenAiScripted(
-  respond: (requestIndex: number, body: string) => string,
-): Promise<string> {
+async function fakeOpenAiScripted(respond: (requestIndex: number, body: string) => string): Promise<string> {
   let n = 0;
   const server = createServer((req, res) => {
     let body = "";
@@ -85,9 +94,20 @@ function sseText(id: string, text: string, finish = "stop"): string {
     sse({
       id,
       object: "chat.completion.chunk",
-      choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: finish }],
+      choices: [
+        {
+          index: 0,
+          delta: { role: "assistant", content: text },
+          finish_reason: finish,
+        },
+      ],
     }) +
-    sse({ id: "u", object: "chat.completion.chunk", choices: [], usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 } }) +
+    sse({
+      id: "u",
+      object: "chat.completion.chunk",
+      choices: [],
+      usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+    }) +
     "data: [DONE]\n\n"
   );
 }
@@ -97,22 +117,31 @@ function sseToolCall(id: string, callId: string, name: string, args: unknown): s
     sse({
       id,
       object: "chat.completion.chunk",
-      choices: [{
-        index: 0,
-        delta: {
-          role: "assistant",
-          content: null,
-          tool_calls: [{
-            index: 0,
-            id: callId,
-            type: "function",
-            function: { name, arguments: JSON.stringify(args) },
-          }],
+      choices: [
+        {
+          index: 0,
+          delta: {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                index: 0,
+                id: callId,
+                type: "function",
+                function: { name, arguments: JSON.stringify(args) },
+              },
+            ],
+          },
+          finish_reason: "tool_calls",
         },
-        finish_reason: "tool_calls",
-      }],
+      ],
     }) +
-    sse({ id: "u", object: "chat.completion.chunk", choices: [], usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 } }) +
+    sse({
+      id: "u",
+      object: "chat.completion.chunk",
+      choices: [],
+      usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+    }) +
     "data: [DONE]\n\n"
   );
 }
@@ -146,8 +175,14 @@ const originalErr = process.stderr.write.bind(process.stderr);
 function capture(): { out: () => string; err: () => string } {
   const outChunks: string[] = [];
   const errChunks: string[] = [];
-  process.stdout.write = ((c: string | Uint8Array) => { outChunks.push(String(c)); return true; }) as never;
-  process.stderr.write = ((c: string | Uint8Array) => { errChunks.push(String(c)); return true; }) as never;
+  process.stdout.write = ((c: string | Uint8Array) => {
+    outChunks.push(String(c));
+    return true;
+  }) as never;
+  process.stderr.write = ((c: string | Uint8Array) => {
+    errChunks.push(String(c));
+    return true;
+  }) as never;
   return { out: () => outChunks.join(""), err: () => errChunks.join("") };
 }
 
@@ -207,11 +242,14 @@ describe("cmdRun full path against a scripted endpoint", () => {
     // cross one: first turn is a tool call, the breaker trips before turn two.
     const url = await fakeOpenAiScripted((n) =>
       n === 1
-        ? sseToolCall("tc", "call_1", "write_file", { path: "out.txt", content: "x" })
+        ? sseToolCall("tc", "call_1", "write_file", {
+            path: "out.txt",
+            content: "x",
+          })
         : sseText("final", "done"),
     );
     const cwd = tmpCwdWithConfig(url, { maxTotalTokens: 1 });
-    const io = capture();
+    const _io = capture();
     let code: number;
     try {
       code = await cmdRun(["say hi"], { "output-format": "stream-json", cwd });
@@ -228,19 +266,123 @@ describe("cmdRun full path against a scripted endpoint", () => {
     // and from a model that merely had nothing to say (0).
     const url = await fakeOpenAiScripted((n) =>
       n === 1
-        ? sseToolCall("tc", "call_1", "write_file", { path: "out.txt", content: "x" })
+        ? sseToolCall("tc", "call_1", "write_file", {
+            path: "out.txt",
+            content: "x",
+          })
         : sseText("empty", ""),
     );
     const cwd = tmpCwdWithConfig(url);
-    const io = capture();
+    const _io = capture();
     let code: number;
     try {
-      code = await cmdRun(["write the file"], { "output-format": "stream-json", cwd, "permission-mode": "ask" });
+      code = await cmdRun(["write the file"], {
+        "output-format": "stream-json",
+        cwd,
+        "permission-mode": "ask",
+      });
     } finally {
       restore();
     }
     expect(code).toBe(4);
   }, 30_000);
+
+  it("invalid --output-schema exits 2 before creating a session", async () => {
+    const io = capture();
+    let code: number;
+    try {
+      code = await cmdRun(["say hi"], {
+        "output-schema": "not-json",
+        cwd: tmpdir(),
+      });
+    } finally {
+      restore();
+    }
+    expect(code).toBe(2);
+    expect(io.err()).toMatch(/output-schema/);
+  });
+
+  it("forwards --output-schema on the provider request", async () => {
+    let body = "";
+    const server = createServer((req, res) => {
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.end(
+          sse({
+            id: "final",
+            object: "chat.completion.chunk",
+            choices: [
+              {
+                index: 0,
+                delta: { role: "assistant", content: '{"ok":true}' },
+                finish_reason: "stop",
+              },
+            ],
+          }) +
+            sse({
+              id: "u",
+              object: "chat.completion.chunk",
+              choices: [],
+              usage: {
+                prompt_tokens: 5,
+                completion_tokens: 3,
+                total_tokens: 8,
+              },
+            }) +
+            "data: [DONE]\n\n",
+        );
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    servers.push(server);
+    const addr = server.address();
+    const url = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}/v1`;
+    const cwd = tmpCwdWithConfig(url);
+    const io = capture();
+    let code: number;
+    try {
+      code = await cmdRun(["say hi"], {
+        "output-format": "json",
+        cwd,
+        "output-schema": '{"name":"answer","schema":{"type":"object","properties":{"ok":{"type":"boolean"}}}}',
+      });
+    } finally {
+      restore();
+    }
+    expect(code).toBe(0);
+    expect(body).toContain('"name":"answer"');
+    expect(body).toContain("response_format");
+    const result = JSON.parse(io.out().trim().split("\n").filter(Boolean).at(-1)!);
+    expect(result.session_id).toBeTruthy();
+  }, 30000);
+
+  it("--resume continues the same session id", async () => {
+    const url = await fakeOpenAiFinal("first");
+    const cwd = tmpCwdWithConfig(url);
+    const io = capture();
+    let first: { session_id: string };
+    try {
+      const code = await cmdRun(["say hi"], { "output-format": "json", cwd });
+      expect(code).toBe(0);
+      first = JSON.parse(io.out().trim().split("\n").filter(Boolean).at(-1)!);
+    } finally {
+      restore();
+    }
+    const io2 = capture();
+    try {
+      const code = await cmdRun(["again"], {
+        "output-format": "json",
+        cwd,
+        resume: first!.session_id,
+      });
+      expect(code).toBe(0);
+      const second = JSON.parse(io2.out().trim().split("\n").filter(Boolean).at(-1)!);
+      expect(second.session_id).toBe(first!.session_id);
+    } finally {
+      restore();
+    }
+  }, 30000);
 
   it("text format prints only the final answer", async () => {
     const url = await fakeOpenAiFinal("plain answer");
@@ -248,13 +390,15 @@ describe("cmdRun full path against a scripted endpoint", () => {
     const io = capture();
     let code: number;
     try {
-      code = await cmdRun(["say hi"], { "output-format": "text", cwd, quiet: true });
+      code = await cmdRun(["say hi"], {
+        "output-format": "text",
+        cwd,
+        quiet: true,
+      });
     } finally {
       restore();
     }
     expect(code).toBe(0);
     expect(io.out()).toContain("plain answer");
-
-
   }, 30000);
 });

@@ -3,7 +3,25 @@
  * introspection. Split from handlers/session.ts.
  */
 
-import { PERMISSION_PRESETS, abortUserBash, describeAgents, describeHooks, exportSession, formatAgents, formatHooks, loadConfigWithSources, type PermissionMode, type PermissionPresetName, type ReasoningEffort, type Session } from "@codepilot/core";
+import {
+  PERMISSION_PRESETS,
+  abortUserBash,
+  describeAgents,
+  describeHooks,
+  describeSkills,
+  exportSession,
+  formatAgents,
+  formatHooks,
+  formatSkills,
+  loadConfigWithSources,
+  projectCommandToolGrants,
+  shareSessionViaGist,
+  type PermissionMode,
+  type PermissionPresetName,
+  type ProjectTrust,
+  type ReasoningEffort,
+  type Session,
+} from "@codepilot/core";
 import { ErrorCode, RpcError } from "../../rpc.js";
 import { SUPPORTED_MODES } from "../supportedModes.js";
 import { assertInitialized, requireSession, type ServerContext } from "../context.js";
@@ -12,10 +30,7 @@ import { toSandboxStatusWire, type SandboxStatusWire } from "../sandboxWire.js";
 import { type SessionSetModeParams, type SessionSetModelParams, type SessionSetReasoningEffortParams } from "../wireTypes.js";
 import { PERMISSION_MODES, assertSessionInGrantScope, isSupportedMode, liveSessionOrThrow } from "./sessionHandlerShared.js";
 
-export async function handleSessionUndo(
-  ctx: ServerContext,
-  params: { sessionId: string },
-): Promise<{ restored: string[]; deleted: string[]; label: string }> {
+export async function handleSessionUndo(ctx: ServerContext, params: { sessionId: string }): Promise<{ restored: string[]; deleted: string[]; label: string }> {
   assertInitialized(ctx);
   const live = liveSessions.get(params.sessionId);
   if (!live) throw new RpcError(ErrorCode.InvalidParams, "session not found");
@@ -31,14 +46,20 @@ export async function handleSessionUndo(
  * the same channel that delivers every other event. */
 export function handleSessionUserBash(
   ctx: ServerContext,
-  params: { sessionId: string; command: string; excludeFromContext?: boolean },
+  params: {
+    sessionId: string;
+    command: string;
+    excludeFromContext?: boolean | undefined;
+  },
 ): { ok: true } {
   const session = liveSessionOrThrow(ctx, params.sessionId);
   if (typeof session.turns.runUserBash !== "function") {
     throw new RpcError(ErrorCode.InvalidRequest, "user bash not supported");
   }
   void session.turns
-    .runUserBash(params.command, { excludeFromContext: params.excludeFromContext === true })
+    .runUserBash(params.command, {
+      excludeFromContext: params.excludeFromContext === true,
+    })
     .catch(() => undefined);
   return { ok: true };
 }
@@ -46,10 +67,7 @@ export function handleSessionUserBash(
 /** Start a user-invoked browser action (`/browser …`) on the live session.
  * Same acknowledgement shape as user bash: the finished `browser_direct`
  * event reaches the client through the session event stream. */
-export function handleSessionBrowserDirect(
-  ctx: ServerContext,
-  params: { sessionId: string; line: string },
-): { ok: true } {
+export function handleSessionBrowserDirect(ctx: ServerContext, params: { sessionId: string; line: string }): { ok: true } {
   const session = liveSessionOrThrow(ctx, params.sessionId);
   if (typeof session.turns.runBrowserDirect !== "function") {
     throw new RpcError(ErrorCode.InvalidRequest, "browser direct control not supported");
@@ -60,10 +78,7 @@ export function handleSessionBrowserDirect(
 
 /** Project-trust state for the session's project: what the store says now.
  * `undecided` is the client's cue to ask before treating untrusted as final. */
-export function handleSessionProjectTrust(
-  ctx: ServerContext,
-  params: { sessionId: string },
-): { trusted: boolean; undecided: boolean; resourcesPresent: boolean } {
+export function handleSessionProjectTrust(ctx: ServerContext, params: { sessionId: string }): ProjectTrust | Promise<ProjectTrust> {
   const session = liveSessionOrThrow(ctx, params.sessionId);
   if (typeof session.meta?.getProjectTrust !== "function") {
     throw new RpcError(ErrorCode.InvalidRequest, "project trust not supported");
@@ -73,10 +88,7 @@ export function handleSessionProjectTrust(
 
 /** Persist a trust decision for the session's project. The session reloads
  * so newly-trusted resources (or their removal) apply immediately. */
-export async function handleSessionSetProjectTrust(
-  ctx: ServerContext,
-  params: { sessionId: string; trusted: boolean },
-): Promise<{ ok: true }> {
+export async function handleSessionSetProjectTrust(ctx: ServerContext, params: { sessionId: string; trusted: boolean }): Promise<{ ok: true }> {
   const session = liveSessionOrThrow(ctx, params.sessionId);
   if (typeof session.meta?.setProjectTrust !== "function") {
     throw new RpcError(ErrorCode.InvalidRequest, "project trust not supported");
@@ -89,7 +101,7 @@ export async function handleSessionSetProjectTrust(
  * metadata only — they never enter the model view. */
 export async function handleSessionSetLabel(
   ctx: ServerContext,
-  params: { sessionId: string; nodeId: string; label?: string },
+  params: { sessionId: string; nodeId: string; label?: string | undefined },
 ): Promise<{ ok: true }> {
   const session = liveSessionOrThrow(ctx, params.sessionId);
   if (typeof session.meta?.setLabel !== "function") {
@@ -101,18 +113,12 @@ export async function handleSessionSetLabel(
 
 /** Kill every user shell command running on the live session; each close
  * handler settles with `cancelled: true` so the transcript stays honest. */
-export function handleSessionAbortUserBash(
-  ctx: ServerContext,
-  params: { sessionId: string },
-): { killed: number } {
+export function handleSessionAbortUserBash(ctx: ServerContext, params: { sessionId: string }): { killed: number } {
   const session = liveSessionOrThrow(ctx, params.sessionId);
   return { killed: abortUserBash(session as never) };
 }
 
-export async function handleSessionRedo(
-  ctx: ServerContext,
-  params: { sessionId: string },
-): Promise<{ restored: string[]; deleted: string[]; label: string }> {
+export async function handleSessionRedo(ctx: ServerContext, params: { sessionId: string }): Promise<{ restored: string[]; deleted: string[]; label: string }> {
   assertInitialized(ctx);
   const live = liveSessions.get(params.sessionId);
   if (!live) throw new RpcError(ErrorCode.InvalidParams, "session not found");
@@ -129,10 +135,7 @@ export async function handleSessionSetPermissionMode(
   assertInitialized(ctx);
   if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
   if (!PERMISSION_MODES.has(params.mode)) {
-    throw new RpcError(
-      ErrorCode.InvalidParams,
-      `mode must be one of: ${[...PERMISSION_MODES].join(", ")}`,
-    );
+    throw new RpcError(ErrorCode.InvalidParams, `mode must be one of: ${[...PERMISSION_MODES].join(", ")}`);
   }
   const session = liveSessionOrThrow(ctx, params.sessionId);
   return { mode: await session.permissions.setPermissionMode(params.mode) };
@@ -149,13 +152,14 @@ export async function handleSessionSetPreset(
   assertInitialized(ctx);
   if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
   if (!(params.preset in PERMISSION_PRESETS)) {
-    throw new RpcError(
-      ErrorCode.InvalidParams,
-      `preset must be one of: ${Object.keys(PERMISSION_PRESETS).join(", ")}`,
-    );
+    throw new RpcError(ErrorCode.InvalidParams, `preset must be one of: ${Object.keys(PERMISSION_PRESETS).join(", ")}`);
   }
   const session = liveSessionOrThrow(ctx, params.sessionId);
-  const out = await session.permissions.setPreset(params.preset) as { preset: PermissionPresetName; permissionMode: PermissionMode; sandbox: import("@codepilot/core").SandboxStatus };
+  const out = (await session.permissions.setPreset(params.preset)) as {
+    preset: PermissionPresetName;
+    permissionMode: PermissionMode;
+    sandbox: import("@codepilot/core").SandboxStatus;
+  };
   return {
     preset: out.preset,
     permissionMode: out.permissionMode,
@@ -163,10 +167,7 @@ export async function handleSessionSetPreset(
   };
 }
 
-export function handleSessionGetPermissionProfile(
-  ctx: ServerContext,
-  params: { sessionId: string },
-): { profile: import("@codepilot/core").PermissionProfile } {
+export function handleSessionGetPermissionProfile(ctx: ServerContext, params: { sessionId: string }): { profile: import("@codepilot/core").PermissionProfile } {
   assertInitialized(ctx);
   if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
   const session = liveSessionOrThrow(ctx, params.sessionId);
@@ -184,9 +185,14 @@ export function handleSessionGetEnvironment(
   params: { sessionId: string },
 ): {
   model: string;
-  providerId?: string;
-  provider?: string;
-  search: { backend: string; mode: "auto" | "explicit"; keyed: boolean; engineId?: string };
+  providerId?: string | undefined;
+  provider?: string | undefined;
+  search: {
+    backend: string;
+    mode: "auto" | "explicit";
+    keyed: boolean;
+    engineId?: string | undefined;
+  };
   profile: import("@codepilot/core").PermissionProfile;
 } {
   assertInitialized(ctx);
@@ -198,10 +204,7 @@ export function handleSessionGetEnvironment(
   return session.introspection.getEnvironment();
 }
 
-export function handleSessionGetSandboxStatus(
-  ctx: ServerContext,
-  params: { sessionId: string },
-): { sandbox: SandboxStatusWire } {
+export function handleSessionGetSandboxStatus(ctx: ServerContext, params: { sessionId: string }): { sandbox: SandboxStatusWire } {
   assertInitialized(ctx);
   if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
   const session = liveSessionOrThrow(ctx, params.sessionId);
@@ -210,13 +213,19 @@ export function handleSessionGetSandboxStatus(
 
 export async function handleSessionExport(
   ctx: ServerContext,
-  params: { sessionId: string; format?: "markdown" | "jsonl" | "invocations" | "html" },
-): Promise<{ format: "markdown" | "jsonl" | "invocations" | "html"; body: string; suggestedName: string }> {
+  params: {
+    sessionId: string;
+    format?: "markdown" | "jsonl" | "invocations" | "html" | undefined;
+  },
+): Promise<{
+  format: "markdown" | "jsonl" | "invocations" | "html";
+  body: string;
+  suggestedName: string;
+}> {
   assertInitialized(ctx);
   if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
   await assertSessionInGrantScope(ctx, params.sessionId);
-  const format =
-    params.format === "jsonl" || params.format === "invocations" || params.format === "html" ? params.format : "markdown";
+  const format = params.format === "jsonl" || params.format === "invocations" || params.format === "html" ? params.format : "markdown";
   const body = await exportSession(params.sessionId, format);
   const ext = format === "markdown" ? "md" : format === "jsonl" ? "jsonl" : format === "html" ? "html" : "invocations.jsonl";
   return {
@@ -228,7 +237,11 @@ export async function handleSessionExport(
 
 export function handleSessionGoal(
   ctx: ServerContext,
-  params: { sessionId: string; objective: string; maxRounds?: number },
+  params: {
+    sessionId: string;
+    objective: string;
+    maxRounds?: number | undefined;
+  },
 ): { accepted: true; running: boolean } {
   assertInitialized(ctx);
   if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
@@ -241,19 +254,18 @@ export function handleSessionGoal(
   });
 }
 
-export function handleSessionDescribeHooks(
-  ctx: ServerContext,
-  params: { sessionId: string },
-): { text: string } {
+export function handleSessionDescribeHooks(ctx: ServerContext, params: { sessionId: string }): { text: string } {
   assertInitialized(ctx);
   if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
   const session = liveSessionOrThrow(ctx, params.sessionId);
-  return { text: formatHooks(describeHooks(session.introspection.getHookEngine())) };
+  return {
+    text: formatHooks(describeHooks(session.introspection.getHookEngine())),
+  };
 }
 
 export async function handleSessionDescribeAgents(
   ctx: ServerContext,
-  params: { sessionId?: string; cwd?: string },
+  params: { sessionId?: string | undefined; cwd?: string | undefined },
 ): Promise<{ text: string }> {
   assertInitialized(ctx);
   let cwd = params?.cwd;
@@ -264,6 +276,50 @@ export async function handleSessionDescribeAgents(
   return { text: formatAgents(await describeAgents(cwd)) };
 }
 
+export async function handleSessionDescribeSkills(
+  ctx: ServerContext,
+  params: { sessionId?: string | undefined; cwd?: string | undefined },
+): Promise<{ text: string }> {
+  assertInitialized(ctx);
+  let cwd = params?.cwd;
+  if (!cwd && params?.sessionId) {
+    cwd = liveSessionOrThrow(ctx, params.sessionId).getCwd();
+  }
+  if (!cwd) cwd = ctx.defaultCwd;
+  return { text: formatSkills(await describeSkills(cwd)) };
+}
+
+export async function handleSessionShare(
+  ctx: ServerContext,
+  params: { sessionId: string },
+): Promise<{ ok: true; gistUrl: string; gistId: string } | { ok: false; reason: string; detail: string }> {
+  assertInitialized(ctx);
+  if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
+  await assertSessionInGrantScope(ctx, params.sessionId);
+  const share = await shareSessionViaGist(params.sessionId);
+  if (share.ok) return { ok: true, gistUrl: share.gistUrl, gistId: share.gistId };
+  return { ok: false, reason: share.reason, detail: share.detail };
+}
+
+export async function handleSessionCommandGrants(
+  ctx: ServerContext,
+  params: { sessionId?: string | undefined; cwd?: string | undefined },
+): Promise<{ grants: Array<{ name: string; allowedTools: string[] }> }> {
+  assertInitialized(ctx);
+  let cwd = params?.cwd;
+  if (!cwd && params?.sessionId) {
+    cwd = liveSessionOrThrow(ctx, params.sessionId).getCwd();
+  }
+  if (!cwd) cwd = ctx.defaultCwd;
+  const grants = await projectCommandToolGrants(cwd);
+  return {
+    grants: grants.map((g) => ({
+      name: g.name,
+      allowedTools: [...g.allowedTools],
+    })),
+  };
+}
+
 /**
  * `session/setModel`: switch model (and optionally provider preset) at runtime.
  */
@@ -272,16 +328,16 @@ export async function handleSessionSetModel(
   params: SessionSetModelParams,
 ): Promise<{
   model: string;
-  providerId?: string;
-  reasoningEffort?: ReasoningEffort;
+  providerId?: string | undefined;
+  reasoningEffort?: ReasoningEffort | undefined;
 }> {
   assertInitialized(ctx);
   if (!params?.sessionId || !params.model) {
     throw new RpcError(ErrorCode.InvalidParams, "sessionId and model required");
   }
   const session = requireSession(ctx, params.sessionId);
- // Settings may have added providers after this session was created — refresh
- // the preset map from disk so cross-provider picks don't fail.
+  // Settings may have added providers after this session was created — refresh
+  // the preset map from disk so cross-provider picks don't fail.
   if (params.providerId) {
     try {
       const loaded = await loadConfigWithSources(ctx.defaultCwd);
@@ -289,7 +345,7 @@ export async function handleSessionSetModel(
         session.models.mergeProviders(loaded.config.providers);
       }
     } catch {
- /* best-effort */
+      /* best-effort */
     }
   }
   if (params.providerId) {
@@ -301,9 +357,7 @@ export async function handleSessionSetModel(
     await session.models.setModel(params.model);
   }
   if (params.reasoningEffort !== undefined) {
-    await session.models.setReasoningEffort(
-      params.reasoningEffort === null ? undefined : params.reasoningEffort,
-    );
+    await session.models.setReasoningEffort(params.reasoningEffort === null ? undefined : params.reasoningEffort);
   }
   return {
     model: session.models.getModel(),
@@ -319,7 +373,7 @@ export async function handleSessionSetModel(
 export async function handleSessionSetReasoningEffort(
   ctx: ServerContext,
   params: SessionSetReasoningEffortParams,
-): Promise<{ reasoningEffort?: ReasoningEffort }> {
+): Promise<{ reasoningEffort?: ReasoningEffort | undefined }> {
   assertInitialized(ctx);
   if (!params?.sessionId) {
     throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
@@ -334,10 +388,10 @@ export async function handleSessionGetEndpoint(
   params: { sessionId: string },
 ): Promise<{
   model: string;
-  providerId?: string;
-  provider?: string;
-  baseURL?: string;
-  reasoningEffort?: ReasoningEffort;
+  providerId?: string | undefined;
+  provider?: string | undefined;
+  baseURL?: string | undefined;
+  reasoningEffort?: ReasoningEffort | undefined;
 }> {
   assertInitialized(ctx);
   if (!params?.sessionId) {
@@ -376,10 +430,7 @@ export async function handleSessionGetCacheWaste(
  * Server-side projection because the authoritative JSONL can contain branch
  * spend a thin client does not replay into its visible transcript.
  */
-export async function handleSessionGetUsage(
-  ctx: ServerContext,
-  params: { sessionId: string },
-): Promise<ReturnType<Session["getUsage"]>> {
+export async function handleSessionGetUsage(ctx: ServerContext, params: { sessionId: string }): Promise<ReturnType<Session["getUsage"]>> {
   assertInitialized(ctx);
   if (!params?.sessionId) {
     throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
@@ -410,27 +461,17 @@ export async function handleSessionGetBudgetReport(
  * The session emits a `mode` event on its event stream so subscribers
  * observe the change without polling.
  */
-export async function handleSessionSetMode(
-  ctx: ServerContext,
-  params: SessionSetModeParams,
-): Promise<Record<string, never>> {
+export async function handleSessionSetMode(ctx: ServerContext, params: SessionSetModeParams): Promise<Record<string, never>> {
   assertInitialized(ctx);
   if (!params?.sessionId) {
     throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
   }
   if (!isSupportedMode(params.mode)) {
-    throw new RpcError(
-      ErrorCode.InvalidParams,
-      `unsupported mode: ${String(params.mode)}`,
-      { supported: SUPPORTED_MODES },
-    );
+    throw new RpcError(ErrorCode.InvalidParams, `unsupported mode: ${String(params.mode)}`, { supported: SUPPORTED_MODES });
   }
   const session = ctx.sessions.get(params.sessionId);
   if (!session) {
-    throw new RpcError(
-      ErrorCode.SessionNotFound,
-      `session not found: ${params.sessionId}`,
-    );
+    throw new RpcError(ErrorCode.SessionNotFound, `session not found: ${params.sessionId}`);
   }
   await session.modes.setAgentMode(params.mode);
   return {};

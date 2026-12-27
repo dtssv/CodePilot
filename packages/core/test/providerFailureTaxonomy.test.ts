@@ -7,7 +7,7 @@ import { runAgent, type AgentDeps } from "@codepilot/agentloop/agent.js";
 import { withProviderErrorTaxonomy } from "@codepilot/providers/errorTaxonomy.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import type { Event } from "../src/types.js";
 import { ScriptedChatProvider, errorTurn, textTurn } from "./helpers/sessionTestkit.js";
 import { redactSecrets } from "@codepilot/trust/redact.js";
@@ -23,26 +23,38 @@ describe("provider failure taxonomy", () => {
       model: "mock",
       messages: [],
       tools: [],
-    })) events.push(event);
-    expect(events[0]).toMatchObject({ kind: "error", failureKind: "payload_too_large" });
+    }))
+      events.push(event);
+    expect(events[0]).toMatchObject({
+      kind: "error",
+      failureKind: "payload_too_large",
+    });
 
-    const explicit = new ScriptedChatProvider([
-      [{ kind: "error", message: "gateway stopped", failureKind: "fatal" }],
-    ]);
+    const explicit = new ScriptedChatProvider([[{ kind: "error", message: "gateway stopped", failureKind: "fatal" }]]);
     const explicitEvents = [];
     for await (const event of withProviderErrorTaxonomy(explicit).stream({
       model: "mock",
       messages: [],
       tools: [],
-    })) explicitEvents.push(event);
-    expect(explicitEvents[0]).toMatchObject({ kind: "error", failureKind: "fatal" });
+    }))
+      explicitEvents.push(event);
+    expect(explicitEvents[0]).toMatchObject({
+      kind: "error",
+      failureKind: "fatal",
+    });
   });
 
   it("uses structured failure metadata before message classification for retry recovery", async () => {
     const dir = mkdtempSync(join(tmpdir(), "provider-taxonomy-"));
     try {
       const provider = new ScriptedChatProvider([
-        [{ kind: "error", message: "prompt is too long", failureKind: "payload_too_large" }],
+        [
+          {
+            kind: "error",
+            message: "prompt is too long",
+            failureKind: "payload_too_large",
+          },
+        ],
         textTurn("recovered"),
       ]);
       const events: Event[] = [];
@@ -60,11 +72,7 @@ describe("provider failure taxonomy", () => {
 
       const result = await runAgent({ history: [], userText: "run" }, deps);
       expect(result.error).toBeUndefined();
-      expect(events.some((e) =>
-        e.type === "retry" &&
-        e.reason.includes("request too large") &&
-        !e.reason.includes("context overflow")
-      )).toBe(true);
+      expect(events.some((e) => e.type === "retry" && e.reason.includes("request too large") && !e.reason.includes("context overflow"))).toBe(true);
       expect(events.some((e) => e.type === "request" && e.failureKind === "payload_too_large")).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -74,10 +82,7 @@ describe("provider failure taxonomy", () => {
   it("retries an invalid reasoning-signature rejection once without replaying reasoning", async () => {
     const dir = mkdtempSync(join(tmpdir(), "provider-reasoning-recovery-"));
     try {
-      const provider = new ScriptedChatProvider([
-        errorTurn("400: Invalid signature in thinking block 2"),
-        textTurn("recovered"),
-      ]);
+      const provider = new ScriptedChatProvider([errorTurn("400: Invalid signature in thinking block 2"), textTurn("recovered")]);
       const events: Event[] = [];
       const deps: AgentDeps = {
         provider,
@@ -91,7 +96,12 @@ describe("provider failure taxonomy", () => {
         onEvent: (e) => void events.push(e),
       };
       const history: Event[] = [
-        { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "hi" }] },
+        {
+          type: "message",
+          id: "u1",
+          role: "user",
+          content: [{ type: "text", text: "hi" }],
+        },
         {
           type: "message",
           id: "a1",

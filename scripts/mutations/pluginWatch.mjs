@@ -23,10 +23,10 @@ export default [
     // strand tool calls — the busy wait is the only thing sequencing the
     // swap behind the turn boundary.
     name: "busy-wait-skipped",
-    file: "packages/core/src/session/pluginWatchBind.ts",
+    file: "packages/session/src/pluginWatchBind.ts",
     find: "        if (host.turns.isBusy()) {\n          await deps.waitUntilIdle();\n        }",
     replace: "        // mutation: reload regardless of busy state",
-    test: "packages/core/test/pluginWatchBind.test.ts",
+    test: "packages/session/test/pluginWatchBind.test.ts",
     expectFail: "a busy trigger waits for idle before reloading",
   },
   {
@@ -39,10 +39,10 @@ export default [
     // waiting for idle must never reload. Only the inner one is
     // independently fatal, so it is the mutation target.
     name: "dispose-check-removed",
-    file: "packages/core/src/session/pluginWatchBind.ts",
+    file: "packages/session/src/pluginWatchBind.ts",
     find: "        if (host.disposed) return;\n        await deps.reload();",
     replace: "        await deps.reload();",
-    test: "packages/core/test/pluginWatchBind.test.ts",
+    test: "packages/session/test/pluginWatchBind.test.ts",
     expectFail: "disposal stops reloads even when events still arrive",
   },
 ];

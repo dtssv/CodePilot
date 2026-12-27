@@ -29,11 +29,13 @@ function baseManifest(extra: Record<string, unknown> = {}): Record<string, unkno
 
 describe("validatePlugin", () => {
   it("passes a well-formed plugin with zero issues", async () => {
-    writeManifest(baseManifest({
-      hooks: {
-        PreToolUse: [{ matcher: "bash|write_file", command: "echo check" }],
-      },
-    }));
+    writeManifest(
+      baseManifest({
+        hooks: {
+          PreToolUse: [{ matcher: "bash|write_file", command: "echo check" }],
+        },
+      }),
+    );
     const r = await validatePlugin(dir);
     expect(r.ok).toBe(true);
     expect(r.issues).toEqual([]);
@@ -56,11 +58,13 @@ describe("validatePlugin", () => {
   });
 
   it("fails on a matcher that does not compile as a regex", async () => {
-    writeManifest(baseManifest({
-      hooks: {
-        PreToolUse: [{ matcher: "bash(", command: "echo check" }],
-      },
-    }));
+    writeManifest(
+      baseManifest({
+        hooks: {
+          PreToolUse: [{ matcher: "bash(", command: "echo check" }],
+        },
+      }),
+    );
     const r = await validatePlugin(dir);
     expect(r.ok).toBe(false);
     const issue = r.issues.find((i) => i.code === "hook-matcher-regex");
@@ -70,25 +74,35 @@ describe("validatePlugin", () => {
   });
 
   it("accepts discriminator-style matchers: star, bare values, /regex/ form", async () => {
-    writeManifest(baseManifest({
-      hooks: {
-        SessionStart: [
-          { matcher: "*", command: "echo a" },
-          { matcher: "startup", command: "echo b" },
-          { matcher: "/^compact/", command: "echo c" },
-        ],
-      },
-    }));
+    writeManifest(
+      baseManifest({
+        hooks: {
+          SessionStart: [
+            { matcher: "*", command: "echo a" },
+            { matcher: "startup", command: "echo b" },
+            { matcher: "/^compact/", command: "echo c" },
+          ],
+        },
+      }),
+    );
     const r = await validatePlugin(dir);
     expect(r.issues.filter((i) => i.code === "hook-matcher-regex")).toEqual([]);
   });
 
   it("warns when one entry declares multiple handlers — dispatch is first-wins", async () => {
-    writeManifest(baseManifest({
-      hooks: {
-        PreToolUse: [{ matcher: "*", command: "echo a", http: "https://example.com/hook" }],
-      },
-    }));
+    writeManifest(
+      baseManifest({
+        hooks: {
+          PreToolUse: [
+            {
+              matcher: "*",
+              command: "echo a",
+              http: "https://example.com/hook",
+            },
+          ],
+        },
+      }),
+    );
     const r = await validatePlugin(dir);
     const issue = r.issues.find((i) => i.code === "hook-multiple-handlers");
     expect(issue).toBeDefined();
@@ -97,45 +111,53 @@ describe("validatePlugin", () => {
   });
 
   it("warns on tier declared for a notification event", async () => {
-    writeManifest(baseManifest({
-      hooks: {
-        PreToolUse: [{ matcher: "*", command: "echo a", tier: "user" }],
-      },
-    }));
+    writeManifest(
+      baseManifest({
+        hooks: {
+          PreToolUse: [{ matcher: "*", command: "echo a", tier: "user" }],
+        },
+      }),
+    );
     const r = await validatePlugin(dir);
     expect(r.issues.some((i) => i.code === "hook-tier-on-notification-event")).toBe(true);
   });
 
   it("accepts tier on adjudication events without a warning", async () => {
-    writeManifest(baseManifest({
-      hooks: {
-        PermissionCheck: [{ matcher: "*", command: "echo a", tier: "builtin" }],
-      },
-    }));
+    writeManifest(
+      baseManifest({
+        hooks: {
+          PermissionCheck: [{ matcher: "*", command: "echo a", tier: "builtin" }],
+        },
+      }),
+    );
     const r = await validatePlugin(dir);
     expect(r.issues.filter((i) => i.code === "hook-tier-on-notification-event")).toEqual([]);
   });
 
   it("fails on duplicate prompt-section names within the plugin", async () => {
-    writeManifest(baseManifest({
-      contributes: {
-        promptSections: [
-          { name: "compliance", order: 1500, text: "a" },
-          { name: "compliance", order: 1600, text: "b" },
-        ],
-      },
-    }));
+    writeManifest(
+      baseManifest({
+        contributes: {
+          promptSections: [
+            { name: "compliance", order: 1500, text: "a" },
+            { name: "compliance", order: 1600, text: "b" },
+          ],
+        },
+      }),
+    );
     const r = await validatePlugin(dir);
     expect(r.ok).toBe(false);
     expect(r.issues.some((i) => i.code === "prompt-section-duplicate-name")).toBe(true);
   });
 
   it("fails when a dynamicModule file does not exist", async () => {
-    writeManifest(baseManifest({
-      contributes: {
-        promptSections: [{ name: "dynamic", order: 1500, dynamicModule: "missing.js" }],
-      },
-    }));
+    writeManifest(
+      baseManifest({
+        contributes: {
+          promptSections: [{ name: "dynamic", order: 1500, dynamicModule: "missing.js" }],
+        },
+      }),
+    );
     const r = await validatePlugin(dir);
     expect(r.ok).toBe(false);
     expect(r.issues.some((i) => i.code === "prompt-section-module-missing")).toBe(true);
@@ -143,11 +165,13 @@ describe("validatePlugin", () => {
 
   it("passes when the dynamicModule file exists", async () => {
     writeFileSync(join(dir, "section.js"), "export function render() { return 'x'; }\n");
-    writeManifest(baseManifest({
-      contributes: {
-        promptSections: [{ name: "dynamic", order: 1500, dynamicModule: "section.js" }],
-      },
-    }));
+    writeManifest(
+      baseManifest({
+        contributes: {
+          promptSections: [{ name: "dynamic", order: 1500, dynamicModule: "section.js" }],
+        },
+      }),
+    );
     const r = await validatePlugin(dir);
     expect(r.issues.filter((i) => i.severity === "error")).toEqual([]);
   });
@@ -167,19 +191,25 @@ describe("validatePlugin", () => {
   });
 
   it("warns on permission violations: shipped capability without declaration", async () => {
-    writeManifest(baseManifest({
-      permissions: ["hooks"], // declares hooks but ALSO ships runtime → violation
-      runtime: undefined,
-      mcpServers: { srv: { command: "echo", args: [] } },
-    }));
+    writeManifest(
+      baseManifest({
+        permissions: ["hooks"], // declares hooks but ALSO ships runtime → violation
+        runtime: undefined,
+        mcpServers: { srv: { command: "echo", args: [] } },
+      }),
+    );
     const r = await validatePlugin(dir);
     expect(r.issues.some((i) => i.code === "permission-undeclared-capability" && i.message.includes("mcp"))).toBe(true);
   });
 
   it("order below 1000 is caught at the schema layer", async () => {
-    writeManifest(baseManifest({
-      contributes: { promptSections: [{ name: "x", order: 500, text: "bad" }] },
-    }));
+    writeManifest(
+      baseManifest({
+        contributes: {
+          promptSections: [{ name: "x", order: 500, text: "bad" }],
+        },
+      }),
+    );
     const r = await validatePlugin(dir);
     expect(r.ok).toBe(false);
     expect(r.issues[0]!.code).toBe("manifest-schema");
@@ -197,9 +227,11 @@ describe("validatePlugin", () => {
   });
 
   it("the human format renders FAIL with per-issue lines", async () => {
-    writeManifest(baseManifest({
-      hooks: { PreToolUse: [{ matcher: "bad(", command: "echo x" }] },
-    }));
+    writeManifest(
+      baseManifest({
+        hooks: { PreToolUse: [{ matcher: "bad(", command: "echo x" }] },
+      }),
+    );
     const r = await validatePlugin(dir);
     const human = formatValidationReport(r);
     expect(human).toContain("FAIL");

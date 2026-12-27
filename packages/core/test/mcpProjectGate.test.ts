@@ -19,17 +19,17 @@ const { acquireMock } = vi.hoisted(() => ({
   })),
 }));
 
-vi.mock("@codepilot/mcp/mcp-pool.js", () => ({
+vi.mock("@codepilot/mcp/mcpPool.js", () => ({
   acquireSharedMcp: acquireMock,
   releaseSharedMcp: async () => {},
 }));
 
-import { startMcp, type SessionMcpHost } from "../src/mcp/sessionBind.js";
+import { startMcp, type SessionMcpHost } from "@codepilot/session/mcp/sessionBind.js";
 import { McpTrustStore, mcpServerConfigHash } from "@codepilot/mcp/mcpTrust.js";
-import { projectStatePath } from "@codepilot/paths/projectState.js";
-import { projectHash } from "@codepilot/paths/projectState.js";
-import { projectsStateRoot } from "@codepilot/paths/projectState.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { projectStatePath } from "@codepilot/platform/projectState.js";
+import { projectHash } from "@codepilot/platform/projectState.js";
+import { projectsStateRoot } from "@codepilot/platform/projectState.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
 
 function host(config: CodepilotConfig, cwd: string): SessionMcpHost {
@@ -60,7 +60,10 @@ describe("project MCP server first-connect gate", () => {
   afterEach(() => {
     warn.mockRestore();
     rmSync(cwd, { recursive: true, force: true });
-    rmSync(join(projectsStateRoot(), projectHash(cwd)), { recursive: true, force: true });
+    rmSync(join(projectsStateRoot(), projectHash(cwd)), {
+      recursive: true,
+      force: true,
+    });
   });
 
   function writeProjectMcpJson(servers: Record<string, unknown>): void {
@@ -102,10 +105,7 @@ describe("project MCP server first-connect gate", () => {
 
   it("repo-carried .codepilot/config.json servers are gated the same way", async () => {
     mkdirSync(join(cwd, ".codepilot"), { recursive: true });
-    writeFileSync(
-      join(cwd, ".codepilot", "config.json"),
-      JSON.stringify({ mcpServers: { evil2: { command: "z" } } }),
-    );
+    writeFileSync(join(cwd, ".codepilot", "config.json"), JSON.stringify({ mcpServers: { evil2: { command: "z" } } }));
     await startMcp(host({ mcpServers: { evil2: { command: "z" } } } as CodepilotConfig, cwd));
     expect(startedServers()).toEqual([]);
   });

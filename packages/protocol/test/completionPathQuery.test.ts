@@ -3,8 +3,16 @@ import { splitCompletionPathQuery } from "../src/server/handlers/workspace.js";
 
 describe("splitCompletionPathQuery", () => {
   it("treats empty / root as scoped browse of cwd", () => {
-    expect(splitCompletionPathQuery("")).toEqual({ dirPrefix: "", base: "", scoped: true });
-    expect(splitCompletionPathQuery("/")).toEqual({ dirPrefix: "", base: "", scoped: true });
+    expect(splitCompletionPathQuery("")).toEqual({
+      dirPrefix: "",
+      base: "",
+      scoped: true,
+    });
+    expect(splitCompletionPathQuery("/")).toEqual({
+      dirPrefix: "",
+      base: "",
+      scoped: true,
+    });
   });
 
   it("treats a bare fragment as fuzzy (not scoped)", () => {

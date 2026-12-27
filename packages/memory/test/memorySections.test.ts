@@ -1,15 +1,8 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  parseMemory,
-  renderMemory,
-  classifySection,
-  summariseMemoryText,
-  FileMemorySink,
-  MEMORY_SECTIONS,
-} from "@codepilot/memory/memory.js";
+import { parseMemory, renderMemory, classifySection, summariseMemoryText, FileMemorySink, MEMORY_SECTIONS } from "@codepilot/memory/memory.js";
 
 describe("parseMemory", () => {
   it("returns empty sections for empty input", () => {
@@ -46,7 +39,7 @@ describe("parseMemory", () => {
     ].join("\n");
     const p = parseMemory(md);
     expect(p.sections["Project context"]).toContain("toy project");
-    expect(p.sections["Rules"]).toContain("no try/catch");
+    expect(p.sections.Rules).toContain("no try/catch");
     expect(p.sections["Architecture decisions"]).toContain("chose bun");
     expect(p.sections["Discovered durable knowledge"]).toContain("Bun's Read");
   });
@@ -62,7 +55,7 @@ describe("renderMemory", () => {
     const text = renderMemory({
       sections: {
         "Project context": "",
-        "Rules": "",
+        Rules: "",
         "Architecture decisions": "",
         "Discovered durable knowledge": "",
       },
@@ -114,10 +107,10 @@ describe("FileMemorySink with sections", () => {
     try {
       rmSync(dir, { recursive: true, force: true });
     } catch {
- /* ignore */
+      /* ignore */
     }
   };
- // mkdtemp is sync; do it inline per test.
+  // mkdtemp is sync; do it inline per test.
   const make = () => {
     cleanup();
     dir = mkdtempSync(join(tmpdir(), "mem-"));
@@ -157,7 +150,7 @@ describe("FileMemorySink with sections", () => {
     try {
       rmSync(file, { force: true });
     } catch {
- /* ignore */
+      /* ignore */
     }
   });
 });

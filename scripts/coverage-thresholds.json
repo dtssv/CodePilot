@@ -1,0 +1,158 @@
+{
+  "@codepilot/agentloop": {
+    "lines": 22,
+    "functions": 37,
+    "statements": 22,
+    "branches": 62
+  },
+  "@codepilot/browser": {
+    "lines": 70,
+    "functions": 67,
+    "statements": 70,
+    "branches": 71
+  },
+  "@codepilot/config": {
+    "lines": 55,
+    "functions": 73,
+    "statements": 55,
+    "branches": 64
+  },
+  "@codepilot/context": {
+    "lines": 38,
+    "functions": 51,
+    "statements": 38,
+    "branches": 57
+  },
+  "@codepilot/contracts": {
+    "lines": 40,
+    "functions": 82,
+    "statements": 40,
+    "branches": 78
+  },
+  "@codepilot/filechange": {
+    "lines": 40,
+    "functions": 69,
+    "statements": 40,
+    "branches": 54
+  },
+  "@codepilot/hooks": {
+    "lines": 50,
+    "functions": 53,
+    "statements": 50,
+    "branches": 70
+  },
+  "@codepilot/jsonstream": {
+    "lines": 90,
+    "functions": 88,
+    "statements": 90,
+    "branches": 86
+  },
+  "@codepilot/kernel": {
+    "lines": 48,
+    "functions": 70,
+    "statements": 48,
+    "branches": 74
+  },
+  "@codepilot/mcp": {
+    "lines": 65,
+    "functions": 73,
+    "statements": 65,
+    "branches": 65
+  },
+  "@codepilot/memory": {
+    "lines": 62,
+    "functions": 80,
+    "statements": 62,
+    "branches": 70
+  },
+  "@codepilot/permissions": {
+    "lines": 51,
+    "functions": 56,
+    "statements": 51,
+    "branches": 61
+  },
+  "@codepilot/platform": {
+    "lines": 64,
+    "functions": 79,
+    "statements": 64,
+    "branches": 62
+  },
+  "@codepilot/plugins": {
+    "lines": 54,
+    "functions": 75,
+    "statements": 54,
+    "branches": 73
+  },
+  "@codepilot/providers": {
+    "lines": 67,
+    "functions": 68,
+    "statements": 67,
+    "branches": 64
+  },
+  "@codepilot/sandbox": {
+    "lines": 51,
+    "functions": 60,
+    "statements": 51,
+    "branches": 64
+  },
+  "@codepilot/session": {
+    "lines": 32,
+    "functions": 35,
+    "statements": 32,
+    "branches": 56
+  },
+  "@codepilot/session-store": {
+    "lines": 45,
+    "functions": 65,
+    "statements": 45,
+    "branches": 67
+  },
+  "@codepilot/skills": {
+    "lines": 60,
+    "functions": 64,
+    "statements": 60,
+    "branches": 63
+  },
+  "@codepilot/subagent": {
+    "lines": 43,
+    "functions": 57,
+    "statements": 43,
+    "branches": 63
+  },
+  "@codepilot/system-prompt": {
+    "lines": 75,
+    "functions": 77,
+    "statements": 75,
+    "branches": 69
+  },
+  "@codepilot/telemetry": {
+    "lines": 57,
+    "functions": 73,
+    "statements": 57,
+    "branches": 68
+  },
+  "@codepilot/tools": {
+    "lines": 35,
+    "functions": 57,
+    "statements": 35,
+    "branches": 54
+  },
+  "@codepilot/trust": {
+    "lines": 53,
+    "functions": 65,
+    "statements": 53,
+    "branches": 74
+  },
+  "@codepilot/ui-kit": {
+    "lines": 66,
+    "functions": 64,
+    "statements": 66,
+    "branches": 73
+  },
+  "@codepilot/workspace": {
+    "lines": 31,
+    "functions": 58,
+    "statements": 31,
+    "branches": 67
+  }
+}

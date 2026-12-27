@@ -22,7 +22,10 @@ import { editInExternalEditor, resolveEditor } from "../src/ui/externalEditor.js
 import { loadEditorMode, saveEditorMode } from "../src/ui/editorMode.js";
 import { BUILTIN_COMMAND_NAMES, runCommand } from "../src/ui/commands.js";
 
-const at = (value: string, cursor = value.length): EditState => ({ value, cursor });
+const at = (value: string, cursor = value.length): EditState => ({
+  value,
+  cursor,
+});
 const normalVim = (): VimState => ({ ...initialVim(), mode: "normal" });
 
 /** Feed `keys` to normal mode one by one; returns the final state and vim. */
@@ -139,11 +142,11 @@ describe("external editor", () => {
     const d = mkdtempSync(join(tmpdir(), "cp-editor-"));
     dirs.push(d);
     const script = join(d, "fake-editor.cjs");
-    writeFileSync(
-      script,
-      "const fs=require('fs');const f=process.argv[2];fs.writeFileSync(f,fs.readFileSync(f,'utf8').toUpperCase()+'\\n')",
-    );
-    const r = editInExternalEditor("draft text", { ...process.env, VISUAL: `"${process.execPath}" "${script}"` });
+    writeFileSync(script, "const fs=require('fs');const f=process.argv[2];fs.writeFileSync(f,fs.readFileSync(f,'utf8').toUpperCase()+'\\n')");
+    const r = editInExternalEditor("draft text", {
+      ...process.env,
+      VISUAL: `"${process.execPath}" "${script}"`,
+    });
     expect(r).toEqual({ ok: true, text: "DRAFT TEXT" });
   });
 
@@ -154,13 +157,22 @@ describe("external editor", () => {
 });
 
 describe("/vim", () => {
-  const ctx = { controller: { kind: "mock" as const }, cwd: "/tmp" } as unknown as Parameters<typeof runCommand>[1];
+  const ctx = {
+    controller: { kind: "mock" as const },
+    cwd: "/tmp",
+  } as unknown as Parameters<typeof runCommand>[1];
 
   it("is a built-in that toggles or sets the mode", () => {
     expect(BUILTIN_COMMAND_NAMES.has("vim")).toBe(true);
     expect(runCommand("/vim", ctx)).toEqual({ kind: "set-vim" });
-    expect(runCommand("/vim on", ctx)).toEqual({ kind: "set-vim", enabled: true });
-    expect(runCommand("/vim off", ctx)).toEqual({ kind: "set-vim", enabled: false });
+    expect(runCommand("/vim on", ctx)).toEqual({
+      kind: "set-vim",
+      enabled: true,
+    });
+    expect(runCommand("/vim off", ctx)).toEqual({
+      kind: "set-vim",
+      enabled: false,
+    });
   });
 
   it("persists the choice", () => {

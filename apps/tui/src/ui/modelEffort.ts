@@ -7,13 +7,14 @@
  * can never drift from what the web picker offers. An explicit per-model
  * `modelCapabilities.reasoningEffortChoices` still wins over the id heuristic.
  */
-import type { SessionPublic } from "@codepilot/core";
+
 import {
-  reasoningEffortChoicesForModel,
-  reasoningEffortFromChoice,
   type ReasoningEffortCaps,
   type ReasoningEffortChoice,
-} from "@codepilot/core";
+  reasoningEffortChoicesForModel,
+  reasoningEffortFromChoice,
+} from "@codepilot/config/reasoningEffort.js";
+import type { SessionPublic } from "@codepilot/core";
 
 /** Providers whose wire dialect the heuristic keys off. */
 function providerKind(session: SessionPublic, providerId: string | undefined): string | undefined {
@@ -22,9 +23,7 @@ function providerKind(session: SessionPublic, providerId: string | undefined): s
     providers?: Record<string, { provider?: string; displayName?: string }>;
   };
   const preset = providerId ? cfg.providers?.[providerId] : undefined;
-  const s = `${preset?.provider ?? ""} ${preset?.displayName ?? ""} ${
-    providerId ?? cfg.provider ?? ""
-  }`.toLowerCase();
+  const s = `${preset?.provider ?? ""} ${preset?.displayName ?? ""} ${providerId ?? cfg.provider ?? ""}`.toLowerCase();
   if (s.includes("anthropic") || s.includes("claude")) return "anthropic";
   if (s.includes("openai") || s.includes("copilot")) return "openai";
   if (s.includes("gemini") || s.includes("google")) return "gemini";
@@ -32,11 +31,7 @@ function providerKind(session: SessionPublic, providerId: string | undefined): s
 }
 
 /** Per-model override from the provider preset, when the user set one. */
-function capsFor(
-  session: SessionPublic,
-  providerId: string | undefined,
-  model: string,
-): ReasoningEffortCaps | undefined {
+function capsFor(session: SessionPublic, providerId: string | undefined, model: string): ReasoningEffortCaps | undefined {
   if (!providerId) return undefined;
   const cfg = session.meta.getConfig() as {
     providers?: Record<string, { modelCapabilities?: Record<string, ReasoningEffortCaps> }>;
@@ -46,11 +41,7 @@ function capsFor(
 }
 
 /** Tiers this model exposes; empty means the model has no effort knob. */
-export function effortChoicesForModel(
-  session: SessionPublic,
-  providerId: string | undefined,
-  model: string,
-): ReasoningEffortChoice[] {
+export function effortChoicesForModel(session: SessionPublic, providerId: string | undefined, model: string): ReasoningEffortChoice[] {
   return reasoningEffortChoicesForModel(model, providerKind(session, providerId), capsFor(session, providerId, model));
 }
 
@@ -58,10 +49,7 @@ export function effortChoicesForModel(
  * Push an intensity onto the session. `off` clears it so the provider applies
  * its own default rather than an explicit low tier.
  */
-export async function applyReasoningEffort(
-  session: SessionPublic,
-  choice: ReasoningEffortChoice,
-): Promise<void> {
+export async function applyReasoningEffort(session: SessionPublic, choice: ReasoningEffortChoice): Promise<void> {
   const effort = reasoningEffortFromChoice(choice);
   await session.models.setReasoningEffort(effort);
 }

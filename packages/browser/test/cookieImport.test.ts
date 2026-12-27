@@ -77,7 +77,9 @@ describe("detectImportSources", () => {
   });
 
   it("detects a chrome root under the given home", () => {
-    mkdirSync(join(sandbox, "Library/Application Support/Google/Chrome"), { recursive: true });
+    mkdirSync(join(sandbox, "Library/Application Support/Google/Chrome"), {
+      recursive: true,
+    });
     if (process.platform === "darwin") {
       const found = detectImportSources(sandbox);
       expect(found.map((s) => s.id)).toContain("chrome");
@@ -99,7 +101,9 @@ describe("detectImportSources", () => {
   });
 
   it("does not report sources whose root is absent", () => {
-    mkdirSync(join(sandbox, "Library/Application Support/Google/Chrome"), { recursive: true });
+    mkdirSync(join(sandbox, "Library/Application Support/Google/Chrome"), {
+      recursive: true,
+    });
     if (process.platform === "darwin") {
       const found = detectImportSources(sandbox);
       expect(found.map((s) => s.id)).not.toContain("edge");

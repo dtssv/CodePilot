@@ -48,7 +48,11 @@ export class RunTranscriptState {
   }
 
   snapshot(): TranscriptSnapshot {
-    return { history: this._history, produced: this._produced, evicted: this._evicted };
+    return {
+      history: this._history,
+      produced: this._produced,
+      evicted: this._evicted,
+    };
   }
 
   append(e: Event): void {

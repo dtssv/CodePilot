@@ -12,9 +12,9 @@ import { mapFinishAnthropic, mapFinishChat } from "./translateSerialize.js";
 export interface ResponsePayload {
   model: string;
   text: string;
-  thinking?: string;
+  thinking?: string | undefined;
   toolCalls: { id: string; name: string; input: unknown }[];
-  usage?: UsageInfo;
+  usage?: UsageInfo | undefined;
   finishReason: string;
 }
 
@@ -32,7 +32,12 @@ export function buildResponseBody(dialect: GatewayProtocol, p: ResponsePayload):
     if (p.thinking) content.push({ type: "thinking", thinking: p.thinking });
     if (p.text) content.push({ type: "text", text: p.text });
     for (const tc of p.toolCalls) {
-      content.push({ type: "tool_use", id: tc.id, name: tc.name, input: tc.input ?? {} });
+      content.push({
+        type: "tool_use",
+        id: tc.id,
+        name: tc.name,
+        input: tc.input ?? {},
+      });
     }
     if (content.length === 0) content.push({ type: "text", text: "" });
     return {

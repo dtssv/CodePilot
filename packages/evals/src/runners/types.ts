@@ -6,9 +6,7 @@ export interface RunnerPartialResult {
   usage: EvalUsage;
 }
 
-/**
- * Pluggable runner: in-process Session later; scripted transcripts for deterministic v1.
- */
+/** Plays a task in a prepared workspace. Throws when the run cannot be scored. */
 export interface HostRunner {
   readonly kind: string;
   run(task: EvalTask, workspaceDir: string): Promise<RunnerPartialResult>;

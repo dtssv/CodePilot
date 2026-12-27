@@ -9,22 +9,35 @@
  * 5. External modification is detected (stat hash change → save blocked).
  * 6. Live file watch pushes a refresh when a file changes on disk.
  *
- * Skipped automatically when no Chrome binary is available (CI without a
- * browser), so `vitest run` stays green everywhere.
+ * Skipped locally when Chrome or the built SPA is unavailable. On CI the
+ * client-e2e job installs Chrome and builds the SPA, so a missing prerequisite
+ * fails the suite loudly instead of silently skipping the gate.
  */
 
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-
+import { join, resolve } from "node:path";
 import { startWebSocketServer, type WebSocketServerHandle } from "@codepilot/protocol/ws";
-import { launchChromePage, type ChromePage } from "./cdp.js";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type ChromePage, launchChromePage } from "./cdp.js";
 
-const CHROME = process.env.CP_CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const CHROME =
+  process.env.CP_CHROME ??
+  (existsSync("/usr/bin/google-chrome")
+    ? "/usr/bin/google-chrome"
+    : existsSync("/usr/bin/chromium-browser")
+      ? "/usr/bin/chromium-browser"
+      : "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
 const hasChrome = existsSync(CHROME);
 const distIndex = resolve(import.meta.dirname, "../../dist/index.html");
 const hasBuild = existsSync(distIndex);
+const missingPrerequisites = [
+  ...(hasChrome ? [] : [`Chrome not found (CP_CHROME=${process.env.CP_CHROME ?? "unset"}, probed ${CHROME})`]),
+  ...(hasBuild ? [] : [`web build missing at ${distIndex}`]),
+];
+if (missingPrerequisites.length > 0 && (process.env.CI === "true" || process.env.CI === "1")) {
+  throw new Error(`web UI E2E prerequisites missing in CI: ${missingPrerequisites.join("; ")}`);
+}
 
 async function startServerFor(root: string, port = 0, token?: string): Promise<WebSocketServerHandle> {
   return startWebSocketServer({
@@ -32,7 +45,7 @@ async function startServerFor(root: string, port = 0, token?: string): Promise<W
     host: "127.0.0.1",
     defaultCwd: root,
     staticRoot: resolve(import.meta.dirname, "../../dist"),
- // The page is same-origin; allow everything for the loopback test.
+    // The page is same-origin; allow everything for the loopback test.
     allowedOrigins: ["*"],
     ...(token ? { token } : {}),
   } as never);
@@ -59,10 +72,10 @@ async function connectThroughUI(page: ChromePage, server: WebSocketServerHandle,
     return 'clicked';
   })()`);
   expect(result).toBe("clicked");
- // "disconnected" contains the substring "connected", so require the real
- // connected state rather than matching the word alone.
+  // "disconnected" contains the substring "connected", so require the real
+  // connected state rather than matching the word alone.
   await page.waitFor(`document.body.innerText.includes('connected') && !document.body.innerText.includes('disconnected')`, 15000);
- // Sessions are bound to a workspace; stand in for the native folder dialog.
+  // Sessions are bound to a workspace; stand in for the native folder dialog.
   await page.eval<void>(`(() => {
     window.codepilotDesktop = { pickFolder: async () => ${JSON.stringify(cwd)}, openPath() {} };
     Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').includes('Open workspace'))?.click();
@@ -82,7 +95,7 @@ describe.skipIf(!hasChrome || !hasBuild)("web UI real-browser E2E", () => {
 
     server = await startServerFor(root, 0, "e2e-reconnect-token");
     const httpUrl = server.url.replace(/^ws:/, "http:").replace(/\/rpc.*$/, "/");
- // Pin the UI language: the assertions below match English labels.
+    // Pin the UI language: the assertions below match English labels.
     page = await launchChromePage(`${httpUrl}?lang=en`);
     await page.waitFor("document.readyState === 'complete' || document.readyState === 'interactive'");
     await page.waitFor("!!document.querySelector('input')");
@@ -95,25 +108,25 @@ describe.skipIf(!hasChrome || !hasBuild)("web UI real-browser E2E", () => {
   });
 
   it("connects, creates a session, browses the workspace, edits and saves a file", async () => {
- // --- connect through the real UI -------------------------------------
+    // --- connect through the real UI -------------------------------------
     await connectThroughUI(page, server, root);
     await page.waitFor(`document.body.innerText.includes('Workspace')`, 15000);
 
- // --- new session -------------------------------------------------------
+    // --- new session -------------------------------------------------------
     await page.eval<void>(`(() => {
       const btn = Array.from(document.querySelectorAll('button')).find(b => /new/i.test((b.textContent || '').trim()));
       btn?.click();
     })()`);
     await page.waitFor(`!document.body.innerText.includes('Start a') || document.body.innerText.includes('agent')`, 15000);
 
- // --- workspace: file tree shows the temp project -----------------------
+    // --- workspace: file tree shows the temp project -----------------------
     await page.waitFor(`document.body.innerText.includes('README.md')`, 15000);
     await page.waitFor(`document.body.innerText.includes('src')`, 15000);
 
- // Open README.md by clicking its file-tree entry (tree entries are the
- // buttons whose text starts with the "· " marker).
+    // Open README.md by clicking its file-tree entry (tree entries are the
+    // buttons whose text starts with the "· " marker).
     const buttons = await page.eval<string[]>(`Array.from(document.querySelectorAll('button')).map(b => (b.textContent || '').trim()).filter(Boolean)`);
-    expect(buttons.some(b => b.includes("README.md"))).toBe(true);
+    expect(buttons.some((b) => b.includes("README.md"))).toBe(true);
     const clickedFile = await page.eval<string>(`(() => {
       const btn = Array.from(document.querySelectorAll('button'))
         .find(b => (b.textContent || '').includes('README.md'));
@@ -136,7 +149,7 @@ describe.skipIf(!hasChrome || !hasBuild)("web UI real-browser E2E", () => {
     const initialContent = await page.eval<string>(`document.querySelector('textarea[aria-label="File editor"]').value`);
     expect(initialContent).toContain("hello e2e");
 
- // Edit + save through the real editor.
+    // Edit + save through the real editor.
     await page.eval<void>(`(() => {
       const ta = document.querySelector('textarea[aria-label="File editor"]');
       Object.getOwnPropertyDescriptor(Object.getPrototypeOf(ta), 'value').set.call(ta, '# e2e project\\nhello edited\\n');
@@ -152,7 +165,7 @@ describe.skipIf(!hasChrome || !hasBuild)("web UI real-browser E2E", () => {
     const onDisk = readFileSync(join(root, "README.md"), "utf8");
     expect(onDisk).toContain("hello edited");
 
- // --- external modification detection -----------------------------------
+    // --- external modification detection -----------------------------------
     writeFileSync(join(root, "README.md"), "# external change\n", "utf8");
     await page.waitFor(`document.body.innerText.includes('changed externally')`, 15000);
     const saveDisabled = await page.eval<boolean>(`(() => {
@@ -161,7 +174,7 @@ describe.skipIf(!hasChrome || !hasBuild)("web UI real-browser E2E", () => {
     })()`);
     expect(saveDisabled).toBe(true);
 
- // --- live file watch refreshes the listing ------------------------------
+    // --- live file watch refreshes the listing ------------------------------
     writeFileSync(join(root, "WATCHED.txt"), "watcher test\n", "utf8");
     try {
       await page.waitFor(`document.body.innerText.includes('WATCHED.txt')`, 15000);
@@ -193,10 +206,7 @@ describe.skipIf(!hasChrome || !hasBuild)("web UI real-browser E2E", () => {
       return true;
     })()`);
     expect(newClicked).toBe(true);
-    await page.waitFor(
-      `document.body.innerText.includes('Workspace') || document.body.innerText.includes('工作区')`,
-      15000,
-    );
+    await page.waitFor(`document.body.innerText.includes('Workspace') || document.body.innerText.includes('工作区')`, 15000);
 
     await server.close();
     await page.waitFor(

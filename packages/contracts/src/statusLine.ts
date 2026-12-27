@@ -3,14 +3,7 @@
  * Rendering machinery and the runtime payload live in config/statusLine. */
 
 /** The declarative items a preset status line can show, in render order. */
-export type StatusLineItem =
-  | "model"
-  | "mode"
-  | "context"
-  | "branch"
-  | "cwd"
-  | "session"
-  | "rate";
+export type StatusLineItem = "model" | "mode" | "context" | "branch" | "cwd" | "session" | "rate";
 
 /** Named built-in presets → the item list they render. */
 export const STATUS_LINE_PRESETS: Readonly<Record<string, readonly StatusLineItem[]>> = {
@@ -26,11 +19,11 @@ export type StatusLinePresetName = keyof typeof STATUS_LINE_PRESETS;
 export interface StatusLinePresetConfig {
   type: "preset";
   /** Named preset; ignored when `items` is given. Default "default". */
-  preset?: StatusLinePresetName;
+  preset?: StatusLinePresetName | undefined;
   /** Explicit item list (overrides `preset`). */
-  items?: StatusLineItem[];
-  padding?: number;
-  updateIntervalMs?: number;
+  items?: StatusLineItem[] | undefined;
+  padding?: number | undefined;
+  updateIntervalMs?: number | undefined;
 }
 
 /** A custom status-line script. The TUI spawns it per update and renders its
@@ -38,9 +31,9 @@ export interface StatusLinePresetConfig {
 export interface StatusLineCommandConfig {
   type: "command";
   command: string;
-  padding?: number;
-  updateIntervalMs?: number;
-  timeoutMs?: number;
+  padding?: number | undefined;
+  updateIntervalMs?: number | undefined;
+  timeoutMs?: number | undefined;
 }
 
 export type StatusLineConfig = StatusLinePresetConfig | StatusLineCommandConfig;

@@ -20,10 +20,10 @@ import { ErrorCode, RpcError } from "../../rpc.js";
 import type { ServerContext } from "../context.js";
 
 export async function handleConnectorsList(p: {
-  q?: string;
-  tab?: CatalogListTab;
-  offset?: number;
-  limit?: number;
+  q?: string | undefined;
+  tab?: CatalogListTab | undefined;
+  offset?: number | undefined;
+  limit?: number | undefined;
 }): Promise<Awaited<ReturnType<typeof queryConnectorsWithStatus>>> {
   return queryConnectorsWithStatus({
     q: p?.q,
@@ -33,24 +33,18 @@ export async function handleConnectorsList(p: {
   });
 }
 
-export function handleConnectorsInstall(p: {
-  connectorId: string;
-  values: Record<string, string>;
-}): Promise<{
-  mcpName?: string;
-  skillPath?: string;
+export function handleConnectorsInstall(p: { connectorId: string; values: Record<string, string> }): Promise<{
+  mcpName?: string | undefined;
+  skillPath?: string | undefined;
   mcpConfigPath: string;
   message: string;
 }> {
   return installConnector(p);
 }
 
-export function handleConnectorsUpdate(p: {
-  connectorId: string;
-  values: Record<string, string>;
-}): Promise<{
-  mcpName?: string;
-  skillPath?: string;
+export function handleConnectorsUpdate(p: { connectorId: string; values: Record<string, string> }): Promise<{
+  mcpName?: string | undefined;
+  skillPath?: string | undefined;
   mcpConfigPath: string;
   message: string;
 }> {
@@ -67,10 +61,10 @@ export async function handleConnectorsSetEnabled(p: {
 export async function handleSkillsList(
   ctx: ServerContext,
   p: {
-    q?: string;
-    tab?: SkillListTab;
-    offset?: number;
-    limit?: number;
+    q?: string | undefined;
+    tab?: SkillListTab | undefined;
+    offset?: number | undefined;
+    limit?: number | undefined;
   },
 ): Promise<Awaited<ReturnType<typeof queryManagedSkills>>> {
   return queryManagedSkills({
@@ -82,48 +76,41 @@ export async function handleSkillsList(
   });
 }
 
-export function handleSkillsInstall(p: {
-  connectorId: string;
-}): Promise<{ skillPath: string; message: string }> {
+export function handleSkillsInstall(p: { connectorId: string }): Promise<{ skillPath: string; message: string }> {
   return installSkillFromConnector(p.connectorId);
 }
 
 export function handleSkillsInstallArchive(p: {
-  filename?: string;
-  dataBase64?: string;
+  filename?: string | undefined;
+  dataBase64?: string | undefined;
 }): Promise<Awaited<ReturnType<typeof installSkillFromArchive>>> {
   if (!p?.filename?.trim() || !p?.dataBase64?.trim()) {
     throw new RpcError(ErrorCode.InvalidParams, "filename and dataBase64 required");
   }
-  return installSkillFromArchive({ filename: p.filename, dataBase64: p.dataBase64 });
+  return installSkillFromArchive({
+    filename: p.filename,
+    dataBase64: p.dataBase64,
+  });
 }
 
-export function handleSkillsInstallSource(p: {
-  source?: string;
-}): Promise<Awaited<ReturnType<typeof installSkillFromSource>>> {
+export function handleSkillsInstallSource(p: { source?: string | undefined }): Promise<Awaited<ReturnType<typeof installSkillFromSource>>> {
   if (!p?.source?.trim()) {
     throw new RpcError(ErrorCode.InvalidParams, "source required");
   }
   return installSkillFromSource(p.source);
 }
 
-export async function handleSkillsSetEnabled(p: {
-  name: string;
-  enabled: boolean;
-}): Promise<{ name: string; enabled: boolean; message: string }> {
+export async function handleSkillsSetEnabled(p: { name: string; enabled: boolean }): Promise<{ name: string; enabled: boolean; message: string }> {
   return setSkillEnabled(p.name, p.enabled);
 }
 
-export function handleSkillsGet(
-  ctx: ServerContext,
-  p: { name: string },
-): Promise<Awaited<ReturnType<typeof getSkillContent>>> {
+export function handleSkillsGet(ctx: ServerContext, p: { name: string }): Promise<Awaited<ReturnType<typeof getSkillContent>>> {
   return getSkillContent(p.name, ctx.defaultCwd);
 }
 
 export function handleSkillsGetFile(
   ctx: ServerContext,
-  p: { name?: string; relativePath?: string },
+  p: { name?: string | undefined; relativePath?: string | undefined },
 ): Promise<Awaited<ReturnType<typeof getSkillFile>>> {
   if (!p?.name?.trim() || !p?.relativePath?.trim()) {
     throw new RpcError(ErrorCode.InvalidParams, "name and relativePath required");
@@ -131,16 +118,17 @@ export function handleSkillsGetFile(
   return getSkillFile(p.name, p.relativePath, ctx.defaultCwd);
 }
 
-export function handleSkillsSave(
-  ctx: ServerContext,
-  p: { name: string; markdown: string },
-): Promise<Awaited<ReturnType<typeof saveSkillContent>>> {
+export function handleSkillsSave(ctx: ServerContext, p: { name: string; markdown: string }): Promise<Awaited<ReturnType<typeof saveSkillContent>>> {
   return saveSkillContent(p.name, p.markdown, ctx.defaultCwd);
 }
 
 export function handleSkillsSaveFile(
   ctx: ServerContext,
-  p: { name?: string; relativePath?: string; content?: string },
+  p: {
+    name?: string | undefined;
+    relativePath?: string | undefined;
+    content?: string | undefined;
+  },
 ): Promise<Awaited<ReturnType<typeof saveSkillFile>>> {
   if (!p?.name?.trim() || !p?.relativePath?.trim()) {
     throw new RpcError(ErrorCode.InvalidParams, "name and relativePath required");

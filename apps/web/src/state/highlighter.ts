@@ -73,26 +73,7 @@ function getHighlighter(): Promise<HighlighterCore> {
   if (!highlighterPromise) {
     highlighterPromise = createHighlighterCore({
       themes: [githubDark, githubLight],
-      langs: [
-        javascript,
-        jsx,
-        typescript,
-        tsx,
-        python,
-        rust,
-        go,
-        java,
-        kotlin,
-        json,
-        yaml,
-        toml,
-        sql,
-        bash,
-        html,
-        css,
-        markdown,
-        diff,
-      ],
+      langs: [javascript, jsx, typescript, tsx, python, rust, go, java, kotlin, json, yaml, toml, sql, bash, html, css, markdown, diff],
       engine: createJavaScriptRegexEngine(),
     });
   }
@@ -156,10 +137,7 @@ export function langFromPath(path: string | undefined): string | undefined {
  * language is unsupported or highlighting fails, so callers fall back to a
  * plain <pre>. The result is cached per (lang, code).
  */
-export async function highlightCode(
-  code: string,
-  lang: string | undefined,
-): Promise<string | null> {
+export async function highlightCode(code: string, lang: string | undefined): Promise<string | null> {
   const id = resolveLang(lang);
   if (!id) return null;
   try {

@@ -15,17 +15,11 @@ import type {
 } from "../wireTypes.js";
 import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
 
-export async function handlePromptSend(
-  ctx: ServerContext,
-  params: PromptSendParams,
-): Promise<PromptSendResult> {
+export async function handlePromptSend(ctx: ServerContext, params: PromptSendParams): Promise<PromptSendResult> {
   assertInitialized(ctx);
   const session = ctx.sessions.get(params.sessionId);
   if (!session) {
-    throw new RpcError(
-      ErrorCode.SessionNotFound,
-      `session not found: ${params.sessionId}`,
-    );
+    throw new RpcError(ErrorCode.SessionNotFound, `session not found: ${params.sessionId}`);
   }
   const delivery = params.delivery ?? "auto";
 
@@ -34,40 +28,40 @@ export async function handlePromptSend(
   // background; it must not duplicate busy/queue/steer policy here.
   return await new Promise<PromptSendResult>((resolve, reject) => {
     let accepted = false;
-    void session.turns.prompt(params.text, params.images, params.files, {
-      delivery,
-      ...(params.displayAs !== undefined ? { displayAs: params.displayAs } : {}),
-      onAccepted: (result: PromptSendResult["delivery"]) => {
-        accepted = true;
-        resolve({ delivery: result });
-      },
-    }).catch((err: unknown) => {
-      const message = err instanceof Error ? err.message : String(err);
-      if (!accepted) {
-        reject(err instanceof Error ? err : new Error(message));
-        return;
-      }
-      void ctx.peer
-        .notify<EventParams>("event", {
-          sessionId: session.id,
-          event: withRecoveryHint({ type: "error", message, recoverable: false }),
-        })
-        .catch(() => {});
-    });
+    void session.turns
+      .prompt(params.text, params.images, params.files, {
+        delivery,
+        ...(params.displayAs !== undefined ? { displayAs: params.displayAs } : {}),
+        onAccepted: (result: PromptSendResult["delivery"]) => {
+          accepted = true;
+          resolve({ delivery: result });
+        },
+      })
+      .catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
+        if (!accepted) {
+          reject(err instanceof Error ? err : new Error(message));
+          return;
+        }
+        void ctx.peer
+          .notify<EventParams>("event", {
+            sessionId: session.id,
+            event: withRecoveryHint({
+              type: "error",
+              message,
+              recoverable: false,
+            }),
+          })
+          .catch(() => {});
+      });
   });
 }
 
-export async function handlePromptResume(
-  ctx: ServerContext,
-  params: PromptResumeParams,
-): Promise<PromptResumeResult> {
+export async function handlePromptResume(ctx: ServerContext, params: PromptResumeParams): Promise<PromptResumeResult> {
   assertInitialized(ctx);
   const session = ctx.sessions.get(params.sessionId);
   if (!session) {
-    throw new RpcError(
-      ErrorCode.SessionNotFound,
-      `session not found: ${params.sessionId}`,
-    );
+    throw new RpcError(ErrorCode.SessionNotFound, `session not found: ${params.sessionId}`);
   }
   // Crash recovery takes precedence: resume from the sealed interrupted claim
   // without adding a new user bubble.
@@ -81,7 +75,11 @@ export async function handlePromptResume(
       void ctx.peer
         .notify<EventParams>("event", {
           sessionId: session.id,
-          event: withRecoveryHint({ type: "error", message, recoverable: false }),
+          event: withRecoveryHint({
+            type: "error",
+            message,
+            recoverable: false,
+          }),
         })
         .catch(() => {});
     });
@@ -106,33 +104,21 @@ export async function handlePromptResume(
   return { delivery: "started" };
 }
 
-export async function handlePromptFollowupRemove(
-  ctx: ServerContext,
-  params: PromptFollowupRemoveParams,
-): Promise<Record<string, never>> {
+export async function handlePromptFollowupRemove(ctx: ServerContext, params: PromptFollowupRemoveParams): Promise<Record<string, never>> {
   assertInitialized(ctx);
   const session = ctx.sessions.get(params.sessionId);
   if (!session) {
-    throw new RpcError(
-      ErrorCode.SessionNotFound,
-      `session not found: ${params.sessionId}`,
-    );
+    throw new RpcError(ErrorCode.SessionNotFound, `session not found: ${params.sessionId}`);
   }
   session.followups.removeFollowUp(params.id);
   return {};
 }
 
-export async function handlePromptFollowupUpdate(
-  ctx: ServerContext,
-  params: PromptFollowupUpdateParams,
-): Promise<Record<string, never>> {
+export async function handlePromptFollowupUpdate(ctx: ServerContext, params: PromptFollowupUpdateParams): Promise<Record<string, never>> {
   assertInitialized(ctx);
   const session = ctx.sessions.get(params.sessionId);
   if (!session) {
-    throw new RpcError(
-      ErrorCode.SessionNotFound,
-      `session not found: ${params.sessionId}`,
-    );
+    throw new RpcError(ErrorCode.SessionNotFound, `session not found: ${params.sessionId}`);
   }
   if (typeof session.followups.updateFollowUp === "function") {
     session.followups.updateFollowUp(params.id, params.text);
@@ -143,14 +129,13 @@ export async function handlePromptFollowupUpdate(
 export async function handlePromptFollowupSendNow(
   ctx: ServerContext,
   params: PromptFollowupSendNowParams,
-): Promise<{ delivery: "steered" | "started" | "queued" | "rejected" | "missing" }> {
+): Promise<{
+  delivery: "steered" | "started" | "queued" | "rejected" | "missing";
+}> {
   assertInitialized(ctx);
   const session = ctx.sessions.get(params.sessionId);
   if (!session) {
-    throw new RpcError(
-      ErrorCode.SessionNotFound,
-      `session not found: ${params.sessionId}`,
-    );
+    throw new RpcError(ErrorCode.SessionNotFound, `session not found: ${params.sessionId}`);
   }
   if (typeof session.followups.sendFollowUpNow !== "function") {
     return { delivery: "missing" };
@@ -160,17 +145,11 @@ export async function handlePromptFollowupSendNow(
   return { delivery: result };
 }
 
-export async function handlePromptCancel(
-  ctx: ServerContext,
-  params: PromptCancelParams,
-): Promise<Record<string, never>> {
+export async function handlePromptCancel(ctx: ServerContext, params: PromptCancelParams): Promise<Record<string, never>> {
   assertInitialized(ctx);
   const session = ctx.sessions.get(params.sessionId);
   if (!session) {
-    throw new RpcError(
-      ErrorCode.SessionNotFound,
-      `session not found: ${params.sessionId}`,
-    );
+    throw new RpcError(ErrorCode.SessionNotFound, `session not found: ${params.sessionId}`);
   }
   session.lifecycle.cancel();
   return {};
@@ -184,14 +163,23 @@ export async function handlePromptCancel(
  */
 export async function handlePermissionExplain(
   ctx: ServerContext,
-  params: { sessionId: string; toolName: string; input?: unknown; reason?: string },
+  params: {
+    sessionId: string;
+    toolName: string;
+    input?: unknown | undefined;
+    reason?: string | undefined;
+  },
 ): Promise<{ explanation: string }> {
   assertInitialized(ctx);
   const live = liveSessions.get(params.sessionId);
   const session = live?.session ?? ctx.sessions.get(params.sessionId);
   if (!session) throw new RpcError(ErrorCode.SessionNotFound, `session not found: ${params.sessionId}`);
 
-  const patientRetry = { retryAbortOnDelayMs: 0, maxRetries: 3, baseRetryDelayMs: 1000 };
+  const patientRetry = {
+    retryAbortOnDelayMs: 0,
+    maxRetries: 3,
+    baseRetryDelayMs: 1000,
+  };
   let provider: ReturnType<typeof buildSingleProvider>;
   let model: string;
   try {
@@ -199,10 +187,7 @@ export async function handlePermissionExplain(
     provider = buildSingleProvider(cfg);
     model = provider.smallModel || session.models.getModel() || provider.defaultModel;
   } catch (err) {
-    throw new RpcError(
-      ErrorCode.InternalError,
-      `no model configured for explanations: ${err instanceof Error ? err.message : String(err)}`,
-    );
+    throw new RpcError(ErrorCode.InternalError, `no model configured for explanations: ${err instanceof Error ? err.message : String(err)}`);
   }
 
   const systemPrompt =
@@ -217,10 +202,7 @@ export async function handlePermissionExplain(
       return String(params.input);
     }
   })();
-  const prompt =
-    `Tool: ${params.toolName}\n` +
-    (params.reason ? `Agent's stated reason: ${params.reason}\n` : "") +
-    `Input:\n${inputText}`;
+  const prompt = `Tool: ${params.toolName}\n${params.reason ? `Agent's stated reason: ${params.reason}\n` : ""}Input:\n${inputText}`;
 
   let text = "";
   try {
@@ -234,10 +216,7 @@ export async function handlePermissionExplain(
       else if (ev.kind === "error") throw new Error(ev.message);
     }
   } catch (err) {
-    throw new RpcError(
-      ErrorCode.InternalError,
-      `explanation failed: ${err instanceof Error ? err.message : String(err)}`,
-    );
+    throw new RpcError(ErrorCode.InternalError, `explanation failed: ${err instanceof Error ? err.message : String(err)}`);
   }
   const explanation = text.trim();
   if (!explanation) throw new RpcError(ErrorCode.InternalError, "model returned an empty explanation");

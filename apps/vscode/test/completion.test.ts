@@ -4,7 +4,7 @@ import * as vscode from "vscode";
 import { __setActiveTextEditor, __resetAll } from "./__mocks__/vscode.js";
 import { CompletionProvider } from "../src/completion.js";
 
-const { Position, Range, Selection, CancellationTokenSource } = vscode;
+const { Position, Selection, CancellationTokenSource } = vscode;
 import type { CodepilotSettings } from "../src/config.js";
 import type { Engine } from "../src/engine.js";
 
@@ -67,26 +67,21 @@ describe("CompletionProvider", () => {
       () => {},
     );
     const d = doc("const a = 1", 11);
-    const res = await p.provideInlineCompletionItems(
-      d as never,
-      d.__cursor,
-      {} as never,
-      new CancellationTokenSource().token as never,
-    );
+    const res = await p.provideInlineCompletionItems(d as never, d.__cursor, {} as never, new CancellationTokenSource().token as never);
     expect(res).toBeUndefined();
   });
 
   it("returns undefined on an empty prefix (nothing to continue)", async () => {
     __resetAll();
     const req = vi.fn();
-    const p = new CompletionProvider(fakeEngine(req), () => settings(), () => "/work", () => {});
-    const d = doc("", 0);
-    const res = await p.provideInlineCompletionItems(
-      d as never,
-      d.__cursor,
-      {} as never,
-      new CancellationTokenSource().token as never,
+    const p = new CompletionProvider(
+      fakeEngine(req),
+      () => settings(),
+      () => "/work",
+      () => {},
     );
+    const d = doc("", 0);
+    const res = await p.provideInlineCompletionItems(d as never, d.__cursor, {} as never, new CancellationTokenSource().token as never);
     expect(res).toBeUndefined();
     expect(req).not.toHaveBeenCalled();
   });
@@ -97,14 +92,14 @@ describe("CompletionProvider", () => {
     __setActiveTextEditor({
       selection: new Selection(new Position(0, 0), new Position(0, 3)),
     });
-    const p = new CompletionProvider(fakeEngine(req), () => settings(), () => "/work", () => {});
-    const d = doc("abc", 3);
-    const res = await p.provideInlineCompletionItems(
-      d as never,
-      d.__cursor,
-      {} as never,
-      new CancellationTokenSource().token as never,
+    const p = new CompletionProvider(
+      fakeEngine(req),
+      () => settings(),
+      () => "/work",
+      () => {},
     );
+    const d = doc("abc", 3);
+    const res = await p.provideInlineCompletionItems(d as never, d.__cursor, {} as never, new CancellationTokenSource().token as never);
     expect(res).toBeUndefined();
     expect(req).not.toHaveBeenCalled();
   });
@@ -112,14 +107,14 @@ describe("CompletionProvider", () => {
   it("calls the RPC and renders the completion as ghost text", async () => {
     __resetAll();
     const req = vi.fn().mockResolvedValue({ completion: "+ 1", requestId: "c1" });
-    const p = new CompletionProvider(fakeEngine(req as never), () => settings(), () => "/work", () => {});
-    const d = doc("const a = ", 10);
-    const res = await p.provideInlineCompletionItems(
-      d as never,
-      d.__cursor,
-      {} as never,
-      new CancellationTokenSource().token as never,
+    const p = new CompletionProvider(
+      fakeEngine(req as never),
+      () => settings(),
+      () => "/work",
+      () => {},
     );
+    const d = doc("const a = ", 10);
+    const res = await p.provideInlineCompletionItems(d as never, d.__cursor, {} as never, new CancellationTokenSource().token as never);
     expect(req).toHaveBeenCalledTimes(1);
     const args = req.mock.calls[0]!;
     expect(args[0]).toBe("completion/inline");
@@ -131,7 +126,12 @@ describe("CompletionProvider", () => {
   it("serves a repeated request from the client cache (no second RPC)", async () => {
     __resetAll();
     const req = vi.fn().mockResolvedValue({ completion: "x()", requestId: "c1" });
-    const p = new CompletionProvider(fakeEngine(req as never), () => settings(), () => "/work", () => {});
+    const p = new CompletionProvider(
+      fakeEngine(req as never),
+      () => settings(),
+      () => "/work",
+      () => {},
+    );
     const d = doc("foo.", 4);
     const tok = () => new CancellationTokenSource().token as never;
     await p.provideInlineCompletionItems(d as never, d.__cursor, {} as never, tok());
@@ -142,9 +142,18 @@ describe("CompletionProvider", () => {
 
   it("surfaces the no-small-model notice once and renders nothing", async () => {
     __resetAll();
-    const req = vi.fn().mockResolvedValue({ completion: "", requestId: "c1", disabledReason: "no-small-model" });
+    const req = vi.fn().mockResolvedValue({
+      completion: "",
+      requestId: "c1",
+      disabledReason: "no-small-model",
+    });
     const notify = vi.fn();
-    const p = new CompletionProvider(fakeEngine(req as never), () => settings(), () => "/work", notify);
+    const p = new CompletionProvider(
+      fakeEngine(req as never),
+      () => settings(),
+      () => "/work",
+      notify,
+    );
     const tok = () => new CancellationTokenSource().token as never;
     const r1 = await p.provideInlineCompletionItems(doc("a.", 2) as never, new Position(0, 2), {} as never, tok());
     const r2 = await p.provideInlineCompletionItems(doc("b.", 2) as never, new Position(0, 2), {} as never, tok());
@@ -156,14 +165,14 @@ describe("CompletionProvider", () => {
   it("returns undefined (no throw) when the RPC fails", async () => {
     __resetAll();
     const req = vi.fn().mockRejectedValue(new Error("timeout"));
-    const p = new CompletionProvider(fakeEngine(req as never), () => settings(), () => "/work", () => {});
-    const d = doc("const a = ", 10);
-    const res = await p.provideInlineCompletionItems(
-      d as never,
-      d.__cursor,
-      {} as never,
-      new CancellationTokenSource().token as never,
+    const p = new CompletionProvider(
+      fakeEngine(req as never),
+      () => settings(),
+      () => "/work",
+      () => {},
     );
+    const d = doc("const a = ", 10);
+    const res = await p.provideInlineCompletionItems(d as never, d.__cursor, {} as never, new CancellationTokenSource().token as never);
     expect(res).toBeUndefined();
   });
 
@@ -171,11 +180,15 @@ describe("CompletionProvider", () => {
     __resetAll();
     // An RPC that settles only when its abort signal fires (as the real engine
     // does), so the request rejects once the token is cancelled.
-    const req = vi.fn().mockImplementation((_m: string, _p: unknown, opts?: { signal?: AbortSignal }) =>
-      new Promise((_resolve, reject) => {
-        const s = opts?.signal;
-        if (s) s.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
-      }),
+    const req = vi.fn().mockImplementation(
+      (_m: string, _p: unknown, opts?: { signal?: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          const s = opts?.signal;
+          if (s)
+            s.addEventListener("abort", () => reject(new Error("aborted")), {
+              once: true,
+            });
+        }),
     );
     const engineNotify = vi.fn();
     const p = new CompletionProvider(

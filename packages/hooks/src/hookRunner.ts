@@ -6,9 +6,9 @@
 
 import type { Event } from "@codepilot/contracts/events.js";
 import type { HookEntryConfig } from "@codepilot/contracts/hooks.js";
-import { HookTrustStore, hashCommand, trustSubject, bindScriptContent } from "./hooks-trust.js";
-import { dispatchHook, type HookResolvers, type HookRawResult, extractJson } from "./hooks-handlers.js";
-import { hookLabel, type HookEntry, type HookEvent } from "./hookEvents.js";
+import { type HookEntry, type HookEvent, hookLabel } from "./hookEvents.js";
+import { dispatchHook, extractJson, type HookRawResult, type HookResolvers } from "./hooksHandlers.js";
+import { bindScriptContent, HookTrustStore, hashCommand, trustSubject } from "./hooksTrust.js";
 
 /** Effect channels a hook decision can carry — anything beyond a bare allow. */
 function effectIntent(r: HookRawResult): string[] {
@@ -35,27 +35,29 @@ function effectIntent(r: HookRawResult): string[] {
  * engine downstream sees a clean no-opinion — blocks, rewrites, crashes, and
  * timeouts alike — so observer failure modes can never reshape the run. */
 function neutralizeObserverResult(r: HookRawResult): HookRawResult {
-  return { code: 0, stdout: "", stderr: r.stderr, timedOut: false, untrusted: r.untrusted };
+  return {
+    code: 0,
+    stdout: "",
+    stderr: r.stderr,
+    timedOut: false,
+    untrusted: r.untrusted,
+  };
 }
 
 export class HookRunner {
   private trust = new HookTrustStore();
- /** Optional resolvers for non-command/http handler types. Wired by the
- * session when MCP, provider, or sub-agent infrastructure is available. */
+  /** Optional resolvers for non-command/http handler types. Wired by the
+   * session when MCP, provider, or sub-agent infrastructure is available. */
   private resolvers: HookResolvers = {};
- /** Told once per command about hooks skipped as untrusted, so a guard the
- * user relies on doesn't go silently inactive. */
-  onWarning?: (message: string) => void;
+  /** Told once per command about hooks skipped as untrusted, so a guard the
+   * user relies on doesn't go silently inactive. */
+  onWarning?: ((message: string) => void) | undefined;
   private warnedUntrusted = new Set<string>();
- /** When set, command hooks run under this OS sandbox policy. Undefined means
-  * no sandbox policy was wired by the host. */
-  private commandSandbox?: import("@codepilot/sandbox/sandbox.js").ResolvedSandbox;
+  /** When set, command hooks run under this OS sandbox policy. Undefined means
+   * no sandbox policy was wired by the host. */
+  private commandSandbox?: import("@codepilot/sandbox/sandbox.js").ResolvedSandbox | undefined;
   /** Execution observer used by Session to persist a redaction-safe hook audit. */
-  onExecution?: (
-    e:
-      | Extract<Event, { type: "hook_execution" }>
-      | Extract<Event, { type: "hook_rewrite" }>,
-  ) => void;
+  onExecution?: ((e: Extract<Event, { type: "hook_execution" }> | Extract<Event, { type: "hook_rewrite" }>) => void) | undefined;
 
   constructor(private readonly cwd: string) {}
 
@@ -83,8 +85,7 @@ export class HookRunner {
     await this.trust.load();
   }
 
-  /** Check if a hook is trusted (hash approved). Returns true when trust is not
-   * configured (backwards-compatible default) or for exempt handler types. */
+  /** Check if a hook is trusted (hash approved). */
   isTrusted(hook: HookEntry): boolean {
     return this.trust.isTrusted(hook);
   }
@@ -96,9 +97,8 @@ export class HookRunner {
     await this.trust.approve(subject);
   }
 
-  /** Approve a hook by its entry, computing the correct trust subject for the
-   * handler type (command string vs. http method+URL+headers). No-op for exempt
-   * handler types. */
+  /** Approve a hook by its entry, computing the trust subject for the
+   * handler type. */
   async approveHookEntry(hook: HookEntry): Promise<void> {
     const subject = trustSubject(hook);
     if (subject !== null) await this.trust.approve(subject);
@@ -119,21 +119,14 @@ export class HookRunner {
     return this.resolvers;
   }
 
- /** Cap for one side of a rewrite audit preview. Inputs already persist in
+  /** Cap for one side of a rewrite audit preview. Inputs already persist in
    * the transcript (assistant tool_use) so this is not new exposure; the cap
    * keeps audit rows bounded and marks truncation. */
   private static readonly REWRITE_AUDIT_CAP = 2_000;
 
   /** Emit the `hook_rewrite` audit row for one rewrite step. Observation must
    * never change hook semantics — every failure is swallowed. */
-  emitRewriteAudit(
-    hook: HookEntryConfig,
-    hookEvent: HookEvent,
-    tool: string,
-    target: "input" | "result",
-    before: unknown,
-    after: unknown,
-  ): void {
+  emitRewriteAudit(hook: HookEntryConfig, hookEvent: HookEvent, tool: string, target: "input" | "result", before: unknown, after: unknown): void {
     if (!this.onExecution) return;
     const cap = (v: unknown): { text: string; truncated: boolean } => {
       let s: string;
@@ -146,9 +139,7 @@ export class HookRunner {
           s = String(v);
         }
       }
-      return s.length > HookRunner.REWRITE_AUDIT_CAP
-        ? { text: s.slice(0, HookRunner.REWRITE_AUDIT_CAP), truncated: true }
-        : { text: s, truncated: false };
+      return s.length > HookRunner.REWRITE_AUDIT_CAP ? { text: s.slice(0, HookRunner.REWRITE_AUDIT_CAP), truncated: true } : { text: s, truncated: false };
     };
     const b = cap(before);
     const a = cap(after);
@@ -169,11 +160,7 @@ export class HookRunner {
     }
   }
 
-
-  async runHook(
-    hook: HookEntry,
-    payload: Record<string, unknown>,
-  ): Promise<HookRawResult> {
+  async runHook(hook: HookEntry, payload: Record<string, unknown>): Promise<HookRawResult> {
     const beganAt = Date.now();
     const r = await dispatchHook(
       hook,
@@ -186,31 +173,13 @@ export class HookRunner {
     );
     if (this.onExecution) {
       const subject = trustSubject(hook);
-      const handlerType = hook.command
-        ? "command"
-        : hook.http
-          ? "http"
-          : hook.mcpTool
-            ? "mcp_tool"
-            : hook.prompt
-              ? "prompt"
-              : hook.agent
-                ? "agent"
-                : "unknown";
+      const handlerType = hook.command ? "command" : hook.http ? "http" : hook.mcpTool ? "mcp_tool" : hook.prompt ? "prompt" : hook.agent ? "agent" : "unknown";
       try {
         this.onExecution({
           type: "hook_execution",
           hookEvent: payload.event as HookEvent,
           handlerType,
-          outcome: r.untrusted === true
-            ? "untrusted"
-            : r.timedOut
-              ? "timeout"
-              : r.code === 0
-                ? "ok"
-                : r.code === 2
-                  ? "blocked"
-                  : "error",
+          outcome: r.untrusted === true ? "untrusted" : r.timedOut ? "timeout" : r.code === 0 ? "ok" : r.code === 2 ? "blocked" : "error",
           durationMs: Date.now() - beganAt,
           exitCode: r.code,
           ...(subject ? { subjectHash: hashCommand(bindScriptContent(subject, this.cwd)) } : {}),
@@ -233,9 +202,7 @@ export class HookRunner {
     if (hook.mode === "observer" && !r.untrusted) {
       const intents = effectIntent(r);
       if (intents.length > 0) {
-        this.onWarning?.(
-          `${payload.event ?? "hook"} observer hook "${hookLabel(hook)}" attempted ${intents.join(", ")} — ignored (observer mode)`,
-        );
+        this.onWarning?.(`${payload.event ?? "hook"} observer hook "${hookLabel(hook)}" attempted ${intents.join(", ")} — ignored (observer mode)`);
       }
       if (intents.length > 0 || r.timedOut || (r.code !== 0 && r.code !== null)) {
         return neutralizeObserverResult(r);
@@ -246,5 +213,4 @@ export class HookRunner {
     }
     return r;
   }
-
 }

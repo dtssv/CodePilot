@@ -13,8 +13,7 @@ import * as vscode from "vscode";
 import { nls } from "./nls.js";
 
 export const USER_CONFIG_PATH = (): string =>
-  process.env.CODEPILOT_CONFIG_PATH ??
-  join(process.env.CODEPILOT_HOME?.trim() || homedir(), ".codepilot", "config.json");
+  process.env.CODEPILOT_CONFIG_PATH ?? join(process.env.CODEPILOT_HOME?.trim() || homedir(), ".codepilot", "config.json");
 
 /** Keys we mirror both ways (VS Code ↔ ~/.codepilot/config.json). */
 const SYNC_KEYS = ["model", "provider", "permissionMode", "agentMode"] as const;
@@ -32,9 +31,7 @@ export function readUserConfig(): Record<string, unknown> {
   if (!existsSync(path)) return {};
   try {
     const raw = JSON.parse(readFileSync(path, "utf8")) as unknown;
-    return raw && typeof raw === "object" && !Array.isArray(raw)
-      ? (raw as Record<string, unknown>)
-      : {};
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   } catch {
     return {};
   }
@@ -93,10 +90,7 @@ export function registerConfigSync(context: vscode.ExtensionContext): void {
 
 /** Open the native IDE Settings UI focused on this extension. */
 export function openIdeSettings(): Thenable<unknown> {
-  return vscode.commands.executeCommand(
-    "workbench.action.openSettings",
-    "@ext:codepilot.codepilot-vscode",
-  );
+  return vscode.commands.executeCommand("workbench.action.openSettings", "@ext:codepilot.codepilot-vscode");
 }
 
 /** Open ~/.codepilot/config.json in the IDE editor (advanced / providers). */
@@ -123,12 +117,19 @@ export async function configureApiKeyWithIdeUi(): Promise<void> {
   const provider = await vscode.window.showQuickPick(
     [
       { label: nls("Anthropic"), description: "claude-*", id: "anthropic" },
-      { label: nls("OpenAI / compatible"), description: "gpt-*, DeepSeek, …", id: "openai" },
+      {
+        label: nls("OpenAI / compatible"),
+        description: "gpt-*, DeepSeek, …",
+        id: "openai",
+      },
       { label: nls("Google Gemini"), description: "gemini-*", id: "gemini" },
       { label: nls("GitHub Copilot"), description: "copilot", id: "copilot" },
       { label: nls("Azure OpenAI"), description: "azure", id: "azure" },
     ],
-    { title: nls("CodePilot: Set API Key"), placeHolder: nls("Select provider") },
+    {
+      title: nls("CodePilot: Set API Key"),
+      placeHolder: nls("Select provider"),
+    },
   );
   if (!provider) return;
 
@@ -150,13 +151,9 @@ export async function configureApiKeyWithIdeUi(): Promise<void> {
   cfg.apiKey = apiKey.trim();
   writeUserConfig(cfg);
   try {
-    await vscode.workspace
-      .getConfiguration()
-      .update("codepilot.provider", provider.id, vscode.ConfigurationTarget.Global);
+    await vscode.workspace.getConfiguration().update("codepilot.provider", provider.id, vscode.ConfigurationTarget.Global);
   } catch {
     /* ignore */
   }
-  void vscode.window.showInformationMessage(
-    nls("API key saved to ~/.codepilot/config.json ({0})", provider.label),
-  );
+  void vscode.window.showInformationMessage(nls("API key saved to ~/.codepilot/config.json ({0})", provider.label));
 }

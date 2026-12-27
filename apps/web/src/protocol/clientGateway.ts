@@ -109,10 +109,7 @@ export async function createGatewayToken(
  * Read back one token's plaintext so the panel can show and copy it at any
  * time. Host-only: the method is not in the remote-grant allowlist.
  */
-export async function revealGatewayToken(
-  host: ClientRpcHost,
-  id: string,
-): Promise<{ id: string; token: string; hint?: string }> {
+export async function revealGatewayToken(host: ClientRpcHost, id: string): Promise<{ id: string; token: string; hint?: string }> {
   return host.wire.gatewayTokenReveal({ id });
 }
 

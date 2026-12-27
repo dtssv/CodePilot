@@ -5,12 +5,12 @@ import { estimateTokens } from "@codepilot/context/tokens.js";
 export interface StaticSection {
   name: string;
   order: number;
-  source?: "core" | "model" | "plugin";
+  source?: "core" | "model" | "plugin" | undefined;
   /**
    * Tools this section requires. Renders only when every listed tool is
    * exposed this session. Omit for always-on sections.
    */
-  requires?: string[];
+  requires?: string[] | undefined;
   text: string;
 }
 
@@ -33,10 +33,7 @@ export function assembleSections(sections: StaticSection[], have?: Set<string>):
 }
 
 /** Same as {@link assembleSections}, plus per-section token counts. */
-export function assembleSectionsDetailed(
-  sections: StaticSection[],
-  have?: Set<string>,
-): AssembledSections {
+export function assembleSectionsDetailed(sections: StaticSection[], have?: Set<string>): AssembledSections {
   const byName = new Map<string, StaticSection>();
   for (const s of sections) {
     const existing = byName.get(s.name);
@@ -45,10 +42,7 @@ export function assembleSectionsDetailed(
       // earlier section with a warning instead of crashing prompt assembly on
       // the hot path. Plugins reusing a core name degrade to an override
       // rather than killing the session's system prompt outright.
-      console.warn(
-        `[systemPrompt] duplicate section "${s.name}" — overriding ` +
-          `(source: ${existing.source ?? "core"} -> ${s.source ?? "core"})`,
-      );
+      console.warn(`[systemPrompt] duplicate section "${s.name}" — overriding ` + `(source: ${existing.source ?? "core"} -> ${s.source ?? "core"})`);
     }
     byName.set(s.name, s);
   }
@@ -61,7 +55,7 @@ export function assembleSectionsDetailed(
     tokens: estimateTokens(s.text),
   }));
   // Trailing newline matches the historical assembleSections contract.
-  const text = reports.map((s) => s.text).join("\n\n") + "\n";
+  const text = `${reports.map((s) => s.text).join("\n\n")}\n`;
   const totalTokens = reports.reduce((n, s) => n + s.tokens, 0);
   return { text, sections: reports, totalTokens };
 }

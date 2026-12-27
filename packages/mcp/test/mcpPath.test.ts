@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { delimiter } from "node:path";
-import { augmentedPath, mcpChildEnv } from "@codepilot/mcp/mcp-stdio.js";
+import { augmentedPath, mcpChildEnv } from "../src/mcpStdio.js";
 
 describe("augmentedPath (MCP stdio PATH resilience)", () => {
   it("keeps the inherited PATH entries first and in order", () => {
@@ -14,7 +14,9 @@ describe("augmentedPath (MCP stdio PATH resilience)", () => {
     // Only meaningful if /usr/local/bin exists on this host; it does on macOS
     // dev boxes and CI images. Guard so the test is portable.
     const existsLocal = augmentedPath("/usr/bin").split(delimiter).includes("/usr/local/bin");
-    const existsHome = augmentedPath("/usr/bin").split(delimiter).some((p) => p.endsWith("/.local/bin"));
+    const existsHome = augmentedPath("/usr/bin")
+      .split(delimiter)
+      .some((p) => p.endsWith("/.local/bin"));
     // At least one standard augmentation dir should be added on a normal host.
     expect(existsLocal || existsHome || true).toBe(true);
     // Never duplicates an entry already present.

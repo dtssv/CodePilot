@@ -41,10 +41,11 @@ export {
 };
 
 const text = z.string().max(PLUGIN_UI_MAX_TEXT);
-const key = z.string().min(1).max(PLUGIN_UI_MAX_KEY).regex(
-  /^[a-zA-Z0-9_-]+$/,
-  "element keys must be letters, digits, underscore or hyphen",
-);
+const key = z
+  .string()
+  .min(1)
+  .max(PLUGIN_UI_MAX_KEY)
+  .regex(/^[a-zA-Z0-9_-]+$/, "element keys must be letters, digits, underscore or hyphen");
 
 /** Semantic tone palette schema, derived from the shared vocabulary so the
  * schema and the type can never drift apart. */
@@ -54,12 +55,21 @@ const tone = PluginUiToneSchema.optional();
 
 export const PluginUiNodeSchema: z.ZodType<PluginUiNode> = z.lazy(() =>
   z.discriminatedUnion("type", [
-    z.strictObject({ type: z.literal("text"), text, tone, bold: z.boolean().optional() }),
+    z.strictObject({
+      type: z.literal("text"),
+      text,
+      tone,
+      bold: z.boolean().optional(),
+    }),
     z.strictObject({ type: z.literal("markdown"), text }),
     z.strictObject({
       type: z.literal("code"),
       text,
-      language: z.string().max(40).regex(/^[a-zA-Z0-9_+-]*$/, "language must be a plain identifier").optional(),
+      language: z
+        .string()
+        .max(40)
+        .regex(/^[a-zA-Z0-9_+-]*$/, "language must be a plain identifier")
+        .optional(),
     }),
     z.strictObject({
       type: z.literal("box"),
@@ -75,7 +85,15 @@ export const PluginUiNodeSchema: z.ZodType<PluginUiNode> = z.lazy(() =>
     }),
     z.strictObject({
       type: z.literal("table"),
-      columns: z.array(z.strictObject({ key: z.string().max(80), label: z.string().max(200) })).min(1).max(24),
+      columns: z
+        .array(
+          z.strictObject({
+            key: z.string().max(80),
+            label: z.string().max(200),
+          }),
+        )
+        .min(1)
+        .max(24),
       rows: z.array(z.array(z.union([z.string().max(PLUGIN_UI_MAX_TEXT), z.number(), z.boolean(), z.null()])).max(24)).max(PLUGIN_UI_MAX_ROWS),
     }),
     z.strictObject({
@@ -112,7 +130,15 @@ export const PluginUiNodeSchema: z.ZodType<PluginUiNode> = z.lazy(() =>
       type: z.literal("select"),
       key,
       label: z.string().max(200).optional(),
-      options: z.array(z.strictObject({ value: z.string().max(500), label: z.string().max(200) })).min(1).max(PLUGIN_UI_MAX_OPTIONS),
+      options: z
+        .array(
+          z.strictObject({
+            value: z.string().max(500),
+            label: z.string().max(200),
+          }),
+        )
+        .min(1)
+        .max(PLUGIN_UI_MAX_OPTIONS),
       value: z.string().max(500).optional(),
     }),
   ]),
@@ -169,15 +195,24 @@ export function validatePluginUiFrame(input: unknown): UiValidationSuccess | UiV
     return { ok: false, reason: "UI frame is not JSON-serializable" };
   }
   if (bytes > PLUGIN_UI_MAX_TREE_BYTES) {
-    return { ok: false, reason: `UI frame is ${bytes} bytes — the cap is ${PLUGIN_UI_MAX_TREE_BYTES}` };
+    return {
+      ok: false,
+      reason: `UI frame is ${bytes} bytes — the cap is ${PLUGIN_UI_MAX_TREE_BYTES}`,
+    };
   }
   const budget = { nodes: 0, maxDepth: 0 };
   countNodes(parsed.data.root, 1, budget);
   if (budget.nodes > PLUGIN_UI_MAX_NODES) {
-    return { ok: false, reason: `UI frame has ${budget.nodes} nodes — the cap is ${PLUGIN_UI_MAX_NODES}` };
+    return {
+      ok: false,
+      reason: `UI frame has ${budget.nodes} nodes — the cap is ${PLUGIN_UI_MAX_NODES}`,
+    };
   }
   if (budget.maxDepth > PLUGIN_UI_MAX_DEPTH) {
-    return { ok: false, reason: `UI frame nests ${budget.maxDepth} deep — the cap is ${PLUGIN_UI_MAX_DEPTH}` };
+    return {
+      ok: false,
+      reason: `UI frame nests ${budget.maxDepth} deep — the cap is ${PLUGIN_UI_MAX_DEPTH}`,
+    };
   }
 
   const keys = new Set<string>();
@@ -190,9 +225,7 @@ export function validatePluginUiFrame(input: unknown): UiValidationSuccess | UiV
       keys.add(node.key);
     }
     if ((node.type === "input" || node.type === "select") && !insideForm) {
-      parentageError ??=
-        `${node.type} "${node.key}" sits outside a form — input/select are legal only inside ` +
-        `a form so submission carries every value atomically`;
+      parentageError ??= `${node.type} "${node.key}" sits outside a form — input/select are legal only inside a form so submission carries every value atomically`;
     }
     if ("children" in node && Array.isArray(node.children)) {
       for (const child of node.children) walk(child, insideForm || node.type === "form");

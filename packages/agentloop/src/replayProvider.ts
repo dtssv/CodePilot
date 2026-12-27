@@ -4,11 +4,7 @@
  * assistant message; tool calls run against real tools (use a temp dir).
  */
 import { readFile } from "node:fs/promises";
-import type {
-  ChatProvider,
-  StreamChatOptions,
-  StreamEvent,
-} from "@codepilot/contracts/chatProvider.js";
+import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { ToolUseBlock, UsageInfo } from "@codepilot/contracts/blocks.js";
 import type { Event } from "@codepilot/contracts/events.js";
 
@@ -24,14 +20,11 @@ export class ReplayProvider implements ChatProvider {
   private loading: Promise<void>;
   private loadError: unknown = null;
 
- /**
- * @param transcriptPath Path to a `.jsonl` session file (one JSON event
- * per line), or the raw JSONL text.
- */
-  constructor(
-    transcriptPathOrText: string,
-    opts: { model?: string; isRawText?: boolean } = {}
-  ) {
+  /**
+   * @param transcriptPath Path to a `.jsonl` session file (one JSON event
+   * per line), or the raw JSONL text.
+   */
+  constructor(transcriptPathOrText: string, opts: { model?: string | undefined; isRawText?: boolean | undefined } = {}) {
     this.defaultModel = opts.model ?? "replay-model";
     this.smallModel = opts.model ?? "replay-model";
     // The load promise is retained and awaited by the first stream() call:
@@ -52,7 +45,7 @@ export class ReplayProvider implements ChatProvider {
       try {
         events.push(JSON.parse(trimmed) as Event);
       } catch {
- /* skip malformed lines */
+        /* skip malformed lines */
       }
     }
     this.turns = extractReplayTurns(events);
@@ -69,7 +62,10 @@ export class ReplayProvider implements ChatProvider {
     await this.loading;
     if (this.loadError) {
       const detail = this.loadError instanceof Error ? this.loadError.message : String(this.loadError);
-      yield { kind: "error", message: `replay transcript failed to load: ${detail}` };
+      yield {
+        kind: "error",
+        message: `replay transcript failed to load: ${detail}`,
+      };
       return;
     }
     const messageId = `replay_${this.cursor}`;
@@ -77,17 +73,21 @@ export class ReplayProvider implements ChatProvider {
     this.cursor++;
 
     if (!turn) {
-      yield { kind: "text_delta", messageId, text: "(replay transcript exhausted)" };
+      yield {
+        kind: "text_delta",
+        messageId,
+        text: "(replay transcript exhausted)",
+      };
       yield { kind: "usage", usage: { input: 0, output: 0 } };
       yield { kind: "done", finishReason: "stop" };
       return;
     }
 
- // Emit text deltas (one chunk per text block for simplicity).
+    // Emit text deltas (one chunk per text block for simplicity).
     for (const block of turn.textBlocks) {
       yield { kind: "text_delta", messageId, text: block };
     }
- // Emit tool calls.
+    // Emit tool calls.
     for (const tc of turn.toolCalls) {
       yield {
         kind: "tool_call",
@@ -95,17 +95,20 @@ export class ReplayProvider implements ChatProvider {
         toolCall: tc,
       };
     }
- // Emit usage (zeroed — this is a replay).
+    // Emit usage (zeroed — this is a replay).
     yield { kind: "usage", usage: turn.usage };
-    yield { kind: "done", finishReason: turn.toolCalls.length > 0 ? "tool_use" : "stop" };
+    yield {
+      kind: "done",
+      finishReason: turn.toolCalls.length > 0 ? "tool_use" : "stop",
+    };
   }
 
- /** Number of replayable turns loaded from the transcript. */
+  /** Number of replayable turns loaded from the transcript. */
   turnCount(): number {
     return this.turns.length;
   }
 
- /** Reset the replay cursor to the beginning. */
+  /** Reset the replay cursor to the beginning. */
   reset(): void {
     this.cursor = 0;
   }

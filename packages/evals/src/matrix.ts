@@ -17,7 +17,7 @@ import type { EvalTask } from "./plan.js";
 import { nonProviderTraffic, withHttpRecorder, type RecordReplayMode, type ReplayFault } from "./recorder.js";
 import { createLiveSessionHostRunner, type LiveSessionRunnerOptions } from "./runners/sessionHost.js";
 import type { HostRunner } from "./runners/types.js";
-import type { EvalUsage, TranscriptEvent } from "./types.js";
+import { promptTokensOf, type EvalUsage, type TranscriptEvent } from "./types.js";
 
 export interface EvalVariant {
   id: string;
@@ -44,6 +44,15 @@ export interface MatrixRunRecord extends MatrixArm {
   cassettePath?: string;
 }
 
+/** How a quantity varied across repetitions. */
+export interface Spread {
+  mean: number;
+  min: number;
+  max: number;
+  /** Sample standard deviation; null with fewer than two runs. */
+  stdev: number | null;
+}
+
 export interface CellSummary {
   taskId: string;
   variantId: string;
@@ -56,10 +65,20 @@ export interface CellSummary {
   flaky: boolean;
   /** At least one arm errored: the cell's numbers are not comparable. */
   blocked: boolean;
-  tokens: { input: number; output: number; cacheRead: number; cacheWrite: number };
+  tokens: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+  };
+  /** Share of all prompt tokens served from the cache; null when none were sent. */
+  cacheHitRate: number | null;
   /** Sum over runs; null when any scored run has no cost. */
   costUsd: number | null;
-  meanDurationMs: number;
+  /** Per-run spreads; null when no run was scored. `steps` are provider requests. */
+  steps: Spread | null;
+  promptTokens: Spread | null;
+  durationMs: Spread | null;
 }
 
 export interface VariantSummary {
@@ -70,7 +89,10 @@ export interface VariantSummary {
   /** Mean of per-task pass@k over tasks with enough runs; null if none. */
   passAtK: Record<string, number | null>;
   costUsd: number | null;
-  tokens: { input: number; output: number };
+  tokens: CellSummary["tokens"];
+  cacheHitRate: number | null;
+  /** Mean provider requests per run. */
+  meanSteps: number | null;
   flakyTasks: string[];
   blockedTasks: string[];
 }
@@ -112,11 +134,7 @@ export interface RunMatrixOptions {
  * repetitions run variants in reverse) so a drifting gateway does not always
  * hit the same variant first.
  */
-export function planMatrix(
-  tasks: readonly EvalTask[],
-  variants: readonly EvalVariant[],
-  repetitions: number,
-): MatrixArm[] {
+export function planMatrix(tasks: readonly EvalTask[], variants: readonly EvalVariant[], repetitions: number): MatrixArm[] {
   const arms: MatrixArm[] = [];
   for (let rep = 1; rep <= repetitions; rep++) {
     const order = rep % 2 === 1 ? variants : [...variants].reverse();
@@ -147,11 +165,19 @@ function sum(xs: readonly number[]): number {
   return xs.reduce((s, x) => s + x, 0);
 }
 
-export function summarizeMatrix(
-  records: readonly MatrixRunRecord[],
-  ks: readonly number[],
-  repetitions: number,
-): MatrixReport {
+export function spreadOf(xs: readonly number[]): Spread | null {
+  if (xs.length === 0) return null;
+  const mean = sum(xs) / xs.length;
+  const stdev = xs.length < 2 ? null : Math.sqrt(sum(xs.map((x) => (x - mean) ** 2)) / (xs.length - 1));
+  return { mean, min: Math.min(...xs), max: Math.max(...xs), stdev };
+}
+
+function cacheHitRate(tokens: CellSummary["tokens"]): number | null {
+  const prompt = tokens.input + tokens.cacheRead + tokens.cacheWrite;
+  return prompt > 0 ? tokens.cacheRead / prompt : null;
+}
+
+export function summarizeMatrix(records: readonly MatrixRunRecord[], ks: readonly number[], repetitions: number): MatrixReport {
   const cellKey = (r: MatrixArm) => JSON.stringify([r.variantId, r.taskId]);
   const groups = new Map<string, MatrixRunRecord[]>();
   for (const r of records) {
@@ -166,6 +192,13 @@ export function summarizeMatrix(
     const passAt: Record<string, number | null> = {};
     for (const k of ks) passAt[String(k)] = passAtK(scored.length, passes, k);
     const costs = scored.map((r) => r.usage?.costUsd);
+    const usages = scored.flatMap((r) => (r.usage ? [r.usage] : []));
+    const tokens = {
+      input: sum(usages.map((u) => u.inputTokens)),
+      output: sum(usages.map((u) => u.outputTokens)),
+      cacheRead: sum(usages.map((u) => u.cacheReadTokens ?? 0)),
+      cacheWrite: sum(usages.map((u) => u.cacheWriteTokens ?? 0)),
+    };
     cells.push({
       taskId: list[0]!.taskId,
       variantId: list[0]!.variantId,
@@ -175,21 +208,25 @@ export function summarizeMatrix(
       passAtK: passAt,
       flaky: passes > 0 && passes < scored.length,
       blocked: list.length !== scored.length,
-      tokens: {
-        input: sum(scored.map((r) => r.usage?.inputTokens ?? 0)),
-        output: sum(scored.map((r) => r.usage?.outputTokens ?? 0)),
-        cacheRead: sum(scored.map((r) => r.usage?.cacheReadTokens ?? 0)),
-        cacheWrite: sum(scored.map((r) => r.usage?.cacheWriteTokens ?? 0)),
-      },
-      costUsd:
-        scored.length > 0 && costs.every((c) => typeof c === "number") ? sum(costs as number[]) : null,
-      meanDurationMs: scored.length > 0 ? sum(scored.map((r) => r.durationMs)) / scored.length : 0,
+      tokens,
+      cacheHitRate: cacheHitRate(tokens),
+      costUsd: scored.length > 0 && costs.every((c) => typeof c === "number") ? sum(costs as number[]) : null,
+      steps: spreadOf(usages.flatMap((u) => (u.requests === undefined ? [] : [u.requests]))),
+      promptTokens: spreadOf(usages.map(promptTokensOf)),
+      durationMs: spreadOf(scored.map((r) => r.durationMs)),
     });
   }
   const variantIds = [...new Set(records.map((r) => r.variantId))];
   const variants: VariantSummary[] = variantIds.map((variantId) => {
     const vc = cells.filter((c) => c.variantId === variantId);
     const runs = sum(vc.map((c) => c.runs));
+    const tokens = {
+      input: sum(vc.map((c) => c.tokens.input)),
+      output: sum(vc.map((c) => c.tokens.output)),
+      cacheRead: sum(vc.map((c) => c.tokens.cacheRead)),
+      cacheWrite: sum(vc.map((c) => c.tokens.cacheWrite)),
+    };
+    const steps = records.flatMap((r) => (r.variantId === variantId && r.outcome !== "errored" && r.usage?.requests !== undefined ? [r.usage.requests] : []));
     const passAt: Record<string, number | null> = {};
     for (const k of ks) {
       const vals = vc.map((c) => c.passAtK[String(k)]).filter((v): v is number => typeof v === "number");
@@ -202,7 +239,9 @@ export function summarizeMatrix(
       passRate: runs > 0 ? sum(vc.map((c) => c.passes)) / runs : null,
       passAtK: passAt,
       costUsd: vc.length > 0 && vc.every((c) => c.costUsd !== null) ? sum(vc.map((c) => c.costUsd ?? 0)) : null,
-      tokens: { input: sum(vc.map((c) => c.tokens.input)), output: sum(vc.map((c) => c.tokens.output)) },
+      tokens,
+      cacheHitRate: cacheHitRate(tokens),
+      meanSteps: spreadOf(steps)?.mean ?? null,
       flakyTasks: vc.filter((c) => c.flaky).map((c) => c.taskId),
       blockedTasks: vc.filter((c) => c.blocked).map((c) => c.taskId),
     };
@@ -247,7 +286,11 @@ export async function runMatrix(opts: RunMatrixOptions): Promise<MatrixReport> {
         runner = await variant.createRunner();
         runners.set(variant.id, runner);
       }
-      const run = () => runEvalCase(task, runner!, { workspaceParent: parent, writeReport: false });
+      const run = () =>
+        runEvalCase(task, runner!, {
+          workspaceParent: parent,
+          writeReport: false,
+        });
       const faults = opts.faultsFor?.(arm);
       const res = cassettePath
         ? await withHttpRecorder(
@@ -288,22 +331,61 @@ export async function runMatrix(opts: RunMatrixOptions): Promise<MatrixReport> {
 const pct = (v: number | null) => (v === null ? "n/a" : `${(v * 100).toFixed(1)}%`);
 const usd = (v: number | null) => (v === null ? "unavailable" : `$${v.toFixed(4)}`);
 
+const num = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
+const spread = (v: Spread | null) => (v === null ? "n/a" : `${num(v.mean)}${v.stdev === null ? "" : ` ± ${num(v.stdev)}`} (${num(v.min)}–${num(v.max)})`);
+const row = (cells: readonly (string | number)[]) => `| ${cells.join(" | ")} |`;
+
 export function formatMatrixReport(report: MatrixReport): string {
-  const lines: string[] = [];
-  lines.push(`# Eval matrix (${report.repetitions} repetitions, ${report.generatedAt})`, "");
   const kCols = report.ks.map((k) => `pass@${k}`);
-  lines.push(`| variant | runs | errored | pass rate | ${kCols.join(" | ")} | tokens in/out | cost | flaky | blocked |`);
-  lines.push(`|---|---|---|---|${kCols.map(() => "---").join("|")}|---|---|---|---|`);
-  for (const v of report.variants) {
-    lines.push(
-      `| ${v.variantId} | ${v.runs} | ${v.errored} | ${pct(v.passRate)} | ` +
-        `${report.ks.map((k) => pct(v.passAtK[String(k)] ?? null)).join(" | ")} | ` +
-        `${v.tokens.input}/${v.tokens.output} | ${usd(v.costUsd)} | ${v.flakyTasks.join(", ") || "-"} | ` +
-        `${v.blockedTasks.join(", ") || "-"} |`,
-    );
-  }
+  const passCells = (v: Record<string, number | null>) => report.ks.map((k) => pct(v[String(k)] ?? null));
+  const table = (head: string[], rows: (string | number)[][]) => [row(head), row(head.map(() => "---")), ...rows.map(row)];
+  const lines = [
+    `# Eval matrix (${report.repetitions} repetitions, ${report.generatedAt})`,
+    "",
+    ...table(
+      ["variant", "runs", "errored", "pass rate", ...kCols, "steps", "tokens in/out", "cache hits", "cost", "flaky", "blocked"],
+      report.variants.map((v) => [
+        v.variantId,
+        v.runs,
+        v.errored,
+        pct(v.passRate),
+        ...passCells(v.passAtK),
+        v.meanSteps === null ? "n/a" : num(v.meanSteps),
+        `${v.tokens.input + v.tokens.cacheRead + v.tokens.cacheWrite}/${v.tokens.output}`,
+        pct(v.cacheHitRate),
+        usd(v.costUsd),
+        v.flakyTasks.join(", ") || "-",
+        v.blockedTasks.join(", ") || "-",
+      ]),
+    ),
+    "",
+    "Per task: mean ± standard deviation (min–max) over the scored runs.",
+    "",
+    ...table(
+      ["task", "variant", "passed", "steps", "prompt tokens", "cache hits", "seconds", "cost"],
+      report.cells.map((c) => [
+        c.taskId,
+        c.variantId,
+        `${c.passes}/${c.runs}`,
+        spread(c.steps),
+        spread(c.promptTokens),
+        pct(c.cacheHitRate),
+        spread(c.durationMs && scale(c.durationMs, 1 / 1000)),
+        usd(c.costUsd),
+      ]),
+    ),
+  ];
   if (report.repetitions < 2) lines.push("", "Note: one repetition cannot establish stability.");
-  return lines.join("\n") + "\n";
+  return `${lines.join("\n")}\n`;
+}
+
+function scale(v: Spread, by: number): Spread {
+  return {
+    mean: v.mean * by,
+    min: v.min * by,
+    max: v.max * by,
+    stdev: v.stdev === null ? null : v.stdev * by,
+  };
 }
 
 /** Write `report.json` + `report.md` under `<rootDir>/matrix-<stamp>/`. */
@@ -313,6 +395,11 @@ export async function writeMatrixReport(report: MatrixReport, rootDir: string): 
   await writeFile(path.join(dir, "report.json"), JSON.stringify(report, null, 2), "utf8");
   await writeFile(path.join(dir, "report.md"), formatMatrixReport(report), "utf8");
   return dir;
+}
+
+/** The same variants for each model, so models and settings compare in one report. */
+export function perModel(models: readonly string[], variantsFor: (model: string) => readonly EvalVariant[]): EvalVariant[] {
+  return models.flatMap((model) => variantsFor(model).map((v) => ({ ...v, id: `${model}/${v.id}` })));
 }
 
 /**
@@ -325,7 +412,10 @@ export function heuristicAblationVariants(base: LiveSessionRunnerOptions = {}): 
     id,
     description,
     createRunner: () =>
-      createLiveSessionHostRunner({ ...base, config: { ...base.config, ...override } }),
+      createLiveSessionHostRunner({
+        ...base,
+        config: { ...base.config, ...override },
+      }),
   });
   const makePolicy = (id: string, description: string, policies: readonly StepPolicy[]): EvalVariant => ({
     id,
@@ -339,8 +429,12 @@ export function heuristicAblationVariants(base: LiveSessionRunnerOptions = {}): 
       "no-progress stall policy off (exact kernel ablation)",
       defaultStepPolicies.filter((p) => p.name !== "noProgress"),
     ),
-    make("no-degeneration", "live text-degeneration guard off", { degeneration: { enabled: false } }),
-    make("no-convergence-cap", "soft convergence ceiling off", { convergenceCap: 0 }),
+    make("no-degeneration", "live text-degeneration guard off", {
+      degeneration: { enabled: false },
+    }),
+    make("no-convergence-cap", "soft convergence ceiling off", {
+      convergenceCap: 0,
+    }),
     make("doomloop-warn-only", "doom-loop guard warns but never refuses", {
       doomLoop: { refuseAt: 0, seqRefuse: false },
     }),

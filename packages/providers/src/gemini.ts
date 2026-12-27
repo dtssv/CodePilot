@@ -4,21 +4,6 @@
 // `?alt=sse` frames carry `candidates[].content.parts[]` + trailing `usageMetadata`.
 
 import type { UsageInfo } from "@codepilot/contracts/blocks.js";
-import { isTransientError } from "./failure.js";
-import { resolveGeminiOutputBudget } from "./geminiBudget.js";
-import {
-  DEFAULT_FETCH_MAX_RETRIES,
-  fetchWithRetry,
-  parseRateLimitHeaders,
-} from "./retry.js";
-import {
-  DEFAULT_STREAM_IDLE_TIMEOUT_MS,
-  parseSse,
-  StreamReadError,
-  StreamStallError,
-  StreamTruncatedError,
-} from "./sse.js";
-import { retryBudgetStreamOpts, streamWithBodyRetry } from "./streamRetry.js";
 import type {
   ChatProvider,
   ProviderMessage,
@@ -27,21 +12,26 @@ import type {
   StreamChatOptions,
   StreamEvent,
 } from "@codepilot/contracts/chatProvider.js";
-import { isVertexGeminiBaseURL, resolveVertexAccessToken } from "./vertexAuth.js";
+import { formatProviderError, isTransientError } from "./failure.js";
+import { resolveGeminiOutputBudget } from "./geminiBudget.js";
 import { headerKeys } from "./providerConfigDescription.js";
+import { DEFAULT_FETCH_MAX_RETRIES, fetchWithRetry, parseRateLimitHeaders } from "./retry.js";
+import { DEFAULT_STREAM_IDLE_TIMEOUT_MS, parseSse, StreamReadError, StreamStallError, StreamTruncatedError } from "./sse.js";
+import { retryBudgetStreamOpts, streamWithBodyRetry } from "./streamRetry.js";
+import { isVertexGeminiBaseURL, resolveVertexAccessToken } from "./vertexAuth.js";
 
 export interface GeminiProviderOptions {
-  apiKey?: string;
-  baseURL?: string;
-  defaultModel?: string;
-  smallModel?: string;
-  headers?: Record<string, string>;
-  maxRetries?: number;
-  baseDelayMs?: number;
-  maxDelayMs?: number;
-  abortOnDelayMs?: number;
+  apiKey?: string | undefined;
+  baseURL?: string | undefined;
+  defaultModel?: string | undefined;
+  smallModel?: string | undefined;
+  headers?: Record<string, string> | undefined;
+  maxRetries?: number | undefined;
+  baseDelayMs?: number | undefined;
+  maxDelayMs?: number | undefined;
+  abortOnDelayMs?: number | undefined;
   /** Idle watchdog for streaming reads (see AnthropicProviderOptions). */
-  streamIdleTimeoutMs?: number;
+  streamIdleTimeoutMs?: number | undefined;
 }
 
 const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
@@ -60,28 +50,21 @@ export class GeminiProvider implements ChatProvider {
   readonly maxRetries: number;
   private readonly retryOpts: {
     maxRetries: number;
-    baseDelayMs?: number;
-    maxDelayMs?: number;
-    abortOnDelayMs?: number;
+    baseDelayMs?: number | undefined;
+    maxDelayMs?: number | undefined;
+    abortOnDelayMs?: number | undefined;
   };
 
   constructor(opts: GeminiProviderOptions = {}) {
     this.baseURL = (opts.baseURL ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
     this.vertex = isVertexGeminiBaseURL(this.baseURL);
-    const key =
-      opts.apiKey ??
-      (this.vertex ? "" : (process.env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY));
+    const key = opts.apiKey ?? (this.vertex ? "" : (process.env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY));
     if (!key && !this.vertex) {
-      throw new Error(
-        "GeminiProvider: missing API key. Pass `apiKey` or set GEMINI_API_KEY / GOOGLE_API_KEY."
-      );
+      throw new Error("GeminiProvider: missing API key. Pass `apiKey` or set GEMINI_API_KEY / GOOGLE_API_KEY.");
     }
     this.apiKey = key ?? "";
     this.extraHeaders = { ...(opts.headers ?? {}) };
-    this.streamIdleTimeoutMs =
-      opts.streamIdleTimeoutMs === 0
-        ? undefined
-        : (opts.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS);
+    this.streamIdleTimeoutMs = opts.streamIdleTimeoutMs === 0 ? undefined : (opts.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS);
     this.defaultModel = opts.defaultModel ?? "gemini-2.5-flash";
     this.smallModel = opts.smallModel ?? "gemini-2.5-flash";
     this.retryOpts = {
@@ -129,15 +112,16 @@ export class GeminiProvider implements ChatProvider {
     const outputBudget = resolveGeminiOutputBudget(opts);
     if (outputBudget.maxTokens) genConfig.maxOutputTokens = outputBudget.maxTokens;
     if (outputBudget.thinkingEnabled) {
-      genConfig.thinkingConfig = { thinkingBudget: outputBudget.thinkingBudget };
+      genConfig.thinkingConfig = {
+        thinkingBudget: outputBudget.thinkingBudget,
+      };
     }
     if (Object.keys(genConfig).length > 0) body.generationConfig = genConfig;
 
     const model = (opts.model || this.defaultModel).replace(/^google\//, "");
     const url = this.vertex
       ? `${this.baseURL}/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`
-      : `${this.baseURL}/models/${encodeURIComponent(model)}:streamGenerateContent` +
-        `?alt=sse&key=${encodeURIComponent(this.apiKey)}`;
+      : `${this.baseURL}/models/${encodeURIComponent(model)}:streamGenerateContent` + `?alt=sse&key=${encodeURIComponent(this.apiKey)}`;
     const doFetch = async (): Promise<Response> => {
       const headers: Record<string, string> = {
         ...this.extraHeaders,
@@ -152,18 +136,15 @@ export class GeminiProvider implements ChatProvider {
           method: "POST",
           headers,
           body: JSON.stringify(body),
-          signal: opts.signal,
+          ...(opts.signal ? { signal: opts.signal } : {}),
         },
         {
-          signal: opts.signal,
+          ...(opts.signal ? { signal: opts.signal } : {}),
           maxRetries: this.retryOpts.maxRetries,
           baseDelayMs: this.retryOpts.baseDelayMs,
           maxDelayMs: this.retryOpts.maxDelayMs,
           abortOnDelayMs: this.retryOpts.abortOnDelayMs,
-          onRetry: opts.onRetry
-            ? (attempt, delayMs, reason, maxAttempts) =>
-                opts.onRetry!({ attempt, maxAttempts, delayMs, reason })
-            : undefined,
+          onRetry: opts.onRetry ? (attempt, delayMs, reason, maxAttempts) => opts.onRetry!({ attempt, maxAttempts, delayMs, reason }) : undefined,
         },
       );
     };
@@ -179,12 +160,9 @@ export class GeminiProvider implements ChatProvider {
       {
         label: "Gemini",
         isTransient: isTransientError,
-        signal: opts.signal,
+        ...(opts.signal ? { signal: opts.signal } : {}),
         ...retryBudgetStreamOpts(opts.retryBudget),
-        onRetry: opts.onRetry
-          ? (attempt, delayMs, reason, maxAttempts) =>
-              opts.onRetry!({ attempt, maxAttempts, delayMs, reason })
-          : undefined,
+        onRetry: opts.onRetry ? (attempt, delayMs, reason, maxAttempts) => opts.onRetry!({ attempt, maxAttempts, delayMs, reason }) : undefined,
       },
     );
   }
@@ -192,10 +170,7 @@ export class GeminiProvider implements ChatProvider {
   /** One generateContent stream. Transport failures (read errors, or an EOF
    * without any finishReason) are rethrown for streamWithBodyRetry to retry;
    * provider-sent `error` frames still surface as error events. */
-  private async *consumeStream(
-    body: ReadableStream<Uint8Array>,
-    opts: StreamChatOptions,
-  ): AsyncIterable<StreamEvent> {
+  private async *consumeStream(body: ReadableStream<Uint8Array>, opts: StreamChatOptions): AsyncIterable<StreamEvent> {
     const messageId = `gmni_${Math.random().toString(36).slice(2, 10)}`;
     const usage: UsageInfo = { input: 0, output: 0 };
     let finishReason = "stop";
@@ -203,7 +178,9 @@ export class GeminiProvider implements ChatProvider {
     let toolIdx = 0;
 
     try {
-      for await (const frame of parseSse(body, opts.signal, { idleTimeoutMs: this.streamIdleTimeoutMs })) {
+      for await (const frame of parseSse(body, opts.signal, {
+        idleTimeoutMs: this.streamIdleTimeoutMs,
+      })) {
         if (frame.data === "[DONE]") break;
         let payload: Record<string, unknown>;
         try {
@@ -212,7 +189,7 @@ export class GeminiProvider implements ChatProvider {
           continue;
         }
         // Top-level error object (Gemini returns these inline on some failures).
-        const err = payload.error as { message?: string } | undefined;
+        const err = payload.error as { message?: string | undefined } | undefined;
         if (err?.message) {
           yield { kind: "error", message: err.message };
           return;
@@ -220,8 +197,9 @@ export class GeminiProvider implements ChatProvider {
         const candidates = payload.candidates as Array<Record<string, unknown>> | undefined;
         if (Array.isArray(candidates)) {
           for (const cand of candidates) {
-            const content = cand.content as { parts?: Array<Record<string, unknown>> } | undefined;
+            const content = cand.content as { parts?: Array<Record<string, unknown>> | undefined } | undefined;
             for (const part of content?.parts ?? []) {
+              const thoughtSignature = typeof part.thoughtSignature === "string" && part.thoughtSignature ? part.thoughtSignature : undefined;
               if (typeof part.text === "string" && part.text.length > 0) {
                 // Gemini marks reasoning parts with `thought: true`.
                 if (part.thought === true) {
@@ -230,13 +208,25 @@ export class GeminiProvider implements ChatProvider {
                   yield { kind: "text_delta", messageId, text: part.text };
                 }
               }
-              const fc = part.functionCall as { name?: string; args?: unknown } | undefined;
+              if (thoughtSignature) {
+                yield {
+                  kind: "thinking_block",
+                  messageId,
+                  signature: thoughtSignature,
+                };
+              }
+              const fc = part.functionCall as { name?: string | undefined; args?: unknown | undefined } | undefined;
               if (fc?.name) {
                 const id = `call_${toolIdx++}_${Math.random().toString(36).slice(2, 8)}`;
                 yield {
                   kind: "tool_call",
                   messageId,
-                  toolCall: { type: "tool_use", id, name: fc.name, input: fc.args ?? {} },
+                  toolCall: {
+                    type: "tool_use",
+                    id,
+                    name: fc.name,
+                    input: fc.args ?? {},
+                  },
                 };
               }
             }
@@ -248,7 +238,11 @@ export class GeminiProvider implements ChatProvider {
           }
         }
         const um = payload.usageMetadata as
-          | { promptTokenCount?: number; candidatesTokenCount?: number; cachedContentTokenCount?: number }
+          | {
+              promptTokenCount?: number | undefined;
+              candidatesTokenCount?: number | undefined;
+              cachedContentTokenCount?: number | undefined;
+            }
           | undefined;
         if (um) {
           // Normalization (UsageInfo invariant): Gemini's promptTokenCount is
@@ -266,15 +260,13 @@ export class GeminiProvider implements ChatProvider {
       // is a clean stop, not a truncation. Gemini's terminal chunk is the one
       // carrying finishReason — a stream that ends without one died mid-body.
       if (!opts.signal?.aborted && !sawFinishReason) {
-        throw new StreamTruncatedError(
-          "stream ended unexpectedly: no finishReason in any candidate",
-        );
+        throw new StreamTruncatedError("stream ended unexpectedly: no finishReason in any candidate");
       }
     } catch (e) {
       if (e instanceof StreamReadError || e instanceof StreamTruncatedError || e instanceof StreamStallError) {
         throw e;
       }
-      yield { kind: "error", message: (e as Error).message };
+      yield { kind: "error", message: formatProviderError(e) };
       return;
     }
 
@@ -337,12 +329,22 @@ export function toGeminiContents(messages: ProviderMessage[]): unknown[] {
     const role: "user" | "model" = m.role === "assistant" ? "model" : "user";
     const parts: unknown[] = [];
     for (const c of m.content as ProviderMessageContent[]) {
-      if (c.type === "text") {
+      if (c.type === "reasoning") {
+        if (c.text || c.signature) {
+          parts.push({
+            text: c.text,
+            thought: true,
+            ...(c.signature ? { thoughtSignature: c.signature } : {}),
+          });
+        }
+      } else if (c.type === "text") {
         if (c.text) parts.push({ text: c.text });
-      } else if (c.type === "image" || c.type === "document") {
+      } else if (c.type === "image" || c.type === "document" || c.type === "audio") {
         parts.push({ inlineData: { mimeType: c.mediaType, data: c.base64 } });
       } else if (c.type === "tool_use") {
-        parts.push({ functionCall: { id: c.id, name: c.name, args: c.input ?? {} } });
+        parts.push({
+          functionCall: { id: c.id, name: c.name, args: c.input ?? {} },
+        });
       } else if (c.type === "tool_result") {
         parts.push({
           functionResponse: {

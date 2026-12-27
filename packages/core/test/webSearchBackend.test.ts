@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: literal template placeholders are fixture, seed, or config data
 // web_search backend selection + per-backend request shaping (fetch stubbed).
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,9 +10,9 @@ import {
   resolveSearchBackend,
   resolveSearchLocale,
   webSearchTool,
-} from "@codepilot/tools/web_search.js";
+} from "@codepilot/tools/webSearch.js";
 import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
-import type { ToolContext } from "@codepilot/toolkernel/types.js";
+import type { ToolContext } from "@codepilot/kernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
 
 function ctx(config?: CodepilotConfig): ToolContext {
@@ -26,14 +27,11 @@ function ctx(config?: CodepilotConfig): ToolContext {
 
 describe("resolveSearchBackend", () => {
   it("defaults to the structured keyless pool with no config or keys", () => {
-    expect(resolveSearchBackend(undefined, {})).toEqual({ provider: "exa", apiKey: undefined });
-    expect(listAutoSearchBackends(undefined, {}).map((b) => b.provider)).toEqual([
-      "exa",
-      "tavily",
-      "parallel",
-      "firecrawl",
-      "duckduckgo",
-    ]);
+    expect(resolveSearchBackend(undefined, {})).toEqual({
+      provider: "exa",
+      apiKey: undefined,
+    });
+    expect(listAutoSearchBackends(undefined, {}).map((b) => b.provider)).toEqual(["exa", "tavily", "parallel", "firecrawl", "duckduckgo"]);
   });
 
   it("honours an explicit provider and pulls its key from the conventional env", () => {
@@ -50,20 +48,21 @@ describe("resolveSearchBackend", () => {
     expect(resolveSearchBackend(undefined, { BRAVE_API_KEY: "bk" })).toMatchObject({ provider: "exa" });
     expect(resolveSearchBackend(undefined, { SERPER_API_KEY: "sk" })).toMatchObject({ provider: "exa" });
     expect(
-      resolveSearchBackend(undefined, { GOOGLE_API_KEY: "gk", GOOGLE_CSE_ID: "cx1" }),
+      resolveSearchBackend(undefined, {
+        GOOGLE_API_KEY: "gk",
+        GOOGLE_CSE_ID: "cx1",
+      }),
     ).toMatchObject({ provider: "exa" });
   });
 
   it("keyed-first makes the first keyed backend primary", () => {
-    expect(
-      resolveSearchBackend({ strategy: "keyed-first" }, { BRAVE_API_KEY: "bk", SERPER_API_KEY: "sk" }),
-    ).toMatchObject({ provider: "brave", apiKey: "bk" });
-    expect(
-      resolveSearchBackend({ strategy: "keyed-first" }, { SERPER_API_KEY: "sk" }),
-    ).toMatchObject({ provider: "serper" });
-    expect(
-      resolveSearchBackend({ strategy: "keyed-first" }, { GOOGLE_API_KEY: "gk", GOOGLE_CSE_ID: "cx1" }),
-    ).toMatchObject({ provider: "google", apiKey: "gk", cx: "cx1" });
+    expect(resolveSearchBackend({ strategy: "keyed-first" }, { BRAVE_API_KEY: "bk", SERPER_API_KEY: "sk" })).toMatchObject({ provider: "brave", apiKey: "bk" });
+    expect(resolveSearchBackend({ strategy: "keyed-first" }, { SERPER_API_KEY: "sk" })).toMatchObject({ provider: "serper" });
+    expect(resolveSearchBackend({ strategy: "keyed-first" }, { GOOGLE_API_KEY: "gk", GOOGLE_CSE_ID: "cx1" })).toMatchObject({
+      provider: "google",
+      apiKey: "gk",
+      cx: "cx1",
+    });
   });
 
   it("does not auto-pick google without a CSE id", () => {
@@ -80,11 +79,11 @@ describe("resolveSearchBackend", () => {
   });
 
   it("carries the custom template for provider=custom", () => {
-    const b = resolveSearchBackend(
-      { provider: "custom", custom: { url: "https://x/s?q={query}" } },
-      {},
-    );
-    expect(b).toMatchObject({ provider: "custom", custom: { url: "https://x/s?q={query}" } });
+    const b = resolveSearchBackend({ provider: "custom", custom: { url: "https://x/s?q={query}" } }, {});
+    expect(b).toMatchObject({
+      provider: "custom",
+      custom: { url: "https://x/s?q={query}" },
+    });
   });
 });
 
@@ -114,9 +113,7 @@ describe("resolveSearchLocale", () => {
   });
 
   it("an explicit config language/region overrides auto-detection", () => {
-    expect(
-      resolveSearchLocale("灵异小说", { language: "en", region: "us" }),
-    ).toMatchObject({ language: "en", region: "us" });
+    expect(resolveSearchLocale("灵异小说", { language: "en", region: "us" })).toMatchObject({ language: "en", region: "us" });
   });
 
   it("carries freshness from config regardless of script", () => {
@@ -132,13 +129,9 @@ describe("resolveSearchLocale", () => {
 
   it("a per-call override beats config and auto-detection", () => {
     // Override language wins over both config and the Chinese auto-detect.
-    expect(
-      resolveSearchLocale("灵异小说", { language: "fr", region: "fr" }, { language: "en", region: "us" }),
-    ).toMatchObject({ language: "en", region: "us" });
+    expect(resolveSearchLocale("灵异小说", { language: "fr", region: "fr" }, { language: "en", region: "us" })).toMatchObject({ language: "en", region: "us" });
     // Override freshness wins over config freshness.
-    expect(
-      resolveSearchLocale("rust", { freshness: "year" }, { freshness: "day" }),
-    ).toMatchObject({ freshness: "day" });
+    expect(resolveSearchLocale("rust", { freshness: "year" }, { freshness: "day" })).toMatchObject({ freshness: "day" });
   });
 
   it("an override of region alone disables CJK auto-detect (no silent language)", () => {
@@ -158,12 +151,11 @@ describe("webSearchTool locale params on the wire", () => {
     let seen = "";
     vi.stubGlobal("fetch", async (url: string) => {
       seen = url;
-      return new Response(JSON.stringify({ web: { results: [] } }), { status: 200 });
+      return new Response(JSON.stringify({ web: { results: [] } }), {
+        status: 200,
+      });
     });
-    await webSearchTool.execute(
-      { query: "灵异搞笑小说 起点 番茄 推荐 2024 2025 热门" },
-      ctx({ webSearch: { provider: "brave", apiKey: "bk" } }),
-    );
+    await webSearchTool.execute({ query: "灵异搞笑小说 起点 番茄 推荐 2024 2025 热门" }, ctx({ webSearch: { provider: "brave", apiKey: "bk" } }));
     expect(seen).toContain("search_lang=zh");
     expect(seen).toContain("country=cn");
   });
@@ -172,11 +164,15 @@ describe("webSearchTool locale params on the wire", () => {
     let seen = "";
     vi.stubGlobal("fetch", async (url: string) => {
       seen = url;
-      return new Response(JSON.stringify({ web: { results: [] } }), { status: 200 });
+      return new Response(JSON.stringify({ web: { results: [] } }), {
+        status: 200,
+      });
     });
     await webSearchTool.execute(
       { query: "rust release notes" },
-      ctx({ webSearch: { provider: "brave", apiKey: "bk", freshness: "year" } }),
+      ctx({
+        webSearch: { provider: "brave", apiKey: "bk", freshness: "year" },
+      }),
     );
     expect(seen).toContain("freshness=py");
   });
@@ -187,10 +183,7 @@ describe("webSearchTool locale params on the wire", () => {
       seen = url;
       return new Response(JSON.stringify({ items: [] }), { status: 200 });
     });
-    await webSearchTool.execute(
-      { query: "灵异小说推荐" },
-      ctx({ webSearch: { provider: "google", apiKey: "gk", cx: "cx1" } }),
-    );
+    await webSearchTool.execute({ query: "灵异小说推荐" }, ctx({ webSearch: { provider: "google", apiKey: "gk", cx: "cx1" } }));
     expect(seen).toContain("lr=lang_zh");
     expect(seen).toContain("hl=zh");
     expect(seen).toContain("gl=cn");
@@ -200,12 +193,11 @@ describe("webSearchTool locale params on the wire", () => {
     let seen = "";
     vi.stubGlobal("fetch", async (url: string) => {
       seen = url;
-      return new Response(JSON.stringify({ web: { results: [] } }), { status: 200 });
+      return new Response(JSON.stringify({ web: { results: [] } }), {
+        status: 200,
+      });
     });
-    await webSearchTool.execute(
-      { query: "typescript generics" },
-      ctx({ webSearch: { provider: "brave", apiKey: "bk" } }),
-    );
+    await webSearchTool.execute({ query: "typescript generics" }, ctx({ webSearch: { provider: "brave", apiKey: "bk" } }));
     expect(seen).not.toContain("search_lang");
     expect(seen).not.toContain("country");
   });
@@ -214,11 +206,18 @@ describe("webSearchTool locale params on the wire", () => {
     let seen = "";
     vi.stubGlobal("fetch", async (url: string) => {
       seen = url;
-      return new Response(JSON.stringify({ web: { results: [] } }), { status: 200 });
+      return new Response(JSON.stringify({ web: { results: [] } }), {
+        status: 200,
+      });
     });
     // A Latin query that would normally be unconstrained, forced to zh/cn + day.
     await webSearchTool.execute(
-      { query: "ghost comedy novels", language: "zh", region: "cn", freshness: "day" },
+      {
+        query: "ghost comedy novels",
+        language: "zh",
+        region: "cn",
+        freshness: "day",
+      },
       ctx({ webSearch: { provider: "brave", apiKey: "bk" } }),
     );
     expect(seen).toContain("search_lang=zh");
@@ -230,27 +229,29 @@ describe("webSearchTool locale params on the wire", () => {
     let seen = "";
     vi.stubGlobal("fetch", async (url: string) => {
       seen = url;
-      return new Response(JSON.stringify({ web: { results: [] } }), { status: 200 });
+      return new Response(JSON.stringify({ web: { results: [] } }), {
+        status: 200,
+      });
     });
-    await webSearchTool.execute(
-      { query: "灵异搞笑小说 推荐", language: "en", region: "us" },
-      ctx({ webSearch: { provider: "brave", apiKey: "bk" } }),
-    );
+    await webSearchTool.execute({ query: "灵异搞笑小说 推荐", language: "en", region: "us" }, ctx({ webSearch: { provider: "brave", apiKey: "bk" } }));
     expect(seen).toContain("search_lang=en");
     expect(seen).toContain("country=us");
   });
 
   it("tags the output header with the active locale", async () => {
-    vi.stubGlobal("fetch", async () =>
-      new Response(
-        JSON.stringify({ web: { results: [{ title: "T", url: "https://x.io", description: "d" }] } }),
-        { status: 200 },
-      ),
+    vi.stubGlobal(
+      "fetch",
+      async () =>
+        new Response(
+          JSON.stringify({
+            web: {
+              results: [{ title: "T", url: "https://x.io", description: "d" }],
+            },
+          }),
+          { status: 200 },
+        ),
     );
-    const r = await webSearchTool.execute(
-      { query: "灵异小说" },
-      ctx({ webSearch: { provider: "brave", apiKey: "bk" } }),
-    );
+    const r = await webSearchTool.execute({ query: "灵异小说" }, ctx({ webSearch: { provider: "brave", apiKey: "bk" } }));
     expect(r.content).toContain("[zh-cn]");
   });
 });
@@ -267,16 +268,21 @@ describe("webSearchTool backends", () => {
       seen = { url, headers: init.headers as Record<string, string> };
       return new Response(
         JSON.stringify({
-          web: { results: [{ title: "Brave Hit", url: "https://ex.com", description: "desc" }] },
+          web: {
+            results: [
+              {
+                title: "Brave Hit",
+                url: "https://ex.com",
+                description: "desc",
+              },
+            ],
+          },
         }),
         { status: 200 },
       );
     });
 
-    const r = await webSearchTool.execute(
-      { query: "rust async" },
-      ctx({ webSearch: { provider: "brave", apiKey: "bk" } }),
-    );
+    const r = await webSearchTool.execute({ query: "rust async" }, ctx({ webSearch: { provider: "brave", apiKey: "bk" } }));
     expect(r.isError).toBeFalsy();
     expect(r.content).toContain("via brave");
     expect(r.content).toContain("Brave Hit");
@@ -290,35 +296,35 @@ describe("webSearchTool backends", () => {
     vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
       method = init.method;
       return new Response(
-        JSON.stringify({ organic: [{ title: "S", link: "https://s.io", snippet: "snip" }] }),
+        JSON.stringify({
+          organic: [{ title: "S", link: "https://s.io", snippet: "snip" }],
+        }),
         { status: 200 },
       );
     });
-    const r = await webSearchTool.execute(
-      { query: "q" },
-      ctx({ webSearch: { provider: "serper", apiKey: "sk" } }),
-    );
+    const r = await webSearchTool.execute({ query: "q" }, ctx({ webSearch: { provider: "serper", apiKey: "sk" } }));
     expect(method).toBe("POST");
     expect(r.content).toContain("https://s.io");
     expect(r.content).toContain("via serper");
   });
 
   it("parses Google CSE JSON and requires a cx", async () => {
-    vi.stubGlobal("fetch", async () =>
-      new Response(JSON.stringify({ items: [{ title: "G", link: "https://g.co", snippet: "x" }] }), {
-        status: 200,
-      }),
+    vi.stubGlobal(
+      "fetch",
+      async () =>
+        new Response(
+          JSON.stringify({
+            items: [{ title: "G", link: "https://g.co", snippet: "x" }],
+          }),
+          {
+            status: 200,
+          },
+        ),
     );
-    const ok = await webSearchTool.execute(
-      { query: "q" },
-      ctx({ webSearch: { provider: "google", apiKey: "gk", cx: "cx1" } }),
-    );
+    const ok = await webSearchTool.execute({ query: "q" }, ctx({ webSearch: { provider: "google", apiKey: "gk", cx: "cx1" } }));
     expect(ok.content).toContain("https://g.co");
 
-    const missing = await webSearchTool.execute(
-      { query: "q" },
-      ctx({ webSearch: { provider: "google", apiKey: "gk" } }),
-    );
+    const missing = await webSearchTool.execute({ query: "q" }, ctx({ webSearch: { provider: "google", apiKey: "gk" } }));
     expect(missing.isError).toBe(true);
     expect(missing.content).toContain("CSE id");
   });
@@ -335,10 +341,7 @@ describe("webSearchTool backends", () => {
 
   it("surfaces an HTTP error from the backend", async () => {
     vi.stubGlobal("fetch", async () => new Response("nope", { status: 429 }));
-    const r = await webSearchTool.execute(
-      { query: "q" },
-      ctx({ webSearch: { provider: "brave", apiKey: "bk" } }),
-    );
+    const r = await webSearchTool.execute({ query: "q" }, ctx({ webSearch: { provider: "brave", apiKey: "bk" } }));
     expect(r.isError).toBe(true);
     expect(r.content).toContain("HTTP 429");
   });
@@ -364,9 +367,17 @@ describe("webSearchTool backends", () => {
     vi.stubEnv("MY_SEARCH_KEY", "secret-123");
     let seen: { url: string; headers: Record<string, string>; method?: string } | undefined;
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-      seen = { url, headers: init.headers as Record<string, string>, method: init.method };
+      seen = {
+        url,
+        headers: init.headers as Record<string, string>,
+        method: init.method,
+      };
       return new Response(
-        JSON.stringify({ data: { items: [{ name: "Hit One", link: "https://c.dev/a", desc: "a snip" }] } }),
+        JSON.stringify({
+          data: {
+            items: [{ name: "Hit One", link: "https://c.dev/a", desc: "a snip" }],
+          },
+        }),
         { status: 200 },
       );
     });
@@ -399,10 +410,7 @@ describe("webSearchTool backends", () => {
     vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
       body = init.body as string;
       method = init.method;
-      return new Response(
-        JSON.stringify([{ title: "P", url: "https://p.io", snippet: "s" }]),
-        { status: 200 },
-      );
+      return new Response(JSON.stringify([{ title: "P", url: "https://p.io", snippet: "s" }]), { status: 200 });
     });
     const r = await webSearchTool.execute(
       { query: 'he said "hi"' },
@@ -427,7 +435,12 @@ describe("webSearchTool backends", () => {
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ nope: 1 }), { status: 200 }));
     const r = await webSearchTool.execute(
       { query: "q" },
-      ctx({ webSearch: { provider: "custom", custom: { url: "https://x/s", resultsPath: "data.items" } } }),
+      ctx({
+        webSearch: {
+          provider: "custom",
+          custom: { url: "https://x/s", resultsPath: "data.items" },
+        },
+      }),
     );
     expect(r.isError).toBe(true);
     expect(r.content).toContain("no results array");
@@ -470,7 +483,9 @@ describe("webSearchTool backends", () => {
       seenUrl = url;
       seenAuth = (init.headers as Record<string, string>).Authorization;
       return new Response(
-        JSON.stringify({ results: [{ title: "S", url: "https://s.io", content: "c" }] }),
+        JSON.stringify({
+          results: [{ title: "S", url: "https://s.io", content: "c" }],
+        }),
         { status: 200 },
       );
     });
@@ -507,10 +522,7 @@ describe("webSearchTool backends", () => {
           cause: new Error("Connect Timeout Error"),
         });
       }
-      return new Response(
-        `<li class="b_algo"><h2><a href="https://b.dev/page">Bing Title</a></h2><p>bing snip</p></li>`,
-        { status: 200 },
-      );
+      return new Response(`<li class="b_algo"><h2><a href="https://b.dev/page">Bing Title</a></h2><p>bing snip</p></li>`, { status: 200 });
     });
     const r = await webSearchTool.execute({ query: "q" }, ctx({ webSearch: { provider: "duckduckgo" } }));
     expect(r.isError).toBeFalsy();
@@ -541,19 +553,12 @@ describe("search result domain filters + citation formatting", () => {
       { title: "B", url: "https://blog.example.com/x", snippet: "b" },
       { title: "C", url: "https://spam.example.com/y", snippet: "c" },
     ];
-    expect(filterSearchHitsByDomain(hits, ["python.org"], undefined).map((h) => h.title)).toEqual([
-      "A",
-    ]);
-    expect(filterSearchHitsByDomain(hits, undefined, ["spam.example.com"]).map((h) => h.title)).toEqual([
-      "A",
-      "B",
-    ]);
+    expect(filterSearchHitsByDomain(hits, ["python.org"], undefined).map((h) => h.title)).toEqual(["A"]);
+    expect(filterSearchHitsByDomain(hits, undefined, ["spam.example.com"]).map((h) => h.title)).toEqual(["A", "B"]);
   });
 
   it("formatSearchResultsForModel uses markdown links and a citation reminder", () => {
-    const text = formatSearchResultsForModel("rust async", [
-      { title: "Tokio", url: "https://tokio.rs/", snippet: "async runtime" },
-    ]);
+    const text = formatSearchResultsForModel("rust async", [{ title: "Tokio", url: "https://tokio.rs/", snippet: "async runtime" }]);
     expect(text).toContain("[Tokio](https://tokio.rs/)");
     expect(text).toContain("Sources:");
     expect(text).toContain("web_fetch");
@@ -567,18 +572,23 @@ describe("search result domain filters + citation formatting", () => {
           JSON.stringify({
             web: {
               results: [
-                { title: "Keep", url: "https://docs.example.com/a", description: "ok" },
-                { title: "Drop", url: "https://ads.tracker.io/x", description: "no" },
+                {
+                  title: "Keep",
+                  url: "https://docs.example.com/a",
+                  description: "ok",
+                },
+                {
+                  title: "Drop",
+                  url: "https://ads.tracker.io/x",
+                  description: "no",
+                },
               ],
             },
           }),
           { status: 200 },
         ),
     );
-    const r = await webSearchTool.execute(
-      { query: "q", blocked_domains: ["tracker.io"] },
-      ctx({ webSearch: { provider: "brave", apiKey: "bk" } }),
-    );
+    const r = await webSearchTool.execute({ query: "q", blocked_domains: ["tracker.io"] }, ctx({ webSearch: { provider: "brave", apiKey: "bk" } }));
     expect(r.content).toContain("[Keep](https://docs.example.com/a)");
     expect(r.content).not.toContain("tracker.io");
     expect(r.content).toContain("CITATION REQUIREMENTS");

@@ -16,7 +16,12 @@ const sourceEvents = [
     type: "message",
     role: "assistant",
     content: [
-      { type: "tool_use", id: "call_read", name: "read_file", input: { path: "hello.ts" } },
+      {
+        type: "tool_use",
+        id: "call_read",
+        name: "read_file",
+        input: { path: "hello.ts" },
+      },
     ],
   },
   {
@@ -48,7 +53,7 @@ describe("codepilot replay", () => {
   it("loads a JSONL fixture, derives its script, and executes keylessly in an explicit workspace", async () => {
     const fixtureDir = workspace();
     const fixture = join(fixtureDir, "fixture.jsonl");
-    writeFileSync(fixture, sourceEvents.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf8");
+    writeFileSync(fixture, `${sourceEvents.map((e) => JSON.stringify(e)).join("\n")}\n`, "utf8");
     const events = await loadReplayEvents(fixture);
     expect(events).toHaveLength(4);
 
@@ -61,7 +66,6 @@ describe("codepilot replay", () => {
     expect(summary.finalText).toContain("already says Hello");
   });
 
-
   it("fixture mode replays recorded write results without running the write body", async () => {
     const writeEvents = [
       sourceEvents[0]!,
@@ -69,7 +73,12 @@ describe("codepilot replay", () => {
         type: "message",
         role: "assistant",
         content: [
-          { type: "tool_use", id: "call_write", name: "write_file", input: { path: "created.txt", content: "bad" } },
+          {
+            type: "tool_use",
+            id: "call_write",
+            name: "write_file",
+            input: { path: "created.txt", content: "bad" },
+          },
         ],
       },
       {
@@ -86,7 +95,11 @@ describe("codepilot replay", () => {
       },
     ] as Event[];
     const runDir = workspace();
-    const summary = await runKeylessReplay({ events: writeEvents, cwd: runDir, toolMode: "fixture" });
+    const summary = await runKeylessReplay({
+      events: writeEvents,
+      cwd: runDir,
+      toolMode: "fixture",
+    });
     expect(summary.providerCalls).toBe(2);
     expect(summary.finalText).toContain("already recorded");
     expect(existsSync(join(runDir, "created.txt"))).toBe(false);
@@ -145,7 +158,7 @@ describe("codepilot replay", () => {
   it("--requests-out writes the reconstructed provider-request export", async () => {
     const fixtureDir = workspace();
     const fixture = join(fixtureDir, "fixture.jsonl");
-    writeFileSync(fixture, sourceEvents.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf8");
+    writeFileSync(fixture, `${sourceEvents.map((e) => JSON.stringify(e)).join("\n")}\n`, "utf8");
     const runDir = workspace();
     writeFileSync(join(runDir, "hello.ts"), "export const greeting = 'Hello';\n", "utf8");
     const outPath = join(fixtureDir, "requests.json");
@@ -156,7 +169,14 @@ describe("codepilot replay", () => {
       return true;
     }) as typeof process.stdout.write;
     try {
-      expect(await cmdReplay([fixture], { execute: true, cwd: runDir, "requests-out": outPath, "anthropic-cache": true })).toBe(0);
+      expect(
+        await cmdReplay([fixture], {
+          execute: true,
+          cwd: runDir,
+          "requests-out": outPath,
+          "anthropic-cache": true,
+        }),
+      ).toBe(0);
     } finally {
       process.stdout.write = original;
     }
@@ -221,7 +241,7 @@ describe("codepilot replay", () => {
       ...sourceEvents.slice(1),
     ] as Event[];
     const fixture = join(fixtureDir, "fixture.jsonl");
-    writeFileSync(fixture, events.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf8");
+    writeFileSync(fixture, `${events.map((e) => JSON.stringify(e)).join("\n")}\n`, "utf8");
     const outPath = join(fixtureDir, "offline-requests.json");
     const stdout: string[] = [];
     const original = process.stdout.write.bind(process.stdout);
@@ -230,7 +250,12 @@ describe("codepilot replay", () => {
       return true;
     }) as typeof process.stdout.write;
     try {
-      expect(await cmdReplay([fixture], { "requests-out": outPath, "artifact-store": artifactDir })).toBe(0);
+      expect(
+        await cmdReplay([fixture], {
+          "requests-out": outPath,
+          "artifact-store": artifactDir,
+        }),
+      ).toBe(0);
     } finally {
       process.stdout.write = original;
     }
@@ -256,7 +281,7 @@ describe("codepilot replay", () => {
   it("--execute refuses to run tools without an explicit workspace", async () => {
     const fixtureDir = workspace();
     const fixture = join(fixtureDir, "fixture.jsonl");
-    writeFileSync(fixture, sourceEvents.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf8");
+    writeFileSync(fixture, `${sourceEvents.map((e) => JSON.stringify(e)).join("\n")}\n`, "utf8");
     const chunks: string[] = [];
     const original = process.stderr.write.bind(process.stderr);
     process.stderr.write = ((chunk: string | Uint8Array) => {

@@ -41,8 +41,8 @@ describe("task tool — unique ids & runSeq", () => {
     const mock = makeMockRunner();
     const tool = taskTool;
     tool.runner = mock.runner;
-    tool._sem = undefined;
-    tool._spawned = 0;
+    tool.admission = undefined;
+
     tool._runSeq = 0;
 
     const events: Event[] = [];
@@ -82,8 +82,8 @@ describe("task tool — turn budget handoff", () => {
         };
       },
     };
-    tool._sem = undefined;
-    tool._spawned = 0;
+    tool.admission = undefined;
+
     tool._runSeq = 0;
 
     const r = await tool.execute({ objective: "ping", maxSteps: 1 } as never, ctxWith([]) as never);
@@ -99,8 +99,8 @@ describe("task tool — continue an existing sub-agent", () => {
     const mock = makeMockRunner();
     const tool = taskTool;
     tool.runner = mock.runner;
-    tool._sem = undefined;
-    tool._spawned = 0;
+    tool.admission = undefined;
+
     tool._runSeq = 0;
 
     const events: Event[] = [];
@@ -111,10 +111,7 @@ describe("task tool — continue an existing sub-agent", () => {
 
     // Continue the SAME sub-agent with a follow-up.
     mock.specs.length = 0;
-    await tool.execute(
-      { objective: "now do step 2", continue_session_id: firstId } as never,
-      ctxWith(events) as never,
-    );
+    await tool.execute({ objective: "now do step 2", continue_session_id: firstId } as never, ctxWith(events) as never);
 
     expect(mock.specs).toHaveLength(1);
     // The runner received the resume id and the follow-up objective, and the

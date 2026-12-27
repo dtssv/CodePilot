@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   compact,
   shouldCompact,
-  foldToolResults,
   trimEventsToBudget,
   estimateEventTokens,
   extractPlan,
@@ -14,15 +13,13 @@ import {
   serializeEventsForSummaryWithinBudget,
   hasSummaryStructure,
   DEFAULT_COMPACTION_FRACTION,
-  SOFT_COMPACTION_RATIO,
   PROVIDER_INPUT_COMPACTION_RATIO,
   ESTIMATOR_CALIBRATION_RATIO,
-  DEFAULT_CHECKPOINT_TOKEN_THRESHOLD,
   HARD_TRIM_RATIO,
 } from "@codepilot/context/compaction.js";
 import type { Event, ToolResultBlock } from "../src/types.js";
 import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
-import { buildProviderMessages } from "@codepilot/agentloop/agent-messages.js";
+import { buildProviderMessages } from "@codepilot/agentloop/agentMessages.js";
 
 function makeEvents(): Event[] {
   const events: Event[] = [];
@@ -31,15 +28,20 @@ function makeEvents(): Event[] {
       type: "message",
       id: `m${i}`,
       role: "user",
-      content: [{ type: "text", text: "user prompt " + i + " ".repeat(200) }],
+      content: [{ type: "text", text: `user prompt ${i}${" ".repeat(200)}` }],
     });
     events.push({
       type: "message",
       id: `a${i}`,
       role: "assistant",
       content: [
-        { type: "text", text: "thinking " + "x".repeat(150) },
-        { type: "tool_use", id: `tc${i}`, name: "bash", input: { command: "ls" } },
+        { type: "text", text: `thinking ${"x".repeat(150)}` },
+        {
+          type: "tool_use",
+          id: `tc${i}`,
+          name: "bash",
+          input: { command: "ls" },
+        },
       ],
     });
     const big = "result line\n".repeat(800);
@@ -54,7 +56,7 @@ function makeEvents(): Event[] {
       name: "bash",
       content: big,
     });
- // Include r to silence unused warning.
+    // Include r to silence unused warning.
     void r;
   }
   return events;
@@ -88,249 +90,6 @@ describe("shouldCompact", () => {
     expect(decision.estimatedTokens).toBe(measure.estimatedTokens);
     expect(decision.shouldCompact).toBe(true);
     expect(decision.reason).toContain(">= window");
-  });
-});
-
-describe("foldToolResults", () => {
-  it("folds old tool results but keeps recent", () => {
-    const events = makeEvents();
-    const before = events.filter((e) => e.type === "tool_result");
-    expect(before.length).toBe(5);
-    const { events: folded, foldedCount } = foldToolResults(events, {
-      keepRecentMessages: 4,
-    });
-    expect(foldedCount).toBeGreaterThan(0);
-    const after = folded.filter((e) => e.type === "tool_result");
- // Older results become fold stubs; the most recent keepRecent stay verbatim.
-    const stubCount = after.filter(
-      (e) => e.type === "tool_result" && e.content.startsWith("[folded tool_result"),
-    ).length;
-    expect(stubCount).toBeGreaterThan(0);
-    expect(stubCount).toBeLessThan(after.length);
-  });
-
-  it("does not fold when transcript is small", () => {
-    const events = makeEvents().slice(0, 2);
-    const { foldedCount } = foldToolResults(events, { keepRecentMessages: 8 });
-    expect(foldedCount).toBe(0);
-  });
-
-  it("stubMemo freezes folded wording across turns for prompt-cache stability", () => {
-    const events: Event[] = [];
-    for (let i = 0; i < 12; i++) {
-      events.push({
-        type: "message",
-        id: `u${i}`,
-        role: "user",
-        content: [{ type: "text", text: "p" + i }],
-      });
-      events.push({
-        type: "message",
-        id: `a${i}`,
-        role: "assistant",
-        content: [{ type: "tool_use", id: `tc${i}`, name: "bash", input: { command: "ls" } }],
-      });
-      events.push({
-        type: "tool_result",
-        toolCallId: `tc${i}`,
-        name: "bash",
-        content: "payload-" + i + "-".repeat(200),
-      });
-    }
-    const memo = new Map<string, string>();
-    const first = foldToolResults(events, {
-      keepRecentMessages: 4,
-      maxUnfoldedToolResults: 3,
-      stubMemo: memo,
-    });
-    const firstFolded = first.events.filter(
-      (e): e is Event & { type: "tool_result" } =>
-        e.type === "tool_result" && e.content.startsWith("[folded tool_result"),
-    );
-    expect(firstFolded.length).toBeGreaterThan(0);
-    expect(memo.size).toBe(firstFolded.length);
-    // Poison the memo entry for the oldest folded id — a second fold must
-    // reuse the frozen stub, not re-summarise from the full body.
-    const oldestId = firstFolded[0]!.toolCallId;
-    const frozen = memo.get(oldestId)!;
-    memo.set(oldestId, frozen + "\nFROZEN");
-    const second = foldToolResults(events, {
-      keepRecentMessages: 4,
-      maxUnfoldedToolResults: 3,
-      stubMemo: memo,
-    });
-    const again = second.events.find(
-      (e): e is Event & { type: "tool_result" } =>
-        e.type === "tool_result" && e.toolCallId === oldestId,
-    );
-    expect(again?.content).toBe(frozen + "\nFROZEN");
-  });
-
-  it("rolling window folds numerous small old results the size gate would skip", () => {
-    // Twelve user/assistant/result triples, each result tiny (< minChars) so
-    // the size-based pass folds nothing. The rolling window (cap 3) should
-    // still fold the oldest small results down to 3 unfolded, independent of
-    // the token budget.
-    const events: Event[] = [];
-    for (let i = 0; i < 12; i++) {
-      events.push({ type: "message", id: `u${i}`, role: "user", content: [{ type: "text", text: "p" + i }] });
-      events.push({
-        type: "message",
-        id: `a${i}`,
-        role: "assistant",
-        content: [{ type: "tool_use", id: `tc${i}`, name: "bash", input: { command: "ls" } }],
-      });
-      events.push({ type: "tool_result", toolCallId: `tc${i}`, name: "bash", content: "small ok" });
-    }
-    // Baseline: size gate alone folds nothing (all results are tiny).
-    const sizeOnly = foldToolResults(events, { keepRecentMessages: 4 });
-    expect(sizeOnly.foldedCount).toBe(0);
-    // With the rolling cap, oldest small results fold down to the cap. The cap
-    // bounds the OLD backlog (before the keep window); recent results stay.
-    const rolled = foldToolResults(events, { keepRecentMessages: 4, maxUnfoldedToolResults: 3 });
-    expect(rolled.foldedCount).toBeGreaterThan(0);
-    const folded = rolled.events.filter(
-      (e) => e.type === "tool_result" && e.content.startsWith("[folded tool_result"),
-    );
-    // 12 results total; 4-message keep window protects the recent ones, and
-    // the cap keeps 3 of the remaining old ones unfolded — so some are folded.
-    expect(folded.length).toBeGreaterThanOrEqual(1);
-    // Raising the cap above the old-backlog size folds nothing extra.
-    const loose = foldToolResults(events, { keepRecentMessages: 4, maxUnfoldedToolResults: 100 });
-    expect(loose.foldedCount).toBe(0);
-  });
-
-  it("never folds large results in a transcript shorter than keepRecentMessages", () => {
- // One user prompt + one assistant turn with big reads: nothing is old yet.
-    const events = makeEvents().slice(0, 3);
-    const { foldedCount } = foldToolResults(events, { keepRecentMessages: 8, minChars: 160 });
-    expect(foldedCount).toBe(0);
-  });
-
-  it("never folds the latest tool batch the model has not seen yet", () => {
-    const events = makeEvents();
-    const { events: folded } = foldToolResults(events, { keepRecentMessages: 1, minChars: 160 });
-    const last = folded[folded.length - 1]!;
-    expect(last.type === "tool_result" && last.content.startsWith("[folded")).toBe(false);
-  });
-
-  it("fold stub forbids re-calling the same tool and points at read_artifact", () => {
-    const events = makeEvents();
- // Attach an artifactRef so the stub must mention it.
-    for (const e of events) {
-      if (e.type === "tool_result") e.artifactRef = "art_deadbeef";
-    }
-    const { events: folded } = foldToolResults(events, { keepRecentMessages: 2 });
-    const stub = folded.find(
-      (e) => e.type === "tool_result" && e.content.startsWith("[folded tool_result"),
-    );
-    expect(stub && stub.type === "tool_result" ? stub.content : "").toMatch(/do NOT re-call/);
-    expect(stub && stub.type === "tool_result" ? stub.content : "").toMatch(/read_artifact/);
-    expect(stub && stub.type === "tool_result" ? stub.content : "").toMatch(/art_deadbeef/);
-  });
-
-  it("defers read_file results until only reads are left to fold", () => {
- // Interleave bash + read_file results old enough to be folded.
-    const events: Event[] = [];
-    for (let i = 0; i < 4; i++) {
-      events.push({
-        type: "message",
-        id: `m${i}`,
-        role: "user",
-        content: [{ type: "text", text: "prompt " + i }],
-      });
-      events.push({
-        type: "tool_result",
-        toolCallId: `b${i}`,
-        name: "bash",
-        content: "bash output\n".repeat(300), // >1200 chars → foldable
-      });
-      events.push({
-        type: "tool_result",
-        toolCallId: `r${i}`,
-        name: "read_file",
-        content: "file body\n".repeat(300), // >1200 chars → foldable but deferred
-      });
-    }
-    const { events: folded, foldedCount } = foldToolResults(events, { keepRecentMessages: 1 });
- // Only bash results folded; every read_file body survived verbatim.
-    expect(foldedCount).toBeGreaterThan(0);
-    const foldedNames = folded
-      .filter((e) => e.type === "tool_result" && e.content.startsWith("[folded tool_result"))
-      .map((e) => (e.type === "tool_result" ? e.name : ""));
-    expect(foldedNames).not.toContain("read_file");
-    expect(foldedNames).toContain("bash");
-    const reads = folded.filter((e) => e.type === "tool_result" && e.name === "read_file");
-    expect(reads.every((e) => e.type === "tool_result" && e.content.startsWith("file body"))).toBe(true);
-  });
-
-  it("folds read_file too when nothing else qualifies", () => {
-    const events: Event[] = [];
-    for (let i = 0; i < 4; i++) {
-      events.push({
-        type: "message",
-        id: `m${i}`,
-        role: "user",
-        content: [{ type: "text", text: "prompt " + i }],
-      });
-      events.push({
-        type: "tool_result",
-        toolCallId: `r${i}`,
-        name: "read_file",
-        content: "file body\n".repeat(300),
-      });
-    }
-    const { foldedCount } = foldToolResults(events, { keepRecentMessages: 1 });
-    expect(foldedCount).toBeGreaterThan(0);
-  });
-
-  // Provenance tagging (anti-hallucination): a folded tool_result stub carries
-  // a credibility tag so a later summary (or the model) can tell a tool-verified
-  // fact from an external/action/error result.
-  function foldTagFor(toolName: string, isError = false): string {
-    const events: Event[] = [];
-    for (let i = 0; i < 4; i++) {
-      events.push({ type: "message", id: `m${toolName}${i}`, role: "user", content: [{ type: "text", text: "prompt " + i }] });
-      events.push({
-        type: "tool_result",
-        toolCallId: `r${toolName}${i}`,
-        name: toolName,
-        content: "output body\n".repeat(300),
-        ...(isError ? { isError: true } : {}),
-      });
-    }
-    const { events: folded } = foldToolResults(events, { keepRecentMessages: 1 });
-    const stub = folded.find(
-      (e) => e.type === "tool_result" && e.content.startsWith("[folded tool_result"),
-    ) as Extract<Event, { type: "tool_result" }> | undefined;
-    expect(stub, `expected a fold stub for ${toolName}`).toBeTruthy();
-    return stub!.content;
-  }
-
-  it("tags a folded read/search result as VERIFIED", () => {
-    for (const t of ["read_file", "grep", "glob", "ls", "diagnostics", "lsp_navigate"]) {
-      expect(foldTagFor(t)).toContain("[VERIFIED via tool output]");
-    }
-  });
-
-  it("tags a folded web result as EXTERNAL (verify before citing)", () => {
-    for (const t of ["web_fetch", "web_search"]) {
-      expect(foldTagFor(t)).toContain("[EXTERNAL — verify before citing]");
-    }
-  });
-
-  it("tags a folded mutating/exec result as ACTION, not a fact", () => {
-    for (const t of ["bash", "write_file", "edit_file"]) {
-      expect(foldTagFor(t)).toContain("[ACTION]");
-    }
-  });
-
-  it("tags a folded error result as ERROR regardless of tool", () => {
-    // An errored read_file must NOT be tagged VERIFIED — a failed observation
-    // is not ground truth.
-    const tag = foldTagFor("read_file", true);
-    expect(tag).toContain("[ERROR]");
-    expect(tag).not.toContain("[VERIFIED via tool output]");
   });
 });
 
@@ -449,7 +208,7 @@ describe("compact (summary failure attribution)", () => {
       contextWindow: 2_000,
       keepRecentMessages: 2,
       estimateTokens: est,
-      summariser: fakeSummariser(structured("bloat ".repeat(5000))),
+      summariser: fakeSummariser(structured("bloat ".repeat(50_000))),
       summaryModel: "s",
     });
     expect(r.summaryFailure?.cause).toBe("degenerate");
@@ -504,8 +263,7 @@ describe("compact (summariser forward-progress gate)", () => {
     // (Pass 3 may append its own handoff on top of an already-shrunk range;
     // the adopted Pass-2 summary is always the prefix.)
     const handoff = r.events.find((e) => e.type === "compaction");
-    const adopted =
-      handoff && handoff.type === "compaction" ? handoff.summary : "";
+    const adopted = handoff && handoff.type === "compaction" ? handoff.summary : "";
     expect(adopted.startsWith("tiny handoff summary")).toBe(true);
     expect(r.summary).toBe(structured("tiny handoff summary"));
     const after = estimateEventTokens(r.events, est);
@@ -519,7 +277,7 @@ describe("compact (summariser forward-progress gate)", () => {
     // The summary is larger than the dropped history it would replace — a
     // degenerate small model restating/echoing its input. The gate must reject
     // it so compaction is never a no-op or regression.
-    const bloated = structured("bloat ".repeat(5000));
+    const bloated = structured("bloat ".repeat(50_000));
     const r = await compact(events, {
       contextWindow: 2_000,
       keepRecentMessages: 2,
@@ -529,8 +287,7 @@ describe("compact (summariser forward-progress gate)", () => {
     });
     // The bloated summary was NOT adopted.
     const handoff = r.events.find((e) => e.type === "compaction");
-    const adoptedSummary =
-      handoff && handoff.type === "compaction" ? handoff.summary : "";
+    const adoptedSummary = handoff && handoff.type === "compaction" ? handoff.summary : "";
     expect(adoptedSummary).not.toBe(bloated);
     expect(r.summary).not.toBe(bloated);
     // Pass 3 still guarantees we fit under budget (large reduction).
@@ -549,7 +306,11 @@ describe("compact (summariser forward-progress gate)", () => {
       smallModel: "s",
       async *stream(opts: { maxTokens?: number }) {
         seen.push({ maxTokens: opts.maxTokens });
-        yield { kind: "text_delta", messageId: "m", text: structured("tiny handoff summary") };
+        yield {
+          kind: "text_delta",
+          messageId: "m",
+          text: structured("tiny handoff summary"),
+        };
         yield { kind: "done", finishReason: "stop" };
       },
     } as unknown as ChatProvider;
@@ -582,9 +343,7 @@ describe("trimEventsToBudget", () => {
     expect(after).toBeLessThanOrEqual(2_000);
     expect(after).toBeLessThan(before * 0.4);
     const handoff = trimmed.find((e) => e.type === "compaction");
-    expect(handoff && handoff.type === "compaction" ? handoff.summary : "").toMatch(
-      /## Goals|HANDOFF|## Done|## Pending|## Current/,
-    );
+    expect(handoff && handoff.type === "compaction" ? handoff.summary : "").toMatch(/## Goals|HANDOFF|## Done|## Pending|## Current/);
   });
 
   it("preserves plan + last user request in a semantic handoff", () => {
@@ -620,13 +379,13 @@ describe("trimEventsToBudget", () => {
         type: "message",
         id: `u${i}`,
         role: "user",
-        content: [{ type: "text", text: `note ${i} ` + "padding ".repeat(40) }],
+        content: [{ type: "text", text: `note ${i} ${"padding ".repeat(40)}` }],
       });
       events.push({
         type: "message",
         id: `a${i}`,
         role: "assistant",
-        content: [{ type: "text", text: `work ${i} ` + "padding ".repeat(40) }],
+        content: [{ type: "text", text: `work ${i} ${"padding ".repeat(40)}` }],
       });
       events.push({
         type: "tool_result",
@@ -647,17 +406,13 @@ describe("trimEventsToBudget", () => {
     });
     const plan = extractPlan(trimmed);
     expect(plan?.some((s) => s.id === "s2")).toBe(true);
-    const lastUser = [...trimmed].reverse().find(
-      (e) => e.type === "message" && e.role === "user",
-    );
+    const lastUser = [...trimmed].reverse().find((e) => e.type === "message" && e.role === "user");
     expect(lastUser && lastUser.type === "message" ? lastUser.content[0] : null).toMatchObject({
       type: "text",
       text: "Keep going on wire physics — do not restart",
     });
     const handoff = trimmed.find((e) => e.type === "compaction");
-    expect(handoff && handoff.type === "compaction" ? handoff.summary : "").toMatch(
-      /## Goals|## Done|## Pending|## Current|## Critical|HANDOFF/,
-    );
+    expect(handoff && handoff.type === "compaction" ? handoff.summary : "").toMatch(/## Goals|## Done|## Pending|## Current|## Critical|HANDOFF/);
   });
 
   it("does not truncate the latest user message when shrinking payloads", () => {
@@ -680,14 +435,11 @@ describe("trimEventsToBudget", () => {
       estimateTokens: (s) => Math.ceil(s.length / 4),
     });
     const user = trimmed.find((e) => e.type === "message" && e.role === "user");
-    const text =
-      user && user.type === "message" && user.content[0]?.type === "text"
-        ? user.content[0].text
-        : "";
+    const text = user && user.type === "message" && user.content[0]?.type === "text" ? user.content[0].text : "";
     expect(text).toContain("MUST_KEEP_THIS_REQUIREMENT");
   });
 
-  it("keeps a PINNED old message verbatim even when its turn is dropped", () => {
+  it("keeps a pinned earlier message verbatim even when its turn is dropped", () => {
     // An old user message, far outside the recent window, carries the anchor.
     // Normal trimming would drop it into the summary; the pin must carry it
     // forward verbatim instead.
@@ -707,13 +459,13 @@ describe("trimEventsToBudget", () => {
         type: "message",
         id: `u${i}`,
         role: "user",
-        content: [{ type: "text", text: `later note ${i} ` + "pad ".repeat(60) }],
+        content: [{ type: "text", text: `later note ${i} ${"pad ".repeat(60)}` }],
       });
       events.push({
         type: "message",
         id: `a${i}`,
         role: "assistant",
-        content: [{ type: "text", text: `work ${i} ` + "pad ".repeat(60) }],
+        content: [{ type: "text", text: `work ${i} ${"pad ".repeat(60)}` }],
       });
       events.push({
         type: "tool_result",
@@ -736,9 +488,7 @@ describe("trimEventsToBudget", () => {
 
     // The pinned message survives as a real message event with its exact text —
     // not just paraphrased inside the handoff summary.
-    const survived = trimmed.find(
-      (e) => e.type === "message" && e.id === "pinned_u",
-    );
+    const survived = trimmed.find((e) => e.type === "message" && e.id === "pinned_u");
     expect(survived && survived.type === "message" ? survived.content[0] : null).toMatchObject({
       type: "text",
       text: anchor,
@@ -755,13 +505,13 @@ describe("buildProviderMessages hardBudget", () => {
         type: "message",
         id: `u${i}`,
         role: "user",
-        content: [{ type: "text", text: "user " + "x".repeat(800) }],
+        content: [{ type: "text", text: `user ${"x".repeat(800)}` }],
       });
       history.push({
         type: "message",
         id: `a${i}`,
         role: "assistant",
-        content: [{ type: "text", text: "asst " + "y".repeat(800) }],
+        content: [{ type: "text", text: `asst ${"y".repeat(800)}` }],
       });
       history.push({
         type: "tool_result",
@@ -771,7 +521,6 @@ describe("buildProviderMessages hardBudget", () => {
       });
     }
     const msgs = buildProviderMessages(history, [], "hi", undefined, {
-      contextBudget: 50_000,
       hardBudget: 2_000,
     });
     // Rough char/4 estimate of serialised provider content.
@@ -790,16 +539,30 @@ describe("buildProviderMessages hardBudget", () => {
 describe("estimateEventTokens", () => {
   it("counts text length roughly", () => {
     const tokens = estimateEventTokens(
-      [{ type: "message", id: "m", role: "user", content: [{ type: "text", text: "x".repeat(400) }] }],
-      (s) => Math.ceil(s.length / 4)
+      [
+        {
+          type: "message",
+          id: "m",
+          role: "user",
+          content: [{ type: "text", text: "x".repeat(400) }],
+        },
+      ],
+      (s) => Math.ceil(s.length / 4),
     );
     expect(tokens).toBeGreaterThan(0);
   });
 
-  it("excludes reasoning (not sent to the provider)", () => {
+  it("counts reasoning that the send path replays", () => {
     const est = (s: string) => Math.ceil(s.length / 4);
     const textOnly = estimateEventTokens(
-      [{ type: "message", id: "a", role: "assistant", content: [{ type: "text", text: "hello" }] }],
+      [
+        {
+          type: "message",
+          id: "a",
+          role: "assistant",
+          content: [{ type: "text", text: "hello" }],
+        },
+      ],
       est,
     );
     const withReasoning = estimateEventTokens(
@@ -816,7 +579,7 @@ describe("estimateEventTokens", () => {
       ],
       est,
     );
-    expect(withReasoning).toBe(textOnly);
+    expect(withReasoning).toBeGreaterThan(textOnly);
   });
 });
 
@@ -824,7 +587,10 @@ describe("extractPlan", () => {
   it("returns the latest plan", () => {
     const events: Event[] = [
       { type: "plan", steps: [{ id: "1", title: "old", status: "completed" }] },
-      { type: "plan", steps: [{ id: "2", title: "current", status: "in_progress" }] },
+      {
+        type: "plan",
+        steps: [{ id: "2", title: "current", status: "in_progress" }],
+      },
     ];
     const plan = extractPlan(events);
     expect(plan?.[0]?.id).toBe("2");
@@ -836,10 +602,30 @@ describe("extractPlan", () => {
 
 describe("liveTranscript", () => {
   it("keeps the full log until a summary compaction, then starts there", () => {
-    const early: Event = { type: "message", id: "u0", role: "user", content: [{ type: "text", text: "design" }] };
-    const kept: Event = { type: "message", id: "u8", role: "user", content: [{ type: "text", text: "recent" }] };
-    const compact: Event = { type: "compaction", kind: "summary", summary: "earlier", keepFrom: 1 };
-    const later: Event = { type: "message", id: "u9", role: "user", content: [{ type: "text", text: "after" }] };
+    const early: Event = {
+      type: "message",
+      id: "u0",
+      role: "user",
+      content: [{ type: "text", text: "design" }],
+    };
+    const kept: Event = {
+      type: "message",
+      id: "u8",
+      role: "user",
+      content: [{ type: "text", text: "recent" }],
+    };
+    const compact: Event = {
+      type: "compaction",
+      kind: "summary",
+      summary: "earlier",
+      keepFrom: 1,
+    };
+    const later: Event = {
+      type: "message",
+      id: "u9",
+      role: "user",
+      content: [{ type: "text", text: "after" }],
+    };
     const live = liveTranscript([early, kept, compact, later]);
     expect(live).toEqual([compact, kept, later]);
   });
@@ -853,13 +639,23 @@ describe("compactionGeometry", () => {
     expect(g.hardUsable).toBe(200_000 - 8_192);
     // hardTrigger = min(hardUsable, floor(window * fraction))
     expect(g.hardTrigger).toBe(Math.min(200_000 - 8_192, Math.floor(200_000 * DEFAULT_COMPACTION_FRACTION)));
+    expect(
+      compactionGeometry({
+        window: 200_000,
+        maxTokens: 64_000,
+        maxOutputTokens: 32_000,
+      }).outputReserve,
+    ).toBe(8_192);
     // 200k window: lead = min(60k, 200k × 0.3) = 60k exactly.
     expect(g.softTrigger).toBe(Math.max(Math.floor(g.hardTrigger / 2), g.hardTrigger - 60_000));
     expect(g.softTrigger).toBeLessThan(g.hardTrigger);
   });
 
   it("precompute lead is window-independent on large windows and share-capped on small ones", () => {
-    const big = compactionGeometry({ window: 1_000_000, maxOutputTokens: 8_192 });
+    const big = compactionGeometry({
+      window: 1_000_000,
+      maxOutputTokens: 8_192,
+    });
     // 1M window: lead pinned at the fixed 60k, not a window fraction.
     expect(big.hardTrigger - big.softTrigger).toBe(60_000);
     const mid = compactionGeometry({ window: 100_000, maxOutputTokens: 8_192 });
@@ -871,16 +667,17 @@ describe("compactionGeometry", () => {
     expect(tiny.softTrigger).toBeLessThan(tiny.hardTrigger);
   });
 
-  it("honours a config threshold override and reserves maxTokens over the model default", () => {
+  it("honours a config threshold override and reserves observed output, not the maxTokens cap", () => {
     const g = compactionGeometry({
       window: 100_000,
       thresholdFraction: 0.8,
       maxTokens: 16_000,
-      maxOutputTokens: 4_096,
+      maxOutputTokens: 32_000,
+      outputNeedTokens: 4_096,
     });
     expect(g.fraction).toBe(0.8);
-    expect(g.outputReserve).toBe(16_000); // maxTokens wins over maxOutputTokens
-    expect(g.hardTrigger).toBe(Math.min(100_000 - 16_000, Math.floor(100_000 * 0.8)));
+    expect(g.outputReserve).toBe(4_096);
+    expect(g.hardTrigger).toBe(Math.min(100_000 - 4_096, Math.floor(100_000 * 0.8)));
   });
 
   it("floors the usable window so a tiny window still leaves room", () => {
@@ -893,21 +690,15 @@ describe("compactionGeometry", () => {
 
 describe("resolveCompactionPolicy", () => {
   it("bundles geometry with shared coefficients in one place", () => {
-    const p = resolveCompactionPolicy({ window: 200_000, maxOutputTokens: 8_192 });
+    const p = resolveCompactionPolicy({
+      window: 200_000,
+      maxOutputTokens: 8_192,
+    });
     expect(p.hardTrigger).toBe(p.geometry.hardTrigger);
     expect(p.softTrigger).toBe(p.geometry.softTrigger);
     expect(p.calibrationRatio).toBe(ESTIMATOR_CALIBRATION_RATIO);
     expect(p.providerInputRatio).toBe(PROVIDER_INPUT_COMPACTION_RATIO);
     expect(p.hardTrimRatio).toBe(HARD_TRIM_RATIO);
-    expect(p.checkpointTokenThreshold).toBe(DEFAULT_CHECKPOINT_TOKEN_THRESHOLD);
-  });
-
-  it("honours an override checkpoint threshold", () => {
-    const p = resolveCompactionPolicy({
-      window: 100_000,
-      checkpointTokenThreshold: 50_000,
-    });
-    expect(p.checkpointTokenThreshold).toBe(50_000);
   });
 });
 
@@ -918,7 +709,7 @@ describe("midRunCompactPressure", () => {
     maxOutputTokens: 32_000,
   }).hardTrigger; // ~168k
 
-  it("does not fire on ~95k provider input (the old double-count bug)", () => {
+  it("does not fire on ~95k provider input", () => {
     // Correct trigger: usage vs window*0.9=180k.
     expect(
       midRunCompactPressure({
@@ -994,7 +785,7 @@ describe("serializeEventsForSummary — inline stub bodies", () => {
         toolCallId: "e1",
         name: "bash",
         isError: true,
-        content: "Error: ENOENT: no such file or directory, open '/tmp/missing'\n" + "x".repeat(500),
+        content: `Error: ENOENT: no such file or directory, open '/tmp/missing'\n${"x".repeat(500)}`,
       },
     ];
     const text = serializeEventsForSummary(events);
@@ -1004,13 +795,27 @@ describe("serializeEventsForSummary — inline stub bodies", () => {
   });
 });
 
-
 describe("summariser input budget and structure", () => {
   it("degrades transcript detail until the serialized input fits the budget", () => {
     const events: Event[] = [
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: `need ${"u".repeat(1_000)}` }] },
-      { type: "message", id: "a1", role: "assistant", content: [{ type: "text", text: `answer ${"a".repeat(8_000)}` }] },
-      { type: "tool_result", toolCallId: "t1", name: "read_file", content: "x".repeat(8_000) },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: `need ${"u".repeat(1_000)}` }],
+      },
+      {
+        type: "message",
+        id: "a1",
+        role: "assistant",
+        content: [{ type: "text", text: `answer ${"a".repeat(8_000)}` }],
+      },
+      {
+        type: "tool_result",
+        toolCallId: "t1",
+        name: "read_file",
+        content: "x".repeat(8_000),
+      },
     ];
     const est = (text: string) => Math.ceil(text.length / 4);
     const text = serializeEventsForSummaryWithinBudget(events, 600, est);
@@ -1044,15 +849,7 @@ describe("summariser input budget and structure", () => {
   it("accepts only summaries carrying the fixed handoff structure", () => {
     expect(hasSummaryStructure("")).toBe(false);
     expect(hasSummaryStructure("a useful but unstructured handoff")).toBe(false);
-    const structured = [
-      "## Goals",
-      "## Concepts",
-      "## Key files",
-      "## Errors",
-      "## Done",
-      "## Pending",
-      "## Current",
-    ].join("\n- x\n\n");
+    const structured = ["## Goals", "## Concepts", "## Key files", "## Errors", "## Done", "## Pending", "## Current"].join("\n- x\n\n");
     expect(hasSummaryStructure(structured)).toBe(true);
   });
 });

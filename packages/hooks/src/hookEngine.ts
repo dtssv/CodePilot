@@ -3,17 +3,10 @@
 // merge/rewrite rules; single-hook execution mechanics live in hookRunner.ts.
 
 import type { HooksConfig } from "@codepilot/contracts/hooks.js";
-import type { HookResolvers } from "./hooks-handlers.js";
+import type { HookResolvers } from "./hooksHandlers.js";
 import { withRuntimeHookProvenance } from "./hookProvenance.js";
 import { HookRunner } from "./hookRunner.js";
-import {
-  type HookEntry,
-  type HookEvent,
-  type PreHookResult,
-  type PostHookResult,
-  type UserPromptHookResult,
-  type SimpleHookResult,
-} from "./hookEvents.js";
+import { type HookEntry, type HookEvent, type PreHookResult, type PostHookResult, type UserPromptHookResult, type SimpleHookResult } from "./hookEvents.js";
 import { HookEventContext } from "./hookEventContext.js";
 import { HookToolEvents } from "./hookToolEvents.js";
 import { HookGateEvents } from "./hookGateEvents.js";
@@ -31,10 +24,7 @@ export class HookEngine {
   private readonly gateEvents: HookGateEvents;
   private readonly observationEvents: HookObservationEvents;
 
-  constructor(
-    config: HooksConfig | undefined,
-    cwd: string,
-  ) {
+  constructor(config: HooksConfig | undefined, cwd: string) {
     this.failPolicy = config?.failPolicy;
     this.hooks = {
       SessionStart: withRuntimeHookProvenance(config?.SessionStart),
@@ -89,7 +79,7 @@ export class HookEngine {
     this.runner.onExecution = fn;
   }
 
- // ---- Hook trust (hash-based review) — owned by the runner; thin delegates ----
+  // ---- Hook trust (hash-based review) — owned by the runner; thin delegates ----
 
   setTrustFile(path: string): void {
     this.runner.setTrustFile(path);
@@ -124,7 +114,7 @@ export class HookEngine {
     return this.hooks[event].length > 0;
   }
 
- /** List configured hooks for an event (for `/hooks` introspection). */
+  /** List configured hooks for an event (for `/hooks` introspection). */
   listHooks(event: HookEvent): HookEntry[] {
     return this.hooks[event].slice();
   }
@@ -143,38 +133,44 @@ export class HookEngine {
 
   async runPermissionRequest(payload: {
     tool: string;
-    input?: unknown;
+    input?: unknown | undefined;
     requestId: string;
-    reason?: string;
+    reason?: string | undefined;
   }): Promise<SimpleHookResult> {
     return this.observationEvents.runPermissionRequest(payload);
   }
 
   async runPermissionDenied(payload: {
     tool: string;
-    input?: unknown;
-    reason?: string;
+    input?: unknown | undefined;
+    reason?: string | undefined;
     scope: string;
-    cause?: { kind: string; detail?: string; subject?: string };
+    cause?: {
+      kind: string;
+      detail?: string | undefined;
+      subject?: string | undefined;
+    };
   }): Promise<SimpleHookResult> {
     return this.observationEvents.runPermissionDenied(payload);
   }
 
- /** The PermissionCheck adjudication chain. Unlike observational permission
-  * events this one DECIDES: the chain's verdict replaces the internal ask.
-  * Returns undefined when no entries match — callers then skip the chain
-  * entirely rather than paying a no-op execution. */
+  /** The PermissionCheck adjudication chain. Unlike observational permission
+   * events this one DECIDES: the chain's verdict replaces the internal ask.
+   * Returns undefined when no entries match — callers then skip the chain
+   * entirely rather than paying a no-op execution. */
   async runPermissionCheck(
     input: import("@codepilot/contracts/hooks.js").PermissionCheckHookInput,
   ): Promise<import("./hookAdjudication.js").PermissionChainResult | undefined> {
-    const entries = this.eventContext.matching("PermissionCheck", input.tool, { tool: input.tool });
+    const entries = this.eventContext.matching("PermissionCheck", input.tool, {
+      tool: input.tool,
+    });
     if (entries.length === 0) return undefined;
     return runPermissionCheckChain(this.eventContext, entries, input);
   }
 
- /** The SystemPromptSection adjudication chain: hooks rewrite or delete one
-  * materialized section before it joins the static prefix. Returns undefined
-  * when no entries match — the section then assembles unadjudicated. */
+  /** The SystemPromptSection adjudication chain: hooks rewrite or delete one
+   * materialized section before it joins the static prefix. Returns undefined
+   * when no entries match — the section then assembles unadjudicated. */
   async runSystemPromptSection(
     input: import("@codepilot/contracts/hooks.js").SystemPromptSectionHookInput,
   ): Promise<import("./hookAdjudication.js").SectionChainResult | undefined> {
@@ -183,13 +179,15 @@ export class HookEngine {
     return runSystemPromptSectionChain(this.eventContext, entries, input);
   }
 
- /** The TurnError adjudication chain: hooks adjudicate whether a failed
-  * provider turn retries or ends. Returns undefined when no entries match —
-  * the kernel recovery policy then applies unadjudicated. */
+  /** The TurnError adjudication chain: hooks adjudicate whether a failed
+   * provider turn retries or ends. Returns undefined when no entries match —
+   * the kernel recovery policy then applies unadjudicated. */
   async runTurnError(
     input: import("@codepilot/contracts/hooks.js").TurnErrorHookInput,
   ): Promise<import("./hookAdjudication.js").TurnErrorChainResult | undefined> {
-    const entries = this.eventContext.matching("TurnError", input.failureKind, { failureKind: input.failureKind });
+    const entries = this.eventContext.matching("TurnError", input.failureKind, {
+      failureKind: input.failureKind,
+    });
     if (entries.length === 0) return undefined;
     return runTurnErrorChain(this.eventContext, entries, input);
   }
@@ -197,10 +195,14 @@ export class HookEngine {
   async runPostPermissionDecision(payload: {
     tool: string;
     decision: string;
-    reason?: string;
+    reason?: string | undefined;
     scope: string;
-    cause?: { kind: string; detail?: string; subject?: string };
-    input?: unknown;
+    cause?: {
+      kind: string;
+      detail?: string | undefined;
+      subject?: string | undefined;
+    };
+    input?: unknown | undefined;
   }): Promise<SimpleHookResult> {
     return this.observationEvents.runPostPermissionDecision(payload);
   }
@@ -209,10 +211,7 @@ export class HookEngine {
     return this.gateEvents.runUserPromptSubmit(prompt);
   }
 
-  async runPreCompact(
-    trigger: "manual" | "auto",
-    customInstructions?: string,
-  ): Promise<PreHookResult> {
+  async runPreCompact(trigger: "manual" | "auto", customInstructions?: string): Promise<PreHookResult> {
     return this.gateEvents.runPreCompact(trigger, customInstructions);
   }
 
@@ -220,25 +219,19 @@ export class HookEngine {
     return this.observationEvents.runPostCompact(trigger, compactSummary);
   }
 
-  async runSessionEnd(payload: { sessionId?: string } = {}): Promise<SimpleHookResult> {
+  async runSessionEnd(payload: { sessionId?: string | undefined } = {}): Promise<SimpleHookResult> {
     return this.observationEvents.runSessionEnd(payload);
   }
 
-  async runSessionStart(
-    source: "startup" | "resume" | "clear" | "compact" | "fork",
-  ): Promise<SimpleHookResult> {
+  async runSessionStart(source: "startup" | "resume" | "clear" | "compact" | "fork"): Promise<SimpleHookResult> {
     return this.observationEvents.runSessionStart(source);
   }
 
-  async runSubagentStop(
-    agentType: string,
-    conclusion: string,
-    extra: Record<string, unknown> = {},
-  ): Promise<PreHookResult> {
+  async runSubagentStop(agentType: string, conclusion: string, extra: Record<string, unknown> = {}): Promise<PreHookResult> {
     return this.gateEvents.runSubagentStop(agentType, conclusion, extra);
   }
 
-  async runSetup(payload: { resumed: boolean; sessionId?: string }): Promise<SimpleHookResult> {
+  async runSetup(payload: { resumed: boolean; sessionId?: string | undefined }): Promise<SimpleHookResult> {
     return this.observationEvents.runSetup(payload);
   }
 
@@ -246,37 +239,21 @@ export class HookEngine {
     return this.observationEvents.runSubagentStart(agentType, payload);
   }
 
-  async runFileChanged(payload: {
-    path: string;
-    change: "create" | "modify" | "delete";
-    tool?: string;
-  }): Promise<SimpleHookResult> {
+  async runFileChanged(payload: { path: string; change: "create" | "modify" | "delete"; tool?: string | undefined }): Promise<SimpleHookResult> {
     return this.observationEvents.runFileChanged(payload);
   }
 
-  async runCwdChanged(payload: {
-    previous: string;
-    next: string;
-    reason?: string;
-  }): Promise<SimpleHookResult> {
+  async runCwdChanged(payload: { previous: string; next: string; reason?: string | undefined }): Promise<SimpleHookResult> {
     return this.observationEvents.runCwdChanged(payload);
   }
 
-  async runWorktreeCreate(payload: {
-    path: string;
-    branch: string;
-    baseRef: string;
-    repoRoot: string;
-    label?: string;
-  }): Promise<SimpleHookResult> {
+  async runWorktreeCreate(payload: { path: string; branch: string; baseRef: string; repoRoot: string; label?: string | undefined }): Promise<SimpleHookResult> {
     return this.observationEvents.runWorktreeCreate(payload);
   }
 
   /** Observational: fires once after a parallel tool batch drains. Matcher:
    * regex against the comma-joined tool names in call order. */
-  async runPostToolBatch(payload: {
-    tools: { tool: string; isError: boolean; aborted?: boolean }[];
-  }): Promise<SimpleHookResult> {
+  async runPostToolBatch(payload: { tools: { tool: string; isError: boolean; aborted?: boolean | undefined }[] }): Promise<SimpleHookResult> {
     return this.observationEvents.runPostToolBatch(payload);
   }
 
@@ -284,9 +261,9 @@ export class HookEngine {
    * the symmetric counterpart of WorktreeCreate. Matcher: "*". */
   async runWorktreeRemove(payload: {
     path: string;
-    branch?: string;
-    keepBranch?: boolean;
-    agentId?: string;
+    branch?: string | undefined;
+    keepBranch?: boolean | undefined;
+    agentId?: string | undefined;
   }): Promise<SimpleHookResult> {
     return this.observationEvents.runWorktreeRemove(payload);
   }
@@ -294,18 +271,11 @@ export class HookEngine {
   /** Decision gate: fires before a mid-session model switch applies. A block
    * decision refuses the switch; failures close (block) by default — a
    * policy gate must never silently allow. Matcher: target model name. */
-  async runModelSwitch(payload: {
-    from: string;
-    to: string;
-    provider?: string;
-  }): Promise<PreHookResult> {
+  async runModelSwitch(payload: { from: string; to: string; provider?: string | undefined }): Promise<PreHookResult> {
     return this.gateEvents.runModelSwitch(payload);
   }
 
-  async runSimple(
-    event: "Notification" | "Stop",
-    payload: Record<string, unknown>,
-  ): Promise<void> {
+  async runSimple(event: "Notification" | "Stop", payload: Record<string, unknown>): Promise<void> {
     return this.observationEvents.runSimple(event, payload);
   }
 

@@ -6,7 +6,7 @@ import { z } from "zod";
 const ModelAliasTargetSchema = z.string().min(1);
 
 import { PROVIDER_NAMES } from "@codepilot/contracts/provider.js";
-import { REASONING_EFFORT_CHOICES, REASONING_EFFORTS_NO_OFF } from "./reasoningEffort.js";
+import { REASONING_EFFORT_CHOICES } from "./reasoningEffort.js";
 
 /** Aliases resolve short names to a fully-qualified model id. */
 export const ModelsConfigSchema = z
@@ -24,7 +24,6 @@ export { DEFAULT_MODEL_MAX_OUTPUT_TOKENS } from "@codepilot/contracts/modelCapab
 
 /** Default max output tokens when `/models` does not report one. */
 
-
 /** Per-model context / modality settings stored on a provider preset.
  * `contextWindowMax` is the provider-reported ceiling (often omitted);
  * `contextWindow` is the user-effective budget (≤ max when set).
@@ -32,7 +31,7 @@ export { DEFAULT_MODEL_MAX_OUTPUT_TOKENS } from "@codepilot/contracts/modelCapab
 export const ModelCapabilitiesSchema = z
   .object({
     contextWindowMax: z.number().int().positive().optional(),
-    contextWindow: z.number().int().positive(),
+    contextWindow: z.number().int().positive().optional(),
     modalities: z.array(ModelModalitySchema).min(1),
     maxOutputTokens: z.number().int().positive().optional(),
     reasoningEffortChoices: z.array(z.enum(REASONING_EFFORT_CHOICES)).optional(),
@@ -67,10 +66,7 @@ export const ModelCapabilitiesSchema = z
   })
   .strict()
   .superRefine((val, ctx) => {
-    if (
-      val.contextWindowMax !== undefined &&
-      val.contextWindow > val.contextWindowMax
-    ) {
+    if (val.contextWindowMax !== undefined && val.contextWindow !== undefined && val.contextWindow > val.contextWindowMax) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: `contextWindow (${val.contextWindow}) cannot exceed contextWindowMax (${val.contextWindowMax})`,
@@ -83,13 +79,13 @@ export const ModelCapabilitiesSchema = z
 export const ProviderPresetSchema = z
   .object({
     provider: z.enum(PROVIDER_NAMES),
- /** Human label shown in pickers (falls back to the map key). */
+    /** Human label shown in pickers (falls back to the map key). */
     displayName: z.string().min(1).optional(),
     baseURL: z.string().min(1).optional(),
     apiKey: z.string().optional(),
     model: z.string().min(1).optional(),
     smallModel: z.string().min(1).optional(),
- /** Azure OpenAI api-version (only used when provider is "azure"). */
+    /** Azure OpenAI api-version (only used when provider is "azure"). */
     azureApiVersion: z.string().min(1).optional(),
     /** OpenAI API dialect (only used when provider is "openai"). */
     apiStyle: z.enum(["chat", "responses"]).optional(),
@@ -98,16 +94,14 @@ export const ProviderPresetSchema = z
     /** Extra HTTP headers merged into every provider request (gateways needing
      * Referer / custom auth). Provider auth headers still win on collision. */
     headers: z.record(z.string(), z.string()).optional(),
- /** Models offered in the picker for this preset. */
+    /** Models offered in the picker for this preset. */
     models: z.array(z.string().min(1)).optional(),
- /** Per-model context ceiling + modalities (from `/models` fetch, user-editable). */
+    /** Per-model context ceiling + modalities (from `/models` fetch, user-editable). */
     modelCapabilities: z.record(z.string().min(1), ModelCapabilitiesSchema).optional(),
   })
   .strict();
 
-export const ProvidersConfigSchema = z
-  .record(z.string().min(1), ProviderPresetSchema)
-  .optional();
+export const ProvidersConfigSchema = z.record(z.string().min(1), ProviderPresetSchema).optional();
 
 // ---------------------------------------------------------------------------
 // Model gateway

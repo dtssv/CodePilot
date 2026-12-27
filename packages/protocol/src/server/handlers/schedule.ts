@@ -1,9 +1,4 @@
-import {
-  addScheduledTask,
-  listScheduledTasks,
-  removeScheduledTask,
-  updateScheduledTask,
-} from "@codepilot/core";
+import { addScheduledTask, listScheduledTasks, removeScheduledTask, updateScheduledTask } from "@codepilot/core";
 import { ErrorCode, RpcError } from "../../rpc.js";
 import type { ServerContext } from "../context.js";
 
@@ -18,21 +13,21 @@ export async function handleScheduleAdd(
   p: {
     title: string;
     prompt: string;
-    cwd?: string;
+    cwd?: string | undefined;
     kind: "idle" | "once" | "daily" | "weekly" | "interval" | "cron";
-    at?: string;
-    daysOfWeek?: number[];
-    cron?: string;
-    timezone?: string;
-    runAt?: number;
-    everyMinutes?: number;
-    idleAfterMs?: number;
-    delivery?: "new_session" | { sessionId: string };
-    paused?: boolean;
-    endsAt?: number;
-    model?: string;
-    providerId?: string;
-    agentMode?: "chat" | "plan" | "agent";
+    at?: string | undefined;
+    daysOfWeek?: number[] | undefined;
+    cron?: string | undefined;
+    timezone?: string | undefined;
+    runAt?: number | undefined;
+    everyMinutes?: number | undefined;
+    idleAfterMs?: number | undefined;
+    delivery?: "new_session" | { sessionId: string } | undefined;
+    paused?: boolean | undefined;
+    endsAt?: number | undefined;
+    model?: string | undefined;
+    providerId?: string | undefined;
+    agentMode?: "chat" | "plan" | "agent" | undefined;
   },
 ): Promise<{ task: Awaited<ReturnType<typeof addScheduledTask>> }> {
   return {
@@ -59,27 +54,34 @@ export async function handleScheduleAdd(
 }
 
 export async function handleScheduleUpdate(p: {
-  id?: string;
-  title?: string;
-  prompt?: string;
-  cwd?: string;
-  at?: string;
-  daysOfWeek?: number[];
-  cron?: string;
-  timezone?: string;
-  runAt?: number;
-  everyMinutes?: number;
-  idleAfterMs?: number;
-  delivery?: "new_session" | { sessionId: string };
-  paused?: boolean;
-  endsAt?: number;
-  model?: string;
-  providerId?: string;
-  agentMode?: "chat" | "plan" | "agent";
-  enabled?: boolean;
-}): Promise<{ task: NonNullable<Awaited<ReturnType<typeof updateScheduledTask>>> }> {
+  id?: string | undefined;
+  title?: string | undefined;
+  prompt?: string | undefined;
+  cwd?: string | undefined;
+  at?: string | undefined;
+  daysOfWeek?: number[] | undefined;
+  cron?: string | undefined;
+  timezone?: string | undefined;
+  runAt?: number | undefined;
+  everyMinutes?: number | undefined;
+  idleAfterMs?: number | undefined;
+  delivery?: "new_session" | { sessionId: string } | undefined;
+  paused?: boolean | undefined;
+  endsAt?: number | undefined;
+  model?: string | undefined;
+  providerId?: string | undefined;
+  agentMode?: "chat" | "plan" | "agent" | undefined;
+  enabled?: boolean | undefined;
+}): Promise<{
+  task: NonNullable<Awaited<ReturnType<typeof updateScheduledTask>>>;
+}> {
   if (!p?.id?.trim()) throw new RpcError(ErrorCode.InvalidParams, "id required");
-  const { id, ...patch } = p;
+  const id = p.id;
+  const patch: Parameters<typeof updateScheduledTask>[1] = {};
+  for (const [key, value] of Object.entries(p)) {
+    if (key === "id" || value === undefined) continue;
+    Object.assign(patch, { [key]: value });
+  }
   const task = await updateScheduledTask(id, patch);
   if (!task) throw new RpcError(ErrorCode.InvalidParams, `unknown task: ${id}`);
   return { task };

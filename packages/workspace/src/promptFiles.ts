@@ -5,7 +5,7 @@
 import { mkdir, writeFile, access } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { PromptFile, SavedUpload } from "@codepilot/contracts/blocks.js";
-import { ensureProjectState, projectStatePath } from "@codepilot/paths/projectState.js";
+import { ensureProjectState, projectStatePath } from "@codepilot/platform/projectState.js";
 
 export type { PromptFile, SavedUpload };
 
@@ -13,9 +13,6 @@ export type { PromptFile, SavedUpload };
 export function uploadsDir(cwd: string): string {
   return projectStatePath(cwd, "uploads");
 }
-
-/** @deprecated Prefer {@link uploadsDir}; kept for callers that expect a relative hint. */
-const UPLOAD_DIR = ".codepilot/uploads";
 
 /** Match read_image's raw-byte cap so a dropped PDF / zip stays usable. */
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
@@ -32,10 +29,7 @@ export function validateUploads(files: PromptFile[]): string | null {
   return null;
 }
 
-export async function materializeUploads(
-  cwd: string,
-  files: PromptFile[],
-): Promise<SavedUpload[]> {
+export async function materializeUploads(cwd: string, files: PromptFile[]): Promise<SavedUpload[]> {
   if (files.length === 0) return [];
   await ensureProjectState(cwd);
   const dir = uploadsDir(cwd);
@@ -47,9 +41,7 @@ export async function materializeUploads(
       throw new Error(`${f.name || "file"}: empty`);
     }
     if (buf.length > MAX_UPLOAD_BYTES) {
-      throw new Error(
-        `${f.name || "file"}: ${buf.length.toLocaleString()} bytes exceeds the ${MAX_UPLOAD_BYTES.toLocaleString()}-byte upload limit`,
-      );
+      throw new Error(`${f.name || "file"}: ${buf.length.toLocaleString()} bytes exceeds the ${MAX_UPLOAD_BYTES.toLocaleString()}-byte upload limit`);
     }
     const safe = safeBasename(f.name);
     const abs = await uniqueAbsPath(dir, safe);

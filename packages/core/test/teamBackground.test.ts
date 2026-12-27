@@ -21,7 +21,13 @@ function controllableRunner() {
     runner: {
       async run(spec: SubagentRunSpec): Promise<SubagentRunResult> {
         let aborted = false;
-        spec.signal?.addEventListener("abort", () => { aborted = true; }, { once: true });
+        spec.signal?.addEventListener(
+          "abort",
+          () => {
+            aborted = true;
+          },
+          { once: true },
+        );
         return await new Promise<SubagentRunResult>((resolve) => {
           // Key by the objective's first line: team objectives carry trailing
           // coordination/roster hints, but tests address members by their
@@ -49,8 +55,8 @@ function ctx() {
 function resetTaskTool(): void {
   taskTool.subagentTimeoutMs = undefined;
   taskTool.runner = undefined;
-  taskTool._sem = undefined;
-  taskTool._spawned = 0;
+  taskTool.admission = undefined;
+
   taskTool._runSeq = 0;
   taskTool.backgroundRegistry = undefined;
 }
@@ -102,22 +108,14 @@ describe("backgrounded teams", () => {
     const alpha = memberEntries.find((e) => e.objective.startsWith("part alpha"))!;
     expect(registry.steer(alpha.sessionId, "use postgres instead")).toBe(true);
     expect(registry.steer(teamId!, "team-wide correction")).toBe(true);
-    await waitFor(() =>
-      mock.members.get("part beta")?.spec.mailbox?.items.some((i) => i.text === "team-wide correction")
-        ? true
-        : undefined,
-    );
+    await waitFor(() => (mock.members.get("part beta")?.spec.mailbox?.items.some((i) => i.text === "team-wide correction") ? true : undefined));
     for (const objective of ["part alpha", "part beta"]) {
       const lane = mock.members.get(objective)!.spec.mailbox!;
       // alpha got its individual steer AND the broadcast; beta only the broadcast.
       expect(lane.items.some((i) => i.text === "team-wide correction")).toBe(true);
     }
-    expect(
-      mock.members.get("part alpha")!.spec.mailbox!.items.some((i) => i.text === "use postgres instead"),
-    ).toBe(true);
-    expect(
-      mock.members.get("part beta")!.spec.mailbox!.items.some((i) => i.text === "use postgres instead"),
-    ).toBe(false);
+    expect(mock.members.get("part alpha")!.spec.mailbox!.items.some((i) => i.text === "use postgres instead")).toBe(true);
+    expect(mock.members.get("part beta")!.spec.mailbox!.items.some((i) => i.text === "use postgres instead")).toBe(false);
 
     // Finish both members; the team entry settles with the merged text.
     mock.members.get("part alpha")!.finish({ conclusion: "alpha done", steps: 2, ok: true });
@@ -142,7 +140,7 @@ describe("backgrounded teams", () => {
     await waitFor(() => (registry.list().length >= 3 ? true : undefined));
     const memberEntries = registry.list().filter((e) => !e.sessionId.startsWith("team_"));
     const alpha = memberEntries.find((e) => e.objective.startsWith("part alpha"))!;
-    const beta = memberEntries.find((e) => e.objective.startsWith("part beta"))!;
+    const _beta = memberEntries.find((e) => e.objective.startsWith("part beta"))!;
 
     expect(registry.interrupt(alpha.sessionId)).toBe(true);
     await waitFor(() => (mock.members.get("part alpha")?.aborted() ? true : undefined));
@@ -174,11 +172,7 @@ describe("backgrounded teams", () => {
     await waitFor(() => (registry.list().length >= 3 ? true : undefined));
 
     expect(registry.interrupt(teamId)).toBe(true);
-    await waitFor(() =>
-      mock.members.get("part alpha")?.aborted() && mock.members.get("part beta")?.aborted()
-        ? true
-        : undefined,
-    );
+    await waitFor(() => (mock.members.get("part alpha")?.aborted() && mock.members.get("part beta")?.aborted() ? true : undefined));
     for (const m of mock.members.values()) m.finish({ conclusion: "aborted", steps: 0, ok: false });
     const settled = await waitFor(() => {
       const t = registry.get(teamId);

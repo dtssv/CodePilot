@@ -12,10 +12,7 @@ export type PluginUserConfigValues = Record<string, string | number | boolean>;
 /** Resolve the effective config values for one plugin. Only declared keys
  * appear in the output; a key with neither a valid user value nor a declared
  * default is absent (the plugin's own code decides what absence means). */
-export function resolvePluginUserConfig(
-  manifest: PluginManifest,
-  userValues: Record<string, unknown> | undefined,
-): PluginUserConfigValues {
+export function resolvePluginUserConfig(manifest: PluginManifest, userValues: Record<string, unknown> | undefined): PluginUserConfigValues {
   const schema = manifest.userConfig;
   if (!schema) return {};
   const out: PluginUserConfigValues = {};
@@ -24,8 +21,7 @@ export function resolvePluginUserConfig(
     const valid =
       userValue !== undefined &&
       typeof userValue === field.type &&
-      (field.options === undefined ||
-        (typeof userValue === "string" && field.options.includes(userValue)));
+      (field.options === undefined || (typeof userValue === "string" && field.options.includes(userValue)));
     if (valid) {
       out[key] = userValue as string | number | boolean;
     } else if (field.default !== undefined) {
@@ -39,7 +35,7 @@ export function resolvePluginUserConfig(
  * error message when invalid, null when acceptable. `null` values are not
  * passed here — deletion is always valid — callers handle reset separately. */
 export function validatePluginUserConfigValue(
-  field: { type: string; options?: string[] },
+  field: { type: string; options?: string[] | undefined },
   key: string,
   value: string | number | boolean,
 ): string | null {
@@ -55,14 +51,9 @@ export function validatePluginUserConfigValue(
 /** Apply one set-or-reset write to a user-config object's pluginConfig
  * namespace, in place. `value: null` deletes the key; empty namespaces are
  * cleaned up so the file never accumulates hollow objects. */
-export function applyPluginUserConfigWrite(
-  raw: Record<string, unknown>,
-  plugin: string,
-  key: string,
-  value: string | number | boolean | null,
-): void {
+export function applyPluginUserConfigWrite(raw: Record<string, unknown>, plugin: string, key: string, value: string | number | boolean | null): void {
   const mutable = raw as Record<string, unknown> & {
-    pluginConfig?: Record<string, Record<string, string | number | boolean>>;
+    pluginConfig?: Record<string, Record<string, string | number | boolean>> | undefined;
   };
   const pluginConfig = { ...(mutable.pluginConfig ?? {}) };
   const values = { ...(pluginConfig[plugin] ?? {}) };

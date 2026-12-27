@@ -17,12 +17,12 @@ export interface TranscriptProps {
   /** Current plan steps, used to show "step N/M: <title>" live while tools run
    * so the user sees progress between plan_update events. */
   plan?: PlanStep[];
- /** Render the latest plan as a full card (off when a side panel shows it). */
+  /** Render the latest plan as a full card (off when a side panel shows it). */
   planInline?: boolean;
   onDecide(resolution: PermissionResolution, requestId?: string): void;
   onAnswer(answers: QuestionAnswers): void;
   onRetry(): void;
- /** Sub-agents spawned by `task` calls, keyed by the parent tool call id. */
+  /** Sub-agents spawned by `task` calls, keyed by the parent tool call id. */
   subagents?: Record<string, SubagentRun[]>;
   /** Open a workspace path in the in-app preview (or host editor). An optional
    * `line` is honored by the IDE-host path (embedded); the in-app preview

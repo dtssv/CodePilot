@@ -1,5 +1,6 @@
 {
   "name": "@codepilot/filechange",
+  "private": true,
   "version": "1.0.0",
   "description": "File-mutation change derivation: tool inputs to reviewable diffs and the session touched-files ledger. Browser-safe pure computation.",
   "type": "module",
@@ -30,11 +31,12 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
   },
   "license": "Apache-2.0",
   "dependencies": {
     "@codepilot/contracts": "workspace:*",
-    "@codepilot/paths": "workspace:*"
+    "@codepilot/platform": "workspace:*"
   }
 }

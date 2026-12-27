@@ -5,8 +5,8 @@
 // whether the opt-in media tools even appear in the registry.
 
 import { describe, expect, it } from "vitest";
-import { resolveImageEndpoint } from "@codepilot/tools/image_gen.js";
-import { resolveVideoEndpoint } from "@codepilot/tools/video_gen.js";
+import { resolveImageEndpoint } from "@codepilot/tools/imageGen.js";
+import { resolveVideoEndpoint } from "@codepilot/tools/videoGen.js";
 
 describe("media endpoint resolution", () => {
   it("absent config resolves to null (tool stays unregistered)", () => {
@@ -29,12 +29,26 @@ describe("media endpoint resolution", () => {
 
   it("a complete endpoint resolves with per-tool default models", () => {
     const cfg = { baseURL: "http://x", apiKey: "k" };
-    expect(resolveImageEndpoint(cfg)).toEqual({ baseURL: "http://x", apiKey: "k", model: "gpt-image-1" });
-    expect(resolveVideoEndpoint(cfg)).toEqual({ baseURL: "http://x", apiKey: "k", model: "sora-2" });
+    expect(resolveImageEndpoint(cfg)).toEqual({
+      baseURL: "http://x",
+      apiKey: "k",
+      model: "gpt-image-1",
+    });
+    expect(resolveVideoEndpoint(cfg)).toEqual({
+      baseURL: "http://x",
+      apiKey: "k",
+      model: "sora-2",
+    });
   });
 
   it("an explicit model overrides the default and is trimmed", () => {
-    expect(resolveImageEndpoint({ baseURL: "http://x", apiKey: "k", model: "  dall-e-3  " })?.model).toBe("dall-e-3");
+    expect(
+      resolveImageEndpoint({
+        baseURL: "http://x",
+        apiKey: "k",
+        model: "  dall-e-3  ",
+      })?.model,
+    ).toBe("dall-e-3");
     // A blank explicit model falls back to the default rather than wiring "".
     expect(resolveImageEndpoint({ baseURL: "http://x", apiKey: "k", model: "  " })?.model).toBe("gpt-image-1");
   });

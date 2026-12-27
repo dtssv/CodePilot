@@ -52,7 +52,10 @@ async function readJson(response: Response): Promise<Record<string, unknown> | n
 export async function startKimiDeviceAuthorization(signal?: AbortSignal): Promise<KimiDeviceAuthorization> {
   const response = await fetch(`${oauthHost()}/api/oauth/device_authorization`, {
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      accept: "application/json",
+    },
     body: form({ client_id: CLIENT_ID }),
     signal: requestSignal(signal),
   });
@@ -65,10 +68,7 @@ export async function startKimiDeviceAuthorization(signal?: AbortSignal): Promis
   const userCode = json?.user_code;
   const verificationUri = json?.verification_uri;
   const verificationUriComplete = json?.verification_uri_complete;
-  if (
-    typeof deviceCode !== "string" || typeof userCode !== "string" ||
-    typeof verificationUri !== "string" || typeof verificationUriComplete !== "string"
-  ) {
+  if (typeof deviceCode !== "string" || typeof userCode !== "string" || typeof verificationUri !== "string" || typeof verificationUriComplete !== "string") {
     throw new Error(`Invalid Kimi device authorization response: ${JSON.stringify(json)}`);
   }
   const interval = json?.interval;
@@ -78,10 +78,8 @@ export async function startKimiDeviceAuthorization(signal?: AbortSignal): Promis
     userCode,
     verificationUri,
     verificationUriComplete,
-    intervalSeconds:
-      typeof interval === "number" && Number.isFinite(interval) && interval > 0 ? interval : DEFAULT_POLL_INTERVAL_SECONDS,
-    expiresInSeconds:
-      typeof expiresIn === "number" && Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : DEVICE_CODE_TIMEOUT_SECONDS,
+    intervalSeconds: typeof interval === "number" && Number.isFinite(interval) && interval > 0 ? interval : DEFAULT_POLL_INTERVAL_SECONDS,
+    expiresInSeconds: typeof expiresIn === "number" && Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : DEVICE_CODE_TIMEOUT_SECONDS,
   };
 }
 
@@ -90,13 +88,21 @@ export function parseKimiTokenResponse(json: Record<string, unknown> | null): Ki
   const refresh = json?.refresh_token;
   const expiresIn = json?.expires_in;
   if (
-    typeof access !== "string" || !access ||
-    typeof refresh !== "string" || !refresh ||
-    typeof expiresIn !== "number" || !Number.isFinite(expiresIn) || expiresIn <= 0
+    typeof access !== "string" ||
+    !access ||
+    typeof refresh !== "string" ||
+    !refresh ||
+    typeof expiresIn !== "number" ||
+    !Number.isFinite(expiresIn) ||
+    expiresIn <= 0
   ) {
     throw new Error(`Kimi token response missing fields: ${JSON.stringify(json)}`);
   }
-  return { access, refresh, expiresAt: Date.now() + expiresIn * 1000 - EXPIRY_MARGIN_MS };
+  return {
+    access,
+    refresh,
+    expiresAt: Date.now() + expiresIn * 1000 - EXPIRY_MARGIN_MS,
+  };
 }
 
 function sleep(ms: number): Promise<void> {
@@ -105,10 +111,7 @@ function sleep(ms: number): Promise<void> {
 
 /** Poll the device grant until the user authorizes, the code expires, or the
  * signal aborts. Honors slow_down back-pressure per RFC 8628. */
-export async function pollKimiDeviceAuthorization(
-  device: KimiDeviceAuthorization,
-  signal?: AbortSignal,
-): Promise<KimiCredential> {
+export async function pollKimiDeviceAuthorization(device: KimiDeviceAuthorization, signal?: AbortSignal): Promise<KimiCredential> {
   let interval = device.intervalSeconds;
   const deadline = Date.now() + device.expiresInSeconds * 1000;
   for (;;) {
@@ -117,7 +120,10 @@ export async function pollKimiDeviceAuthorization(
     if (Date.now() > deadline) throw new Error("Kimi device authorization expired. Please restart login.");
     const response = await fetch(`${oauthHost()}/api/oauth/token`, {
       method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        accept: "application/json",
+      },
       body: form({
         client_id: CLIENT_ID,
         device_code: device.deviceCode,
@@ -146,8 +152,15 @@ export async function pollKimiDeviceAuthorization(
 export async function refreshKimiCredential(credential: KimiCredential, signal?: AbortSignal): Promise<KimiCredential> {
   const response = await fetch(`${oauthHost()}/api/oauth/token`, {
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
-    body: form({ client_id: CLIENT_ID, refresh_token: credential.refresh, grant_type: "refresh_token" }),
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      accept: "application/json",
+    },
+    body: form({
+      client_id: CLIENT_ID,
+      refresh_token: credential.refresh,
+      grant_type: "refresh_token",
+    }),
     signal: requestSignal(signal),
   });
   if (!response.ok) {

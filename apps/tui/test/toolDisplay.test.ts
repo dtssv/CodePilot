@@ -2,16 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Row, ToolRow } from "../src/ui/state.js";
 import { initialState, reducer, rowKeys, settledCount } from "../src/ui/state.js";
-import {
-  bashCommand,
-  conclusionLines,
-  displayLines,
-  editDiff,
-  harnessResultPreview,
-  resultPreview,
-  toolLabel,
-  toolSubject,
-} from "../src/ui/toolDisplay.js";
+import { bashCommand, conclusionLines, displayLines, editDiff, harnessResultPreview, resultPreview, toolLabel, toolSubject } from "../src/ui/toolDisplay.js";
 import { detailLines, viewerTools } from "../src/ui/ToolViewer.js";
 import { textWidth, wrapLine } from "../src/ui/textWidth.js";
 import type { Event } from "@codepilot/core";
@@ -26,7 +17,13 @@ function tool(partial: Partial<ToolRow> & Pick<ToolRow, "id" | "name" | "categor
 }
 
 function run(events: Event[], busy = true) {
-  let s = initialState({ sessionId: "s1", cwd: "/w", model: "m", permissionMode: "ask", agentMode: "agent" });
+  let s = initialState({
+    sessionId: "s1",
+    cwd: "/w",
+    model: "m",
+    permissionMode: "ask",
+    agentMode: "agent",
+  });
   if (busy) s = reducer(s, { type: "set-busy", busy: true });
   for (const event of events) s = reducer(s, { type: "event", event });
   return s;
@@ -54,12 +51,7 @@ describe("toolDisplay", () => {
         }),
       ),
     ).toBe("look around");
-    const patch = [
-      "*** Begin Patch",
-      "*** Update File: src/a.ts",
-      "*** Add File: src/b.ts",
-      "*** End Patch",
-    ].join("\n");
+    const patch = ["*** Begin Patch", "*** Update File: src/a.ts", "*** Add File: src/b.ts", "*** End Patch"].join("\n");
     expect(
       toolLabel(
         tool({
@@ -77,7 +69,9 @@ describe("toolDisplay", () => {
           id: "4",
           name: "apply_patch",
           category: "edit",
-          input: { patch: "*** Begin Patch\n*** Add File: n.ts\n*** End Patch" },
+          input: {
+            patch: "*** Begin Patch\n*** Add File: n.ts\n*** End Patch",
+          },
           target: "+ n.ts",
         }),
       ),
@@ -85,8 +79,7 @@ describe("toolDisplay", () => {
   });
 
   it("labels non-delegating task-family tools by what they did", () => {
-    const label = (name: string, input: unknown) =>
-      toolLabel(tool({ id: name, name, category: "task", input }));
+    const label = (name: string, input: unknown) => toolLabel(tool({ id: name, name, category: "task", input }));
     expect(label("goal", { action: "status", status: "completed" })).toBe("Goal status");
     expect(label("goal", { action: "start", objective: "ship it" })).toBe("Start goal");
     expect(label("task_board", { action: "claim", id: "t1" })).toBe("Board task");
@@ -95,12 +88,9 @@ describe("toolDisplay", () => {
     expect(label("task", { action: "list" })).toBe("List subtasks");
     expect(label("task", { objective: "audit" })).toBe("Task");
 
-    const subject = (name: string, input: unknown, target = "") =>
-      toolSubject(tool({ id: name, name, category: "task", input, target }));
+    const subject = (name: string, input: unknown, target = "") => toolSubject(tool({ id: name, name, category: "task", input, target }));
     expect(subject("goal", { action: "status", reason: "tests pass" })).toBe("tests pass");
-    expect(subject("task_board", { action: "claim", id: "t1", title: "Board item" })).toBe(
-      "Board item",
-    );
+    expect(subject("task_board", { action: "claim", id: "t1", title: "Board item" })).toBe("Board item");
   });
 
   it("previews bash output and edit diffs", () => {
@@ -113,15 +103,17 @@ describe("toolDisplay", () => {
       target: "x",
     });
     // Tail semantics: test summaries and error trails live at the end of output.
-    expect(resultPreview(bash, 3)).toEqual({ lines: ["c", "d", "e"], hidden: 2, tone: "normal" });
+    expect(resultPreview(bash, 3)).toEqual({
+      lines: ["c", "d", "e"],
+      hidden: 2,
+      tone: "normal",
+    });
     const interrupted = tool({
       id: "i",
       name: "bash",
       category: "bash",
       status: "error",
-      resultText:
-        "[interrupted: the turn was cut off before this tool started running, so it had no effect. " +
-        "It is safe to re-issue the call.]",
+      resultText: "[interrupted: the turn was cut off before this tool started running, so it had no effect. " + "It is safe to re-issue the call.]",
       target: "x",
     });
     expect(resultPreview(interrupted)).toEqual({
@@ -156,7 +148,11 @@ describe("toolDisplay", () => {
       target: "x",
     });
     expect(displayLines(ok)).toEqual(["line one", "line two"]);
-    expect(resultPreview(ok)).toEqual({ lines: ["line one", "line two"], hidden: 0, tone: "normal" });
+    expect(resultPreview(ok)).toEqual({
+      lines: ["line one", "line two"],
+      hidden: 0,
+      tone: "normal",
+    });
     // A failure keeps its `[exit N]` summary — that one the user needs.
     const failed = tool({
       id: "b1",
@@ -168,17 +164,20 @@ describe("toolDisplay", () => {
     });
     expect(displayLines(failed)).toEqual(["[exit 1]", "boom"]);
     // Non-bash results are untouched even if they look similar.
-    expect(displayLines(tool({ id: "r", name: "read_file", category: "read", resultText: "exit_code: 0" }))).toEqual([
-      "exit_code: 0",
-    ]);
+    expect(
+      displayLines(
+        tool({
+          id: "r",
+          name: "read_file",
+          category: "read",
+          resultText: "exit_code: 0",
+        }),
+      ),
+    ).toEqual(["exit_code: 0"]);
   });
 
   it("flattens a JSON conclusion instead of printing braces and quoted keys", () => {
-    const fenced = [
-      "```json",
-      '{ "repo": "cursor-docs", "dimensions": [], "strongestIdeas": ["a", "b"] }',
-      "```",
-    ].join("\n");
+    const fenced = ["```json", '{ "repo": "cursor-docs", "dimensions": [], "strongestIdeas": ["a", "b"] }', "```"].join("\n");
     const lines = conclusionLines(fenced);
     expect(lines).toContain("repo: cursor-docs");
     expect(lines).toContain("dimensions: (empty)");
@@ -188,11 +187,7 @@ describe("toolDisplay", () => {
     expect(conclusionLines('{"a":1,"b":"x"}')).toEqual(["a: 1", "b: x"]);
     // Prose is left alone; a fenced JSON block inside it is expanded in place.
     expect(conclusionLines("Found it.")).toEqual(["Found it."]);
-    expect(conclusionLines(["### Findings", "```json", '{"gap":"no retry"}', "```", "Done."].join("\n"))).toEqual([
-      "### Findings",
-      "gap: no retry",
-      "Done.",
-    ]);
+    expect(conclusionLines(["### Findings", "```json", '{"gap":"no retry"}', "```", "Done."].join("\n"))).toEqual(["### Findings", "gap: no retry", "Done."]);
     expect(conclusionLines('{"a":1,"b":2,"c":3}', 2)).toEqual(["a: 1", "b: 2"]);
   });
 
@@ -230,8 +225,18 @@ describe("textWidth", () => {
 describe("reducer: user upsert + subagent", () => {
   it("upserts a user message with the same id", () => {
     const s = run([
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "go" }] },
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "go final" }] },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "go" }],
+      },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "go final" }],
+      },
     ]);
     expect(s.rows.filter((r) => r.kind === "user")).toHaveLength(1);
     expect(s.rows[0]).toMatchObject({ kind: "user", text: "go final" });
@@ -239,44 +244,87 @@ describe("reducer: user upsert + subagent", () => {
 
   it("nests sub-agent steps under the parent task, including out-of-order results", () => {
     const s = run([
-      { type: "tool_call", id: "c2", name: "task", input: { objective: "SUBTASK", agent_type: "explore" } },
-      { type: "subagent", parentToolCallId: "c2", index: 0, objective: "SUBTASK", state: "running", sessionId: "sub_1", runSeq: 1 },
       {
-        type: "subagent",
-        parentToolCallId: "c2",
-        index: 0,
-        objective: "SUBTASK",
-        event: { type: "tool_result", toolCallId: "s3", name: "bash", content: "unknown tool: bash", isError: true },
+        type: "tool_call",
+        id: "c2",
+        name: "task",
+        input: { objective: "SUBTASK", agent_type: "explore" },
       },
       {
         type: "subagent",
         parentToolCallId: "c2",
         index: 0,
         objective: "SUBTASK",
-        event: { type: "tool_call", id: "s3", name: "bash", input: { command: "wc -l README.md" } },
+        state: "running",
+        sessionId: "sub_1",
+        runSeq: 1,
       },
       {
         type: "subagent",
         parentToolCallId: "c2",
         index: 0,
         objective: "SUBTASK",
-        event: { type: "message_delta", messageId: "m", delta: { type: "text", text: "Found " } },
+        event: {
+          type: "tool_result",
+          toolCallId: "s3",
+          name: "bash",
+          content: "unknown tool: bash",
+          isError: true,
+        },
       },
       {
         type: "subagent",
         parentToolCallId: "c2",
         index: 0,
         objective: "SUBTASK",
-        event: { type: "message_delta", messageId: "m", delta: { type: "text", text: "it." } },
+        event: {
+          type: "tool_call",
+          id: "s3",
+          name: "bash",
+          input: { command: "wc -l README.md" },
+        },
       },
       {
         type: "subagent",
         parentToolCallId: "c2",
         index: 0,
         objective: "SUBTASK",
-        event: { type: "message", id: "m", role: "assistant", content: [{ type: "text", text: "Found it." }] },
+        event: {
+          type: "message_delta",
+          messageId: "m",
+          delta: { type: "text", text: "Found " },
+        },
       },
-      { type: "subagent", parentToolCallId: "c2", index: 0, objective: "SUBTASK", state: "ok" },
+      {
+        type: "subagent",
+        parentToolCallId: "c2",
+        index: 0,
+        objective: "SUBTASK",
+        event: {
+          type: "message_delta",
+          messageId: "m",
+          delta: { type: "text", text: "it." },
+        },
+      },
+      {
+        type: "subagent",
+        parentToolCallId: "c2",
+        index: 0,
+        objective: "SUBTASK",
+        event: {
+          type: "message",
+          id: "m",
+          role: "assistant",
+          content: [{ type: "text", text: "Found it." }],
+        },
+      },
+      {
+        type: "subagent",
+        parentToolCallId: "c2",
+        index: 0,
+        objective: "SUBTASK",
+        state: "ok",
+      },
     ]);
     const task = s.rows.find((r) => r.kind === "tool" && r.tool.id === "c2");
     expect(task?.kind).toBe("tool");
@@ -287,19 +335,35 @@ describe("reducer: user upsert + subagent", () => {
     expect(run0.objective).toBe("SUBTASK");
     expect(run0.text).toBe("Found it.");
     expect(run0.steps).toHaveLength(1);
-    expect(run0.steps[0]).toMatchObject({ id: "s3", status: "error", target: "wc -l README.md" });
+    expect(run0.steps[0]).toMatchObject({
+      id: "s3",
+      status: "error",
+      target: "wc -l README.md",
+    });
   });
 
   it("holds the trailing user bubble and streaming rows out of the settled prefix", () => {
     const streaming = run([
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "go" }] },
-      { type: "message_delta", messageId: "a1", delta: { type: "text", text: "hi" } },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "go" }],
+      },
+      {
+        type: "message_delta",
+        messageId: "a1",
+        delta: { type: "text", text: "hi" },
+      },
     ]);
     expect(settledCount(streaming.rows, true)).toBe(1);
     expect(rowKeys(streaming.rows)[0]).toBe("u:u1");
     const idle: Row[] = [
       { kind: "user", id: "u1", text: "go" },
-      { kind: "assistant", msg: { id: "a1", role: "assistant", text: "hi", streaming: false } },
+      {
+        kind: "assistant",
+        msg: { id: "a1", role: "assistant", text: "hi", streaming: false },
+      },
     ];
     expect(settledCount(idle, false)).toBe(2);
   });
@@ -321,7 +385,16 @@ describe("ToolViewer", () => {
               index: 0,
               objective: "SUBTASK",
               state: "ok",
-              steps: [tool({ id: "s1", name: "ls", category: "list", target: ".", resultText: "- a", status: "ok" })],
+              steps: [
+                tool({
+                  id: "s1",
+                  name: "ls",
+                  category: "list",
+                  target: ".",
+                  resultText: "- a",
+                  status: "ok",
+                }),
+              ],
               text: "Found a.",
             },
           ],

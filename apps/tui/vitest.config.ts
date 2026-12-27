@@ -14,11 +14,7 @@ export default defineConfig({
       reporter: ["text", "lcov", "html", "json-summary"],
       reportsDirectory: "./coverage",
       include: ["src/**/*.ts", "src/**/*.tsx"],
-      exclude: [
-        "src/**/*.test.ts",
-        "src/**/*.test.tsx",
-        "src/**/index.ts",
-      ],
+      exclude: ["src/**/*.test.ts", "src/**/*.test.tsx", "src/**/index.ts"],
       // Calibrated to a green CI run, where the Ink suites are skipped:
       // lines/statements 29.46, functions 48.71. The per-file ratchet owns
       // upward movement.

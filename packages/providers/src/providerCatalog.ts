@@ -1,38 +1,16 @@
 // Provider catalog: vendor templates (GitHub JSON + daily cache), selectable
 // model listing, user-config persistence, and apiKey redaction for clients.
 
-import { readFileSync } from "node:fs";
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
 import { bedrockRegion } from "./sessionProviders.js";
 import type { ProviderName } from "@codepilot/contracts/provider.js";
 import { providerCatalogAuth } from "./providerPorts.js";
-import {
-  type ModelCapabilities,
-  type ModelModality,
-  type ProviderPreset,
-  type ProvidersConfig,
-} from "./schemaModels.js";
-import {
-  DEFAULT_MODEL_CONTEXT_WINDOW,
-  DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
-} from "@codepilot/contracts/modelCapabilities.js";
-import { getUserConfigPath } from "@codepilot/paths/configPaths.js";
-import {
-  resolveModelAlias,
-  useProvider,
-  type ProviderSwitchedConfig,
-} from "./activeProvider.js";
-import {
-  findProviderIdForFlat,
-  resolveConfiguredModelCapabilities,
-} from "./activeProvider.js";
+import { type ModelCapabilities, type ModelModality } from "./schemaModels.js";
+import { DEFAULT_MODEL_MAX_OUTPUT_TOKENS } from "@codepilot/contracts/modelCapabilities.js";
+import { resolveModelAlias, useProvider, type ProviderSwitchedConfig } from "./activeProvider.js";
+import { findProviderIdForFlat, resolveConfiguredModelCapabilities } from "./activeProvider.js";
 import type { RemoteModelInfo, SelectableModel } from "./providerTemplates.js";
-import { loadCatalogDocument } from "./remoteCatalog.js";
-// Static import required: Bun --compile drops nested dynamic import() modules.
-import { decryptSecretFields, encryptSecretFields } from "@codepilot/trust/secretCrypto.js";
+import { listLocalRuntimeModels } from "./localDiscovery.js";
 import { validateVirtualModel, VIRTUAL_MODEL_PREFIX, type VirtualModelDef } from "./virtualModels.js";
 
 export { findProviderIdForFlat, resolveConfiguredModelCapabilities };
@@ -54,9 +32,7 @@ const SYNTHETIC_ACTIVE_ID = "_active";
  * `config.model`, then `activeProvider`'s preset, then the first selectable
  * chat model from `providers`. Never invent a vendor default.
  */
-export function resolveDefaultModel(
-  config: CodepilotConfig | ProviderSwitchedConfig,
-): { model: string; providerId?: string } | undefined {
+export function resolveDefaultModel(config: CodepilotConfig | ProviderSwitchedConfig): { model: string; providerId?: string | undefined } | undefined {
   const extended = config as ProviderSwitchedConfig;
   if (config.model) {
     return {
@@ -65,8 +41,8 @@ export function resolveDefaultModel(
     };
   }
   const activeId =
-    typeof (extended as { activeProvider?: string }).activeProvider === "string"
-      ? (extended as { activeProvider?: string }).activeProvider
+    typeof (extended as { activeProvider?: string | undefined }).activeProvider === "string"
+      ? (extended as { activeProvider?: string | undefined }).activeProvider
       : undefined;
   if (activeId && extended.providers?.[activeId]) {
     const preset = extended.providers[activeId]!;
@@ -80,7 +56,11 @@ export function resolveDefaultModel(
 
 /** List every (providerId, model) pair the UI/CLI can switch to. */
 import { clampContextWindow } from "./providerRedact.js";
-export { redactApiKey, redactProviderPreset, clampContextWindow } from "./providerRedact.js";
+export {
+  redactApiKey,
+  redactProviderPreset,
+  clampContextWindow,
+} from "./providerRedact.js";
 export {
   BUNDLED_PROVIDER_TEMPLATES,
   PROVIDER_TEMPLATES,
@@ -100,23 +80,20 @@ export {
   upsertUserProvider,
   writeUserConfigFile,
 } from "./providerUserConfig.js";
+export {
+  discoverLocalRuntimes,
+  persistDiscoveredLocalRuntimes,
+} from "./localDiscovery.js";
 export type { UserConfigFile } from "./providerUserConfig.js";
 
 export type { RedactedProviderPreset } from "./providerRedact.js";
 
-export function listSelectableModels(
-  config: CodepilotConfig | ProviderSwitchedConfig,
-): SelectableModel[] {
+export function listSelectableModels(config: CodepilotConfig | ProviderSwitchedConfig): SelectableModel[] {
   const extended = config as ProviderSwitchedConfig;
   const out: SelectableModel[] = [];
   const seen = new Set<string>();
 
-  const push = (
-    providerId: string,
-    providerLabel: string,
-    model: string,
-    kind: "chat" | "small" = "chat",
-  ): void => {
+  const push = (providerId: string, providerLabel: string, model: string, kind: "chat" | "small" = "chat"): void => {
     const id = `${providerId}/${model}`;
     if (seen.has(id)) return;
     seen.add(id);
@@ -132,48 +109,36 @@ export function listSelectableModels(
     if (preset.smallModel) models.add(preset.smallModel);
     if (models.size === 0 && preset.model) models.add(preset.model);
     for (const m of models) {
-      const kind =
-        preset.smallModel && m === preset.smallModel && m !== preset.model
-          ? "small"
-          : "chat";
+      const kind = preset.smallModel && m === preset.smallModel && m !== preset.model ? "small" : "chat";
       push(id, label, m, kind);
     }
   }
 
- // Flat top-level config as a synthetic preset when it isn't already covered.
+  // Flat top-level config as a synthetic preset when it isn't already covered.
   if (config.model) {
     const flatId = findProviderIdForFlat(extended) ?? SYNTHETIC_ACTIVE_ID;
-    const label =
-      flatId === SYNTHETIC_ACTIVE_ID
-        ? "Active"
-        : (providers[flatId]?.displayName ?? flatId);
+    const label = flatId === SYNTHETIC_ACTIVE_ID ? "Active" : (providers[flatId]?.displayName ?? flatId);
     push(flatId, label, config.model, "chat");
   }
   if (config.smallModel && config.smallModel !== config.model) {
     const flatId = findProviderIdForFlat(extended) ?? SYNTHETIC_ACTIVE_ID;
-    const label =
-      flatId === SYNTHETIC_ACTIVE_ID
-        ? "Active"
-        : (providers[flatId]?.displayName ?? flatId);
+    const label = flatId === SYNTHETIC_ACTIVE_ID ? "Active" : (providers[flatId]?.displayName ?? flatId);
     push(flatId, label, config.smallModel, "small");
   }
 
- // Aliases as selectable chat models under the active provider.
+  // Aliases as selectable chat models under the active provider.
   const aliases = extended.models?.aliases ?? {};
   const activeId = findProviderIdForFlat(extended) ?? SYNTHETIC_ACTIVE_ID;
-  const activeLabel =
-    activeId === SYNTHETIC_ACTIVE_ID
-      ? "Active"
-      : (providers[activeId]?.displayName ?? activeId);
+  const activeLabel = activeId === SYNTHETIC_ACTIVE_ID ? "Active" : (providers[activeId]?.displayName ?? activeId);
   for (const [alias, target] of Object.entries(aliases)) {
     push(activeId, activeLabel, alias, "chat");
     push(activeId, activeLabel, target, "chat");
   }
 
- // Virtual models list under the provider hosting their default route — the
- // same-provider routing contract makes it owner of every dispatch target.
- // Invalid definitions never become rows the picker can only fail to select.
-  const virtuals = (config as { virtualModels?: Record<string, VirtualModelDef> }).virtualModels ?? {};
+  // Virtual models list under the provider hosting their default route — the
+  // same-provider routing contract makes it owner of every dispatch target.
+  // Invalid definitions never become rows the picker can only fail to select.
+  const virtuals = (config as { virtualModels?: Record<string, VirtualModelDef> | undefined }).virtualModels ?? {};
   for (const [name, def] of Object.entries(virtuals)) {
     if (validateVirtualModel(name, def) !== null) continue;
     let hostId: string | undefined;
@@ -246,12 +211,7 @@ export function parseModalities(raw: unknown): ModelModality[] | undefined {
 
 /** Parse one `/models` data entry into RemoteModelInfo. */
 export function parseRemoteModelEntry(raw: Record<string, unknown>): RemoteModelInfo | undefined {
-  const id =
-    typeof raw.id === "string" && raw.id.trim()
-      ? raw.id.trim()
-      : typeof raw.name === "string" && raw.name.trim()
-        ? raw.name.trim()
-        : undefined;
+  const id = typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : undefined;
   if (!id) return undefined;
 
   const contextWindowMax =
@@ -263,15 +223,12 @@ export function parseRemoteModelEntry(raw: Record<string, unknown>): RemoteModel
     nestedNumber(raw, "limits", "context_window") ??
     nestedNumber(raw, "limits", "max_context_tokens") ??
     nestedNumber(raw, "meta", "context_length") ??
- // Anthropic-style / some gateways
+    // Anthropic-style / some gateways
     asPositiveInt(raw.max_input_tokens) ??
     undefined;
 
   const maxOutputTokens =
-    asPositiveInt(raw.max_output_tokens) ??
-    asPositiveInt(raw.max_completion_tokens) ??
-    nestedNumber(raw, "limits", "max_output_tokens") ??
-    undefined;
+    asPositiveInt(raw.max_output_tokens) ?? asPositiveInt(raw.max_completion_tokens) ?? nestedNumber(raw, "limits", "max_output_tokens") ?? undefined;
 
   const modalities =
     parseModalities(raw.modalities) ??
@@ -300,47 +257,34 @@ export function parseRemoteModelEntry(raw: Record<string, unknown>): RemoteModel
 /**
  * Build effective model capabilities from `/models` (and optional prior edits).
  * Provider max is only set when the gateway reports it — we do not invent one
- * from a local model table. User budget defaults to 200k when unknown.
+ * from a local model table. When neither source states a window, it stays unset.
  */
 export function resolveModelCapabilities(
-  modelId: string,
+  _modelId: string,
   remote?: Pick<RemoteModelInfo, "contextWindowMax" | "modalities" | "maxOutputTokens">,
   existing?: ModelCapabilities,
 ): ModelCapabilities {
   const max = remote?.contextWindowMax ?? existing?.contextWindowMax;
-  let contextWindow =
-    existing?.contextWindow ?? DEFAULT_MODEL_CONTEXT_WINDOW;
+  let contextWindow = existing?.contextWindow;
   if (max !== undefined) {
     // First-time with a reported max: start at the provider ceiling.
     if (existing?.contextWindow === undefined && remote?.contextWindowMax !== undefined) {
       contextWindow = max;
-    } else {
+    } else if (contextWindow !== undefined) {
       contextWindow = clampContextWindow(contextWindow, max);
     }
   }
   // Modalities: prior user edit → live `/models` probe → text-only default.
   // No static vendor catalog — new models/providers need not edit core.
-  const modalities: ModelModality[] =
-    existing?.modalities?.length
-      ? existing.modalities
-      : remote?.modalities?.length
-        ? remote.modalities
-        : ["text"];
-  const normalized = modalities.includes("text")
-    ? modalities
-    : (["text", ...modalities] as ModelModality[]);
-  const maxOutputTokens =
-    remote?.maxOutputTokens ??
-    existing?.maxOutputTokens ??
-    DEFAULT_MODEL_MAX_OUTPUT_TOKENS;
+  const modalities: ModelModality[] = existing?.modalities?.length ? existing.modalities : remote?.modalities?.length ? remote.modalities : ["text"];
+  const normalized = modalities.includes("text") ? modalities : (["text", ...modalities] as ModelModality[]);
+  const maxOutputTokens = remote?.maxOutputTokens ?? existing?.maxOutputTokens ?? DEFAULT_MODEL_MAX_OUTPUT_TOKENS;
   return {
     ...(max !== undefined ? { contextWindowMax: max } : {}),
-    contextWindow,
+    ...(contextWindow !== undefined ? { contextWindow } : {}),
     modalities: normalized,
     maxOutputTokens,
-    ...(existing?.reasoningEffortChoices?.length
-      ? { reasoningEffortChoices: existing.reasoningEffortChoices }
-      : {}),
+    ...(existing?.reasoningEffortChoices?.length ? { reasoningEffortChoices: existing.reasoningEffortChoices } : {}),
     ...(existing?.truncationPolicy ? { truncationPolicy: existing.truncationPolicy } : {}),
     ...(existing?.retryBudget ? { retryBudget: existing.retryBudget } : {}),
     ...(existing?.autoCompactScope ? { autoCompactScope: existing.autoCompactScope } : {}),
@@ -349,10 +293,7 @@ export function resolveModelCapabilities(
 }
 
 /** True when `window` equals some entry in any provider's modelCapabilities. */
-function contextWindowMirroredInCaps(
-  cfg: ProviderSwitchedConfig,
-  window: number | undefined,
-): boolean {
+function contextWindowMirroredInCaps(cfg: ProviderSwitchedConfig, window: number | undefined): boolean {
   if (typeof window !== "number") return false;
   for (const preset of Object.values(cfg.providers ?? {})) {
     for (const caps of Object.values(preset.modelCapabilities ?? {})) {
@@ -367,7 +308,7 @@ export function applyProviderAndModel(
   config: CodepilotConfig,
   providerId: string | undefined,
   model: string,
-): { config: CodepilotConfig; providerId?: string; model: string } {
+): { config: CodepilotConfig; providerId?: string | undefined; model: string } {
   let next = { ...config };
   let resolvedProviderId = providerId;
   if (providerId && providerId !== SYNTHETIC_ACTIVE_ID) {
@@ -378,13 +319,11 @@ export function applyProviderAndModel(
   const withModel = { ...next, model };
   const resolved = resolveModelAlias(withModel) ?? model;
   const extended = withModel as ProviderSwitchedConfig;
-  const caps =
-    (resolvedProviderId &&
-      extended.providers?.[resolvedProviderId]?.modelCapabilities?.[resolved]) ||
-    undefined;
+  const caps = (resolvedProviderId && extended.providers?.[resolvedProviderId]?.modelCapabilities?.[resolved]) || undefined;
   const out: CodepilotConfig = { ...withModel, model: resolved };
   if (caps) {
-    out.contextWindow = caps.contextWindow;
+    if (caps.contextWindow !== undefined) out.contextWindow = caps.contextWindow;
+    else if (contextWindowMirroredInCaps(extended, config.contextWindow)) delete out.contextWindow;
     if (caps.maxOutputTokens !== undefined) {
       out.maxTokens = caps.maxOutputTokens;
     }
@@ -392,7 +331,7 @@ export function applyProviderAndModel(
     // Previous selection wrote another model's caps onto this config object.
     // Drop that peer window so gauges/compaction don't keep a stale budget;
     // keep a user/global contextWindow that isn't mirrored in any capability.
-    out.contextWindow = DEFAULT_MODEL_CONTEXT_WINDOW;
+    delete out.contextWindow;
   }
   return {
     config: out,
@@ -401,7 +340,6 @@ export function applyProviderAndModel(
   };
 }
 
-
 function modelIdFromPublisher(name: string): string | undefined {
   const idx = name.lastIndexOf("/models/");
   return idx >= 0 ? name.slice(idx + "/models/".length) : undefined;
@@ -409,10 +347,7 @@ function modelIdFromPublisher(name: string): string | undefined {
 
 /** Vertex publisher models (Anthropic or Google) via the regional Model
  * Garden API. Listing is dynamic; no model ids are bundled. */
-async function listVertexPublisherModels(
-  baseURL: string,
-  apiKey?: string,
-): Promise<RemoteModelInfo[]> {
+async function listVertexPublisherModels(baseURL: string, apiKey?: string): Promise<RemoteModelInfo[]> {
   const token = await providerCatalogAuth().resolveVertexAccessToken(apiKey);
   const url = `${baseURL}${baseURL.includes("?") ? "&" : "?"}pageSize=200`;
   const res = await fetch(url, {
@@ -422,8 +357,8 @@ async function listVertexPublisherModels(
     throw new Error(`Vertex models HTTP ${res.status}: ${await res.text().catch(() => "")}`);
   }
   const body = (await res.json()) as {
-    publisherModels?: Array<{ name?: string }>;
-    models?: Array<{ name?: string }>;
+    publisherModels?: Array<{ name?: string | undefined }> | undefined;
+    models?: Array<{ name?: string | undefined }> | undefined;
   };
   const rows = body.publisherModels ?? body.models ?? [];
   return rows
@@ -435,23 +370,23 @@ async function listVertexPublisherModels(
 
 /** Bedrock foundation models via the control-plane ListFoundationModels API
  * (SigV4). Bedrock's API-key runtime does not cover management calls. */
-async function listBedrockModels(
-  baseURL?: string,
-  apiKey?: string,
-): Promise<RemoteModelInfo[]> {
+async function listBedrockModels(baseURL?: string, apiKey?: string): Promise<RemoteModelInfo[]> {
   const region = bedrockRegion(baseURL);
-  const runtimeBase =
-    baseURL ??
-    (region ? `https://bedrock-runtime.${region}.amazonaws.com/openai/v1` : undefined);
+  const runtimeBase = baseURL ?? (region ? `https://bedrock-runtime.${region}.amazonaws.com/openai/v1` : undefined);
   // If the caller supplied a Bedrock API key, try the runtime's
   // OpenAI-compatible `/models` first; otherwise use the signed control plane.
   if (apiKey && runtimeBase) {
     try {
       const res = await fetch(`${runtimeBase.replace(/\/+$/, "")}/models`, {
-        headers: { authorization: `Bearer ${apiKey}`, accept: "application/json" },
+        headers: {
+          authorization: `Bearer ${apiKey}`,
+          accept: "application/json",
+        },
       });
       if (res.ok) {
-        const body = (await res.json()) as { data?: Array<Record<string, unknown>> };
+        const body = (await res.json()) as {
+          data?: Array<Record<string, unknown>> | undefined;
+        };
         if (body.data?.length) {
           return body.data
             .map((m) => parseRemoteModelEntry(m))
@@ -464,19 +399,21 @@ async function listBedrockModels(
     }
   }
   if (!region) throw new Error("Bedrock: set baseURL or AWS_REGION to list models");
-  const signedFetch = providerCatalogAuth().createBedrockSignedFetch({ region, service: "bedrock" });
-  const res = await signedFetch(
-    `https://bedrock.${region}.amazonaws.com/foundation-models?byOutputModality=TEXT`,
-    { headers: { accept: "application/json" } },
-  );
+  const signedFetch = providerCatalogAuth().createBedrockSignedFetch({
+    region,
+    service: "bedrock",
+  });
+  const res = await signedFetch(`https://bedrock.${region}.amazonaws.com/foundation-models?byOutputModality=TEXT`, { headers: { accept: "application/json" } });
   if (!res.ok) {
     throw new Error(`Bedrock models HTTP ${res.status}: ${await res.text().catch(() => "")}`);
   }
   const body = (await res.json()) as {
-    modelSummaries?: Array<{
-      modelId?: string;
-      outputModalities?: string[];
-    }>;
+    modelSummaries?:
+      | Array<{
+          modelId?: string | undefined;
+          outputModalities?: string[] | undefined;
+        }>
+      | undefined;
   };
   return (body.modelSummaries ?? [])
     .filter((m) => m.modelId && (!m.outputModalities || m.outputModalities.includes("TEXT")))
@@ -491,10 +428,10 @@ async function listBedrockModels(
  */
 export async function listRemoteModels(opts: {
   provider: ProviderName;
-  baseURL?: string;
-  apiKey?: string;
+  baseURL?: string | undefined;
+  apiKey?: string | undefined;
   /** Extra request headers (gateway auth / proxies). */
-  headers?: Record<string, string>;
+  headers?: Record<string, string> | undefined;
 }): Promise<RemoteModelInfo[]> {
   const provider = opts.provider;
   const apiKey = opts.apiKey?.trim();
@@ -523,7 +460,9 @@ export async function listRemoteModels(opts: {
     if (!res.ok) {
       throw new Error(`Copilot models HTTP ${res.status}: ${await res.text().catch(() => "")}`);
     }
-    const body = (await res.json()) as { data?: Array<Record<string, unknown>> };
+    const body = (await res.json()) as {
+      data?: Array<Record<string, unknown>> | undefined;
+    };
     return (body.data ?? [])
       .map((m) => parseRemoteModelEntry(m))
       .filter((m): m is RemoteModelInfo => !!m)
@@ -542,10 +481,14 @@ export async function listRemoteModels(opts: {
   if (!apiKey && !local) {
     throw new Error("apiKey required to list models");
   }
+  if (opts.baseURL) {
+    const localModels = await listLocalRuntimeModels(opts.baseURL);
+    if (localModels) return localModels;
+  }
   if (provider === "anthropic") {
     if (!apiKey) throw new Error("apiKey required to list Anthropic models");
     const root = (opts.baseURL ?? "https://api.anthropic.com").replace(/\/+$/, "");
- // Official API is `/v1/models`; some proxies already include `/v1` in baseURL.
+    // Official API is `/v1/models`; some proxies already include `/v1` in baseURL.
     const url = /\/v1$/i.test(root) ? `${root}/models?limit=100` : `${root}/v1/models?limit=100`;
     const res = await fetch(url, {
       headers: {
@@ -557,22 +500,19 @@ export async function listRemoteModels(opts: {
     if (!res.ok) {
       throw new Error(`Anthropic models HTTP ${res.status}: ${await res.text().catch(() => "")}`);
     }
-    const body = (await res.json()) as { data?: Array<Record<string, unknown>> };
- // Leave context/modalities blank when the vendor omits them — do not invent
- // values from a local model table.
+    const body = (await res.json()) as {
+      data?: Array<Record<string, unknown>> | undefined;
+    };
+    // Leave context/modalities blank when the vendor omits them — do not invent
+    // values from a local model table.
     return (body.data ?? [])
       .map((m) => parseRemoteModelEntry(m))
       .filter((m): m is RemoteModelInfo => !!m)
       .sort((a, b) => a.id.localeCompare(b.id));
   }
   if (provider === "gemini") {
-    const root = (opts.baseURL ?? "https://generativelanguage.googleapis.com/v1beta").replace(
-      /\/+$/,
-      "",
-    );
-    const url = apiKey
-      ? `${root}/models?key=${encodeURIComponent(apiKey)}`
-      : `${root}/models`;
+    const root = (opts.baseURL ?? "https://generativelanguage.googleapis.com/v1beta").replace(/\/+$/, "");
+    const url = apiKey ? `${root}/models?key=${encodeURIComponent(apiKey)}` : `${root}/models`;
     const res = await fetch(url, {
       headers: { ...extraHeaders, Accept: "application/json" },
     });
@@ -580,7 +520,13 @@ export async function listRemoteModels(opts: {
       throw new Error(`Gemini models HTTP ${res.status}: ${await res.text().catch(() => "")}`);
     }
     const body = (await res.json()) as {
-      models?: Array<{ name?: string; inputTokenLimit?: number; outputTokenLimit?: number }>;
+      models?:
+        | Array<{
+            name?: string | undefined;
+            inputTokenLimit?: number | undefined;
+            outputTokenLimit?: number | undefined;
+          }>
+        | undefined;
     };
     return (body.models ?? [])
       .map((m) => {
@@ -599,7 +545,7 @@ export async function listRemoteModels(opts: {
       .filter((m): m is RemoteModelInfo => !!m)
       .sort((a, b) => a.id.localeCompare(b.id));
   }
- // openai-compatible (chat completions + responses share /models)
+  // openai-compatible (chat completions + responses share /models)
   const base = (opts.baseURL ?? "https://api.openai.com/v1").replace(/\/+$/, "");
   const url = `${base}/models`;
   const headers: Record<string, string> = {
@@ -611,17 +557,16 @@ export async function listRemoteModels(opts: {
   if (!res.ok) {
     throw new Error(`List models HTTP ${res.status}: ${await res.text().catch(() => "")}`);
   }
-  const body = (await res.json()) as { data?: Array<Record<string, unknown>> };
+  const body = (await res.json()) as {
+    data?: Array<Record<string, unknown>> | undefined;
+  };
   return (body.data ?? [])
     .map((m) => parseRemoteModelEntry(m))
     .filter((m): m is RemoteModelInfo => !!m)
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
-export function resolveModelTarget(
-  config: CodepilotConfig | ProviderSwitchedConfig,
-  target: string,
-): { model: string; providerId?: string } {
+export function resolveModelTarget(config: CodepilotConfig | ProviderSwitchedConfig, target: string): { model: string; providerId?: string | undefined } {
   const selectable = listSelectableModels(config);
   const byId = selectable.find((m) => m.id === target);
   if (byId) return { model: byId.model, providerId: byId.providerId };
@@ -629,12 +574,8 @@ export function resolveModelTarget(
   if (byModel.length === 1) {
     return { model: byModel[0]!.model, providerId: byModel[0]!.providerId };
   }
-  const providerIds = Object.keys(
-    (config as ProviderSwitchedConfig).providers ?? {},
-  );
-  const matched = providerIds
-    .filter((pid) => target.startsWith(`${pid}/`))
-    .sort((a, b) => b.length - a.length)[0];
+  const providerIds = Object.keys((config as ProviderSwitchedConfig).providers ?? {});
+  const matched = providerIds.filter((pid) => target.startsWith(`${pid}/`)).sort((a, b) => b.length - a.length)[0];
   if (matched) {
     return { providerId: matched, model: target.slice(matched.length + 1) };
   }

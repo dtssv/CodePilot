@@ -11,17 +11,8 @@ import type { Codepilot } from "../state/useCodepilot.js";
  */
 const AUTO_OPEN_MAX = 3;
 
-export function EmbeddedFiles({
-  cp,
-  onOpenFile,
-}: {
-  cp: Codepilot;
-  onOpenFile(path: string): void;
-}): React.ReactElement | null {
-  const files = useMemo(
-    () => sessionTouchedFiles(cp.state.touchedFiles, cp.state.rows),
-    [cp.state.touchedFiles, cp.state.rows],
-  );
+export function EmbeddedFiles({ cp, onOpenFile }: { cp: Codepilot; onOpenFile(path: string): void }): React.ReactElement | null {
+  const files = useMemo(() => sessionTouchedFiles(cp.state.touchedFiles, cp.state.rows), [cp.state.touchedFiles, cp.state.rows]);
   // `null` = follow the default (open while the list is short); a click pins it.
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
   const open = userOpen ?? files.length <= AUTO_OPEN_MAX;
@@ -63,17 +54,11 @@ export function EmbeddedFiles({
                   className="flex w-full items-center gap-2 px-2 py-1 text-left transition-colors hover:bg-[var(--color-surface-hover)]"
                 >
                   <FileIcon className="h-3.5 w-3.5 shrink-0 text-[var(--color-ink-faint)]" />
-                  <span className="min-w-0 shrink-0 truncate font-mono text-[12px] text-[var(--color-ink)]">
-                    {name}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--color-ink-faint)]">
-                    {f.path}
-                  </span>
+                  <span className="min-w-0 shrink-0 truncate font-mono text-[12px] text-[var(--color-ink)]">{name}</span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--color-ink-faint)]">{f.path}</span>
                   <span className="ml-auto shrink-0 font-mono text-[11px]">
                     {f.added > 0 && <span className="text-[var(--color-add)]">+{f.added}</span>}
-                    {f.removed > 0 && (
-                      <span className="ml-1 text-[var(--color-remove)]">−{f.removed}</span>
-                    )}
+                    {f.removed > 0 && <span className="ml-1 text-[var(--color-remove)]">−{f.removed}</span>}
                   </span>
                 </button>
               </li>

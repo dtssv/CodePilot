@@ -33,8 +33,7 @@ export interface DomFind {
 /** Nearest scrollable ancestor of `node`. Stops at <body>: the window never
  * scrolls in these layouts, each panel owns its own scroll container. */
 function scrollParentOf(node: Node | null): HTMLElement | null {
-  let el: HTMLElement | null =
-    node instanceof Element ? (node as HTMLElement) : (node?.parentElement ?? null);
+  let el: HTMLElement | null = node instanceof Element ? (node as HTMLElement) : (node?.parentElement ?? null);
   for (; el; el = el.parentElement) {
     if (el === document.body || el === document.documentElement) return null;
     const style = getComputedStyle(el);
@@ -65,10 +64,7 @@ function paint(ranges: Range[], active: Range | undefined): void {
 
 /** Find state for `rootRef`. Recomputed when the query changes and whenever the
  * subtree mutates (streaming answers, file content arriving). */
-export function useDomFind(
-  rootRef: React.RefObject<HTMLElement | null>,
-  opts: { open: boolean },
-): DomFind {
+export function useDomFind(rootRef: React.RefObject<HTMLElement | null>, opts: { open: boolean }): DomFind {
   const [query, setQueryState] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [index, setIndex] = useState(0);
@@ -85,7 +81,10 @@ export function useDomFind(
       setIndex(0);
       return;
     }
-    const found = collectRanges(root, query, { caseSensitive, limit: MAX_RANGES });
+    const found = collectRanges(root, query, {
+      caseSensitive,
+      limit: MAX_RANGES,
+    });
     ranges.current = found.ranges;
     setTotal(found.ranges.length);
     setTruncated(found.truncated);
@@ -112,7 +111,11 @@ export function useDomFind(
         recompute();
       }, 200);
     });
-    observer.observe(root, { childList: true, subtree: true, characterData: true });
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
     return () => {
       observer.disconnect();
       if (timer) window.clearTimeout(timer);
@@ -143,7 +146,7 @@ export function useDomFind(
   useLayoutEffect(() => {
     if (!opts.open || !active) return;
     revealRange(active);
-  }, [active, index, opts.open, rootRef, total]);
+  }, [active, opts.open]);
 
   const setQuery = useCallback((next: string) => {
     setQueryState(next);

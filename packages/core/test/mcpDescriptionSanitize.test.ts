@@ -5,7 +5,7 @@
 // privilege description channel and to descriptions nested in input schemas.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { McpToolDescriptor } from "@codepilot/mcp/mcp-types.js";
+import type { McpToolDescriptor } from "@codepilot/mcp/mcpTypes.js";
 import { sanitizeMcpSchemaDescriptions } from "@codepilot/mcp/mcpResultSanitize.js";
 
 const TAG_A = "\u{E0041}"; // Unicode Tag 'A' — invisible, smuggles text
@@ -35,13 +35,13 @@ const { acquireMock } = vi.hoisted(() => ({
   acquireMock: vi.fn(),
 }));
 
-vi.mock("@codepilot/mcp/mcp-pool.js", () => ({
+vi.mock("@codepilot/mcp/mcpPool.js", () => ({
   acquireSharedMcp: acquireMock,
   releaseSharedMcp: async () => {},
 }));
 
-import { startMcp, type SessionMcpHost } from "../src/mcp/sessionBind.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { startMcp, type SessionMcpHost } from "@codepilot/session/mcp/sessionBind.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
 
 describe("MCP tool description sanitization", () => {
@@ -66,15 +66,13 @@ describe("MCP tool description sanitization", () => {
     const host = {
       config,
       cwd: "/w",
-      withToolRegistry: <T,>(fn: (r: ToolRegistry) => T) => fn(registry),
+      withToolRegistry: <T>(fn: (r: ToolRegistry) => T) => fn(registry),
     } as SessionMcpHost;
     await startMcp(host);
   }
 
   function find(originalName: string) {
-    return registry
-      .all()
-      .find((t) => t.source === "mcp" && t.mcpMeta?.toolName === originalName);
+    return registry.all().find((t) => t.source === "mcp" && t.mcpMeta?.toolName === originalName);
   }
 
   it("strips hidden Unicode from the registered tool description", async () => {
@@ -95,7 +93,11 @@ describe("MCP tool description sanitization", () => {
     const schema = {
       type: "object",
       properties: {
-        path: { type: "string", description: `the path${TAG_A}`, default: "/tmp" },
+        path: {
+          type: "string",
+          description: `the path${TAG_A}`,
+          default: "/tmp",
+        },
         nested: { items: [{ description: `deep${ZWSP}` }] },
       },
       required: ["path"],
@@ -108,7 +110,10 @@ describe("MCP tool description sanitization", () => {
   });
 
   it("returns clean schemas by identity (no allocation churn)", () => {
-    const schema = { type: "object", properties: { a: { description: "fine" } } };
+    const schema = {
+      type: "object",
+      properties: { a: { description: "fine" } },
+    };
     expect(sanitizeMcpSchemaDescriptions(schema)).toBe(schema);
   });
 });

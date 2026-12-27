@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noArrayIndexKey: positional rendered rows have no stable id; index preserves display order
 /**
  * Ctrl+O detail viewer: every tool call of the session in a list, and for the
  * selected one its full command/input, full output and — for sub-agent calls —
@@ -5,24 +6,17 @@
  * the terminal width so the overlay's height is exact and always shorter than
  * the terminal (Ink reprints the whole screen otherwise).
  */
-import React from "react";
+
 import { Box, useInput } from "ink";
+import React from "react";
+import { t } from "../i18n.js";
+import { editInExternalEditor } from "./externalEditor.js";
+import { isEscape } from "./keys.js";
 import { Text } from "./safeText.js";
 import type { Row, SubagentRun, ToolRow } from "./state.js";
-import { color, formatDuration, glyph } from "./theme.js";
-import { isEscape } from "./keys.js";
-import { editInExternalEditor } from "./externalEditor.js";
 import { truncateToWidth, wrapLine } from "./textWidth.js";
-import {
-  agentType,
-  bashCommand,
-  conclusionLines,
-  displayLines,
-  harnessResultPreview,
-  outputLines,
-  toolLabel,
-  toolSubject,
-} from "./toolDisplay.js";
+import { color, formatDuration, glyph } from "./theme.js";
+import { agentType, bashCommand, conclusionLines, displayLines, harnessResultPreview, toolLabel, toolSubject } from "./toolDisplay.js";
 
 export interface ViewLine {
   text: string;
@@ -68,7 +62,11 @@ function runLines(out: ViewLine[], run: SubagentRun, width: number): void {
   const seq = run.runSeq ?? run.index + 1;
   const state = run.state === "running" ? color.accent : run.state === "ok" ? color.add : color.remove;
   out.push({ text: "" });
-  out.push({ text: `◇ Sub-agent #${seq} · ${run.state}${run.background ? " · background" : ""}`, color: state, bold: true });
+  out.push({
+    text: `◇ Sub-agent #${seq} · ${run.state}${run.background ? " · background" : ""}`,
+    color: state,
+    bold: true,
+  });
   pushWrapped(out, run.objective, width, { color: color.faint }, "  ");
   if (run.sessionId) out.push({ text: `  session ${run.sessionId}`, color: color.faint });
   for (const step of run.steps) {
@@ -80,7 +78,11 @@ function runLines(out: ViewLine[], run: SubagentRun, width: number): void {
     pushWrapped(out, `${mark} ${toolLabel(step)}${subject ? `  ${subject}` : ""}${took ? `  (${took})` : ""}`, width, { color: tone }, "  ");
     const res = displayLines(step);
     for (const l of res.slice(0, 30)) pushWrapped(out, l, width, { color: step.status === "error" ? color.remove : undefined }, "    ");
-    if (res.length > 30) out.push({ text: `    … ${res.length - 30} more lines`, color: color.faint });
+    if (res.length > 30)
+      out.push({
+        text: `    … ${res.length - 30} more lines`,
+        color: color.faint,
+      });
   }
   if (run.text) {
     out.push({ text: "" });
@@ -96,14 +98,25 @@ export function detailLines(tool: ToolRow, width: number): ViewLine[] {
   const kind = agentType(tool);
   const took = duration(tool);
   const st = statusWord(tool.status);
-  out.push({ text: `${toolLabel(tool)}${kind ? ` · ${kind}` : ""}`, bold: true });
-  out.push({ text: `${st.text}${took ? ` in ${took}` : ""} · ${tool.name} · ${tool.id}`, color: st.color });
+  out.push({
+    text: `${toolLabel(tool)}${kind ? ` · ${kind}` : ""}`,
+    bold: true,
+  });
+  out.push({
+    text: `${st.text}${took ? ` in ${took}` : ""} · ${tool.name} · ${tool.id}`,
+    color: st.color,
+  });
   out.push({ text: "" });
 
   const command = tool.category === "bash" ? bashCommand(tool) : undefined;
   if (command !== undefined) {
     out.push({ text: "Command", bold: true });
-    command.replace(/\n+$/, "").split("\n").forEach((l, i) => pushWrapped(out, `${i === 0 ? "$ " : "  "}${l}`, width, { color: color.info }, "  "));
+    command
+      .replace(/\n+$/, "")
+      .split("\n")
+      .forEach((l, i) => {
+        pushWrapped(out, `${i === 0 ? "$ " : "  "}${l}`, width, { color: color.info }, "  ");
+      });
     const rest = { ...(tool.input as Record<string, unknown>) };
     delete rest.command;
     delete rest.cmd;
@@ -119,28 +132,37 @@ export function detailLines(tool: ToolRow, width: number): ViewLine[] {
   for (const run of tool.subagents ?? []) runLines(out, run, width);
 
   out.push({ text: "" });
-  out.push({ text: tool.category === "task" ? "Result returned to the agent" : "Output", bold: true });
+  out.push({
+    text: tool.category === "task" ? t("Result returned to the agent") : t("Output"),
+    bold: true,
+  });
   if (tool.status === "running") out.push({ text: "  (still running)", color: color.faint });
   else {
     const harness = harnessResultPreview(tool.resultText);
     if (harness) {
-      pushWrapped(out, harness.line, width, {
-        color: harness.tone === "error" ? color.remove : color.faint,
-      }, "  ");
+      pushWrapped(
+        out,
+        harness.line,
+        width,
+        {
+          color: harness.tone === "error" ? color.remove : color.faint,
+        },
+        "  ",
+      );
     } else {
       // A fan-out report interleaves headings with each sub-agent's findings,
       // which are often a JSON block — flatten it rather than print braces.
-      const res =
-        tool.name === "task" || tool.name === "team"
-          ? conclusionLines(tool.resultText, 60)
-          : displayLines(tool);
+      const res = tool.name === "task" || tool.name === "team" ? conclusionLines(tool.resultText, 60) : displayLines(tool);
       if (res.length === 0) out.push({ text: "  (no output)", color: color.faint });
       for (const l of res) pushWrapped(out, l, width, { color: tool.status === "error" ? color.remove : undefined }, "  ");
     }
   }
   if (tool.artifactRef) {
     out.push({ text: "" });
-    out.push({ text: `Full output stored as artifact ${tool.artifactRef}`, color: color.faint });
+    out.push({
+      text: `Full output stored as artifact ${tool.artifactRef}`,
+      color: color.faint,
+    });
   }
   return out;
 }
@@ -222,8 +244,16 @@ export function ToolViewer({
   // real editor with search, not for editing the transcript.
   const exportToEditor = (): void => {
     const text = open
-      ? detailLines(open, 100).map((l) => l.text).join("\n")
-      : tools.map((t) => detailLines(t, 100).map((l) => l.text).join("\n")).join("\n\n" + "─".repeat(40) + "\n\n");
+      ? detailLines(open, 100)
+          .map((l) => l.text)
+          .join("\n")
+      : tools
+          .map((t) =>
+            detailLines(t, 100)
+              .map((l) => l.text)
+              .join("\n"),
+          )
+          .join(`\n\n${"─".repeat(40)}\n\n`);
     const raw = process.stdin.isTTY ? process.stdin.isRaw : false;
     if (process.stdin.isTTY) process.stdin.setRawMode(false);
     const r = editInExternalEditor(text);
@@ -311,7 +341,8 @@ export function ToolViewer({
             ? `/ ${query}▌`
             : query
               ? `/ ${query} · ${lineMatches.length} match${lineMatches.length === 1 ? "" : "es"} · n/N jump`
-              : notice ?? `↑↓/jk scroll ${glyph.dot} g/G top/bottom ${glyph.dot} / search ${glyph.dot} v export ${glyph.dot} esc back ${glyph.dot} ^O close ${glyph.dot} ${pct}`}
+              : (notice ??
+                `↑↓/jk scroll ${glyph.dot} g/G top/bottom ${glyph.dot} / search ${glyph.dot} v export ${glyph.dot} esc back ${glyph.dot} ^O close ${glyph.dot} ${pct}`)}
         </Text>
       </Box>
     );
@@ -322,10 +353,10 @@ export function ToolViewer({
   return (
     <Box flexDirection="column" height={height}>
       <Text color={color.accent} bold>
-        {glyph.logo} Tool calls · {tools.length}
+        {glyph.logo} {t("Tool calls ·")} {tools.length}
       </Text>
       <Box flexDirection="column" height={body} paddingLeft={1}>
-        {tools.length === 0 ? <Text color={color.faint}>No tool calls in this session yet.</Text> : null}
+        {tools.length === 0 ? <Text color={color.faint}>{t("No tool calls in this session yet.")}</Text> : null}
         {visible.map((t, i) => {
           const idx = first + i;
           const sel = idx === selected;
@@ -349,7 +380,7 @@ export function ToolViewer({
           ? `/ ${query}▌`
           : query
             ? `/ ${query} · ${rowMatches.length}/${tools.length} match · n/N jump · esc clears`
-            : notice ?? `↑↓ select ${glyph.dot} ↵ open ${glyph.dot} / search ${glyph.dot} v export all ${glyph.dot} esc/^O close`}
+            : (notice ?? `↑↓ select ${glyph.dot} ↵ open ${glyph.dot} / search ${glyph.dot} v export all ${glyph.dot} esc/^O close`)}
       </Text>
     </Box>
   );

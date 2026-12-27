@@ -18,8 +18,14 @@ function makeEngine() {
     },
     {
       ruleScopes: [
-        { scope: "project", rules: { deny: ["bash(rm *)"], ask: [], allow: [] } },
-        { scope: "user", rules: { deny: [], ask: ["bash(make *)"], allow: [] } },
+        {
+          scope: "project",
+          rules: { deny: ["bash(rm *)"], ask: [], allow: [] },
+        },
+        {
+          scope: "user",
+          rules: { deny: [], ask: ["bash(make *)"], allow: [] },
+        },
       ],
     },
   );
@@ -30,14 +36,18 @@ const bashTool = { name: "bash", permission: "write" as const };
 describe("engine rule-scope threading", () => {
   it("a config deny hit carries the layer scope into evaluation", () => {
     const engine = makeEngine();
-    const r = engine.preflightDetailed(bashTool as never, { command: "rm -rf /tmp/x" });
+    const r = engine.preflightDetailed(bashTool as never, {
+      command: "rm -rf /tmp/x",
+    });
     const prov = (r as { provenance?: { ruleScope?: string; kind?: string } }).provenance;
     expect(prov).toMatchObject({ kind: "deny-rule", ruleScope: "project" });
   });
 
   it("a user-layer ask rule attributes to user scope", () => {
     const engine = makeEngine();
-    const r = engine.preflightDetailed(bashTool as never, { command: "make deploy" });
+    const r = engine.preflightDetailed(bashTool as never, {
+      command: "make deploy",
+    });
     const prov = (r as { provenance?: { ruleScope?: string; kind?: string } }).provenance;
     expect(prov).toMatchObject({ kind: "ask-rule", ruleScope: "user" });
   });
@@ -47,7 +57,9 @@ describe("engine rule-scope threading", () => {
       permissionMode: "ask",
       permissions: { deny: ["bash(rm *)"], ask: [], allow: [] },
     });
-    const r = engine.preflightDetailed(bashTool as never, { command: "rm -rf /tmp/x" });
+    const r = engine.preflightDetailed(bashTool as never, {
+      command: "rm -rf /tmp/x",
+    });
     const prov = (r as { provenance?: { ruleScope?: unknown; kind?: string } }).provenance;
     expect(prov?.kind).toBe("deny-rule");
     expect(prov?.ruleScope).toBeUndefined();

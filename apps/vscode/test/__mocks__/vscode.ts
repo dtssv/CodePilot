@@ -46,7 +46,11 @@ export class Disposable {
     this.fn();
   }
   static from(...disposables: Array<{ dispose(): void }>): Disposable {
-    return new Disposable(() => disposables.forEach((d) => d.dispose()));
+    return new Disposable(() =>
+      disposables.forEach((d) => {
+        d.dispose();
+      }),
+    );
   }
 }
 
@@ -57,9 +61,9 @@ export interface WorkspaceConfiguration {
 class MockWorkspaceConfiguration implements WorkspaceConfiguration {
   constructor(private readonly section: string) {}
   get<T>(key: string, defaultValue: T): T {
- // The extension passes full keys (e.g. "codepilot.serverPath") even when
- // the configuration object was created for the "codepilot" section, so
- // honor full keys verbatim and fall back to section-relative lookup.
+    // The extension passes full keys (e.g. "codepilot.serverPath") even when
+    // the configuration object was created for the "codepilot" section, so
+    // honor full keys verbatim and fall back to section-relative lookup.
     const full = !this.section || key.startsWith(`${this.section}.`) ? key : `${this.section}.${key}`;
     const v = configStore.get(full);
     return (v === undefined ? defaultValue : v) as T;
@@ -96,7 +100,7 @@ export const workspace = {
     return __workspaceFolders;
   },
   asRelativePath(uri: { fsPath?: string } | string): string {
-    return typeof uri === "string" ? uri : uri.fsPath ?? "";
+    return typeof uri === "string" ? uri : (uri.fsPath ?? "");
   },
 };
 
@@ -120,7 +124,12 @@ export interface StatusBarItem {
  * last-rendered text without spying on the factory. */
 export const __statusBarItems: StatusBarItem[] = [];
 
-export const ColorThemeKind = { Light: 1, Dark: 2, HighContrast: 3, HighContrastLight: 4 } as const;
+export const ColorThemeKind = {
+  Light: 1,
+  Dark: 2,
+  HighContrast: 3,
+  HighContrastLight: 4,
+} as const;
 
 const themeListeners = new Set<(t: { kind: number }) => void>();
 
@@ -162,10 +171,7 @@ export const window = {
     const pick = __infoChoiceQueue.shift();
     return pick !== undefined ? pick : undefined;
   },
-  async withProgress(
-    _options: unknown,
-    task: (progress: unknown, token: unknown) => Promise<unknown>,
-  ): Promise<unknown> {
+  async withProgress(_options: unknown, task: (progress: unknown, token: unknown) => Promise<unknown>): Promise<unknown> {
     return task({ report: () => {} }, { isCancellationRequested: false });
   },
   onDidChangeActiveColorTheme(listener: (t: { kind: number }) => void): Disposable {
@@ -231,22 +237,34 @@ export class Uri {
 /* ---------------- editor primitives (completion) ---------------- */
 
 export class Position {
-  constructor(readonly line: number, readonly character: number) {}
+  constructor(
+    readonly line: number,
+    readonly character: number,
+  ) {}
 }
 
 export class Range {
-  constructor(readonly start: Position, readonly end: Position) {}
+  constructor(
+    readonly start: Position,
+    readonly end: Position,
+  ) {}
 }
 
 export class Selection {
-  constructor(readonly anchor: Position, readonly active: Position) {}
+  constructor(
+    readonly anchor: Position,
+    readonly active: Position,
+  ) {}
   get isEmpty(): boolean {
     return this.anchor.line === this.active.line && this.anchor.character === this.active.character;
   }
 }
 
 export class InlineCompletionItem {
-  constructor(readonly insertText: string, readonly range?: Range) {}
+  constructor(
+    readonly insertText: string,
+    readonly range?: Range,
+  ) {}
 }
 
 /** Minimal cancellation token + source, enough for the completion provider. */

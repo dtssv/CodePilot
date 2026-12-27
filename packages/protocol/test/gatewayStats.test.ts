@@ -21,7 +21,15 @@ const NOON = Date.parse("2026-11-20T04:00:00.000Z");
 const DAY = 86_400_000;
 
 function rec(over: Partial<GatewayUsageRecord> = {}): GatewayUsageRecord {
-  return { t: NOON, ep: "/v1/gateway", d: "openai-chat", p: "openai", m: "gpt-4.1", ok: true, ...over };
+  return {
+    t: NOON,
+    ep: "/v1/gateway",
+    d: "openai-chat",
+    p: "openai",
+    m: "gpt-4.1",
+    ok: true,
+    ...over,
+  };
 }
 
 describe("clampDays", () => {
@@ -72,11 +80,7 @@ describe("host-offset fallback arms", () => {
 
 describe("summarize", () => {
   it("aggregates tokens, cache hits and success rate per day/provider/model", () => {
-    const records = [
-      rec({ i: 100, o: 20, cr: 300 }),
-      rec({ i: 50, o: 10, cr: 150 }),
-      rec({ i: 10, o: 0, ok: false, err: "rate_limit" }),
-    ];
+    const records = [rec({ i: 100, o: 20, cr: 300 }), rec({ i: 50, o: 10, cr: 150 }), rec({ i: 10, o: 0, ok: false, err: "rate_limit" })];
     const s = summarize(records, { days: 1, now: NOON, tzOffsetMinutes: TZ });
     expect(s.buckets).toHaveLength(1);
     const b = s.buckets[0];
@@ -124,22 +128,14 @@ describe("summarize", () => {
   });
 
   it("never lets one malformed record blank the view", () => {
-    const records = [
-      { t: Number.NaN } as GatewayUsageRecord,
-      rec({ i: 7 }),
-      { ...rec(), t: undefined } as unknown as GatewayUsageRecord,
-    ];
+    const records = [{ t: Number.NaN } as GatewayUsageRecord, rec({ i: 7 }), { ...rec(), t: undefined } as unknown as GatewayUsageRecord];
     const s = summarize(records, { days: 1, now: NOON, tzOffsetMinutes: TZ });
     expect(s.totals.requests).toBe(1);
     expect(s.totals.inputTokens).toBe(7);
   });
 
   it("rolls up per endpoint so the alias paths are visible", () => {
-    const records = [
-      rec({ ep: "/v1/gateway" }),
-      rec({ ep: "/v1/messages", ok: false }),
-      rec({ ep: "/v1/gateway" }),
-    ];
+    const records = [rec({ ep: "/v1/gateway" }), rec({ ep: "/v1/messages", ok: false }), rec({ ep: "/v1/gateway" })];
     const s = summarize(records, { days: 1, now: NOON, tzOffsetMinutes: TZ });
     const byEp = Object.fromEntries(s.endpoints.map((e) => [e.endpoint, e]));
     expect(byEp["/v1/gateway"].requests).toBe(2);
@@ -170,7 +166,12 @@ describe("storage round-trip", () => {
       expect(kept).toHaveLength(1);
       expect(kept[0].i).toBe(10);
 
-      const s = await loadStats({ dir, days: 1, now: NOON, tzOffsetMinutes: TZ });
+      const s = await loadStats({
+        dir,
+        days: 1,
+        now: NOON,
+        tzOffsetMinutes: TZ,
+      });
       expect(s.totals.requests).toBe(1);
       expect(s.totals.totalTokens).toBe(15);
 
@@ -185,7 +186,12 @@ describe("storage round-trip", () => {
   it("returns an empty view when the log does not exist", async () => {
     const dir = await mkdtemp(join(tmpdir(), "gw-stats-empty-"));
     try {
-      const s = await loadStats({ dir, days: 30, now: NOON, tzOffsetMinutes: TZ });
+      const s = await loadStats({
+        dir,
+        days: 30,
+        now: NOON,
+        tzOffsetMinutes: TZ,
+      });
       expect(s.totals.requests).toBe(0);
       expect(s.dayList).toHaveLength(30);
     } finally {
@@ -199,7 +205,12 @@ describe("storage round-trip", () => {
       await appendUsage(rec({ i: 3 }), { dir, now: NOON });
       const { writeFile } = await import("node:fs/promises");
       await writeFile(join(dir, "usage.jsonl"), `{not json\n${JSON.stringify(rec({ i: 4 }))}\n`);
-      const s = await loadStats({ dir, days: 1, now: NOON, tzOffsetMinutes: TZ });
+      const s = await loadStats({
+        dir,
+        days: 1,
+        now: NOON,
+        tzOffsetMinutes: TZ,
+      });
       expect(s.totals.requests).toBe(1);
       expect(s.totals.inputTokens).toBe(4);
     } finally {

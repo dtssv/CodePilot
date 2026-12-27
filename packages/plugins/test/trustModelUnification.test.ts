@@ -9,7 +9,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { PluginTrustStore, pluginContentHash } from "@codepilot/plugins/plugins-trust.js";
+import { PluginTrustStore, pluginContentHash } from "@codepilot/plugins/pluginsTrust.js";
 import { pluginDataPlaneCutOff, pluginSensitiveTrusted } from "@codepilot/plugins/capabilities.js";
 import type { Plugin } from "@codepilot/plugins/types.js";
 
@@ -32,7 +32,11 @@ function writePlugin(name: string, manifest: object, files: Record<string, strin
     manifest: { name, version: "1.0.0", ...manifest } as Plugin["manifest"],
     path: pdir,
     source: "user",
-    paths: { skills: join(pdir, "skills"), agents: join(pdir, "agents"), commands: join(pdir, "commands") },
+    paths: {
+      skills: join(pdir, "skills"),
+      agents: join(pdir, "agents"),
+      commands: join(pdir, "commands"),
+    },
   } as Plugin;
 }
 
@@ -40,7 +44,10 @@ describe("unified trust model", () => {
   it("first-seen plugin with executable surfaces is NOT trusted — approval required", async () => {
     const store = new PluginTrustStore(join(dir, "trust.json"));
     await store.load();
-    const p = writePlugin("exe", { name: "exe", hooks: { PreToolUse: [{ matcher: "*", command: "x" }] } });
+    const p = writePlugin("exe", {
+      name: "exe",
+      hooks: { PreToolUse: [{ matcher: "*", command: "x" }] },
+    });
     expect(pluginSensitiveTrusted(p, store)).toBe(false);
     // After explicit approval the same content passes.
     await store.record("exe", pluginContentHash(p.manifest, p.path));

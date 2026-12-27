@@ -33,10 +33,7 @@ function candidateFiles(cwd: string): CandidateFile[] {
   ];
 }
 
-function serverMapOf(
-  doc: Record<string, unknown>,
-  kind: CandidateFile["kind"],
-): { map: Record<string, unknown>; key: "mcpServers" | "servers" } | null {
+function serverMapOf(doc: Record<string, unknown>, kind: CandidateFile["kind"]): { map: Record<string, unknown>; key: "mcpServers" | "servers" } | null {
   const direct = doc.mcpServers;
   if (direct && typeof direct === "object") {
     return { map: direct as Record<string, unknown>, key: "mcpServers" };
@@ -53,11 +50,7 @@ function serverMapOf(
 /** Flip one server's `disabled` flag in the highest-precedence file that
  * defines it. Throws when no config file defines the server (e.g. it comes
  * from env or caller overrides, which are not file-backed). */
-export async function setMcpServerEnabledInConfig(
-  cwd: string,
-  name: string,
-  enabled: boolean,
-): Promise<McpToggleResult> {
+export async function setMcpServerEnabledInConfig(cwd: string, name: string, enabled: boolean): Promise<McpToggleResult> {
   const trimmed = name.trim();
   if (!trimmed) throw new Error("empty MCP server name");
   for (const candidate of candidateFiles(cwd)) {
@@ -77,12 +70,10 @@ export async function setMcpServerEnabledInConfig(
     else next.disabled = true;
     found.map[trimmed] = next;
     await mkdir(dirname(candidate.path), { recursive: true });
-    await writeFile(candidate.path, JSON.stringify(doc, null, 2) + "\n", "utf-8");
+    await writeFile(candidate.path, `${JSON.stringify(doc, null, 2)}\n`, "utf-8");
     return { name: trimmed, enabled, path: candidate.path };
   }
-  throw new Error(
-    `MCP server "${trimmed}" is not defined in any config file — it may come from an environment or caller override`,
-  );
+  throw new Error(`MCP server "${trimmed}" is not defined in any config file — it may come from an environment or caller override`);
 }
 
 /** Write one tool's `toolExposure` override inside its server entry —
@@ -111,30 +102,28 @@ export async function setMcpToolExposureInConfig(
     const entry = found.map[trimmed];
     if (!entry || typeof entry !== "object") continue;
     const next = { ...(entry as Record<string, unknown>) };
-    const map = { ...((next.toolExposure as Record<string, unknown> | undefined) ?? {}) };
+    const map = {
+      ...((next.toolExposure as Record<string, unknown> | undefined) ?? {}),
+    };
     if (exposure === undefined) delete map[toolName];
     else map[toolName] = exposure;
     if (Object.keys(map).length === 0) delete next.toolExposure;
     else next.toolExposure = map;
     found.map[trimmed] = next;
     await mkdir(dirname(candidate.path), { recursive: true });
-    await writeFile(candidate.path, JSON.stringify(doc, null, 2) + "\n", "utf-8");
+    await writeFile(candidate.path, `${JSON.stringify(doc, null, 2)}\n`, "utf-8");
     return { name: trimmed, path: candidate.path };
   }
-  throw new Error(
-    `MCP server "${trimmed}" is not defined in any config file — it may come from an environment or caller override`,
-  );
+  throw new Error(`MCP server "${trimmed}" is not defined in any config file — it may come from an environment or caller override`);
 }
 
 /** Read the effective `disabled` state per server from the merged config,
  * including servers the running manager skipped at startup. */
-export function disabledServerNames(
-  mcpServers: Record<string, unknown> | undefined,
-): Set<string> {
+export function disabledServerNames(mcpServers: Record<string, unknown> | undefined): Set<string> {
   const out = new Set<string>();
   if (!mcpServers) return out;
   for (const [name, raw] of Object.entries(mcpServers)) {
-    if (raw && typeof raw === "object" && (raw as { disabled?: unknown }).disabled === true) {
+    if (raw && typeof raw === "object" && (raw as { disabled?: unknown | undefined }).disabled === true) {
       out.add(name);
     }
   }
@@ -168,10 +157,8 @@ export async function setMcpServerExposureInConfig(
     else next.exposure = exposure;
     found.map[trimmed] = next;
     await mkdir(dirname(candidate.path), { recursive: true });
-    await writeFile(candidate.path, JSON.stringify(doc, null, 2) + "\n", "utf-8");
+    await writeFile(candidate.path, `${JSON.stringify(doc, null, 2)}\n`, "utf-8");
     return { name: trimmed, path: candidate.path };
   }
-  throw new Error(
-    `MCP server "${trimmed}" is not defined in any config file — it may come from an environment or caller override`,
-  );
+  throw new Error(`MCP server "${trimmed}" is not defined in any config file — it may come from an environment or caller override`);
 }

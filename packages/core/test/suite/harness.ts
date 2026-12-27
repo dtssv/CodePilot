@@ -7,7 +7,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Session } from "../../src/session/session.js";
+import { Session } from "@codepilot/session/session.js";
 import type { Event } from "../../src/types.js";
 import { FauxProvider, type FauxStep } from "./fauxProvider.js";
 
@@ -41,10 +41,7 @@ function messageText(e: Event): string {
     .join("\n");
 }
 
-export async function bootHarness(
-  steps: FauxStep[],
-  opts?: { configOverrides?: Record<string, unknown> },
-): Promise<Harness> {
+export async function bootHarness(steps: FauxStep[], opts?: { configOverrides?: Record<string, unknown> }): Promise<Harness> {
   const dir = mkdtempSync(join(tmpdir(), "cp-suite-"));
   const provider = new FauxProvider(steps);
   const session = new Session(`suite_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, {

@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import {
-  deriveToolResultReplayFixture,
-  ToolResultReplayFixture,
-} from "@codepilot/agentkernel/toolResultReplay.js";
+import { deriveToolResultReplayFixture, ToolResultReplayFixture } from "@codepilot/kernel/toolResultReplay.js";
 import type { Event } from "../src/types.js";
-import type { ToolDef } from "@codepilot/toolkernel/types.js";
+import type { ToolDef } from "@codepilot/kernel/types.js";
 
 const tool: ToolDef = {
   name: "write_file",
@@ -46,7 +43,14 @@ describe("tool result replay fixture", () => {
   it("fails closed on input drift instead of falling back to live execution", async () => {
     const fixture = deriveToolResultReplayFixture(events({ path: "out.txt", content: "hello" }));
     await expect(
-      fixture.execute({ id: "call_write", name: "write_file", input: { path: "other.txt", content: "hello" } }, tool),
+      fixture.execute(
+        {
+          id: "call_write",
+          name: "write_file",
+          input: { path: "other.txt", content: "hello" },
+        },
+        tool,
+      ),
     ).rejects.toThrow("input mismatch");
   });
 
@@ -60,7 +64,14 @@ describe("tool result replay fixture", () => {
       },
     ]);
     await expect(
-      fixture.execute({ id: "call", name: "write_file", input: { path: "out.txt", content: "hello" } }, tool),
+      fixture.execute(
+        {
+          id: "call",
+          name: "write_file",
+          input: { path: "out.txt", content: "hello" },
+        },
+        tool,
+      ),
     ).resolves.toMatchObject({ content: "ok" });
   });
 });

@@ -3,22 +3,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import {
-  runAgent,
-  hasUnfinishedPlan,
-  isWaitingForUser,
-  looksLikeIncompleteTurn,
-} from "@codepilot/agentloop/agent.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { runAgent, hasUnfinishedPlan, isWaitingForUser, looksLikeIncompleteTurn } from "@codepilot/agentloop/agent.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import { z } from "zod";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { redactSecrets } from "@codepilot/trust/redact.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
-import type {
-  ChatProvider,
-  StreamChatOptions,
-  StreamEvent,
-} from "@codepilot/contracts/chatProvider.js";
+import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { AgentDeps } from "@codepilot/agentloop/agent.js";
 import type { Event } from "../src/types.js";
 
@@ -26,9 +17,9 @@ class MockProvider implements ChatProvider {
   readonly name = "mock";
   defaultModel = "mock-large";
   smallModel = "mock-small";
- /** Recorded plans of events to emit, in order. */
+  /** Recorded plans of events to emit, in order. */
   responses: StreamEvent[][] = [];
- /** Recorded stream options. */
+  /** Recorded stream options. */
   calls: StreamChatOptions[] = [];
   private idx = 0;
 
@@ -40,7 +31,11 @@ class MockProvider implements ChatProvider {
   async *stream(opts: StreamChatOptions): AsyncIterable<StreamEvent> {
     this.calls.push(opts);
     if (this.honorToolChoiceNone && opts.toolChoice === "none") {
-      yield { kind: "text_delta", messageId: `locked_${this.idx}`, text: "stopping — here is what I have" };
+      yield {
+        kind: "text_delta",
+        messageId: `locked_${this.idx}`,
+        text: "stopping — here is what I have",
+      };
       yield { kind: "done", finishReason: "stop" };
       return;
     }
@@ -54,11 +49,7 @@ class MockProvider implements ChatProvider {
   }
 }
 
-function makeTool(
-  name: string,
-  perm: "read" | "write" | "execute" | "network",
-  output: string
-) {
+function makeTool(name: string, perm: "read" | "write" | "execute" | "network", output: string) {
   return {
     name,
     description: `mock ${name}`,
@@ -91,7 +82,10 @@ function makeDeps(cwd: string, provider: MockProvider, autoEdit = true) {
   // A write-permission tool so tests can simulate durable progress (resets the
   // no-progress stall streak), mirroring write_file/edit_file — including the
   // real tools' direct wire exposure.
-  tools.register({ ...makeTool("write_file", "write", "wrote!"), exposure: "direct" as const });
+  tools.register({
+    ...makeTool("write_file", "write", "wrote!"),
+    exposure: "direct" as const,
+  });
   // A read tool in EXPLORATION_READ_TOOLS that echoes a distinct body per call
   // (the input `x`), so a varied call is a dedup-cache MISS and reads as NEW
   // evidence — exercising the exploration-stall track rather than the write one.
@@ -108,7 +102,9 @@ function makeDeps(cwd: string, provider: MockProvider, autoEdit = true) {
   const artifacts = new ArtifactStore(join(cwd, ".codepilot", "artifacts"));
   return {
     artifacts,
-    permissions: new PermissionEngine({ permissionMode: autoEdit ? "auto-edit" : "ask" }),
+    permissions: new PermissionEngine({
+      permissionMode: autoEdit ? "auto-edit" : "ask",
+    }),
     deps(): AgentDeps {
       return {
         provider,
@@ -137,7 +133,12 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
         {
           kind: "tool_call",
           messageId: `m${i}`,
-          toolCall: { type: "tool_use", id: `t${i}`, name: "echo", input: { x: String(i) } },
+          toolCall: {
+            type: "tool_use",
+            id: `t${i}`,
+            name: "echo",
+            input: { x: String(i) },
+          },
         },
         { kind: "done", finishReason: "stop" },
       ]);
@@ -171,7 +172,12 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
         {
           kind: "tool_call",
           messageId: `m${i}`,
-          toolCall: { type: "tool_use", id: `t${i}`, name: "echo", input: { x: String(i) } },
+          toolCall: {
+            type: "tool_use",
+            id: `t${i}`,
+            name: "echo",
+            input: { x: String(i) },
+          },
         },
         { kind: "done", finishReason: "stop" },
       ]);
@@ -184,10 +190,9 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     delete deps.config.maxTurns;
     deps.convergenceCap = 4;
     const r = await runAgent({ history: [], userText: "spin forever" }, deps);
-    // Wind-down starts at turn 3 (windDownAt 4, remaining <= 1), where tools are
-    // disabled; the hard break is CONVERGENCE_HARD_SLACK (3) turns above that.
-    // The run must stop well short of the 40 queued responses.
-    expect(provider.calls.length).toBeLessThanOrEqual(8);
+    // Wind-down starts at turn 3 (windDownAt 4, remaining <= 1), where tools
+    // are disabled; the run stops at the displayed cap of 4 turns.
+    expect(provider.calls.length).toBeLessThanOrEqual(4);
     // At least one turn before the end must have sent toolChoice:"none".
     expect(provider.calls.some((c) => c.toolChoice === "none")).toBe(true);
     // Because this model ignored the lock and kept calling tools, the run hits
@@ -209,14 +214,23 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
         {
           kind: "tool_call",
           messageId: `m${i}`,
-          toolCall: { type: "tool_use", id: `t${i}`, name: "echo", input: { x: String(i) } },
+          toolCall: {
+            type: "tool_use",
+            id: `t${i}`,
+            name: "echo",
+            input: { x: String(i) },
+          },
         },
         { kind: "done", finishReason: "stop" },
       ]);
     }
     // At the wind-down turn (tools disabled) it produces text and stops.
     provider.responses.push([
-      { kind: "text_delta", messageId: "fin", text: "answered from what I have" },
+      {
+        kind: "text_delta",
+        messageId: "fin",
+        text: "answered from what I have",
+      },
       { kind: "done", finishReason: "stop" },
     ]);
     const f = makeDeps(dir, provider);
@@ -245,7 +259,12 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
         {
           kind: "tool_call",
           messageId: `m${i}`,
-          toolCall: { type: "tool_use", id: `t${i}`, name: "write_file", input: { x: String(i) } },
+          toolCall: {
+            type: "tool_use",
+            id: `t${i}`,
+            name: "write_file",
+            input: { x: String(i) },
+          },
         },
         { kind: "done", finishReason: "stop" },
       ]);
@@ -280,7 +299,12 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
         {
           kind: "tool_call",
           messageId: `m${i}`,
-          toolCall: { type: "tool_use", id: `t${i}`, name: "echo", input: { x: `v${i}` } },
+          toolCall: {
+            type: "tool_use",
+            id: `t${i}`,
+            name: "echo",
+            input: { x: `v${i}` },
+          },
         },
         { kind: "done", finishReason: "stop" },
       ]);
@@ -295,7 +319,10 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     deps.config = { ...deps.config };
     delete deps.config.maxTurns;
     deps.convergenceCap = 500;
-    deps.systemPrompt = { staticPrefix: "SYS", volatileSuffix: "<plan></plan>" };
+    deps.systemPrompt = {
+      staticPrefix: "SYS",
+      volatileSuffix: "<plan></plan>",
+    };
     const r = await runAgent({ history: [], userText: "verify in circles" }, deps);
     expect(provider.calls.length).toBe(21);
     expect(provider.calls.every((c) => c.toolChoice === undefined)).toBe(true);
@@ -320,7 +347,12 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
         {
           kind: "tool_call",
           messageId: `m${i}`,
-          toolCall: { type: "tool_use", id: `t${i}`, name: "echo", input: { x: `v${i}` } },
+          toolCall: {
+            type: "tool_use",
+            id: `t${i}`,
+            name: "echo",
+            input: { x: `v${i}` },
+          },
         },
         { kind: "done", finishReason: "stop" },
       ]);
@@ -392,7 +424,12 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
         {
           kind: "tool_call",
           messageId: "m1",
-          toolCall: { type: "tool_use", id: "t1", name: "echo", input: { x: "1" } },
+          toolCall: {
+            type: "tool_use",
+            id: "t1",
+            name: "echo",
+            input: { x: "1" },
+          },
         },
         { kind: "done", finishReason: "stop" },
       ],
@@ -400,7 +437,12 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
         {
           kind: "tool_call",
           messageId: "m2",
-          toolCall: { type: "tool_use", id: "t2", name: "echo", input: { x: "2" } },
+          toolCall: {
+            type: "tool_use",
+            id: "t2",
+            name: "echo",
+            input: { x: "2" },
+          },
         },
         { kind: "done", finishReason: "stop" },
       ],
@@ -408,7 +450,12 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
         {
           kind: "tool_call",
           messageId: "m3",
-          toolCall: { type: "tool_use", id: "t3", name: "echo", input: { x: "3" } },
+          toolCall: {
+            type: "tool_use",
+            id: "t3",
+            name: "echo",
+            input: { x: "3" },
+          },
         },
         { kind: "done", finishReason: "stop" },
       ],
@@ -432,29 +479,41 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
   it("soft-lands a sub-agent at its step budget (synthesis urge, no hard error)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "agent-"));
     const provider = new MockProvider();
-    // 2 configured turns of tools, then the bonus synthesis turn returns text.
+    // First turn uses tools; the last displayed turn synthesizes.
     provider.responses = [
       [
-        { kind: "tool_call", messageId: "m1", toolCall: { type: "tool_use", id: "t1", name: "echo", input: { x: "1" } } },
+        {
+          kind: "tool_call",
+          messageId: "m1",
+          toolCall: {
+            type: "tool_use",
+            id: "t1",
+            name: "echo",
+            input: { x: "1" },
+          },
+        },
         { kind: "done", finishReason: "stop" },
       ],
       [
-        { kind: "tool_call", messageId: "m2", toolCall: { type: "tool_use", id: "t2", name: "echo", input: { x: "2" } } },
-        { kind: "done", finishReason: "stop" },
-      ],
-      [
-        { kind: "text_delta", messageId: "m3", text: "### Findings\n- done\n\n### Key references\n- none\n\n### Recommendations\n- none" },
+        {
+          kind: "text_delta",
+          messageId: "m2",
+          text: "### Findings\n- done\n\n### Key references\n- none\n\n### Recommendations\n- none",
+        },
         { kind: "done", finishReason: "stop" },
       ],
     ];
     const f = makeDeps(dir, provider);
     const deps = { ...f.deps(), maxTurns: 2, isSubagent: true };
     const r = await runAgent({ history: [], userText: "go" }, deps);
-    // Soft landing: no error event, idle, and a synthesized conclusion.
+    // Soft landing on the last displayed turn: no error, idle, synthesized conclusion.
+    expect(provider.calls.length).toBe(2);
+    expect(provider.calls[1]!.toolChoice).toBe("none");
     expect(r.events.some((e) => e.type === "error")).toBe(false);
     expect(r.events.some((e) => e.type === "status" && e.status === "idle")).toBe(true);
     expect(r.finalText).toMatch(/Findings/);
-    expect(r.reachedTurnBudget).toBe(true);
+    expect(r.reachedTurnBudget).toBe(false);
+    expect(r.stopReason).toBe("completed");
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -485,7 +544,16 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     provider.responses = [];
     for (let i = 0; i < 4; i++) {
       provider.responses.push([
-        { kind: "tool_call", messageId: `m${i}`, toolCall: { type: "tool_use", id: `t${i}`, name: "echo", input: { x: String(i) } } },
+        {
+          kind: "tool_call",
+          messageId: `m${i}`,
+          toolCall: {
+            type: "tool_use",
+            id: `t${i}`,
+            name: "echo",
+            input: { x: String(i) },
+          },
+        },
         { kind: "done", finishReason: "stop" },
       ]);
     }
@@ -519,7 +587,16 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     provider.responses = [];
     for (let i = 0; i < 3; i++) {
       provider.responses.push([
-        { kind: "tool_call", messageId: `m${i}`, toolCall: { type: "tool_use", id: `t${i}`, name: "echo", input: { x: String(i) } } },
+        {
+          kind: "tool_call",
+          messageId: `m${i}`,
+          toolCall: {
+            type: "tool_use",
+            id: `t${i}`,
+            name: "echo",
+            input: { x: String(i) },
+          },
+        },
         { kind: "done", finishReason: "stop" },
       ]);
     }
@@ -546,7 +623,16 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     provider.responses = [];
     for (let i = 0; i < 3; i++) {
       provider.responses.push([
-        { kind: "tool_call", messageId: `m${i}`, toolCall: { type: "tool_use", id: `t${i}`, name: "echo", input: { x: String(i) } } },
+        {
+          kind: "tool_call",
+          messageId: `m${i}`,
+          toolCall: {
+            type: "tool_use",
+            id: `t${i}`,
+            name: "echo",
+            input: { x: String(i) },
+          },
+        },
         { kind: "done", finishReason: "stop" },
       ]);
     }
@@ -572,7 +658,16 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     provider.responses = [];
     for (let i = 0; i < 40; i++) {
       provider.responses.push([
-        { kind: "tool_call", messageId: `m${i}`, toolCall: { type: "tool_use", id: `t${i}`, name: "echo", input: { x: String(i) } } },
+        {
+          kind: "tool_call",
+          messageId: `m${i}`,
+          toolCall: {
+            type: "tool_use",
+            id: `t${i}`,
+            name: "echo",
+            input: { x: String(i) },
+          },
+        },
         { kind: "done", finishReason: "stop" },
       ]);
     }
@@ -584,7 +679,7 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     // No flat convergenceCap; the nested block governs instead.
     deps.config.convergence = { cap: 4 };
     const r = await runAgent({ history: [], userText: "spin" }, deps);
-    expect(provider.calls.length).toBeLessThanOrEqual(8);
+    expect(provider.calls.length).toBeLessThanOrEqual(4);
     expect(provider.calls.some((c) => c.toolChoice === "none")).toBe(true);
     const err = r.events.find((e) => e.type === "error");
     expect(err && err.type === "error" && err.message).toMatch(/convergence limit \(4 turns\)/);
@@ -600,7 +695,16 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     provider.responses = [];
     for (let i = 0; i < 70; i++) {
       provider.responses.push([
-        { kind: "tool_call", messageId: `m${i}`, toolCall: { type: "tool_use", id: `t${i}`, name: "write_file", input: { x: String(i) } } },
+        {
+          kind: "tool_call",
+          messageId: `m${i}`,
+          toolCall: {
+            type: "tool_use",
+            id: `t${i}`,
+            name: "write_file",
+            input: { x: String(i) },
+          },
+        },
         { kind: "done", finishReason: "stop" },
       ]);
     }
@@ -627,7 +731,16 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     provider.responses = [];
     for (let i = 0; i < 4; i++) {
       provider.responses.push([
-        { kind: "tool_call", messageId: `m${i}`, toolCall: { type: "tool_use", id: `t${i}`, name: "echo", input: { x: String(i) } } },
+        {
+          kind: "tool_call",
+          messageId: `m${i}`,
+          toolCall: {
+            type: "tool_use",
+            id: `t${i}`,
+            name: "echo",
+            input: { x: String(i) },
+          },
+        },
         { kind: "done", finishReason: "stop" },
       ]);
     }
@@ -635,7 +748,13 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     // turn_budget is a host-only control event (not persisted into r.events);
     // capture it via onEvent.
     const seen: Event[] = [];
-    const deps = { ...f.deps(), maxTurns: 4, onEvent: async (e: Event) => { seen.push(e); } };
+    const deps = {
+      ...f.deps(),
+      maxTurns: 4,
+      onEvent: async (e: Event) => {
+        seen.push(e);
+      },
+    };
     await runAgent({ history: [], userText: "go" }, deps);
     const budgets = seen.filter((e) => e.type === "turn_budget");
     expect(budgets.length).toBeGreaterThan(0);
@@ -658,7 +777,16 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     provider.responses = [];
     for (let i = 0; i < 10; i++) {
       provider.responses.push([
-        { kind: "tool_call", messageId: `m${i}`, toolCall: { type: "tool_use", id: `t${i}`, name: "echo", input: { x: String(i) } } },
+        {
+          kind: "tool_call",
+          messageId: `m${i}`,
+          toolCall: {
+            type: "tool_use",
+            id: `t${i}`,
+            name: "echo",
+            input: { x: String(i) },
+          },
+        },
         { kind: "done", finishReason: "stop" },
       ]);
     }
@@ -667,7 +795,11 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     delete (deps as { maxTurns?: number }).maxTurns;
     deps.config = { ...deps.config };
     delete deps.config.maxTurns;
-    deps.config.convergence = { noProgressLock: 3, noProgressStrong: 2, noProgressSoft: 1 };
+    deps.config.convergence = {
+      noProgressLock: 3,
+      noProgressStrong: 2,
+      noProgressSoft: 1,
+    };
     const r = await runAgent({ history: [], userText: "spin read-only" }, deps);
     const lockedIdx = provider.calls.findIndex((c) => c.toolChoice === "none");
     expect(lockedIdx).toBeGreaterThanOrEqual(0);
@@ -734,7 +866,16 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     for (let i = 0; i < 14; i++) {
       provider.responses.push([
         { kind: "text_delta", messageId: `m${i}`, text: DISTINCT_INTENTS[i]! },
-        { kind: "tool_call", messageId: `m${i}`, toolCall: { type: "tool_use", id: `t${i}`, name: "read_file", input: { x: `src/file_${i}.ts` } } },
+        {
+          kind: "tool_call",
+          messageId: `m${i}`,
+          toolCall: {
+            type: "tool_use",
+            id: `t${i}`,
+            name: "read_file",
+            input: { x: `src/file_${i}.ts` },
+          },
+        },
         { kind: "done", finishReason: "stop" },
       ]);
     }
@@ -768,7 +909,16 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     for (let i = 0; i < 30; i++) {
       provider.responses.push([
         { kind: "text_delta", messageId: `m${i}`, text: DISTINCT_INTENTS[i]! },
-        { kind: "tool_call", messageId: `m${i}`, toolCall: { type: "tool_use", id: `t${i}`, name: "read_file", input: { x: `src/file_${i}.ts` } } },
+        {
+          kind: "tool_call",
+          messageId: `m${i}`,
+          toolCall: {
+            type: "tool_use",
+            id: `t${i}`,
+            name: "read_file",
+            input: { x: `src/file_${i}.ts` },
+          },
+        },
         { kind: "done", finishReason: "stop" },
       ]);
     }
@@ -782,7 +932,10 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     deps.config = { ...deps.config };
     delete deps.config.maxTurns;
     deps.convergenceCap = 500;
-    deps.systemPrompt = { staticPrefix: "SYS", volatileSuffix: "<plan></plan>" };
+    deps.systemPrompt = {
+      staticPrefix: "SYS",
+      volatileSuffix: "<plan></plan>",
+    };
     const r = await runAgent({ history: [], userText: "keep exploring" }, deps);
     expect(provider.calls.length).toBe(31);
     expect(provider.calls.every((c) => c.toolChoice === undefined)).toBe(true);
@@ -801,7 +954,16 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     for (let i = 0; i < 30; i++) {
       provider.responses.push([
         { kind: "text_delta", messageId: `m${i}`, text: DISTINCT_INTENTS[i]! },
-        { kind: "tool_call", messageId: `m${i}`, toolCall: { type: "tool_use", id: `t${i}`, name: "read_file", input: { x: `src/file_${i}.ts` } } },
+        {
+          kind: "tool_call",
+          messageId: `m${i}`,
+          toolCall: {
+            type: "tool_use",
+            id: `t${i}`,
+            name: "read_file",
+            input: { x: `src/file_${i}.ts` },
+          },
+        },
         { kind: "done", finishReason: "stop" },
       ]);
     }
@@ -829,8 +991,21 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     provider.responses = [];
     for (let i = 0; i < 20; i++) {
       provider.responses.push([
-        { kind: "text_delta", messageId: `m${i}`, text: `Attempt ${i}: let me look again at the configuration file contents here.` },
-        { kind: "tool_call", messageId: `m${i}`, toolCall: { type: "tool_use", id: `t${i}`, name: "read_file", input: { x: "same/path.ts" } } },
+        {
+          kind: "text_delta",
+          messageId: `m${i}`,
+          text: `Attempt ${i}: let me look again at the configuration file contents here.`,
+        },
+        {
+          kind: "tool_call",
+          messageId: `m${i}`,
+          toolCall: {
+            type: "tool_use",
+            id: `t${i}`,
+            name: "read_file",
+            input: { x: "same/path.ts" },
+          },
+        },
         { kind: "done", finishReason: "stop" },
       ]);
     }
@@ -856,8 +1031,21 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     provider.responses = [];
     for (let i = 0; i < 20; i++) {
       provider.responses.push([
-        { kind: "text_delta", messageId: `m${i}`, text: "Next I will check the handler to understand the failure." },
-        { kind: "tool_call", messageId: `m${i}`, toolCall: { type: "tool_use", id: `t${i}`, name: "read_file", input: { x: `src/file_${i}.ts` } } },
+        {
+          kind: "text_delta",
+          messageId: `m${i}`,
+          text: "Next I will check the handler to understand the failure.",
+        },
+        {
+          kind: "tool_call",
+          messageId: `m${i}`,
+          toolCall: {
+            type: "tool_use",
+            id: `t${i}`,
+            name: "read_file",
+            input: { x: `src/file_${i}.ts` },
+          },
+        },
         { kind: "done", finishReason: "stop" },
       ]);
     }
@@ -894,8 +1082,21 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     provider.responses = [];
     for (let i = 0; i < 20; i++) {
       provider.responses.push([
-        { kind: "text_delta", messageId: `m${i}`, text: `Search ${i}: looking for a distinct symbol number ${i} across the tree.` },
-        { kind: "tool_call", messageId: `m${i}`, toolCall: { type: "tool_use", id: `t${i}`, name: "grep", input: { x: `sym${i}` } } },
+        {
+          kind: "text_delta",
+          messageId: `m${i}`,
+          text: `Search ${i}: looking for a distinct symbol number ${i} across the tree.`,
+        },
+        {
+          kind: "tool_call",
+          messageId: `m${i}`,
+          toolCall: {
+            type: "tool_use",
+            id: `t${i}`,
+            name: "grep",
+            input: { x: `sym${i}` },
+          },
+        },
         { kind: "done", finishReason: "stop" },
       ]);
     }
@@ -950,12 +1151,25 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     provider.responses = [];
     for (let i = 0; i < 5; i++) {
       provider.responses.push([
-        { kind: "tool_call", messageId: `m${i}`, toolCall: { type: "tool_use", id: `t${i}`, name: "run", input: { x: `cmd${i}` } } },
+        {
+          kind: "tool_call",
+          messageId: `m${i}`,
+          toolCall: {
+            type: "tool_use",
+            id: `t${i}`,
+            name: "run",
+            input: { x: `cmd${i}` },
+          },
+        },
         { kind: "done", finishReason: "stop" },
       ]);
     }
     provider.responses.push([
-      { kind: "text_delta", messageId: "fin", text: "I am blocked: the command keeps failing." },
+      {
+        kind: "text_delta",
+        messageId: "fin",
+        text: "I am blocked: the command keeps failing.",
+      },
       { kind: "done", finishReason: "stop" },
     ]);
     const deps = depsWithErrorTool(dir, provider);
@@ -984,17 +1198,86 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     // fail, fail, SUCCEED, fail, fail — the success at turn 2 resets the streak,
     // so it never reaches 3 and the failure notice never fires.
     provider.responses = [
-      [{ kind: "tool_call", messageId: "m0", toolCall: { type: "tool_use", id: "t0", name: "run", input: { x: "a" } } }, { kind: "done", finishReason: "stop" }],
-      [{ kind: "tool_call", messageId: "m1", toolCall: { type: "tool_use", id: "t1", name: "run", input: { x: "b" } } }, { kind: "done", finishReason: "stop" }],
-      [{ kind: "tool_call", messageId: "m2", toolCall: { type: "tool_use", id: "t2", name: "echo", input: { x: "ok" } } }, { kind: "done", finishReason: "stop" }],
-      [{ kind: "tool_call", messageId: "m3", toolCall: { type: "tool_use", id: "t3", name: "run", input: { x: "c" } } }, { kind: "done", finishReason: "stop" }],
-      [{ kind: "tool_call", messageId: "m4", toolCall: { type: "tool_use", id: "t4", name: "run", input: { x: "d" } } }, { kind: "done", finishReason: "stop" }],
-      [{ kind: "text_delta", messageId: "fin", text: "done" }, { kind: "done", finishReason: "stop" }],
+      [
+        {
+          kind: "tool_call",
+          messageId: "m0",
+          toolCall: {
+            type: "tool_use",
+            id: "t0",
+            name: "run",
+            input: { x: "a" },
+          },
+        },
+        { kind: "done", finishReason: "stop" },
+      ],
+      [
+        {
+          kind: "tool_call",
+          messageId: "m1",
+          toolCall: {
+            type: "tool_use",
+            id: "t1",
+            name: "run",
+            input: { x: "b" },
+          },
+        },
+        { kind: "done", finishReason: "stop" },
+      ],
+      [
+        {
+          kind: "tool_call",
+          messageId: "m2",
+          toolCall: {
+            type: "tool_use",
+            id: "t2",
+            name: "echo",
+            input: { x: "ok" },
+          },
+        },
+        { kind: "done", finishReason: "stop" },
+      ],
+      [
+        {
+          kind: "tool_call",
+          messageId: "m3",
+          toolCall: {
+            type: "tool_use",
+            id: "t3",
+            name: "run",
+            input: { x: "c" },
+          },
+        },
+        { kind: "done", finishReason: "stop" },
+      ],
+      [
+        {
+          kind: "tool_call",
+          messageId: "m4",
+          toolCall: {
+            type: "tool_use",
+            id: "t4",
+            name: "run",
+            input: { x: "d" },
+          },
+        },
+        { kind: "done", finishReason: "stop" },
+      ],
+      [
+        { kind: "text_delta", messageId: "fin", text: "done" },
+        { kind: "done", finishReason: "stop" },
+      ],
     ];
     const deps = depsWithErrorTool(dir, provider);
     const r = await runAgent({ history: [], userText: "mixed outcomes" }, deps);
     const allSys = provider.calls
-      .map((c) => c.messages.filter((m) => m.role === "system").flatMap((m) => m.content).map((b) => (b.type === "text" ? b.text : "")).join("\n"))
+      .map((c) =>
+        c.messages
+          .filter((m) => m.role === "system")
+          .flatMap((m) => m.content)
+          .map((b) => (b.type === "text" ? b.text : ""))
+          .join("\n"),
+      )
       .join("\n---\n");
     expect(allSys).not.toMatch(/only tool errors/i);
     expect(r.finalText).toBe("done");
@@ -1007,18 +1290,35 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     provider.responses = [];
     for (let i = 0; i < 5; i++) {
       provider.responses.push([
-        { kind: "tool_call", messageId: `m${i}`, toolCall: { type: "tool_use", id: `t${i}`, name: "run", input: { x: `cmd${i}` } } },
+        {
+          kind: "tool_call",
+          messageId: `m${i}`,
+          toolCall: {
+            type: "tool_use",
+            id: `t${i}`,
+            name: "run",
+            input: { x: `cmd${i}` },
+          },
+        },
         { kind: "done", finishReason: "stop" },
       ]);
     }
     provider.responses.push([
-      { kind: "text_delta", messageId: "fin", text: "### Blocker\n- command fails" },
+      {
+        kind: "text_delta",
+        messageId: "fin",
+        text: "### Blocker\n- command fails",
+      },
       { kind: "done", finishReason: "stop" },
     ]);
     const deps = { ...depsWithErrorTool(dir, provider), isSubagent: true };
     await runAgent({ history: [], userText: "run the build" }, deps);
     const sysPerTurn = provider.calls.map((c) =>
-      c.messages.filter((m) => m.role === "system").flatMap((m) => m.content).map((b) => (b.type === "text" ? b.text : "")).join("\n"),
+      c.messages
+        .filter((m) => m.role === "system")
+        .flatMap((m) => m.content)
+        .map((b) => (b.type === "text" ? b.text : ""))
+        .join("\n"),
     );
     expect(sysPerTurn[3]).toMatch(/only tool errors/i);
     expect(sysPerTurn[3]).toMatch(/report the blocker/);
@@ -1067,7 +1367,12 @@ describe("runAgent (mock provider)", () => {
       {
         kind: "tool_call",
         messageId: "m1",
-        toolCall: { type: "tool_use", id: "t1", name: "echo", input: { x: "y" } },
+        toolCall: {
+          type: "tool_use",
+          id: "t1",
+          name: "echo",
+          input: { x: "y" },
+        },
       },
       { kind: "usage", usage: { input: 100, output: 4 } },
       { kind: "usage", usage: { input: 100, output: 10, cacheRead: 40 } },
@@ -1102,8 +1407,20 @@ describe("runAgent (mock provider)", () => {
     // transcript still gets exactly one row per provider request, with the final
     // cache state rather than many misleading zero-cache partial rows.
     expect(r.events.filter((e) => e.type === "usage").map((e) => e.usage)).toEqual([
-      { input: 100, output: 10, cacheRead: 40, cacheWrite: 0, cacheBreakpoints: 0 },
-      { input: 200, output: 5, cacheRead: 150, cacheWrite: 0, cacheBreakpoints: 0 },
+      {
+        input: 100,
+        output: 10,
+        cacheRead: 40,
+        cacheWrite: 0,
+        cacheBreakpoints: 0,
+      },
+      {
+        input: 200,
+        output: 5,
+        cacheRead: 150,
+        cacheWrite: 0,
+        cacheBreakpoints: 0,
+      },
     ]);
     const usageEvents = r.events.filter((e) => e.type === "usage");
     expect(usageEvents).toHaveLength(2);
@@ -1118,7 +1435,12 @@ describe("runAgent (mock provider)", () => {
         {
           kind: "tool_call",
           messageId: "m1",
-          toolCall: { type: "tool_use", id: "t1", name: "echo", input: { x: "y" } },
+          toolCall: {
+            type: "tool_use",
+            id: "t1",
+            name: "echo",
+            input: { x: "y" },
+          },
         },
         { kind: "done", finishReason: "tool_use" },
       ],
@@ -1132,12 +1454,10 @@ describe("runAgent (mock provider)", () => {
     expect(r.finalText).toBe("done");
     expect(r.hadToolCalls).toBe(true);
     expect(provider.calls.length).toBe(2);
- // After the first turn the tool result should be present in the second
- // call's messages.
+    // After the first turn the tool result should be present in the second
+    // call's messages.
     const secondCallMessages = provider.calls[1]!.messages;
-    const toolResults = secondCallMessages
-      .flatMap((m) => m.content)
-      .filter((c) => c.type === "tool_result");
+    const toolResults = secondCallMessages.flatMap((m) => m.content).filter((c) => c.type === "tool_result");
     expect(toolResults.length).toBeGreaterThan(0);
     rmSync(dir, { recursive: true, force: true });
   });
@@ -1150,7 +1470,12 @@ describe("runAgent (mock provider)", () => {
         {
           kind: "tool_call",
           messageId: "m1",
-          toolCall: { type: "tool_use", id: "t1", name: "echo", input: { x: "y" } },
+          toolCall: {
+            type: "tool_use",
+            id: "t1",
+            name: "echo",
+            input: { x: "y" },
+          },
         },
         { kind: "done", finishReason: "tool_use" },
       ],
@@ -1160,19 +1485,14 @@ describe("runAgent (mock provider)", () => {
       ],
     ];
     const f = makeDeps(dir, provider);
- // Like Session: the live transcript doubles as the run's history.
+    // Like Session: the live transcript doubles as the run's history.
     const transcript: Event[] = [];
-    await runAgent(
-      { history: transcript, userText: "ask me once" },
-      { ...f.deps(), onEvent: (e) => void transcript.push(e) },
-    );
+    await runAgent({ history: transcript, userText: "ask me once" }, { ...f.deps(), onEvent: (e) => void transcript.push(e) });
     const roles = provider.calls[1]!.messages.map((m) => m.role);
     // Trailing system = runtime_context (progress ledger): injected after the
     // transcript tail, never part of the persisted conversation.
     expect(roles).toEqual(["user", "assistant", "user", "system"]);
-    const prompts = provider.calls[1]!.messages
-      .flatMap((m) => m.content)
-      .filter((c) => c.type === "text" && c.text.includes("ask me once"));
+    const prompts = provider.calls[1]!.messages.flatMap((m) => m.content).filter((c) => c.type === "text" && c.text.includes("ask me once"));
     expect(prompts).toHaveLength(1);
     rmSync(dir, { recursive: true, force: true });
   });
@@ -1191,7 +1511,12 @@ describe("runAgent (mock provider)", () => {
         {
           kind: "tool_call",
           messageId: "m1",
-          toolCall: { type: "tool_use", id: "p1", name: "plan", input: { action: "update", steps } },
+          toolCall: {
+            type: "tool_use",
+            id: "p1",
+            name: "plan",
+            input: { action: "update", steps },
+          },
         },
         { kind: "done", finishReason: "tool_use" },
       ],
@@ -1208,7 +1533,11 @@ describe("runAgent (mock provider)", () => {
         { kind: "done", finishReason: "stop" },
       ],
       [
-        { kind: "text_delta", messageId: "m5", text: "final after soft-resume cap" },
+        {
+          kind: "text_delta",
+          messageId: "m5",
+          text: "final after soft-resume cap",
+        },
         { kind: "done", finishReason: "stop" },
       ],
     ];
@@ -1238,7 +1567,12 @@ describe("runAgent (mock provider)", () => {
         {
           kind: "tool_call",
           messageId: "m1",
-          toolCall: { type: "tool_use", id: "p1", name: "plan", input: { action: "update", steps } },
+          toolCall: {
+            type: "tool_use",
+            id: "p1",
+            name: "plan",
+            input: { action: "update", steps },
+          },
         },
         { kind: "done", finishReason: "tool_use" },
       ],
@@ -1310,9 +1644,17 @@ describe("runAgent (mock provider)", () => {
     const events: import("../src/types.js").Event[] = [];
     const r = await runAgent(
       { history: [], userText: "go" },
-      { ...f.deps(), onEvent: (e) => { events.push(e); } }
+      {
+        ...f.deps(),
+        onEvent: (e) => {
+          events.push(e);
+        },
+      },
     );
-    const statuses = events.filter((e) => e.type === "status") as Array<{ type: "status"; status: string }>;
+    const statuses = events.filter((e) => e.type === "status") as Array<{
+      type: "status";
+      status: string;
+    }>;
     expect(statuses.some((s) => s.status === "running")).toBe(true);
     expect(statuses.some((s) => s.status === "idle")).toBe(true);
     void r;
@@ -1341,7 +1683,12 @@ describe("runAgent (mock provider)", () => {
         {
           kind: "tool_call",
           messageId: "m1",
-          toolCall: { type: "tool_use", id: "t1", name: "echo", input: { x: "y" } },
+          toolCall: {
+            type: "tool_use",
+            id: "t1",
+            name: "echo",
+            input: { x: "y" },
+          },
         },
         { kind: "done", finishReason: "tool_use" },
       ],
@@ -1353,13 +1700,16 @@ describe("runAgent (mock provider)", () => {
     const events: import("../src/types.js").Event[] = [];
     await runAgent(
       { history: [], userText: "go" },
-      { ...deps, onEvent: (e) => { events.push(e); } }
+      {
+        ...deps,
+        onEvent: (e) => {
+          events.push(e);
+        },
+      },
     );
-    const tr = events.find((e) => e.type === "tool_result") as
-      | { type: "tool_result"; artifactRef?: string; content: string }
-      | undefined;
+    const tr = events.find((e) => e.type === "tool_result") as { type: "tool_result"; artifactRef?: string; content: string } | undefined;
     expect(tr).toBeDefined();
- // >400 chars with no tool-provided ref → agent attached one.
+    // >400 chars with no tool-provided ref → agent attached one.
     expect(tr!.content.length).toBeGreaterThan(400);
     expect(tr!.artifactRef).toMatch(/^art_[a-f0-9]+$/);
     rmSync(dir, { recursive: true, force: true });
@@ -1373,7 +1723,12 @@ describe("runAgent (mock provider)", () => {
         {
           kind: "tool_call",
           messageId: "m1",
-          toolCall: { type: "tool_use", id: "t1", name: "echo", input: { x: "y" } },
+          toolCall: {
+            type: "tool_use",
+            id: "t1",
+            name: "echo",
+            input: { x: "y" },
+          },
         },
         { kind: "done", finishReason: "tool_use" },
       ],
@@ -1383,11 +1738,14 @@ describe("runAgent (mock provider)", () => {
     const events: import("../src/types.js").Event[] = [];
     await runAgent(
       { history: [], userText: "go" },
-      { ...f.deps(), onEvent: (e) => { events.push(e); } }
+      {
+        ...f.deps(),
+        onEvent: (e) => {
+          events.push(e);
+        },
+      },
     );
-    const tr = events.find((e) => e.type === "tool_result") as
-      | { type: "tool_result"; artifactRef?: string; content: string }
-      | undefined;
+    const tr = events.find((e) => e.type === "tool_result") as { type: "tool_result"; artifactRef?: string; content: string } | undefined;
     expect(tr).toBeDefined();
     expect(tr!.content).toBe("echoed!");
     expect(tr!.artifactRef).toBeUndefined();
@@ -1418,7 +1776,7 @@ describe("runAgent output-token truncation", () => {
     const last = provider.calls[1]!.messages.at(-1)!;
     expect(last.role).toBe("user");
     expect(JSON.stringify(last.content)).toContain("cut off by the output-token limit");
- // The resume prompt is provider-only; the transcript never shows it.
+    // The resume prompt is provider-only; the transcript never shows it.
     expect(r.events.filter((e) => e.type === "message" && e.role === "user")).toHaveLength(1);
     rmSync(dir, { recursive: true, force: true });
   });
@@ -1428,7 +1786,11 @@ describe("runAgent output-token truncation", () => {
     const provider = new MockProvider();
     provider.responses = [
       [
-        { kind: "thinking_delta", messageId: "m1", text: "private analysis with no visible answer" },
+        {
+          kind: "thinking_delta",
+          messageId: "m1",
+          text: "private analysis with no visible answer",
+        },
         { kind: "done", finishReason: "max_tokens" },
       ],
       [
@@ -1459,9 +1821,9 @@ describe("runAgent output-token truncation", () => {
 
     const manifests = r.events.filter((e) => e.type === "request_input");
     expect(manifests).toHaveLength(2);
-    expect(manifests[0]?.type === "request_input" && manifests[1]?.type === "request_input"
-      ? manifests[0].controlsHash !== manifests[1].controlsHash
-      : false).toBe(true);
+    expect(
+      manifests[0]?.type === "request_input" && manifests[1]?.type === "request_input" ? manifests[0].controlsHash !== manifests[1].controlsHash : false,
+    ).toBe(true);
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -1490,7 +1852,12 @@ describe("runAgent output-token truncation", () => {
         {
           kind: "tool_call",
           messageId: "m1",
-          toolCall: { type: "tool_use", id: "t1", name: "echo", input: { __raw: '{"x": "unfinished' } },
+          toolCall: {
+            type: "tool_use",
+            id: "t1",
+            name: "echo",
+            input: { __raw: '{"x": "unfinished' },
+          },
         },
         { kind: "done", finishReason: "length" },
       ],
@@ -1541,7 +1908,16 @@ describe("runAgent plan-only turns", () => {
     provider.responses = [
       [
         planCall("p1"),
-        { kind: "tool_call", messageId: "p1", toolCall: { type: "tool_use", id: "e1", name: "echo", input: { x: "" } } },
+        {
+          kind: "tool_call",
+          messageId: "p1",
+          toolCall: {
+            type: "tool_use",
+            id: "e1",
+            name: "echo",
+            input: { x: "" },
+          },
+        },
         { kind: "done", finishReason: "tool_use" },
       ],
       finish,
@@ -1565,7 +1941,12 @@ describe("soft-stop resume (empty / unfinished plan)", () => {
         {
           kind: "tool_call",
           messageId: "m1",
-          toolCall: { type: "tool_use", id: "t1", name: "echo", input: { x: "1" } },
+          toolCall: {
+            type: "tool_use",
+            id: "t1",
+            name: "echo",
+            input: { x: "1" },
+          },
         },
         { kind: "done", finishReason: "tool_use" },
       ],
@@ -1579,9 +1960,7 @@ describe("soft-stop resume (empty / unfinished plan)", () => {
     const f = makeDeps(dir, provider);
     const r = await runAgent({ history: [], userText: "go" }, f.deps());
     expect(provider.calls.length).toBe(3);
-    const resumeMsg = provider.calls[2]!.messages
-      .flatMap((m) => m.content)
-      .find((c) => c.type === "text" && c.text.includes("no visible text"));
+    const resumeMsg = provider.calls[2]!.messages.flatMap((m) => m.content).find((c) => c.type === "text" && c.text.includes("no visible text"));
     expect(resumeMsg).toBeTruthy();
     expect(r.finalText).toBe("resumed and done");
     rmSync(dir, { recursive: true, force: true });
@@ -1590,7 +1969,7 @@ describe("soft-stop resume (empty / unfinished plan)", () => {
   it("auto-continues after a degenerate EMPTY first response (no tools, no text)", async () => {
     // A provider can return a clean finishReason:stop with zero content blocks
     // on the VERY FIRST call (no
-    // tool use at all). The old empty-stop resume required sawToolCalls, so
+    // tool use at all). Empty-stop resume does not require sawToolCalls, so
     // this degenerate completion slipped through as a silent blank reply to the
     // user/parent. Now it is retried (bounded) like any other empty stop.
     const dir = mkdtempSync(join(tmpdir(), "agent-"));
@@ -1647,12 +2026,21 @@ describe("soft-stop resume (empty / unfinished plan)", () => {
         {
           kind: "tool_call",
           messageId: "m1",
-          toolCall: { type: "tool_use", id: "p1", name: "plan", input: { action: "update", steps } },
+          toolCall: {
+            type: "tool_use",
+            id: "p1",
+            name: "plan",
+            input: { action: "update", steps },
+          },
         },
         { kind: "done", finishReason: "tool_use" },
       ],
       [
-        { kind: "text_delta", messageId: "m2", text: "here is the report — interface is in place." },
+        {
+          kind: "text_delta",
+          messageId: "m2",
+          text: "here is the report — interface is in place.",
+        },
         { kind: "done", finishReason: "stop" },
       ],
       [
@@ -1679,9 +2067,7 @@ describe("soft-stop resume (empty / unfinished plan)", () => {
     deps.tools.register(planTool);
     const r = await runAgent({ history: [], userText: "go" }, deps);
     expect(provider.calls.length).toBe(4);
-    const soft = provider.calls[2]!.messages
-      .flatMap((m) => m.content)
-      .find((c) => c.type === "text" && c.text.includes("unfinished steps"));
+    const soft = provider.calls[2]!.messages.flatMap((m) => m.content).find((c) => c.type === "text" && c.text.includes("unfinished steps"));
     expect(soft).toBeTruthy();
     expect(r.finalText).toBe("all plan steps done.");
     rmSync(dir, { recursive: true, force: true });
@@ -1700,7 +2086,12 @@ describe("soft-stop resume (empty / unfinished plan)", () => {
         {
           kind: "tool_call",
           messageId: "m1",
-          toolCall: { type: "tool_use", id: "p1", name: "plan", input: { action: "update", steps } },
+          toolCall: {
+            type: "tool_use",
+            id: "p1",
+            name: "plan",
+            input: { action: "update", steps },
+          },
         },
         { kind: "done", finishReason: "tool_use" },
       ],
@@ -1738,7 +2129,7 @@ describe("soft-stop resume (empty / unfinished plan)", () => {
             { id: "2", title: "b", status: "in_progress" },
           ],
         },
-      ])
+      ]),
     ).toBe(true);
     expect(
       hasUnfinishedPlan([
@@ -1749,7 +2140,7 @@ describe("soft-stop resume (empty / unfinished plan)", () => {
             { id: "2", title: "b", status: "completed" },
           ],
         },
-      ])
+      ]),
     ).toBe(false);
   });
 });

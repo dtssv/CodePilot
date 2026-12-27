@@ -23,7 +23,16 @@ describe("toolMatchesQuery", () => {
 
   it("hits serialized input fields", () => {
     expect(toolMatchesQuery(tool() as never, "ls -la", false)).toBe(true);
-    expect(toolMatchesQuery(tool({ name: "write_file", input: { path: "src/x.ts", content: "const alpha = 1" } }) as never, "alpha", false)).toBe(true);
+    expect(
+      toolMatchesQuery(
+        tool({
+          name: "write_file",
+          input: { path: "src/x.ts", content: "const alpha = 1" },
+        }) as never,
+        "alpha",
+        false,
+      ),
+    ).toBe(true);
   });
 
   it("hits the tool name itself", () => {
@@ -44,7 +53,11 @@ describe("toolMatchesQuery", () => {
   it("hits live output tails of running tools", () => {
     expect(
       toolMatchesQuery(
-        tool({ status: "running", result: undefined, liveOutput: { tail: "compiling module zzz", truncated: true } }) as never,
+        tool({
+          status: "running",
+          result: undefined,
+          liveOutput: { tail: "compiling module zzz", truncated: true },
+        }) as never,
         "module zzz",
         false,
       ),

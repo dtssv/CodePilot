@@ -11,8 +11,7 @@ import {
   type ReplaySidecar,
   type StepPolicy,
 } from "@codepilot/core";
-import type { EvalTask } from "../plan.js";
-import { mapSessionEvents, SessionHostRunner, usageFromEvents } from "./sessionHost.js";
+import { SessionHostRunner } from "./sessionHost.js";
 
 export interface LogReplayRunnerOptions {
   events: readonly Event[];
@@ -23,51 +22,35 @@ export interface LogReplayRunnerOptions {
   toolMode?: "live" | "fixture";
 }
 
-export function replayScriptFromEvents(
-  events: readonly Event[],
-  sidecar?: ReplaySidecar,
-): ReplayScript {
+export function replayScriptFromEvents(events: readonly Event[], sidecar?: ReplaySidecar): ReplayScript {
   return applyReplayOverrides(deriveReplayScript(events), sidecar);
 }
-
 
 /** Session runner whose provider calls come from a durable session log. */
 export function createLogReplaySessionHostRunner(opts: LogReplayRunnerOptions): SessionHostRunner {
   const script = replayScriptFromEvents(opts.events, opts.sidecar);
-  return new SessionHostRunner(async (workspaceDir) => {
-    const provider = new ScriptedReplayProvider(script, { model: opts.model });
-    const session = await createSession({
+  return new SessionHostRunner("log-replay", (workspaceDir) =>
+    createSession({
       cwd: workspaceDir,
-      config: {
-        permissionMode: "yolo",
-        ...opts.config,
-      },
+      config: { permissionMode: "yolo", ...opts.config },
       ...(opts.model ? { model: opts.model } : {}),
-      provider,
+      provider: new ScriptedReplayProvider(script, {
+        ...(opts.model !== undefined ? { model: opts.model } : {}),
+      }),
       pluginRuntimes: false,
-      ...(opts.toolMode === "fixture"
-        ? { toolResultReplay: deriveToolResultReplayFixture(opts.events) }
-        : {}),
+      ...(opts.toolMode === "fixture" ? { toolResultReplay: deriveToolResultReplayFixture(opts.events) } : {}),
       ...(opts.policies
-        ? {
-            agentFactory: (factoryOpts: Parameters<typeof defaultAgentFactory>[0]) =>
-              defaultAgentFactory({ ...factoryOpts, policies: opts.policies }),
-          }
+        ? (() => {
+            const policies = opts.policies;
+            return {
+              agentFactory: (factoryOpts: Parameters<typeof defaultAgentFactory>[0]) =>
+                defaultAgentFactory({
+                  ...factoryOpts,
+                  ...(policies ? { policies } : {}),
+                }),
+            };
+          })()
         : {}),
-    });
-    return {
-      async runPrompt(prompt: string) {
-        const started = Date.now();
-        await session.turns.prompt(prompt);
-        const events = session.history.getEvents();
-        return {
-          transcript: mapSessionEvents(events),
-          usage: { ...usageFromEvents(events), durationMs: Date.now() - started },
-        };
-      },
-      async dispose() {
-        await session.lifecycle.dispose();
-      },
-    };
-  });
+    }),
+  );
 }

@@ -4,12 +4,7 @@
 import type { PermissionMode, PermissionPresetName } from "@codepilot/contracts/modes.js";
 import type { PermissionProfile } from "@codepilot/contracts/permissions.js";
 import { PERMISSION_PRESETS } from "@codepilot/contracts/modes.js";
-import {
-  type SandboxHost,
-  type SandboxStatus,
-  setSandboxMode,
-  getSandboxStatus,
-} from "@codepilot/sandbox/sessionBind.js";
+import { type SandboxHost, type SandboxStatus, setSandboxMode, getSandboxStatus } from "@codepilot/sandbox/sessionBind.js";
 import type { PermissionEngine } from "./permissionEngine.js";
 import { resolvePermissionProfile } from "./permissionProfile.js";
 
@@ -29,7 +24,7 @@ export type PermissionHost = Omit<SandboxHost, "permissionEngine"> & {
  * mode. This is the permission-side counterpart of {@link setSandboxMode}.
  */
 export function setPermissionMode(host: PermissionHost, mode: PermissionMode): PermissionMode {
-  host.config = { ...host.config, permissionMode: mode };
+  host.setConfig({ ...host.config, permissionMode: mode });
   host.permissionEngine.setMode(mode);
   // Refresh volatile `<runtime>permission:` for the next turn — do not
   // re-snapshot git/memory into the cached stableContext.
@@ -107,10 +102,7 @@ export function getSessionRuleSnapshot(host: PermissionHost) {
 /** Persisted permission rules by scope (repo / user), for the saved-rule
  * management surface. Reads the config files directly — the on-disk source of
  * truth for durable rules — not the in-memory merged set. */
-export async function listSavedPermissionRules(
-  host: PermissionHost,
-  scope: "repo" | "user" = "repo",
-) {
+export async function listSavedPermissionRules(host: PermissionHost, scope: "repo" | "user" = "repo") {
   const { listPersistedRules } = await import("./permissions.js");
   return listPersistedRules(host.cwd, scope);
 }
@@ -145,8 +137,21 @@ export async function removeSavedPermissionRule(
 }
 
 export type UnlockHost = {
-  pendingPermissionWaiters: Map<string, { tool: import("@codepilot/contracts/toolDescriptor.js").ToolPermissionDescriptor; input: unknown; resolve: (r: import("@codepilot/contracts/permissions.js").PermissionResolution) => void }>;
-  permissionEngine: { preflight(tool: import("@codepilot/contracts/toolDescriptor.js").ToolPermissionDescriptor, input: unknown): "ask" | import("./permissionEngine.js").PermissionCheckResult };
+  pendingPermissionWaiters: ReadonlyMap<
+    string,
+    {
+      tool: import("@codepilot/contracts/toolDescriptor.js").ToolPermissionDescriptor;
+      input: unknown;
+      resolve: (r: import("@codepilot/contracts/permissions.js").PermissionResolution) => void;
+    }
+  >;
+  deletePendingPermissionWaiter(id: string): boolean;
+  permissionEngine: {
+    preflight(
+      tool: import("@codepilot/contracts/toolDescriptor.js").ToolPermissionDescriptor,
+      input: unknown,
+    ): "ask" | import("./permissionEngine.js").PermissionCheckResult;
+  };
 };
 
 /** Re-evaluate pending permission waiters after an always-grant lands: any
@@ -157,7 +162,7 @@ export function unlockPendingPermissionsImpl(host: UnlockHost): void {
   for (const [id, w] of Array.from(host.pendingPermissionWaiters)) {
     const check = host.permissionEngine.preflight(w.tool, w.input);
     if (check !== "ask" && check.decision === "allow") {
-      host.pendingPermissionWaiters.delete(id);
+      host.deletePendingPermissionWaiter(id);
       w.resolve("allow");
     }
   }

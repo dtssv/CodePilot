@@ -6,10 +6,7 @@
  */
 import type { ProviderTemplate } from "@codepilot/core";
 
-export type ConnectFirstStep =
-  | { kind: "copilot-auth" }
-  | { kind: "base-url" }
-  | { kind: "api-key" };
+export type ConnectFirstStep = { kind: "copilot-auth" } | { kind: "base-url" } | { kind: "api-key" };
 
 /** Which step the wizard opens after the user picks `template`. */
 export function firstStepFor(template: ProviderTemplate): ConnectFirstStep {
@@ -38,10 +35,7 @@ const trimSlash = (url: string): string => url.replace(/\/+$/, "");
  * exempt: each one is a gateway the user created, so picking them always adds a
  * new endpoint rather than editing an unrelated one.
  */
-export function matchConfiguredEndpoint(
-  template: ProviderTemplate,
-  providers: Record<string, unknown> | undefined,
-): ConfiguredEndpoint | undefined {
+export function matchConfiguredEndpoint(template: ProviderTemplate, providers: Record<string, unknown> | undefined): ConfiguredEndpoint | undefined {
   if (template.requiresBaseURL) return undefined;
   for (const [id, raw] of Object.entries(providers ?? {})) {
     if (!raw || typeof raw !== "object") continue;
@@ -53,9 +47,7 @@ export function matchConfiguredEndpoint(
     if (template.baseURL && (!baseURL || trimSlash(baseURL) !== trimSlash(template.baseURL))) {
       continue;
     }
-    const models = Array.isArray(preset.models)
-      ? preset.models.filter((m): m is string => typeof m === "string")
-      : undefined;
+    const models = Array.isArray(preset.models) ? preset.models.filter((m): m is string => typeof m === "string") : undefined;
     return {
       id,
       provider: template.provider,

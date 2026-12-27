@@ -1,12 +1,8 @@
 import { describe, expect, it } from "vitest";
-import {
-  CORE_VERSION,
-  linkIdForEvent,
-  stampEventMeta,
-} from "@codepilot/session-store/eventMeta.js";
+import { CORE_VERSION, linkIdForEvent, stampEventMeta } from "@codepilot/session-store/eventMeta.js";
 import type { Event } from "../src/types.js";
-import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agent-messages.js";
-import { renderMarkdownTranscript } from "../src/session/session-utils.js";
+import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agentMessages.js";
+import { renderMarkdownTranscript } from "@codepilot/session/sessionUtils.js";
 
 describe("eventMeta", () => {
   it("stamps cwd / parent / version onto events", () => {
@@ -30,7 +26,7 @@ describe("eventMeta", () => {
     expect(linkIdForEvent(stamped)).toBe("m1");
   });
 
-  it("does not re-send reasoning blocks to the provider", () => {
+  it("replays reasoning blocks to the provider", () => {
     const events: Event[] = [
       {
         type: "message",
@@ -51,11 +47,9 @@ describe("eventMeta", () => {
     const msgs = compactTranscriptToProviderMessages(events, "");
     const assistant = msgs.find((m) => m.role === "assistant");
     expect(assistant).toBeDefined();
-    const texts = (assistant!.content as Array<{ type: string; text?: string }>)
-      .filter((b) => b.type === "text")
-      .map((b) => b.text);
+    const texts = (assistant!.content as Array<{ type: string; text?: string }>).filter((b) => b.type === "text").map((b) => b.text);
     expect(texts).toEqual(["because"]);
-    expect(JSON.stringify(msgs)).not.toContain("secret chain of thought");
+    expect(JSON.stringify(msgs)).toContain("secret chain of thought");
   });
 
   it("export markdown includes thinking and request timing", () => {

@@ -11,7 +11,7 @@ import { z } from "zod";
 
 import { runAgent } from "@codepilot/agentloop/agent.js";
 import type { AgentDeps } from "@codepilot/agentloop/agent.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
@@ -21,11 +21,7 @@ import { redactSecrets } from "@codepilot/trust/redact.js";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Pseudo-steps: sleep, user stop (abort), mid-stream steer. */
-type Step =
-  | StreamEvent
-  | { kind: "__sleep"; ms: number }
-  | { kind: "__abort" }
-  | { kind: "__steer"; text: string };
+type Step = StreamEvent | { kind: "__sleep"; ms: number } | { kind: "__abort" } | { kind: "__steer"; text: string };
 
 interface Harness {
   stop: AbortController;
@@ -54,7 +50,9 @@ class ScriptedProvider implements ChatProvider {
       }
       if (ev.kind === "__abort") {
         this.h.stop.abort();
-        throw Object.assign(new Error("This operation was aborted"), { name: "AbortError" });
+        throw Object.assign(new Error("This operation was aborted"), {
+          name: "AbortError",
+        });
       }
       if (ev.kind === "__steer") {
         this.h.steerQueue.push({ source: "user", text: ev.text });
@@ -90,7 +88,7 @@ function setup(opts: { toolDelayMs?: number; toolHang?: boolean; turnRetries?: n
       log.push(input.x);
       return { content: `appended:${input.x}#${counter.n}` };
     },
-   });
+  });
   tools.register({
     name: "append_log_write",
     description: "mock write-permission tool (never starts before the batch is sealed)",
@@ -138,16 +136,12 @@ const call = (messageId: string, id: string, input: unknown, name = "append_log"
 });
 
 const resultOf = (events: readonly Event[], id: string) =>
-  events.find((e) => e.type === "tool_result" && e.toolCallId === id) as
-    | Extract<Event, { type: "tool_result" }>
-    | undefined;
+  events.find((e) => e.type === "tool_result" && e.toolCallId === id) as Extract<Event, { type: "tool_result" }> | undefined;
 
 /** Every tool_use persisted in an assistant message has exactly one tool_result. */
 function expectPaired(events: readonly Event[]): void {
   const uses = events.flatMap((e) =>
-    e.type === "message" && e.role === "assistant"
-      ? e.content.filter((b) => b.type === "tool_use").map((b) => (b as { id: string }).id)
-      : [],
+    e.type === "message" && e.role === "assistant" ? e.content.filter((b) => b.type === "tool_use").map((b) => (b as { id: string }).id) : [],
   );
   for (const id of uses) {
     const n = events.filter((e) => e.type === "tool_result" && e.toolCallId === id).length;
@@ -177,10 +171,8 @@ describe("M2 user stop mid-stream seals the batch instead of dropping it", () =>
       expect(t2?.isError).toBe(true);
       expect(t2?.content).toMatch(/user stopped the turn before this tool started/);
       expect(t2?.error?.code).toBe("cancelled");
-      const audit = r.events.filter(
-        (e) => e.type === "tool_invocation" && e.invocationId === "t2",
-      );
-      expect(audit.map((e) => e.type === "tool_invocation" ? e.phase : "")).toEqual(["finished"]);
+      const audit = r.events.filter((e) => e.type === "tool_invocation" && e.invocationId === "t2");
+      expect(audit.map((e) => (e.type === "tool_invocation" ? e.phase : ""))).toEqual(["finished"]);
       expect(audit[0]).toMatchObject({
         ok: false,
         error: { code: "cancelled", retryable: true, origin: "user" },
@@ -207,7 +199,11 @@ describe("M2 user stop mid-stream seals the batch instead of dropping it", () =>
       expect(t1?.isError).toBe(true);
       expect(t1?.content).toMatch(/outcome is UNKNOWN/);
       expect(t1?.content ?? "").not.toMatch(/before this tool started/);
-      expect(t1?.error).toEqual({ code: "outcome_unknown", retryable: false, origin: "user" });
+      expect(t1?.error).toEqual({
+        code: "outcome_unknown",
+        retryable: false,
+        origin: "user",
+      });
       expect(s.counter.n).toBe(1);
       expectPaired(r.events);
     } finally {
@@ -225,7 +221,11 @@ describe("M2 user stop mid-stream seals the batch instead of dropping it", () =>
       const t1 = resultOf(r.events, "t1");
       expect(t1?.isError).toBe(true);
       expect(t1?.content).toMatch(/outcome is UNKNOWN/);
-      expect(t1?.error).toEqual({ code: "outcome_unknown", retryable: false, origin: "user" });
+      expect(t1?.error).toEqual({
+        code: "outcome_unknown",
+        retryable: false,
+        origin: "user",
+      });
       expect(s.counter.n).toBe(0);
       expectPaired(r.events);
     } finally {
@@ -267,10 +267,8 @@ describe("M2 mid-stream steer keeps started results", () => {
       expect(resultOf(r.events, "t1")?.content).toContain("appended:A#1");
       expect(resultOf(r.events, "t2")?.content).toMatch(/user message was injected before this tool started/);
       expect(resultOf(r.events, "t2")?.error?.code).toBe("superseded");
-      const audit = r.events.filter(
-        (e) => e.type === "tool_invocation" && e.invocationId === "t2",
-      );
-      expect(audit.map((e) => e.type === "tool_invocation" ? e.phase : "")).toEqual(["finished"]);
+      const audit = r.events.filter((e) => e.type === "tool_invocation" && e.invocationId === "t2");
+      expect(audit.map((e) => (e.type === "tool_invocation" ? e.phase : ""))).toEqual(["finished"]);
       expect(audit[0]).toMatchObject({
         ok: false,
         error: { code: "superseded", retryable: true, origin: "user" },
@@ -289,11 +287,7 @@ describe("M2 mid-stream steer keeps started results", () => {
 });
 
 describe("M2 sealed transient failure backs off, bounded", () => {
-  const failing: Step[] = [
-    call("m1", "t1", { x: "A" }),
-    { kind: "__sleep", ms: 80 },
-    { kind: "error", message: "socket hang up (ECONNRESET)" } as StreamEvent,
-  ];
+  const failing: Step[] = [call("m1", "t1", { x: "A" }), { kind: "__sleep", ms: 80 }, { kind: "error", message: "socket hang up (ECONNRESET)" } as StreamEvent];
 
   it("waits the regenerate schedule (1500ms) before the follow-up request", async () => {
     const s = setup();
@@ -325,7 +319,10 @@ describe("M2 sealed transient failure backs off, bounded", () => {
       [
         call("m2", "t2", { x: "B" }),
         { kind: "__sleep", ms: 80 },
-        { kind: "error", message: "socket hang up (ECONNRESET)" } as StreamEvent,
+        {
+          kind: "error",
+          message: "socket hang up (ECONNRESET)",
+        } as StreamEvent,
       ],
       [
         { kind: "text_delta", messageId: "m3", text: "never reached" },
@@ -351,7 +348,10 @@ describe("M2 final stream error pairs never-started calls", () => {
     s.provider.responses = [
       [
         call("m1", "t1", { __raw: '{"x": "unfinished' }),
-        { kind: "error", message: "socket hang up (ECONNRESET)" } as StreamEvent,
+        {
+          kind: "error",
+          message: "socket hang up (ECONNRESET)",
+        } as StreamEvent,
       ],
     ];
     try {

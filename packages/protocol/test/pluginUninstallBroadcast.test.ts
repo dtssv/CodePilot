@@ -44,9 +44,22 @@ describe("plugins/uninstall broadcast", () => {
   it("does not broadcast when nothing was removed", async () => {
     const reloads: string[] = [];
     const ctx = {
-      sessions: new Map([["s1", { lifecycle: { reload: async () => { reloads.push("s1"); } } }]]),
+      sessions: new Map([
+        [
+          "s1",
+          {
+            lifecycle: {
+              reload: async () => {
+                reloads.push("s1");
+              },
+            },
+          },
+        ],
+      ]),
     } as unknown as ServerContext;
-    const r = await handlePluginsUninstall(ctx, { name: "never-existed-plugin" });
+    const r = await handlePluginsUninstall(ctx, {
+      name: "never-existed-plugin",
+    });
     expect(r.removed).toBe(false);
     await new Promise((res) => setImmediate(res));
     expect(reloads).toEqual([]);

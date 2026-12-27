@@ -2,10 +2,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Session } from "../src/session/session.js";
+import { Session } from "@codepilot/session/session.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
-import { convertUnconsumedSteeringToFollowUps, drainFollowUps } from "../src/session/session-steer.js";
+import { convertUnconsumedSteeringToFollowUps, drainFollowUps } from "@codepilot/session/sessionSteer.js";
+import { InboxState } from "@codepilot/session/inboxState.js";
 
 const instantProvider: ChatProvider = {
   name: "mock",
@@ -36,9 +37,13 @@ function abortFirstPromptProvider() {
             resolve();
             return;
           }
-          opts.signal?.addEventListener("abort", () => resolve(), { once: true });
+          opts.signal?.addEventListener("abort", () => resolve(), {
+            once: true,
+          });
         });
-        throw Object.assign(new Error("This operation was aborted"), { name: "AbortError" });
+        throw Object.assign(new Error("This operation was aborted"), {
+          name: "AbortError",
+        });
       }
       yield { kind: "text_delta", messageId: "m", text: "ok" };
       yield { kind: "done", finishReason: "stop" };
@@ -96,38 +101,36 @@ describe("follow-up queue", () => {
     const s = await makeSession();
     const events: Event[] = [];
     s.subscribe((e) => events.push(e));
-    (s as unknown as { cancelController: AbortController | null }).cancelController =
-      new AbortController();
+    (s as unknown as { setCancelController(value: AbortController | null): void }).setCancelController(new AbortController());
     expect(s.turns.isBusy()).toBe(true);
     expect(await s.turns.prompt("correct course")).toBe("steered");
     expect(s.followups.listFollowUps()).toEqual([]);
     expect(events.some((e) => e.type === "followup" && e.action === "queued")).toBe(false);
-    const steering = (
-      s as unknown as { steeringQueue: Array<{ text: string }> }
-    ).steeringQueue;
+    const steering = s.inbox.listSteering();
     expect(steering.map((x) => x.text)).toEqual(["correct course"]);
-    (s as unknown as { cancelController: AbortController | null }).cancelController = null;
+    (s as unknown as { setCancelController(value: AbortController | null): void }).setCancelController(null);
   });
-
 
   it("busy prompt admission explicitly selects the follow-up lane", async () => {
     const s = await makeSession();
-    (s as unknown as { cancelController: AbortController | null }).cancelController =
-      new AbortController();
+    (s as unknown as { setCancelController(value: AbortController | null): void }).setCancelController(new AbortController());
     const accepted: string[] = [];
-    expect(await s.turns.prompt("later", undefined, undefined, {
-      delivery: "queue",
-      onAccepted: (result) => accepted.push(result),
-    })).toBe("queued");
+    expect(
+      await s.turns.prompt("later", undefined, undefined, {
+        delivery: "queue",
+        onAccepted: (result) => accepted.push(result),
+      }),
+    ).toBe("queued");
     expect(accepted).toEqual(["queued"]);
     expect(s.followups.listFollowUps().map((x) => x.text)).toEqual(["later"]);
-    (s as unknown as { cancelController: AbortController | null }).cancelController = null;
+    (s as unknown as { setCancelController(value: AbortController | null): void }).setCancelController(null);
   });
 
   it("queue admission prepares hooks and uploads once while keeping raw input editable", async () => {
     const s = await makeSession();
     const internals = s as unknown as {
       cancelController: AbortController | null;
+      setCancelController(value: AbortController | null): void;
       hooks: {
         runUserPromptSubmit(text: string): Promise<{
           action: "allow" | "block";
@@ -137,21 +140,28 @@ describe("follow-up queue", () => {
         }>;
       };
     };
-    internals.cancelController = new AbortController();
+    internals.setCancelController(new AbortController());
     const hookTexts: string[] = [];
     internals.hooks.runUserPromptSubmit = async (text) => {
       hookTexts.push(text);
-      if (text === "raw queued") return { action: "allow", rewrittenPrompt: "prepared queued", warnings: [] };
-      if (text === "edited queued") return { action: "allow", rewrittenPrompt: "edited prepared", warnings: [] };
+      if (text === "raw queued")
+        return {
+          action: "allow",
+          rewrittenPrompt: "prepared queued",
+          warnings: [],
+        };
+      if (text === "edited queued")
+        return {
+          action: "allow",
+          rewrittenPrompt: "edited prepared",
+          warnings: [],
+        };
       return { action: "allow", warnings: [] };
     };
 
-    expect(await s.turns.prompt(
-      "raw queued",
-      undefined,
-      [{ name: "note.txt", mediaType: "text/plain", base64: "aGVsbG8=" }],
-      { delivery: "queue" },
-    )).toBe("queued");
+    expect(await s.turns.prompt("raw queued", undefined, [{ name: "note.txt", mediaType: "text/plain", base64: "aGVsbG8=" }], { delivery: "queue" })).toBe(
+      "queued",
+    );
     const queued = s.followups.listFollowUps()[0];
     expect(queued?.text).toBe("raw queued");
     expect(queued?.prepared).toBe(true);
@@ -164,14 +174,19 @@ describe("follow-up queue", () => {
     expect(s.followups.listFollowUps()[0]?.prepared).toBeUndefined();
     expect(s.followups.listFollowUps()[0]?.savedFiles?.[0]?.path).toBe(preparedPath);
 
-    internals.cancelController = null;
+    internals.setCancelController(null);
     await s.meta.setTitle("test");
     await (s as unknown as { drainFollowUps(): Promise<void> }).drainFollowUps();
     expect(hookTexts).toEqual(["raw queued", "edited queued"]);
-    const userEvent = s.history.getEvents().find((e): e is Extract<Event, { type: "message" }> =>
-      e.type === "message" && e.role === "user" && e.inboxItemId === queued?.id,
-    );
-    expect(userEvent?.content.filter((b) => b.type === "text").map((b) => b.text).join("")).toBe("edited prepared");
+    const userEvent = s.history
+      .getEvents()
+      .find((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user" && e.inboxItemId === queued?.id);
+    expect(
+      userEvent?.content
+        .filter((b) => b.type === "text")
+        .map((b) => b.text)
+        .join(""),
+    ).toBe("edited prepared");
     expect(userEvent?.files?.[0]?.path).toBe(preparedPath);
   });
 
@@ -179,6 +194,7 @@ describe("follow-up queue", () => {
     const s = await makeSession();
     const internals = s as unknown as {
       cancelController: AbortController | null;
+      setCancelController(value: AbortController | null): void;
       hooks: {
         runUserPromptSubmit(text: string): Promise<{
           action: "allow" | "block";
@@ -188,25 +204,39 @@ describe("follow-up queue", () => {
         }>;
       };
     };
-    internals.cancelController = new AbortController();
+    internals.setCancelController(new AbortController());
     let hooks = 0;
     internals.hooks.runUserPromptSubmit = async (text) => {
       if (text === "raw queued") {
         hooks += 1;
-        return { action: "allow", rewrittenPrompt: "prepared queued", warnings: [] };
+        return {
+          action: "allow",
+          rewrittenPrompt: "prepared queued",
+          warnings: [],
+        };
       }
       return { action: "allow", warnings: [] };
     };
 
-    expect(await s.turns.prompt("raw queued", undefined, undefined, { delivery: "queue" })).toBe("queued");
+    expect(
+      await s.turns.prompt("raw queued", undefined, undefined, {
+        delivery: "queue",
+      }),
+    ).toBe("queued");
     expect(hooks).toBe(1);
-    internals.cancelController = null;
+    internals.setCancelController(null);
     await s.meta.setTitle("test");
     await (s as unknown as { drainFollowUps(): Promise<void> }).drainFollowUps();
     expect(hooks).toBe(1);
-    const userTexts = s.history.getEvents()
+    const userTexts = s.history
+      .getEvents()
       .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
-      .map((e) => e.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+      .map((e) =>
+        e.content
+          .filter((b) => b.type === "text")
+          .map((b) => b.text)
+          .join(""),
+      );
     expect(userTexts).toEqual(["prepared queued"]);
   });
 
@@ -222,72 +252,68 @@ describe("follow-up queue", () => {
         }>;
       };
     };
-    internals.hooks.runUserPromptSubmit = async (text) => (
-      text === "blocked queued"
-        ? { action: "block", reason: "policy", warnings: [] }
-        : { action: "allow", warnings: [] }
-    );
-    expect(await s.turns.prompt("blocked queued", undefined, undefined, { delivery: "queue" })).toBe("rejected");
+    internals.hooks.runUserPromptSubmit = async (text) =>
+      text === "blocked queued" ? { action: "block", reason: "policy", warnings: [] } : { action: "allow", warnings: [] };
+    expect(
+      await s.turns.prompt("blocked queued", undefined, undefined, {
+        delivery: "queue",
+      }),
+    ).toBe("rejected");
     expect(s.followups.listFollowUps()).toEqual([]);
     expect(s.history.getEvents().some((e) => e.type === "message" && e.role === "user")).toBe(false);
   });
 
   it("busy prompt admission explicitly selects the steer lane", async () => {
     const s = await makeSession();
-    (s as unknown as { cancelController: AbortController | null }).cancelController =
-      new AbortController();
+    (s as unknown as { setCancelController(value: AbortController | null): void }).setCancelController(new AbortController());
     const accepted: string[] = [];
-    expect(await s.turns.prompt("correct course", undefined, undefined, {
-      delivery: "steer",
-      onAccepted: (result) => accepted.push(result),
-    })).toBe("steered");
+    expect(
+      await s.turns.prompt("correct course", undefined, undefined, {
+        delivery: "steer",
+        onAccepted: (result) => accepted.push(result),
+      }),
+    ).toBe("steered");
     expect(accepted).toEqual(["steered"]);
     expect(s.followups.listFollowUps()).toEqual([]);
-    const steering = (
-      s as unknown as { steeringQueue: Array<{ text: string }> }
-    ).steeringQueue;
+    const steering = s.inbox.listSteering();
     expect(steering.map((x) => x.text)).toEqual(["correct course"]);
-    (s as unknown as { cancelController: AbortController | null }).cancelController = null;
+    (s as unknown as { setCancelController(value: AbortController | null): void }).setCancelController(null);
   });
 
   it("busy steer admission carries image and file attachments", async () => {
     const s = await makeSession();
-    (s as unknown as { cancelController: AbortController | null }).cancelController =
-      new AbortController();
-    expect(await s.turns.prompt(
-      "look at this",
-      [{ mediaType: "image/png", base64: "aGVsbG8=" }],
-      [{ name: "note.txt", mediaType: "text/plain", base64: "aGVsbG8=" }],
-      { delivery: "steer" },
-    )).toBe("steered");
+    (s as unknown as { setCancelController(value: AbortController | null): void }).setCancelController(new AbortController());
+    expect(
+      await s.turns.prompt(
+        "look at this",
+        [{ mediaType: "image/png", base64: "aGVsbG8=" }],
+        [{ name: "note.txt", mediaType: "text/plain", base64: "aGVsbG8=" }],
+        { delivery: "steer" },
+      ),
+    ).toBe("steered");
     expect(s.followups.listFollowUps()).toEqual([]);
-    const steering = (
-      s as unknown as { steeringQueue: Array<{ images?: unknown[]; savedFiles?: Array<{ name: string; path: string }> }> }
-    ).steeringQueue;
+    const steering = s.inbox.listSteering();
     expect(steering[0]?.images).toHaveLength(1);
     expect(steering[0]?.savedFiles?.[0]?.name).toBe("note.txt");
-    (s as unknown as { cancelController: AbortController | null }).cancelController = null;
+    (s as unknown as { setCancelController(value: AbortController | null): void }).setCancelController(null);
   });
 
   it("rejects a busy steer whose file attachment cannot be materialized", async () => {
     const s = await makeSession();
-    (s as unknown as { cancelController: AbortController | null }).cancelController =
-      new AbortController();
-    expect(await s.turns.prompt(
-      "look at this",
-      undefined,
-      [{ name: "empty.txt", mediaType: "text/plain", base64: "" }],
-      { delivery: "steer" },
-    )).toBe("rejected");
+    (s as unknown as { setCancelController(value: AbortController | null): void }).setCancelController(new AbortController());
+    expect(await s.turns.prompt("look at this", undefined, [{ name: "empty.txt", mediaType: "text/plain", base64: "" }], { delivery: "steer" })).toBe(
+      "rejected",
+    );
     expect(s.followups.listFollowUps()).toEqual([]);
-    expect((s as unknown as { steeringQueue: unknown[] }).steeringQueue).toEqual([]);
-    (s as unknown as { cancelController: AbortController | null }).cancelController = null;
+    expect(s.inbox.listSteering()).toEqual([]);
+    (s as unknown as { setCancelController(value: AbortController | null): void }).setCancelController(null);
   });
 
   it("busy steer admission applies prompt-hook rewrites before entering the steer lane", async () => {
     const s = await makeSession();
     const internals = s as unknown as {
       cancelController: AbortController | null;
+      setCancelController(value: AbortController | null): void;
       hooks: {
         runUserPromptSubmit(text: string): Promise<{
           action: "allow" | "block";
@@ -296,25 +322,29 @@ describe("follow-up queue", () => {
           warnings: string[];
         }>;
       };
-      steeringQueue: Array<{ text: string }>;
     };
-    internals.cancelController = new AbortController();
+    internals.setCancelController(new AbortController());
     internals.hooks.runUserPromptSubmit = async () => ({
       action: "allow",
       rewrittenPrompt: "rewritten correction",
       warnings: [],
     });
 
-    expect(await s.turns.prompt("raw correction", undefined, undefined, { delivery: "steer" })).toBe("steered");
-    expect(internals.steeringQueue.map((x) => x.text)).toEqual(["rewritten correction"]);
+    expect(
+      await s.turns.prompt("raw correction", undefined, undefined, {
+        delivery: "steer",
+      }),
+    ).toBe("steered");
+    expect(s.inbox.listSteering().map((x) => x.text)).toEqual(["rewritten correction"]);
     expect(s.followups.listFollowUps()).toEqual([]);
-    internals.cancelController = null;
+    internals.setCancelController(null);
   });
 
   it("busy steer admission is rejected when a prompt hook blocks the input", async () => {
     const s = await makeSession();
     const internals = s as unknown as {
       cancelController: AbortController | null;
+      setCancelController(value: AbortController | null): void;
       hooks: {
         runUserPromptSubmit(text: string): Promise<{
           action: "allow" | "block";
@@ -323,22 +353,23 @@ describe("follow-up queue", () => {
           warnings: string[];
         }>;
       };
-      steeringQueue: unknown[];
     };
-    internals.cancelController = new AbortController();
+    internals.setCancelController(new AbortController());
     internals.hooks.runUserPromptSubmit = async () => ({
       action: "block",
       reason: "policy",
       warnings: [],
     });
 
-    expect(await s.turns.prompt("blocked correction", undefined, undefined, { delivery: "steer" })).toBe("rejected");
-    expect(internals.steeringQueue).toEqual([]);
+    expect(
+      await s.turns.prompt("blocked correction", undefined, undefined, {
+        delivery: "steer",
+      }),
+    ).toBe("rejected");
+    expect(s.inbox.listSteering()).toEqual([]);
     expect(s.followups.listFollowUps()).toEqual([]);
-    expect(s.history.getEvents().some(
-      (e) => e.type === "error" && e.message.includes("prompt blocked by UserPromptSubmit hook"),
-    )).toBe(true);
-    internals.cancelController = null;
+    expect(s.history.getEvents().some((e) => e.type === "error" && e.message.includes("prompt blocked by UserPromptSubmit hook"))).toBe(true);
+    internals.setCancelController(null);
   });
 
   it("reports direct admission before execution completes", async () => {
@@ -356,10 +387,21 @@ describe("follow-up queue", () => {
     const s = await makeSession();
     await s.meta.setTitle("test");
     s.followups.enqueueFollowUp({ text: "parked follow-up" });
-    expect(await s.turns.prompt("priority correction", undefined, undefined, { delivery: "steer" })).toBe("started");
-    const userTexts = () => s.history.getEvents()
-      .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
-      .map((e) => e.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+    expect(
+      await s.turns.prompt("priority correction", undefined, undefined, {
+        delivery: "steer",
+      }),
+    ).toBe("started");
+    const userTexts = () =>
+      s.history
+        .getEvents()
+        .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
+        .map((e) =>
+          e.content
+            .filter((b) => b.type === "text")
+            .map((b) => b.text)
+            .join(""),
+        );
     const start = Date.now();
     while (userTexts().length < 2 && Date.now() - start < 2000) {
       await new Promise((resolve) => setTimeout(resolve, 10));
@@ -368,11 +410,11 @@ describe("follow-up queue", () => {
     expect(texts.slice(0, 2)).toEqual(["priority correction", "parked follow-up"]);
   });
 
-
   it("a busy steer that becomes idle during preparation starts once as prepared input", async () => {
     const s = await makeSession();
     const internals = s as unknown as {
       cancelController: AbortController | null;
+      setCancelController(value: AbortController | null): void;
       hooks: {
         runUserPromptSubmit(text: string): Promise<{
           action: "allow" | "block";
@@ -381,7 +423,6 @@ describe("follow-up queue", () => {
           warnings: string[];
         }>;
       };
-      steeringQueue: unknown[];
     };
     let hookCalls = 0;
     let releaseHook!: () => void;
@@ -391,9 +432,13 @@ describe("follow-up queue", () => {
     internals.hooks.runUserPromptSubmit = async () => {
       hookCalls += 1;
       await hookGate;
-      return { action: "allow", rewrittenPrompt: "prepared correction", warnings: [] };
+      return {
+        action: "allow",
+        rewrittenPrompt: "prepared correction",
+        warnings: [],
+      };
     };
-    internals.cancelController = new AbortController();
+    internals.setCancelController(new AbortController());
     const accepted: string[] = [];
     const admission = s.turns.prompt(
       "raw correction",
@@ -407,17 +452,19 @@ describe("follow-up queue", () => {
     }
     expect(hookCalls).toBe(1);
     // The original turn finishes before steer admission reaches the lane.
-    internals.cancelController = null;
+    internals.setCancelController(null);
     releaseHook();
 
     expect(await admission).toBe("started");
     expect(accepted).toEqual(["started"]);
     const deadline = Date.now();
-    const userEvents = () => s.history.getEvents().filter(
-      (e): e is Extract<Event, { type: "message" }> =>
-        e.type === "message" && e.role === "user" &&
-        e.content.some((b) => b.type === "text" && b.text === "prepared correction"),
-    );
+    const userEvents = () =>
+      s.history
+        .getEvents()
+        .filter(
+          (e): e is Extract<Event, { type: "message" }> =>
+            e.type === "message" && e.role === "user" && e.content.some((b) => b.type === "text" && b.text === "prepared correction"),
+        );
     while (userEvents().length === 0 && Date.now() - deadline < 2000) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
@@ -426,9 +473,8 @@ describe("follow-up queue", () => {
     expect(userEvents()[0]?.files).toHaveLength(1);
     expect(hookCalls).toBe(1);
     expect(s.followups.listFollowUps()).toEqual([]);
-    expect(internals.steeringQueue).toEqual([]);
+    expect(s.inbox.listSteering()).toEqual([]);
   });
-
 
   it("a steer admitted while a pre-start prompt fails closed still starts after that input is consumed", async () => {
     const s = await makeSession();
@@ -456,7 +502,11 @@ describe("follow-up queue", () => {
       }
       if (text === "correction") {
         correctionHookCalls += 1;
-        return { action: "allow", rewrittenPrompt: "prepared correction", warnings: [] };
+        return {
+          action: "allow",
+          rewrittenPrompt: "prepared correction",
+          warnings: [],
+        };
       }
       return { action: "allow", warnings: [] };
     };
@@ -467,16 +517,22 @@ describe("follow-up queue", () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     expect(originalHookStarted).toBe(true);
-    expect(await s.turns.prompt("correction", undefined, undefined, { delivery: "steer" })).toBe("steered");
+    expect(
+      await s.turns.prompt("correction", undefined, undefined, {
+        delivery: "steer",
+      }),
+    ).toBe("steered");
     releaseOriginal();
     expect(await original).toBe("started");
 
     const deadline = Date.now();
-    const userEvents = () => s.history.getEvents().filter(
-      (e): e is Extract<Event, { type: "message" }> =>
-        e.type === "message" && e.role === "user" &&
-        e.content.some((b) => b.type === "text" && b.text === "prepared correction"),
-    );
+    const userEvents = () =>
+      s.history
+        .getEvents()
+        .filter(
+          (e): e is Extract<Event, { type: "message" }> =>
+            e.type === "message" && e.role === "user" && e.content.some((b) => b.type === "text" && b.text === "prepared correction"),
+        );
     while (userEvents().length === 0 && Date.now() - deadline < 2000) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
@@ -486,16 +542,7 @@ describe("follow-up queue", () => {
 
   it("unconsumed user steers convert to prepared follow-ups ahead of ordinary queued input", async () => {
     const s = await makeSession();
-    const internals = s as unknown as {
-      steeringQueue: Array<{
-        id?: string;
-        source: "user" | "system";
-        text: string;
-        savedFiles?: Array<{ name: string; path: string; bytes: number }>;
-        delivery: "steer" | "followup";
-      }>;
-    };
-    internals.steeringQueue.push({
+    s.inbox.pushSteer({
       id: "st_late",
       source: "user",
       text: "prepared correction",
@@ -508,7 +555,7 @@ describe("follow-up queue", () => {
     expect(s.followups.listFollowUps().map((x) => x.text)).toEqual(["prepared correction", "ordinary queued"]);
     expect(s.followups.listFollowUps()[0]?.prepared).toBe(true);
     expect(s.followups.listFollowUps()[0]?.savedFiles?.[0]?.name).toBe("note.txt");
-    expect(internals.steeringQueue).toEqual([]);
+    expect(s.inbox.listSteering()).toEqual([]);
   });
 
   it("removeFollowUp and clearFollowUps update the queue", async () => {
@@ -535,17 +582,10 @@ describe("follow-up queue", () => {
     expect(s.followups.listFollowUps().map((x) => x.text)).toEqual(["revised message", "keep"]);
     expect(await s.followups.updateFollowUp("missing", "x")).toBe(false);
 
-    const prepared = s.followups.enqueueFollowUp({ text: "prepared in transition" });
-    const internals = s as unknown as {
-      followUpQueue: Array<{
-        id: string;
-        prepared?: true;
-        preparedText?: string;
-        preparedImages?: unknown[];
-        savedFiles?: Array<{ name: string; path: string; bytes: number }>;
-      }>;
-    };
-    const row = internals.followUpQueue.find((x) => x.id === prepared.id);
+    const prepared = s.followups.enqueueFollowUp({
+      text: "prepared in transition",
+    });
+    const row = s.inbox.peekFollowUps().find((x) => x.id === prepared.id);
     if (row) {
       row.prepared = true;
       row.preparedText = "rewritten preparation";
@@ -561,66 +601,53 @@ describe("follow-up queue", () => {
     const s = await makeSession();
     const internals = s as unknown as {
       cancelController: AbortController | null;
-      followUpQueue: Array<{
-        id: string;
-        text: string;
-        prepared?: true;
-        images?: unknown[];
-        savedFiles?: Array<{ name: string; path: string; bytes: number }>;
-      }>;
-      steeringQueue: Array<{ id?: string; text: string; savedFiles?: Array<{ name: string }> }>;
+      setCancelController(value: AbortController | null): void;
     };
-    internals.cancelController = new AbortController();
+    internals.setCancelController(new AbortController());
     const item = s.followups.enqueueFollowUp({ text: "prepared correction" });
-    const row = internals.followUpQueue.find((x) => x.id === item.id);
+    const row = s.inbox.peekFollowUps().find((x) => x.id === item.id);
     if (row) {
       row.prepared = true;
       row.savedFiles = [{ name: "note.txt", path: "/tmp/note.txt", bytes: 5 }];
     }
 
     await expect(s.followups.sendFollowUpNow(item.id)).resolves.toBe("steered");
-    expect(internals.steeringQueue.map((x) => x.text)).toEqual(["prepared correction"]);
-    expect(internals.steeringQueue[0]?.id).toBe(item.id);
-    expect(internals.steeringQueue[0]?.savedFiles?.[0]?.name).toBe("note.txt");
+    expect(s.inbox.listSteering().map((x) => x.text)).toEqual(["prepared correction"]);
+    expect(s.inbox.listSteering()[0]?.id).toBe(item.id);
+    expect(s.inbox.listSteering()[0]?.savedFiles?.[0]?.name).toBe("note.txt");
     expect(s.followups.listFollowUps()).toEqual([]);
-    internals.cancelController = null;
+    internals.setCancelController(null);
   });
-
 
   it("rejects invalid uploads at admission before queueing or claiming them", async () => {
     const s = await makeSession();
     const badFile = [{ name: "empty.txt", mediaType: "text/plain", base64: "" }];
-    (s as unknown as { cancelController: AbortController | null }).cancelController =
-      new AbortController();
+    (s as unknown as { setCancelController(value: AbortController | null): void }).setCancelController(new AbortController());
     expect(await s.turns.prompt("bad", undefined, badFile, { delivery: "queue" })).toBe("rejected");
     expect(s.followups.listFollowUps()).toEqual([]);
-    (s as unknown as { cancelController: AbortController | null }).cancelController = null;
+    (s as unknown as { setCancelController(value: AbortController | null): void }).setCancelController(null);
 
     expect(await s.turns.prompt("bad", undefined, badFile)).toBe("rejected");
-    expect((s as unknown as { claimedFollowUps: unknown[] }).claimedFollowUps).toEqual([]);
+    expect(s.inbox.listClaimedFollowUps()).toEqual([]);
     expect(s.history.getEvents().some((e) => e.type === "message" && e.role === "user")).toBe(false);
   });
 
   it("sendFollowUpNow injects into the current run without cancelling", async () => {
     const s = await makeSession();
     const ac = new AbortController();
-    (s as unknown as { cancelController: AbortController | null }).cancelController = ac;
+    (s as unknown as { setCancelController(value: AbortController | null): void }).setCancelController(ac);
     s.followups.enqueueFollowUp({ text: "later" });
     const now = s.followups.enqueueFollowUp({ text: "correct course" });
     expect(await s.followups.sendFollowUpNow(now.id)).toBe("steered");
     expect(s.followups.listFollowUps().map((x) => x.text)).toEqual(["later"]);
     expect(ac.signal.aborted).toBe(false);
-    const steered = (
-      s as unknown as { steeringQueue: Array<{ source: string; text: string }> }
-    ).steeringQueue;
+    const steered = s.inbox.listSteering();
     expect(steered.map((x) => x.text)).toEqual(["correct course"]);
   });
 
-
   it("sendFollowUpNow preserves queued attachments and the inbox identity", async () => {
     const s = await makeSession();
-    (s as unknown as { cancelController: AbortController | null }).cancelController =
-      new AbortController();
+    (s as unknown as { setCancelController(value: AbortController | null): void }).setCancelController(new AbortController());
     const now = s.followups.enqueueFollowUp({
       text: "look at this",
       images: [{ mediaType: "image/png", base64: "aGVsbG8=" }],
@@ -628,39 +655,28 @@ describe("follow-up queue", () => {
     });
     expect(await s.followups.sendFollowUpNow(now.id)).toBe("steered");
     expect(s.followups.listFollowUps()).toEqual([]);
-    const steered = (
-      s as unknown as {
-        steeringQueue: Array<{
-          id?: string;
-          text: string;
-          images?: unknown[];
-          savedFiles?: Array<{ name: string }>;
-        }>;
-      }
-    ).steeringQueue;
+    const steered = s.inbox.listSteering();
     expect(steered).toHaveLength(1);
     expect(steered[0]?.id).toBe(now.id);
     expect(steered[0]?.images).toHaveLength(1);
     expect(steered[0]?.savedFiles?.map((x) => x.name)).toEqual(["note.txt"]);
-    expect((s as unknown as { claimedFollowUps: unknown[] }).claimedFollowUps).toEqual([]);
-    (s as unknown as { cancelController: AbortController | null }).cancelController = null;
+    expect(s.inbox.listClaimedFollowUps()).toEqual([]);
+    (s as unknown as { setCancelController(value: AbortController | null): void }).setCancelController(null);
   });
 
   it("sendFollowUpNow rejects an invalid queued file without losing it as a permanent claim", async () => {
     const s = await makeSession();
-    (s as unknown as { cancelController: AbortController | null }).cancelController =
-      new AbortController();
+    (s as unknown as { setCancelController(value: AbortController | null): void }).setCancelController(new AbortController());
     const now = s.followups.enqueueFollowUp({
       text: "bad upload",
       files: [{ name: "empty.txt", mediaType: "text/plain", base64: "" }],
     });
     expect(await s.followups.sendFollowUpNow(now.id)).toBe("rejected");
     expect(s.followups.listFollowUps()).toEqual([]);
-    expect((s as unknown as { claimedFollowUps: unknown[] }).claimedFollowUps).toEqual([]);
-    expect((s as unknown as { steeringQueue: unknown[] }).steeringQueue).toEqual([]);
-    (s as unknown as { cancelController: AbortController | null }).cancelController = null;
+    expect(s.inbox.listClaimedFollowUps()).toEqual([]);
+    expect(s.inbox.listSteering()).toEqual([]);
+    (s as unknown as { setCancelController(value: AbortController | null): void }).setCancelController(null);
   });
-
 
   it("consumes a queued item rejected by a blocking hook instead of retrying it forever", async () => {
     const s = await makeSession();
@@ -682,10 +698,8 @@ describe("follow-up queue", () => {
     s.followups.enqueueFollowUp({ text: "blocked queued input" });
     await (s as unknown as { drainFollowUps(): Promise<void> }).drainFollowUps();
     expect(s.followups.listFollowUps()).toEqual([]);
-    expect((s as unknown as { claimedFollowUps: unknown[] }).claimedFollowUps).toEqual([]);
-    expect(s.history.getEvents().some(
-      (e) => e.type === "error" && e.message.includes("prompt blocked by UserPromptSubmit hook"),
-    )).toBe(true);
+    expect(s.inbox.listClaimedFollowUps()).toEqual([]);
+    expect(s.history.getEvents().some((e) => e.type === "error" && e.message.includes("prompt blocked by UserPromptSubmit hook"))).toBe(true);
   });
 
   it("consumes a restored queued item whose attachment is permanently invalid", async () => {
@@ -696,22 +710,20 @@ describe("follow-up queue", () => {
     });
     await (s as unknown as { drainFollowUps(): Promise<void> }).drainFollowUps();
     expect(s.followups.listFollowUps()).toEqual([]);
-    expect((s as unknown as { claimedFollowUps: unknown[] }).claimedFollowUps).toEqual([]);
-    expect(s.history.getEvents().some(
-      (e) => e.type === "error" && e.message.includes("invalid attachment"),
-    )).toBe(true);
+    expect(s.inbox.listClaimedFollowUps()).toEqual([]);
+    expect(s.history.getEvents().some((e) => e.type === "error" && e.message.includes("invalid attachment"))).toBe(true);
   });
 
   it("drain requeues a claimed follow-up when prompting never persists its user event", async () => {
     const item = { id: "fu_crash", text: "do not lose me", queuedAt: 1 };
     const calls: Array<unknown> = [];
+    const inbox = new InboxState();
+    inbox.pushFollowUp(item);
     const host = {
       disposed: false,
-      drainingFollowUps: false,
-      steeringQueue: [],
-      steerController: null,
-      followUpQueue: [item],
-      claimedFollowUps: [],
+      lastTurnAborted: false,
+      wakeAfterCancel: false,
+      inbox,
       turns: {
         isBusy: () => false,
         prompt: (...args: Array<unknown>) => {
@@ -720,35 +732,37 @@ describe("follow-up queue", () => {
         },
       },
       hasUserEventForInboxItem: () => false,
-      notify: () => undefined,
       persistInbox: () => undefined,
+      nextAdmissionSeq: () => 1,
+      notify: () => undefined,
     };
-    await drainFollowUps(host);
+    await drainFollowUps(host as never);
     expect(calls[0]?.[3]).toEqual(expect.objectContaining({ inboxItemId: "fu_crash" }));
-    expect(host.followUpQueue.map((x) => x.id)).toEqual(["fu_crash"]);
-    expect(host.claimedFollowUps).toEqual([]);
+    expect(inbox.listFollowUps().map((x) => x.id)).toEqual(["fu_crash"]);
+    expect(inbox.listClaimedFollowUps()).toEqual([]);
   });
 
   it("drain acknowledges a claimed follow-up once its user event exists", async () => {
     const item = { id: "fu_done", text: "consumed", queuedAt: 1 };
+    const inbox = new InboxState();
+    inbox.pushFollowUp(item);
     const host = {
       disposed: false,
-      drainingFollowUps: false,
-      steeringQueue: [],
-      steerController: null,
-      followUpQueue: [item],
-      claimedFollowUps: [],
+      lastTurnAborted: false,
+      wakeAfterCancel: false,
+      inbox,
       turns: {
         isBusy: () => false,
         prompt: () => Promise.resolve("started"),
       },
       hasUserEventForInboxItem: () => true,
-      notify: () => undefined,
       persistInbox: () => undefined,
+      nextAdmissionSeq: () => 1,
+      notify: () => undefined,
     };
-    await drainFollowUps(host);
-    expect(host.followUpQueue).toEqual([]);
-    expect(host.claimedFollowUps).toEqual([]);
+    await drainFollowUps(host as never);
+    expect(inbox.listFollowUps()).toEqual([]);
+    expect(inbox.listClaimedFollowUps()).toEqual([]);
   });
 
   it("end-to-end drain consumes the inbox item into exactly one user event", async () => {
@@ -756,12 +770,10 @@ describe("follow-up queue", () => {
     await s.meta.setTitle("test");
     const item = s.followups.enqueueFollowUp({ text: "queued input" });
     await (s as unknown as { drainFollowUps(): Promise<void> }).drainFollowUps();
-    const userEvents = (s.history.getEvents() as Event[]).filter(
-      (e) => e.type === "message" && e.role === "user" && e.inboxItemId === item.id,
-    );
+    const userEvents = (s.history.getEvents() as Event[]).filter((e) => e.type === "message" && e.role === "user" && e.inboxItemId === item.id);
     expect(userEvents).toHaveLength(1);
     expect(s.followups.listFollowUps()).toEqual([]);
-    expect((s as unknown as { claimedFollowUps: unknown[] }).claimedFollowUps).toEqual([]);
+    expect(s.inbox.listClaimedFollowUps()).toEqual([]);
   });
 
   it("user cancellation parks queued input instead of starting it", async () => {
@@ -778,9 +790,15 @@ describe("follow-up queue", () => {
 
     expect(harness.calls()).toBe(1);
     expect(s.followups.listFollowUps().map((x) => x.text)).toEqual(["after stop"]);
-    const userTexts = s.history.getEvents()
+    const userTexts = s.history
+      .getEvents()
       .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
-      .map((e) => e.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+      .map((e) =>
+        e.content
+          .filter((b) => b.type === "text")
+          .map((b) => b.text)
+          .join(""),
+      );
     expect(userTexts).toEqual(["main input"]);
   });
 
@@ -799,9 +817,15 @@ describe("follow-up queue", () => {
 
     expect(harness.calls()).toBe(1);
     expect(s.followups.listFollowUps().map((x) => x.text)).toEqual(["second queued"]);
-    const userTexts = s.history.getEvents()
+    const userTexts = s.history
+      .getEvents()
       .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
-      .map((e) => e.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+      .map((e) =>
+        e.content
+          .filter((b) => b.type === "text")
+          .map((b) => b.text)
+          .join(""),
+      );
     expect(userTexts).toEqual(["first queued"]);
   });
 
@@ -850,12 +874,18 @@ describe("follow-up queue", () => {
       if (text !== "raw queued") return { action: "allow", warnings: [] };
       queuedHooks += 1;
       await hookGate;
-      return { action: "allow", rewrittenPrompt: "prepared queued", warnings: [] };
+      return {
+        action: "allow",
+        rewrittenPrompt: "prepared queued",
+        warnings: [],
+      };
     };
 
     const execution = s.turns.prompt("main input");
     await firstStarted;
-    const admission = s.turns.prompt("raw queued", undefined, undefined, { delivery: "queue" });
+    const admission = s.turns.prompt("raw queued", undefined, undefined, {
+      delivery: "queue",
+    });
     const hookStart = Date.now();
     while (queuedHooks === 0 && Date.now() - hookStart < 1000) {
       await new Promise((resolve) => setTimeout(resolve, 5));
@@ -866,9 +896,9 @@ describe("follow-up queue", () => {
     await execution;
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(calls).toBe(1);
-    expect(s.history.getEvents().some((e) =>
-      e.type === "message" && e.role === "user" && e.content.some((b) => b.type === "text" && b.text === "raw queued")
-    )).toBe(false);
+    expect(
+      s.history.getEvents().some((e) => e.type === "message" && e.role === "user" && e.content.some((b) => b.type === "text" && b.text === "raw queued")),
+    ).toBe(false);
 
     releaseHook();
     expect(await admission).toBe("queued");
@@ -878,9 +908,15 @@ describe("follow-up queue", () => {
     }
     expect(calls).toBe(2);
     expect(queuedHooks).toBe(1);
-    const userTexts = s.history.getEvents()
+    const userTexts = s.history
+      .getEvents()
       .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
-      .map((e) => e.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+      .map((e) =>
+        e.content
+          .filter((b) => b.type === "text")
+          .map((b) => b.text)
+          .join(""),
+      );
     expect(userTexts).toEqual(["main input", "prepared queued"]);
   });
 
@@ -907,12 +943,18 @@ describe("follow-up queue", () => {
       if (text !== "raw queued") return { action: "allow", warnings: [] };
       queuedHooks += 1;
       await hookGate;
-      return { action: "allow", rewrittenPrompt: "prepared queued", warnings: [] };
+      return {
+        action: "allow",
+        rewrittenPrompt: "prepared queued",
+        warnings: [],
+      };
     };
 
     const execution = s.turns.prompt("main input");
     await harness.started;
-    const admission = s.turns.prompt("raw queued", undefined, undefined, { delivery: "queue" });
+    const admission = s.turns.prompt("raw queued", undefined, undefined, {
+      delivery: "queue",
+    });
     const hookStart = Date.now();
     while (queuedHooks === 0 && Date.now() - hookStart < 1000) {
       await new Promise((resolve) => setTimeout(resolve, 5));
@@ -926,11 +968,7 @@ describe("follow-up queue", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(harness.calls()).toBe(1);
-    expect(s.followups.listFollowUps().map((x) => [x.text, x.preparedText, x.prepared === true])).toEqual([[
-      "raw queued",
-      "prepared queued",
-      true,
-    ]]);
+    expect(s.followups.listFollowUps().map((x) => [x.text, x.preparedText, x.prepared === true])).toEqual([["raw queued", "prepared queued", true]]);
 
     expect(await s.turns.prompt("wake")).toBe("queued");
     const start = Date.now();
@@ -948,23 +986,34 @@ describe("follow-up queue", () => {
     const execution = s.turns.prompt("main input");
     await harness.started;
     s.followups.enqueueFollowUp({ text: "ordinary queued" });
-    expect(await s.turns.prompt("correction", undefined, undefined, { delivery: "steer" })).toBe("steered");
+    expect(
+      await s.turns.prompt("correction", undefined, undefined, {
+        delivery: "steer",
+      }),
+    ).toBe("steered");
 
     s.lifecycle.cancel();
     await execution;
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(harness.calls()).toBe(1);
-    expect((s as unknown as { steeringQueue: unknown[] }).steeringQueue).toEqual([]);
+    expect(s.inbox.listSteering()).toEqual([]);
     expect(s.followups.listFollowUps().map((x) => [x.text, x.prepared === true])).toEqual([
       ["correction", true],
       ["ordinary queued", false],
     ]);
 
     expect(await s.turns.prompt("fresh wake")).toBe("queued");
-    const userTexts = () => s.history.getEvents()
-      .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
-      .map((e) => e.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+    const userTexts = () =>
+      s.history
+        .getEvents()
+        .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
+        .map((e) =>
+          e.content
+            .filter((b) => b.type === "text")
+            .map((b) => b.text)
+            .join(""),
+        );
     const start = Date.now();
     while ((userTexts().length < 4 || harness.calls() < 4) && Date.now() - start < 2000) {
       await new Promise((resolve) => setTimeout(resolve, 10));
@@ -986,9 +1035,16 @@ describe("follow-up queue", () => {
     expect(await s.turns.prompt("fresh wake")).toBe("queued");
     await execution;
 
-    const userTexts = () => s.history.getEvents()
-      .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
-      .map((e) => e.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+    const userTexts = () =>
+      s.history
+        .getEvents()
+        .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
+        .map((e) =>
+          e.content
+            .filter((b) => b.type === "text")
+            .map((b) => b.text)
+            .join(""),
+        );
     const start = Date.now();
     while ((userTexts().length < 3 || harness.calls() < 3) && Date.now() - start < 2000) {
       await new Promise((resolve) => setTimeout(resolve, 10));
@@ -1017,9 +1073,13 @@ describe("follow-up queue", () => {
               resolve();
               return;
             }
-            opts.signal?.addEventListener("abort", () => resolve(), { once: true });
+            opts.signal?.addEventListener("abort", () => resolve(), {
+              once: true,
+            });
           });
-          throw Object.assign(new Error("This operation was aborted"), { name: "AbortError" });
+          throw Object.assign(new Error("This operation was aborted"), {
+            name: "AbortError",
+          });
         }
         yield { kind: "text_delta", messageId: "m", text: "ok" };
         yield { kind: "done", finishReason: "stop" };
@@ -1036,9 +1096,16 @@ describe("follow-up queue", () => {
     expect(await s.turns.prompt("fresh wake")).toBe("queued");
     await drain;
 
-    const userTexts = () => s.history.getEvents()
-      .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
-      .map((e) => e.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+    const userTexts = () =>
+      s.history
+        .getEvents()
+        .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
+        .map((e) =>
+          e.content
+            .filter((b) => b.type === "text")
+            .map((b) => b.text)
+            .join(""),
+        );
     const start = Date.now();
     while ((userTexts().length < 3 || calls < 3) && Date.now() - start < 2000) {
       await new Promise((resolve) => setTimeout(resolve, 10));
@@ -1086,9 +1153,16 @@ describe("follow-up queue", () => {
     releaseOriginal();
     expect(await original).toBe("started");
 
-    const userTexts = () => s.history.getEvents()
-      .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
-      .map((e) => e.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+    const userTexts = () =>
+      s.history
+        .getEvents()
+        .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
+        .map((e) =>
+          e.content
+            .filter((b) => b.type === "text")
+            .map((b) => b.text)
+            .join(""),
+        );
     const start = Date.now();
     while (userTexts().length === 0 && Date.now() - start < 2000) {
       await new Promise((resolve) => setTimeout(resolve, 10));
@@ -1101,6 +1175,7 @@ describe("follow-up queue", () => {
     const s = await makeSession();
     const internals = s as unknown as {
       cancelController: AbortController | null;
+      setCancelController(value: AbortController | null): void;
       hooks: {
         runUserPromptSubmit(text: string): Promise<{
           action: "allow" | "block";
@@ -1110,7 +1185,7 @@ describe("follow-up queue", () => {
         }>;
       };
     };
-    internals.cancelController = new AbortController();
+    internals.setCancelController(new AbortController());
     let releaseHook!: () => void;
     const hookGate = new Promise<void>((resolve) => {
       releaseHook = resolve;
@@ -1120,10 +1195,16 @@ describe("follow-up queue", () => {
       if (text !== "preparing queued") return { action: "allow", warnings: [] };
       started = true;
       await hookGate;
-      return { action: "allow", rewrittenPrompt: "prepared queued", warnings: [] };
+      return {
+        action: "allow",
+        rewrittenPrompt: "prepared queued",
+        warnings: [],
+      };
     };
 
-    const admission = s.turns.prompt("preparing queued", undefined, undefined, { delivery: "queue" });
+    const admission = s.turns.prompt("preparing queued", undefined, undefined, {
+      delivery: "queue",
+    });
     const start = Date.now();
     while (!started && Date.now() - start < 1000) {
       await new Promise((resolve) => setTimeout(resolve, 5));
@@ -1137,8 +1218,8 @@ describe("follow-up queue", () => {
     expect(await admission).toBe("queued");
     expect(s.followups.listFollowUps()[0]?.prepared).toBe(true);
     expect(s.followups.listFollowUps()[0]?.preparedText).toBe("prepared queued");
-    expect((s as unknown as { steeringQueue: unknown[] }).steeringQueue).toEqual([]);
-    internals.cancelController = null;
+    expect(s.inbox.listSteering()).toEqual([]);
+    internals.setCancelController(null);
   });
 
   it("sendFollowUpNow during cancellation cleanup leaves the item queued", async () => {
@@ -1156,7 +1237,7 @@ describe("follow-up queue", () => {
 
     expect(harness.calls()).toBe(1);
     expect(s.followups.listFollowUps().map((x) => [x.id, x.text])).toEqual([[parked.id, "parked item"]]);
-    expect((s as unknown as { claimedFollowUps: unknown[] }).claimedFollowUps).toEqual([]);
+    expect(s.inbox.listClaimedFollowUps()).toEqual([]);
   });
 
   it("rejected input during cancellation cleanup does not wake parked work", async () => {
@@ -1168,11 +1249,7 @@ describe("follow-up queue", () => {
     s.followups.enqueueFollowUp({ text: "still parked" });
 
     s.lifecycle.cancel();
-    expect(await s.turns.prompt(
-      "bad upload",
-      undefined,
-      [{ name: "empty.txt", mediaType: "text/plain", base64: "" }],
-    )).toBe("rejected");
+    expect(await s.turns.prompt("bad upload", undefined, [{ name: "empty.txt", mediaType: "text/plain", base64: "" }])).toBe("rejected");
     await execution;
     await new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -1204,12 +1281,18 @@ describe("follow-up queue", () => {
       if (text !== "raw correction") return baseHook(text);
       correctionHooks += 1;
       await hookGate;
-      return { action: "allow", rewrittenPrompt: "prepared correction", warnings: [] };
+      return {
+        action: "allow",
+        rewrittenPrompt: "prepared correction",
+        warnings: [],
+      };
     };
 
     const execution = s.turns.prompt("main input");
     await harness.started;
-    const correction = s.turns.prompt("raw correction", undefined, undefined, { delivery: "steer" });
+    const correction = s.turns.prompt("raw correction", undefined, undefined, {
+      delivery: "steer",
+    });
     const start = Date.now();
     while (correctionHooks === 0 && Date.now() - start < 1000) {
       await new Promise((resolve) => setTimeout(resolve, 5));
@@ -1223,16 +1306,19 @@ describe("follow-up queue", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(harness.calls()).toBe(1);
-    expect(s.followups.listFollowUps().map((x) => [x.text, x.preparedText, x.prepared === true])).toEqual([[
-      "raw correction",
-      "prepared correction",
-      true,
-    ]]);
+    expect(s.followups.listFollowUps().map((x) => [x.text, x.preparedText, x.prepared === true])).toEqual([["raw correction", "prepared correction", true]]);
 
     expect(await s.turns.prompt("wake")).toBe("queued");
-    const userTexts = () => s.history.getEvents()
-      .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
-      .map((e) => e.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+    const userTexts = () =>
+      s.history
+        .getEvents()
+        .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
+        .map((e) =>
+          e.content
+            .filter((b) => b.type === "text")
+            .map((b) => b.text)
+            .join(""),
+        );
     const wakeStart = Date.now();
     while (userTexts().length < 3 && Date.now() - wakeStart < 2000) {
       await new Promise((resolve) => setTimeout(resolve, 10));
@@ -1245,7 +1331,7 @@ describe("follow-up queue", () => {
     const s = await makeSession();
     const internals = s as unknown as {
       cancelController: AbortController | null;
-      steeringQueue: Array<{ text: string; seq?: number }>;
+      setCancelController(value: AbortController | null): void;
       hooks: {
         runUserPromptSubmit(text: string): Promise<{
           action: "allow" | "block";
@@ -1255,7 +1341,7 @@ describe("follow-up queue", () => {
         }>;
       };
     };
-    internals.cancelController = new AbortController();
+    internals.setCancelController(new AbortController());
     let releaseFirst!: () => void;
     const firstGate = new Promise<void>((resolve) => {
       releaseFirst = resolve;
@@ -1270,16 +1356,16 @@ describe("follow-up queue", () => {
     const second = s.turns.prompt("second correction");
     // The second input's preparation completes first because the first is gated.
     expect(await second).toBe("steered");
-    expect(internals.steeringQueue.map((x) => x.text)).toEqual(["second correction"]);
+    expect(s.inbox.listSteering().map((x) => x.text)).toEqual(["second correction"]);
     releaseFirst();
     expect(await first).toBe("steered");
     // Lane order follows submission order: corrections reach the model in the
     // order the user typed them even though preparation finished out of order.
-    expect(internals.steeringQueue.map((x) => x.text)).toEqual(["first correction", "second correction"]);
-    const seqs = internals.steeringQueue.map((x) => x.seq);
+    expect(s.inbox.listSteering().map((x) => x.text)).toEqual(["first correction", "second correction"]);
+    const seqs = s.inbox.listSteering().map((x) => x.seq);
     expect(seqs[0]).toBeDefined();
     expect(seqs[1]!).toBeGreaterThan(seqs[0]!);
-    internals.cancelController = null;
+    internals.setCancelController(null);
   });
 
   it("a direct input cancelled during preparation parks as prepared input instead of starting an aborted turn", async () => {
@@ -1311,7 +1397,11 @@ describe("follow-up queue", () => {
       cancelMeHooks += 1;
       resolveEntered();
       await hookGate;
-      return { action: "allow", rewrittenPrompt: "prepared cancel me", warnings: [] };
+      return {
+        action: "allow",
+        rewrittenPrompt: "prepared cancel me",
+        warnings: [],
+      };
     };
 
     const execution = s.turns.prompt("cancel me");
@@ -1325,16 +1415,19 @@ describe("follow-up queue", () => {
     // transcript. The prepared input is parked instead of lost or executed.
     expect(harness.calls()).toBe(0);
     expect(s.history.getEvents().filter((e) => e.type === "message" && e.role === "user")).toHaveLength(0);
-    expect(s.followups.listFollowUps().map((x) => [x.text, x.preparedText, x.prepared === true])).toEqual([[
-      "cancel me",
-      "prepared cancel me",
-      true,
-    ]]);
+    expect(s.followups.listFollowUps().map((x) => [x.text, x.preparedText, x.prepared === true])).toEqual([["cancel me", "prepared cancel me", true]]);
 
     expect(await s.turns.prompt("wake")).toBe("queued");
-    const userTexts = () => s.history.getEvents()
-      .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
-      .map((e) => e.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+    const userTexts = () =>
+      s.history
+        .getEvents()
+        .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
+        .map((e) =>
+          e.content
+            .filter((b) => b.type === "text")
+            .map((b) => b.text)
+            .join(""),
+        );
     const start = Date.now();
     while ((userTexts().length < 2 || harness.calls() < 2) && Date.now() - start < 2000) {
       await new Promise((resolve) => setTimeout(resolve, 10));

@@ -10,7 +10,7 @@
 //  - dangerous commands only ever narrow to the exact line (single segment).
 
 import { parseCommand, isReadOnlySegment } from "./commandSafety.js";
-import { firstMatch, stripSimpleWrappers, tokenizeShellArgv } from "./bashRules.js";
+import { firstMatch, literalRule, stripSimpleWrappers, tokenizeShellArgv } from "./bashRules.js";
 import { checkDangerousCommand } from "@codepilot/sandbox/sandbox.js";
 
 export interface BashAlwaysDerivation {
@@ -24,30 +24,51 @@ export interface BashAlwaysDerivation {
    * the "which command triggered this" display. */
   triggers: string[];
   /** Why the derivation narrowed to exact/none, for the approval hint. */
-  reason?: string;
+  reason?: string | undefined;
 }
 
 /** Programs whose argv is itself the program to run: generalizing their head
  * would approve arbitrary payloads, so they narrow to exact-match only. */
 const ENVELOPE_PROGRAMS = new Set([
-  "sh", "bash", "dash", "zsh", "ksh", "ash", "fish",
-  "node", "nodejs", "deno", "bun",
-  "python", "python2", "python3", "pythonw", "py", "pyw", "pypy", "pypy3",
-  "perl", "ruby", "php", "lua", "julia", "rscript", "osascript",
-  "pwsh", "powershell", "cmd", "eval",
+  "sh",
+  "bash",
+  "dash",
+  "zsh",
+  "ksh",
+  "ash",
+  "fish",
+  "node",
+  "nodejs",
+  "deno",
+  "bun",
+  "python",
+  "python2",
+  "python3",
+  "pythonw",
+  "py",
+  "pyw",
+  "pypy",
+  "pypy3",
+  "perl",
+  "ruby",
+  "php",
+  "lua",
+  "julia",
+  "rscript",
+  "osascript",
+  "pwsh",
+  "powershell",
+  "cmd",
+  "eval",
 ]);
 
 /** Programs that exec their operand vector through a privilege/exec wrapper:
  * the wrapped command varies independently, exact-match only. */
-const EXEC_WRAPPER_PROGRAMS = new Set([
-  "sudo", "doas", "env", "xargs", "watch", "setsid", "flock", "ionice", "chrt", "npx", "bunx",
-]);
+const EXEC_WRAPPER_PROGRAMS = new Set(["sudo", "doas", "env", "xargs", "watch", "setsid", "flock", "ionice", "chrt", "npx", "bunx"]);
 
 /** `<prog> <sub>` pairs that run user-authored script bodies — generalizing
  * the pair (`npm run *`) would approve every script in the project. */
-const RUN_SUBCOMMANDS = new Set([
-  "npm run", "npm exec", "pnpm run", "pnpm exec", "yarn run", "bun run", "bun x", "deno task",
-]);
+const RUN_SUBCOMMANDS = new Set(["npm run", "npm exec", "pnpm run", "pnpm exec", "yarn run", "bun run", "bun x", "deno task"]);
 
 /** Programs whose wildcard prefix could cover a catastrophic variant the
  * dangerous-command table (commandChecks.ts) flags — and user-authored
@@ -56,16 +77,41 @@ const RUN_SUBCOMMANDS = new Set([
  * derive such coverage: destruction/media/privilege operands ARE the payload,
  * exact-match only. Keep in sync with checkDangerousArgv. */
 const EXACT_ONLY_PROGRAMS = new Set([
-  "rm", "rmdir", "shred", "unlink", "truncate", "dd", "wipefs",
-  "shutdown", "reboot", "halt", "poweroff",
-  "chmod", "chown", "chgrp",
+  "rm",
+  "rmdir",
+  "shred",
+  "unlink",
+  "truncate",
+  "dd",
+  "wipefs",
+  "shutdown",
+  "reboot",
+  "halt",
+  "poweroff",
+  "chmod",
+  "chown",
+  "chgrp",
   // Query envelopes: the statement is the payload (`psql -c 'DROP TABLE …'`
   // is a dangerous-table pattern), same shape as interpreters.
-  "psql", "mysql", "mongosh", "mongo", "redis-cli", "sqlite3",
+  "psql",
+  "mysql",
+  "mongosh",
+  "mongo",
+  "redis-cli",
+  "sqlite3",
   // Network-egress tools: a wildcard would pre-answer every future upload
   // (the network-upload ask exists precisely because destination and body
   // vary per call) — exact repetition is coverable, families are not.
-  "curl", "wget", "scp", "sftp", "rsync", "nc", "ncat", "netcat", "socat", "ssh",
+  "curl",
+  "wget",
+  "scp",
+  "sftp",
+  "rsync",
+  "nc",
+  "ncat",
+  "netcat",
+  "socat",
+  "ssh",
 ]);
 
 /** git subcommands with catastrophic variants in the dangerous table
@@ -79,21 +125,94 @@ const GIT_EXACT_SUBCOMMANDS = new Set(["push", "reset", "clean"]);
 // names what the command DOES, so `docker ps -a` approves `docker ps *`,
 // never all of `docker`.
 const TWO_WORD = new Set([
-  "bazel", "brew", "bun", "cargo", "cdk", "cf", "cmake", "composer", "consul",
-  "crictl", "deno", "docker", "eksctl", "firebase", "flyctl", "git", "go",
-  "gradle", "helm", "heroku", "hugo", "ip", "kind", "kubectl", "kustomize",
-  "make", "mc", "minikube", "mongosh", "mysql", "mvn", "ng", "npm", "npx",
-  "nvm", "nx", "openssl", "pip", "pipenv", "pnpm", "poetry", "podman", "psql",
-  "pulumi", "python", "pyenv", "rake", "rbenv", "terraform", "tmux", "vault",
-  "yarn", "corepack", "systemctl", "apt", "apt-get", "dnf", "yum", "pacman",
+  "bazel",
+  "brew",
+  "bun",
+  "cargo",
+  "cdk",
+  "cf",
+  "cmake",
+  "composer",
+  "consul",
+  "crictl",
+  "deno",
+  "docker",
+  "eksctl",
+  "firebase",
+  "flyctl",
+  "git",
+  "go",
+  "gradle",
+  "helm",
+  "heroku",
+  "hugo",
+  "ip",
+  "kind",
+  "kubectl",
+  "kustomize",
+  "make",
+  "mc",
+  "minikube",
+  "mongosh",
+  "mysql",
+  "mvn",
+  "ng",
+  "npm",
+  "npx",
+  "nvm",
+  "nx",
+  "openssl",
+  "pip",
+  "pipenv",
+  "pnpm",
+  "poetry",
+  "podman",
+  "psql",
+  "pulumi",
+  "python",
+  "pyenv",
+  "rake",
+  "rbenv",
+  "terraform",
+  "tmux",
+  "vault",
+  "yarn",
+  "corepack",
+  "systemctl",
+  "apt",
+  "apt-get",
+  "dnf",
+  "yum",
+  "pacman",
 ]);
 const THREE_WORD = new Set(["aws", "az", "doctl", "gcloud", "gh", "sfdx"]);
 const THREE_PAIR = new Set([
-  "bun run", "bun x", "cargo add", "cargo run", "consul kv", "deno task",
-  "docker builder", "docker compose", "docker container", "docker image",
-  "docker network", "docker volume", "eksctl create", "git config", "git remote",
-  "git stash", "ip addr", "ip link", "ip netns", "ip route", "kind create",
-  "kubectl kustomize", "kubectl rollout", "npm run", "pnpm run", "yarn run",
+  "bun run",
+  "bun x",
+  "cargo add",
+  "cargo run",
+  "consul kv",
+  "deno task",
+  "docker builder",
+  "docker compose",
+  "docker container",
+  "docker image",
+  "docker network",
+  "docker volume",
+  "eksctl create",
+  "git config",
+  "git remote",
+  "git stash",
+  "ip addr",
+  "ip link",
+  "ip netns",
+  "ip route",
+  "kind create",
+  "kubectl kustomize",
+  "kubectl rollout",
+  "npm run",
+  "pnpm run",
+  "yarn run",
 ]);
 
 /** Shells that execute stdin when given neither `-c` nor a script operand:
@@ -156,7 +275,7 @@ function hasExecAlteringArgs(prog: string, argv: string[]): boolean {
 interface SegmentDerivation {
   rule: string | null; // null → stdin-shell, nothing can vouch
   exact: boolean;
-  why?: string;
+  why?: string | undefined;
 }
 
 function deriveSegmentRule(segment: string): SegmentDerivation {
@@ -166,37 +285,73 @@ function deriveSegmentRule(segment: string): SegmentDerivation {
   // because tokenizeArgv keeps them — drop simple redirect tokens best-effort.
   const argvNoRedir = rawArgv.filter((w) => !/^(?:\d*|&)?[<>]/.test(w));
   const argv = stripSimpleWrappers(argvNoRedir);
-  if (argv.length === 0) return { rule: exactSegmentRule(segment), exact: true };
+  if (argv.length === 0) return { rule: literalRule("bash", segment), exact: true };
   const head = argv[0]!;
   // Leading VAR=value assignments can change what the command does.
   if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(head)) {
-    return { rule: exactSegmentRule(segment), exact: true, why: "leading environment assignment" };
+    return {
+      rule: literalRule("bash", segment),
+      exact: true,
+      why: "leading environment assignment",
+    };
   }
   const prog = basename(head).toLowerCase();
   if (isStdinShell(argv)) {
-    return { rule: null, exact: true, why: "indirect execution (script arrives via stdin)" };
+    return {
+      rule: null,
+      exact: true,
+      why: "indirect execution (script arrives via stdin)",
+    };
   }
   if (prog === "eval") {
-    return { rule: exactSegmentRule(segment), exact: true, why: "eval re-parses its payload at runtime" };
+    return {
+      rule: literalRule("bash", segment),
+      exact: true,
+      why: "eval re-parses its payload at runtime",
+    };
   }
   if (ENVELOPE_PROGRAMS.has(prog)) {
-    return { rule: exactSegmentRule(segment), exact: true, why: `\`${prog}\` executes its arguments — only this exact line can be pre-approved` };
+    return {
+      rule: literalRule("bash", segment),
+      exact: true,
+      why: `\`${prog}\` executes its arguments — only this exact line can be pre-approved`,
+    };
   }
   if (EXEC_WRAPPER_PROGRAMS.has(prog)) {
-    return { rule: exactSegmentRule(segment), exact: true, why: `\`${prog}\` executes a wrapped command` };
+    return {
+      rule: literalRule("bash", segment),
+      exact: true,
+      why: `\`${prog}\` executes a wrapped command`,
+    };
   }
   const sub = argv[1]?.toLowerCase();
   if (sub && RUN_SUBCOMMANDS.has(`${prog} ${sub}`)) {
-    return { rule: exactSegmentRule(segment), exact: true, why: `\`${prog} ${sub}\` runs a project script — only this exact line can be pre-approved` };
+    return {
+      rule: literalRule("bash", segment),
+      exact: true,
+      why: `\`${prog} ${sub}\` runs a project script — only this exact line can be pre-approved`,
+    };
   }
   if (EXACT_ONLY_PROGRAMS.has(prog) || prog.startsWith("mkfs")) {
-    return { rule: exactSegmentRule(segment), exact: true, why: `\`${prog}\` is destructive in ways a prefix cannot exclude — only this exact line can be pre-approved` };
+    return {
+      rule: literalRule("bash", segment),
+      exact: true,
+      why: `\`${prog}\` is destructive in ways a prefix cannot exclude — only this exact line can be pre-approved`,
+    };
   }
   if (prog === "git" && sub && GIT_EXACT_SUBCOMMANDS.has(sub)) {
-    return { rule: exactSegmentRule(segment), exact: true, why: `\`git ${sub}\` has catastrophic variants (force/hard/-fx) a prefix cannot exclude — only this exact line can be pre-approved` };
+    return {
+      rule: literalRule("bash", segment),
+      exact: true,
+      why: `\`git ${sub}\` has catastrophic variants (force/hard/-fx) a prefix cannot exclude — only this exact line can be pre-approved`,
+    };
   }
   if (hasExecAlteringArgs(prog, argv)) {
-    return { rule: exactSegmentRule(segment), exact: true, why: "execution-altering flags" };
+    return {
+      rule: literalRule("bash", segment),
+      exact: true,
+      why: "execution-altering flags",
+    };
   }
   // Depth-table prefix: program (+ subcommand chain). Args beyond the head
   // drop out — parameter variation must not invalidate the grant.
@@ -214,7 +369,11 @@ function deriveSegmentRule(segment: string): SegmentDerivation {
   if (prog === "corepack" && sub && ["npm", "pnpm", "yarn", "bun", "npx"].includes(sub)) {
     const third = argv[2]?.toLowerCase();
     if (third === "run" || third === "exec" || (sub === "bun" && third === "x") || (sub === "deno" && third === "task")) {
-      return { rule: exactSegmentRule(segment), exact: true, why: `\`${sub} ${third}\` runs a project script — only this exact line can be pre-approved` };
+      return {
+        rule: literalRule("bash", segment),
+        exact: true,
+        why: `\`${sub} ${third}\` runs a project script — only this exact line can be pre-approved`,
+      };
     }
     depth = 3;
   }
@@ -225,19 +384,15 @@ function deriveSegmentRule(segment: string): SegmentDerivation {
   // subcommand (`npm --prefix x test`) mean the head is not what it seems.
   if (depth > 1) {
     if (argv.length < depth || argv.slice(1, depth).some((t) => t.startsWith("-"))) {
-      return { rule: exactSegmentRule(segment), exact: true };
+      return { rule: literalRule("bash", segment), exact: true };
     }
   }
   const headTokens = argv.slice(0, depth).filter((t) => !t.startsWith("-"));
   if (headTokens.length > 0) headTokens[0] = basename(headTokens[0]!);
   if (headTokens.length === 0 || !headTokens.every(cleanRuleToken)) {
-    return { rule: exactSegmentRule(segment), exact: true };
+    return { rule: literalRule("bash", segment), exact: true };
   }
   return { rule: `bash(${headTokens.join(" ")} *)`, exact: false };
-}
-
-function exactSegmentRule(segment: string): string {
-  return `bash(${segment})`;
 }
 
 /** Derive the "always allow" rules for one bash command line (already the
@@ -246,13 +401,18 @@ function exactSegmentRule(segment: string): string {
 export function deriveBashAlwaysRules(command: string, existingRules: string[] = []): BashAlwaysDerivation {
   const parsed = parseCommand(command);
   const exactWhole = (): BashAlwaysDerivation => ({
-    rules: [`bash(${command})`],
+    rules: [literalRule("bash", command)],
     kind: "exact",
     triggers: parsed.segments.length > 0 ? parsed.segments : [command],
     reason: parsed.opaque ? "command has constructs static analysis cannot see through" : undefined,
   });
   if (parsed.segments.length === 0) {
-    return { rules: [], kind: "none", triggers: [], reason: "unparseable command" };
+    return {
+      rules: [],
+      kind: "none",
+      triggers: [],
+      reason: "unparseable command",
+    };
   }
   if (parsed.opaque) {
     // A substitution makes the argv itself runtime-data-dependent: the exact
@@ -289,13 +449,18 @@ export function deriveBashAlwaysRules(command: string, existingRules: string[] =
   if (danger.dangerous) {
     if (parsed.segments.length === 1) {
       return {
-        rules: [`bash(${command})`],
+        rules: [literalRule("bash", command)],
         kind: "exact",
         triggers: [...parsed.segments],
         reason: `dangerous command — only this exact line can be pre-approved`,
       };
     }
-    return { rules: [], kind: "none", triggers: [...parsed.segments], reason: "dangerous compound command" };
+    return {
+      rules: [],
+      kind: "none",
+      triggers: [...parsed.segments],
+      reason: "dangerous compound command",
+    };
   }
 
   const rules: string[] = [];

@@ -15,8 +15,14 @@ export {
   schedulerTick,
   startSchedulerWatcher,
 } from "@codepilot/workspace/scheduledTasks.js";
-export { runScheduledShellCommand, schedulerShellEnv } from "@codepilot/workspace/scheduledShell.js";
-export type { ScheduledShellRunOptions, ScheduledShellRunResult } from "@codepilot/workspace/scheduledShell.js";
+export {
+  runScheduledShellCommand,
+  schedulerShellEnv,
+} from "@codepilot/workspace/scheduledShell.js";
+export type {
+  ScheduledShellRunOptions,
+  ScheduledShellRunResult,
+} from "@codepilot/workspace/scheduledShell.js";
 export type {
   ScheduledTask,
   ScheduledTaskKind,

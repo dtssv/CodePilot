@@ -172,7 +172,17 @@ function FeatureDialogView({
 }): React.ReactElement {
   const fill = extras.layout === "embedded";
   const section =
-    view.kind === "hub" ? view.tab : view.kind === "schedule" ? "schedule" : view.kind === "invocations" ? "invocations" : view.kind === "subagents" ? "subagents" : view.kind === "permissions" ? "permissions" : "remote";
+    view.kind === "hub"
+      ? view.tab
+      : view.kind === "schedule"
+        ? "schedule"
+        : view.kind === "invocations"
+          ? "invocations"
+          : view.kind === "subagents"
+            ? "subagents"
+            : view.kind === "permissions"
+              ? "permissions"
+              : "remote";
   const title =
     view.kind === "hub"
       ? t("Skills · Connectors")
@@ -191,11 +201,7 @@ function FeatureDialogView({
       title={title}
       fill={fill}
       onClose={onClose}
-      tabs={
-        view.kind === "hub"
-          ? HUB_TABS.map((id) => ({ id, label: t(HUB_TAB_LABEL[id]) }))
-          : undefined
-      }
+      tabs={view.kind === "hub" ? HUB_TABS.map((id) => ({ id, label: t(HUB_TAB_LABEL[id]) })) : undefined}
       activeTab={view.kind === "hub" ? view.tab : undefined}
       onTab={
         view.kind === "hub"
@@ -236,12 +242,5 @@ export function FeatureDialogHost(props: ShellProps): React.ReactElement | null 
   }, []);
 
   if (!view) return null;
-  return (
-    <FeatureDialogView
-      {...props}
-      view={view}
-      onClose={() => setView(null)}
-      onHubTab={(tab) => setView({ kind: "hub", tab })}
-    />
-  );
+  return <FeatureDialogView {...props} view={view} onClose={() => setView(null)} onHubTab={(tab) => setView({ kind: "hub", tab })} />;
 }

@@ -2,16 +2,12 @@
 // the first-run setup-guide auto-open, the one-time network-defaults notice,
 // and the sandbox-enforcement notice.
 
+import { type SandboxStatus, type SessionPublic, type SlashCommand } from "@codepilot/core";
 import React from "react";
-import {
-  discoverSlashCommands,
-  type SandboxStatus,
-  type SessionPublic,
-  type SlashCommand,
-} from "@codepilot/core";
-import { sandboxStatusNotice } from "./sandboxStatus.js";
-import { BUILTIN_COMMAND_NAMES } from "../commands.js";
+import { tuiConfigRpc } from "../../configRpc.js";
+import { tuiEngineRpc } from "../../engineRpc.js";
 import type { TuiAction } from "../stateCore.js";
+import { sandboxStatusNotice } from "./sandboxStatus.js";
 
 export interface StartupLifecycleCtx {
   session: SessionPublic;
@@ -31,10 +27,7 @@ export function useStartupLifecycle(ctx: StartupLifecycleCtx): {
   // command files change on disk; the mount effect is the same call once.
   const reloadCustomCommands = React.useCallback(async () => {
     try {
-      const { commands, warnings } = await discoverSlashCommands(cwd, {
-        reservedNames: BUILTIN_COMMAND_NAMES,
-        ...(session.meta ? { trusted: session.meta.getProjectTrust().trusted } : {}),
-      });
+      const { commands, warnings } = await tuiEngineRpc().listPromptCommands(cwd);
       setCustomCommands(commands);
       if (warnings.length > 0) {
         dispatch({
@@ -43,21 +36,21 @@ export function useStartupLifecycle(ctx: StartupLifecycleCtx): {
         });
       }
     } catch (err) {
- // Discovery is best-effort; don't block the UI on failure.
+      // Discovery is best-effort; don't block the UI on failure.
       setCustomCommands([]);
       dispatch({
         type: "set-notice",
         text: `Custom command discovery failed: ${err instanceof Error ? err.message : String(err)}`,
       });
     }
-  }, [cwd, session]);
+  }, [cwd, dispatch]);
   React.useEffect(() => {
     void reloadCustomCommands();
   }, [reloadCustomCommands]);
 
- // First-run setup guide: auto-open once when the user has never been shown
- // it (no `onboardedAt` marker in the user config). Completing OR skipping the
- // guide stamps the marker so it never auto-opens again; `/setup` re-runs it.
+  // First-run setup guide: auto-open once when the user has never been shown
+  // it (no `onboardedAt` marker in the user config). Completing OR skipping the
+  // guide stamps the marker so it never auto-opens again; `/setup` re-runs it.
   React.useEffect(() => {
     try {
       const cfg = session.meta.getConfig() as { onboardedAt?: unknown };
@@ -65,11 +58,11 @@ export function useStartupLifecycle(ctx: StartupLifecycleCtx): {
         setShowSetup(true);
       }
     } catch {
-  // Config unavailable — skip auto-open rather than block the UI.
+      // Config unavailable — skip auto-open rather than block the UI.
     }
-  // Run once on mount; re-opening is handled by the `/setup` command.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    // Run once on mount; re-opening is handled by the `/setup` command.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [setShowSetup, session.meta.getConfig]);
 
   // One-time notice about the default network policy (domain approval for web
   // tools, proxied bash egress). Skipped when the user already configured
@@ -78,11 +71,9 @@ export function useStartupLifecycle(ctx: StartupLifecycleCtx): {
     let cancelled = false;
     void (async () => {
       try {
-        const { takeNetworkDefaultsNotice } = await import("@codepilot/core");
-        const text = await takeNetworkDefaultsNotice(
-          session.meta.getConfig() as Parameters<typeof takeNetworkDefaultsNotice>[0],
-        );
-        if (text && !cancelled) dispatch({ type: "set-notice", text });
+        const notices = await tuiConfigRpc().takeStartupNotices();
+        if (notices.network && !cancelled) dispatch({ type: "set-notice", text: notices.network });
+        if (notices.secretStorage && !cancelled) dispatch({ type: "set-notice", text: notices.secretStorage });
       } catch {
         /* best-effort */
       }
@@ -90,9 +81,9 @@ export function useStartupLifecycle(ctx: StartupLifecycleCtx): {
     return () => {
       cancelled = true;
     };
-  // Once per mount, like the setup guide above.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    // Once per mount, like the setup guide above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dispatch]);
 
   // Surface partial or missing OS enforcement once per session. The sandbox
   // can still be useful in partial mode, but the user must not mistake it for
@@ -106,6 +97,6 @@ export function useStartupLifecycle(ctx: StartupLifecycleCtx): {
     } catch {
       /* status is informational only */
     }
-  }, [session]);
+  }, [session, dispatch]);
   return { customCommands, reloadCustomCommands };
 }

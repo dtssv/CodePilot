@@ -13,10 +13,14 @@ import {
   EMPTY_STOP_RESUME,
   PLAN_SOFT_RESUME,
   PSEUDO_TOOL_CALL_RESUME,
-} from "../agent-resume.js";
+} from "../agentResume.js";
 
 type TextOnlyDecision =
-  | { kind: "resume"; nudge: string; cause: "truncation" | "empty_stop" | "pseudo_tool" | "plan_soft" }
+  | {
+      kind: "resume";
+      nudge: string;
+      cause: "truncation" | "empty_stop" | "pseudo_tool" | "plan_soft";
+    }
   | { kind: "continue" }
   | { kind: "final" };
 
@@ -52,7 +56,7 @@ export class ResumeLadder {
     pseudoToolCall: boolean;
     steerPending: boolean;
     /** Length-capped replies already consumed the bounded continuation ladder. */
-    truncationExhausted?: boolean;
+    truncationExhausted?: boolean | undefined;
   }): TextOnlyDecision {
     // A length-capped empty reply is not an ordinary empty stop: once the
     // truncation ladder is exhausted, falling into the empty-stop ladder would
@@ -60,24 +64,20 @@ export class ResumeLadder {
     if (args.truncationExhausted) return { kind: "final" };
     // Empty successful stop: clean finish but no visible text — either a
     // missing closing summary after tools or a zero-content completion.
-    if (
-      !args.sawError &&
-      args.trimmed === "" &&
-      this.emptyStopResumes < MAX_EMPTY_STOP_RESUMES
-    ) {
+    if (!args.sawError && args.trimmed === "" && this.emptyStopResumes < MAX_EMPTY_STOP_RESUMES) {
       this.emptyStopResumes++;
       return { kind: "resume", nudge: EMPTY_STOP_RESUME, cause: "empty_stop" };
     }
 
     // The model wrote a tool call as text markup instead of making a real
     // one (nothing executed). Nudge it back to the structured channel.
-    if (
-      !args.sawError &&
-      this.pseudoToolResumes < MAX_PSEUDO_TOOL_RESUMES &&
-      args.pseudoToolCall
-    ) {
+    if (!args.sawError && this.pseudoToolResumes < MAX_PSEUDO_TOOL_RESUMES && args.pseudoToolCall) {
       this.pseudoToolResumes++;
-      return { kind: "resume", nudge: PSEUDO_TOOL_CALL_RESUME, cause: "pseudo_tool" };
+      return {
+        kind: "resume",
+        nudge: PSEUDO_TOOL_CALL_RESUME,
+        cause: "pseudo_tool",
+      };
     }
 
     // Unfinished plan + text-only (not asking the user, tools still allowed):

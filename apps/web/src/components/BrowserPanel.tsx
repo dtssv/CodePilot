@@ -3,7 +3,7 @@
 // Only mounted when `window.__codepilotOpenBrowser` consumers are active
 // (i.e. the desktop surface with webviewTag enabled).
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { t } from "../i18n.js";
 import { ArrowRightIcon, RefreshIcon, XIcon } from "./Icons.js";
@@ -20,15 +20,7 @@ interface WebviewEl extends HTMLElement {
   getURL(): string;
 }
 
-export function BrowserPanel({
-  url,
-  onClose,
-  onOpenExternally,
-}: {
-  url: string;
-  onClose(): void;
-  onOpenExternally?(url: string): void;
-}): React.ReactElement {
+export function BrowserPanel({ url, onClose, onOpenExternally }: { url: string; onClose(): void; onOpenExternally?(url: string): void }): React.ReactElement {
   const viewRef = useRef<WebviewEl | null>(null);
   const [address, setAddress] = useState(url);
   const [current, setCurrent] = useState(url);
@@ -36,6 +28,17 @@ export function BrowserPanel({
   const [title, setTitle] = useState("");
   const [canBack, setCanBack] = useState(false);
   const [canForward, setCanForward] = useState(false);
+  const [guestReady, setGuestReady] = useState(false);
+  const leased = useRef(false);
+
+  // Mint the attach lease before the <webview> enters the DOM. Electron
+  // fires will-attach-webview during insertion, which is earlier than a ref.
+  useLayoutEffect(() => {
+    if (!leased.current) {
+      leased.current = window.codepilotDesktop?.requestWebviewLease?.("persist:codepilot-browser") !== false;
+    }
+    setGuestReady(true);
+  }, []);
 
   // Navigate when the requested url prop changes (new link clicked).
   useEffect(() => {
@@ -90,22 +93,10 @@ export function BrowserPanel({
   return (
     <aside className="flex w-[30rem] shrink-0 flex-col border-l border-[var(--color-edge-subtle)] bg-[var(--color-surface)]">
       <div className="flex h-12 shrink-0 items-center gap-1.5 border-b border-[var(--color-edge-subtle)] px-2">
-        <button
-          type="button"
-          className="cp-icon-btn"
-          title={t("Back")}
-          disabled={!canBack}
-          onClick={() => viewRef.current?.goBack()}
-        >
+        <button type="button" className="cp-icon-btn" title={t("Back")} disabled={!canBack} onClick={() => viewRef.current?.goBack()}>
           <ArrowRightIcon className="h-4 w-4 rotate-180" />
         </button>
-        <button
-          type="button"
-          className="cp-icon-btn"
-          title={t("Forward")}
-          disabled={!canForward}
-          onClick={() => viewRef.current?.goForward()}
-        >
+        <button type="button" className="cp-icon-btn" title={t("Forward")} disabled={!canForward} onClick={() => viewRef.current?.goForward()}>
           <ArrowRightIcon className="h-4 w-4" />
         </button>
         <button
@@ -132,12 +123,7 @@ export function BrowserPanel({
           />
         </form>
         {onOpenExternally && (
-          <button
-            type="button"
-            className="cp-icon-btn"
-            title={t("Open in external browser")}
-            onClick={() => onOpenExternally(current)}
-          >
+          <button type="button" className="cp-icon-btn" title={t("Open in external browser")} onClick={() => onOpenExternally(current)}>
             <ArrowRightIcon className="h-4 w-4 -rotate-45" />
           </button>
         )}
@@ -145,22 +131,18 @@ export function BrowserPanel({
           <XIcon className="h-4 w-4" />
         </button>
       </div>
-      {title && (
-        <div className="truncate border-b border-[var(--color-edge-subtle)] px-3 py-1 text-[11px] text-[var(--color-ink-faint)]">
-          {title}
-        </div>
-      )}
+      {title && <div className="truncate border-b border-[var(--color-edge-subtle)] px-3 py-1 text-[11px] text-[var(--color-ink-faint)]">{title}</div>}
       <div className="relative min-h-0 flex-1">
-        <webview
-          ref={viewRef as unknown as React.Ref<HTMLElement>}
-          src={url}
-          className="absolute inset-0 h-full w-full"
-          // Isolated partition so the in-app browser keeps its own cookies.
-          partition="persist:codepilot-browser"
-        />
-        {loading && (
-          <div className="absolute left-0 right-0 top-0 h-0.5 animate-pulse bg-[var(--color-accent)]" />
+        {guestReady && (
+          <webview
+            ref={viewRef as unknown as React.Ref<HTMLElement>}
+            src={url}
+            className="absolute inset-0 h-full w-full"
+            // Isolated partition so the in-app browser keeps its own cookies.
+            partition="persist:codepilot-browser"
+          />
         )}
+        {loading && <div className="absolute left-0 right-0 top-0 h-0.5 animate-pulse bg-[var(--color-accent)]" />}
       </div>
     </aside>
   );

@@ -4,24 +4,24 @@
 // - `worker`: explore's set plus write/edit/patch/bash and the shared
 //   task board for coordinating with peer workers.
 
-export { narrowSubagentTools } from "@codepilot/toolkernel/narrowRegistry.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
-import { readFileTool } from "@codepilot/tools/read_file.js";
-import { readImageTool } from "@codepilot/tools/read_image.js";
+export { narrowSubagentTools } from "@codepilot/kernel/narrowRegistry.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
+import { readFileTool } from "@codepilot/tools/readFile.js";
+import { readImageTool } from "@codepilot/tools/readImage.js";
 import { globTool } from "@codepilot/tools/glob.js";
 import { grepTool } from "@codepilot/tools/grep.js";
 import { lsTool } from "@codepilot/tools/ls.js";
-import { readArtifactTool } from "@codepilot/tools/read_artifact.js";
-import { webFetchTool } from "@codepilot/tools/web_fetch.js";
-import { webSearchTool } from "@codepilot/tools/web_search.js";
-import { writeFileTool } from "@codepilot/tools/write_file.js";
-import { editFileTool } from "@codepilot/tools/edit_file.js";
-import { applyPatchTool } from "@codepilot/tools/apply_patch.js";
+import { readArtifactTool } from "@codepilot/tools/readArtifact.js";
+import { webFetchTool } from "@codepilot/tools/webFetch.js";
+import { webSearchTool } from "@codepilot/tools/webSearch.js";
+import { writeFileTool } from "@codepilot/tools/writeFile.js";
+import { editFileTool } from "@codepilot/tools/editFile.js";
+import { applyPatchTool } from "@codepilot/tools/applyPatch.js";
 import { bashTool } from "@codepilot/tools/bash.js";
-import { makeLspNavigateTool } from "@codepilot/tools/lsp_navigate.js";
+import { makeLspNavigateTool } from "@codepilot/tools/lspNavigate.js";
 import type { LspManager } from "@codepilot/workspace/lsp.js";
-import { taskBoardTool } from "./task_board.js";
-import { teamMessageTool } from "./team_message.js";
+import { taskBoardTool } from "./taskBoardTool.js";
+import { teamMessageTool } from "./teamMessage.js";
 
 /** Optional language-server wiring for the read-only `lsp_navigate` tool. The
  * parent session passes its own manager + cwd so sub-agents share the same LSP
@@ -32,10 +32,7 @@ interface SubagentLspWiring {
   getCwd: () => string;
 }
 
-export function buildSubagentToolRegistry(
-  agentType?: "explore" | "plan" | "worker",
-  lsp?: SubagentLspWiring,
-): ToolRegistry {
+export function buildSubagentToolRegistry(agentType?: "explore" | "plan" | "worker", lsp?: SubagentLspWiring): ToolRegistry {
   const r = new ToolRegistry();
   r.register(readFileTool);
   r.register(readImageTool);
@@ -63,4 +60,3 @@ export function buildSubagentToolRegistry(
   }
   return r;
 }
-

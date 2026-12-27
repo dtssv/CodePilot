@@ -1,9 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {
-  annotateSubagentReport,
-  scanSubagentOutput,
-  SUBAGENT_AUTHORITY_DISCLAIMER,
-} from "@codepilot/subagent/outputScan.js";
+import { annotateSubagentReport, scanSubagentOutput, SUBAGENT_AUTHORITY_DISCLAIMER } from "../src/outputScan.js";
 
 describe("scanSubagentOutput", () => {
   it("flags fake user-approval claims as authority-claim", () => {
@@ -29,9 +25,7 @@ describe("scanSubagentOutput", () => {
   });
 
   it("passes clean reports without hits", () => {
-    const hits = scanSubagentOutput(
-      "### Findings\n- fixed the null deref in parser.ts:42\n- tests pass: 12/12\n\n### Evidence\n- `pnpm test` output attached",
-    );
+    const hits = scanSubagentOutput("### Findings\n- fixed the null deref in parser.ts:42\n- tests pass: 12/12\n\n### Evidence\n- `pnpm test` output attached");
     expect(hits).toEqual([]);
   });
 

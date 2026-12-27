@@ -5,7 +5,7 @@
 // Pure analysis: no execution, no I/O.
 // @module plugins/toolDefValidation
 
-import type { PluginToolDef } from "@codepilot/agentkernel/runtimeContract.js";
+import type { PluginToolDef } from "@codepilot/kernel/runtimeContract.js";
 
 /** Provider wire constraint shared by Anthropic and OpenAI tool naming:
  * letters, digits, underscore, hyphen, 1-64 chars. Names outside this
@@ -27,7 +27,10 @@ export function validatePluginToolDef(def: PluginToolDef, pluginName?: string): 
   const name = typeof def?.name === "string" ? def.name.trim() : "";
 
   if (!name) {
-    problems.push({ severity: "error", message: `tool registered by ${by} is missing a name` });
+    problems.push({
+      severity: "error",
+      message: `tool registered by ${by} is missing a name`,
+    });
     return problems; // further checks meaningless without a name
   }
   if (!TOOL_NAME_WIRE_PATTERN.test(name)) {
@@ -71,9 +74,7 @@ export function validatePluginToolDef(def: PluginToolDef, pluginName?: string): 
   }
   const domain = def.permissionDomain;
   if (domain !== undefined) {
-    const shape = typeof domain === "object" && domain !== null && !Array.isArray(domain)
-      ? domain as Record<string, unknown>
-      : undefined;
+    const shape = typeof domain === "object" && domain !== null && !Array.isArray(domain) ? (domain as Record<string, unknown>) : undefined;
     const kind = shape?.kind;
     if (!shape || (kind !== "path" && kind !== "content" && kind !== "multi-target")) {
       problems.push({

@@ -1,27 +1,5 @@
 // Summarisation, transcript views, and hard-trim compaction pipeline.
 
-import { projectContextEdits } from "./contextTransform.js";
-import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
-import { normalizePlanStepStatus, type PlanStep } from "@codepilot/contracts/blocks.js";
-import { type Event } from "@codepilot/contracts/events.js";
-import { extractFileLedger, type FileLedger, formatFileLedger, mergeFileLedgers } from "./fileLedger.js";
-import {
-  type CompactionResult,
-  defaultKeepRecentTokens,
-  findCutoff,
-  foldToolResults,
-  MIN_KEEP_RECENT_MESSAGES,
-} from "./fold.js";
-import type { CompactionOptions } from "./geometry.js";
-import {
-  estimateEventTokens,
-  FORCED_SHRINK_RATIO,
-  shouldCompact,
-} from "./geometry.js";
-import { applyToolResultPruneOverlays } from "./prune.js";
-import { estimateTokens as defaultTokenEstimator, estimateMessagesTokens } from "./tokens.js";
-import { truncateToolCallInput } from "./toolInput.js";
-
 /**
  * Handoff checkpoint prompt. Fixed section order (goals → concepts → files →
  * errors → done → pending → current → next → critical) so a resuming agent can
@@ -83,7 +61,6 @@ Rules:
 - Up next must stay aligned with the latest user request — do not invent a new task.
 - Write in the user's language (the dominant language of their messages). Keep verbatim-quoted literals as-is.`;
 
-
 /** Compose the summariser system prompt: the base checkpoint spec plus an
  * optional, clearly-delimited "Additional Instructions" block carrying the
  * user's compact instructions (what the summary MUST preserve). */
@@ -104,11 +81,7 @@ export function composeSummaryPrompt(extraInstructions?: string): string {
  * one block; later sources are appended, not erased. Blank sources are skipped
  * and exact duplicates collapsed. Returns undefined when nothing was supplied.
  */
-export function mergeCompactInstructions(sources: {
-  project?: string;
-  focus?: string;
-  hook?: string;
-}): string | undefined {
+export function mergeCompactInstructions(sources: { project?: string | undefined; focus?: string | undefined; hook?: string | undefined }): string | undefined {
   const parts: string[] = [];
   const seen = new Set<string>();
   for (const raw of [sources.project, sources.focus, sources.hook]) {

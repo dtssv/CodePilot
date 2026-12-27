@@ -4,7 +4,7 @@
 // full skill body prefixed with a short header.
 
 import { z } from "zod";
-import type { ToolDef } from "@codepilot/toolkernel/types.js";
+import type { ToolDef } from "@codepilot/kernel/types.js";
 import type { Skill } from "@codepilot/skills/skills.js";
 import { findSkill, matchSkill } from "@codepilot/skills/skills.js";
 
@@ -15,16 +15,16 @@ const schema = z.object({
     .describe(
       "Skill name to load. Must match the `name` from a SKILL.md frontmatter " +
         "(e.g. `commit`, `review`). Substring and keyword matches are also " +
-        "tried when an exact name is not found."
+        "tried when an exact name is not found.",
     ),
 });
 
 /** A pluggable skill store. The default impl does lazy discovery; hosts can
  * swap in a `StaticSkillStore` for deterministic, pre-discovered data. */
 export interface SkillStore {
- /** Return the currently-known skills (synchronous — used by the tool). */
+  /** Return the currently-known skills (synchronous — used by the tool). */
   list(): readonly Skill[];
- /** Look up a skill by exact name first, then by substring/keyword match. */
+  /** Look up a skill by exact name first, then by substring/keyword match. */
   byName(name: string): Skill | null;
 }
 
@@ -43,7 +43,7 @@ class DefaultSkillStore implements SkillStore {
   list(): readonly Skill[] {
     return this.cache ?? [];
   }
- /** Async accessor — used by the tool before reading `list`. */
+  /** Async accessor — used by the tool before reading `list`. */
   async listAsync(): Promise<Skill[]> {
     return this.ensureLoaded();
   }
@@ -103,12 +103,10 @@ export function createSkillTool(): SkillToolHandle {
     permission: "read",
     permissionDomain: { kind: "content" },
 
-    async execute(input, ctx) {
+    async execute(input, _ctx) {
       const active = store ?? fallback;
- // Ensure the (possibly async) default store is populated before reading.
-      const list = active instanceof DefaultSkillStore
-        ? await active.listAsync()
-        : active.list();
+      // Ensure the (possibly async) default store is populated before reading.
+      const list = active instanceof DefaultSkillStore ? await active.listAsync() : active.list();
       const direct = findSkill([...list], input.name);
       const skill = direct ?? matchSkill([...list], input.name);
       if (!skill) {
@@ -118,14 +116,10 @@ export function createSkillTool(): SkillToolHandle {
           isError: true,
         };
       }
-      const headerLines = [
-        `# skill: ${skill.name}`,
-        `source: ${skill.source}`,
-        `path: ${skill.path}`,
-      ];
+      const headerLines = [`# skill: ${skill.name}`, `source: ${skill.source}`, `path: ${skill.path}`];
       if (skill.when) headerLines.push(`when: ${skill.when}`);
       if (skill.description) headerLines.push(`description: ${skill.description}`);
-      const header = headerLines.join("\n") + "\n";
+      const header = `${headerLines.join("\n")}\n`;
       return { content: `${header}\n${skill.body.trim()}\n` };
     },
   };
@@ -144,5 +138,3 @@ export function createSkillTool(): SkillToolHandle {
 // users (and tests) should prefer `createSkillTool`.
 const defaultHandle = createSkillTool();
 export const skillTool: ToolDef<typeof schema> = defaultHandle.tool;
-const setDefaultSkillStore = (s: SkillStore): void =>
-  defaultHandle.setStore(s);

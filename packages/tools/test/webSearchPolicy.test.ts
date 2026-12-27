@@ -4,22 +4,25 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { projectStatePath } from "@codepilot/paths/projectState.js";
+import { projectStatePath } from "@codepilot/platform/projectState.js";
 import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
-import type { ToolContext } from "@codepilot/toolkernel/types.js";
-import {
-  activeSearchCooldowns,
-  classifySearchError,
-  recordSearchFailure,
-  SearchProviderError,
-  webSearchTool,
-} from "@codepilot/tools/web_search.js";
+import type { ToolContext } from "@codepilot/kernel/types.js";
+import { activeSearchCooldowns, classifySearchError, recordSearchFailure, SearchProviderError, webSearchTool } from "@codepilot/tools/webSearch.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let cwd = "";
 beforeEach(() => {
   cwd = mkdtempSync(join(tmpdir(), "cp-search-policy-"));
-  for (const key of ["BRAVE_API_KEY", "SERPER_API_KEY", "GOOGLE_API_KEY", "GOOGLE_CSE_ID", "EXA_API_KEY", "TAVILY_API_KEY", "PARALLEL_API_KEY", "FIRECRAWL_API_KEY"]) {
+  for (const key of [
+    "BRAVE_API_KEY",
+    "SERPER_API_KEY",
+    "GOOGLE_API_KEY",
+    "GOOGLE_CSE_ID",
+    "EXA_API_KEY",
+    "TAVILY_API_KEY",
+    "PARALLEL_API_KEY",
+    "FIRECRAWL_API_KEY",
+  ]) {
     vi.stubEnv(key, "");
   }
 });
@@ -53,28 +56,39 @@ function keyedFirstCtx(sessionId: string): ToolContext {
 }
 
 describe("web_search provider policy", () => {
-
   it("applies the cooldown matrix for 429, 402, keyless exhaustion, and exponential 5xx backoff", async () => {
     const base = 1_000_000;
     const brave = { provider: "brave" as const, apiKey: "bk" };
     await recordSearchFailure(
       cwd,
       brave,
-      new SearchProviderError("HTTP 429", { status: 429, retryAfterMs: 42_000 }),
+      new SearchProviderError("HTTP 429", {
+        status: 429,
+        retryAfterMs: 42_000,
+      }),
       base,
     );
     let rows = await activeSearchCooldowns(cwd, [brave], base + 1);
-    expect([...rows.values()][0]).toMatchObject({ kind: "rate-limit", until: base + 42_000 });
+    expect([...rows.values()][0]).toMatchObject({
+      kind: "rate-limit",
+      until: base + 42_000,
+    });
 
     const serperQuota = { provider: "serper" as const, apiKey: "sk" };
     await recordSearchFailure(cwd, serperQuota, new SearchProviderError("HTTP 402", { status: 402 }), base);
     rows = await activeSearchCooldowns(cwd, [serperQuota], base + 1);
-    expect([...rows.values()][0]).toMatchObject({ kind: "quota", until: base + 15 * 60 * 1000 });
+    expect([...rows.values()][0]).toMatchObject({
+      kind: "quota",
+      until: base + 15 * 60 * 1000,
+    });
 
     const keyless = { provider: "duckduckgo" as const };
     await recordSearchFailure(cwd, keyless, new Error("DuckDuckGo returned no parseable results; Bing returned no parseable results"), base);
     rows = await activeSearchCooldowns(cwd, [keyless], base + 1);
-    expect([...rows.values()][0]).toMatchObject({ kind: "keyless-exhaustion", until: base + 15 * 60 * 1000 });
+    expect([...rows.values()][0]).toMatchObject({
+      kind: "keyless-exhaustion",
+      until: base + 15 * 60 * 1000,
+    });
 
     const serperServer = { provider: "serper" as const, apiKey: "server-key" };
     await recordSearchFailure(cwd, serperServer, new SearchProviderError("HTTP 500", { status: 500 }), base);
@@ -98,7 +112,12 @@ describe("web_search provider policy", () => {
             jsonrpc: "2.0",
             id: 1,
             result: {
-              content: [{ type: "text", text: "URL: https://exa.dev\nTitle: Exa Hit\nText:\nstructured snippet" }],
+              content: [
+                {
+                  type: "text",
+                  text: "URL: https://exa.dev\nTitle: Exa Hit\nText:\nstructured snippet",
+                },
+              ],
             },
           }),
           { status: 200 },
@@ -113,10 +132,13 @@ describe("web_search provider policy", () => {
     expect(r.content).toContain("Exa Hit");
     expect(r.content).toContain("https://exa.dev");
     expect(r.structuredContent).toMatchObject({
-      search: { provider: "exa", costModel: "keyless", privacyHosts: ["mcp.exa.ai"] },
+      search: {
+        provider: "exa",
+        costModel: "keyless",
+        privacyHosts: ["mcp.exa.ai"],
+      },
     });
   });
-
 
   it("provider-specific unknown errors fall forward in auto mode", async () => {
     const hosts: string[] = [];
@@ -125,7 +147,12 @@ describe("web_search provider policy", () => {
       hosts.push(host);
       if (host === "mcp.exa.ai") return new Response("bad request", { status: 400 });
       if (host === "api.tavily.com") {
-        return new Response(JSON.stringify({ results: [{ title: "Tavily Hit", url: "https://t.dev", content: "snippet" }] }), { status: 200 });
+        return new Response(
+          JSON.stringify({
+            results: [{ title: "Tavily Hit", url: "https://t.dev", content: "snippet" }],
+          }),
+          { status: 200 },
+        );
       }
       throw new Error(`${host} should not be contacted`);
     });
@@ -152,7 +179,9 @@ describe("web_search provider policy", () => {
       hosts.push(host);
       if (host === "api.search.brave.com") return new Response("bad key", { status: 401 });
       return new Response(
-        JSON.stringify({ organic: [{ title: "S", link: "https://s.io", snippet: "snip" }] }),
+        JSON.stringify({
+          organic: [{ title: "S", link: "https://s.io", snippet: "snip" }],
+        }),
         { status: 200 },
       );
     });
@@ -173,7 +202,6 @@ describe("web_search provider policy", () => {
     });
   });
 
-
   it("auto tries the keyless/free path before spending keyed quota, and keyed quota before HTML scraping", async () => {
     keyedEnv();
     const hosts: string[] = [];
@@ -184,20 +212,18 @@ describe("web_search provider policy", () => {
         return new Response("blocked", { status: 403 });
       }
       return new Response(
-        JSON.stringify({ web: { results: [{ title: "B", url: "https://b.io", description: "d" }] } }),
+        JSON.stringify({
+          web: {
+            results: [{ title: "B", url: "https://b.io", description: "d" }],
+          },
+        }),
         { status: 200 },
       );
     });
 
     const r = await webSearchTool.execute({ query: "q" }, ctx("free-first"));
     expect(r.isError).toBeFalsy();
-    expect(hosts).toEqual([
-      "mcp.exa.ai",
-      "api.tavily.com",
-      "mcp.parallel.ai",
-      "mcp.firecrawl.dev",
-      "api.search.brave.com",
-    ]);
+    expect(hosts).toEqual(["mcp.exa.ai", "api.tavily.com", "mcp.parallel.ai", "mcp.firecrawl.dev", "api.search.brave.com"]);
     expect(hosts).not.toContain("html.duckduckgo.com");
     expect(hosts).not.toContain("www.bing.com");
     expect(r.structuredContent).toMatchObject({
@@ -220,13 +246,13 @@ describe("web_search provider policy", () => {
       const host = new URL(url).hostname;
       hosts.push(host);
       if (host === "api.search.brave.com" || host === "google.serper.dev") {
-        return new Response("rate limited", { status: 429, headers: { "retry-after": "0" } });
+        return new Response("rate limited", {
+          status: 429,
+          headers: { "retry-after": "0" },
+        });
       }
       if (host === "html.duckduckgo.com") {
-        return new Response(
-          '<a class="result__a" href="https://ddg.dev/x">Scraped Title</a><a class="result__snippet">scraped snippet</a>',
-          { status: 200 },
-        );
+        return new Response('<a class="result__a" href="https://ddg.dev/x">Scraped Title</a><a class="result__snippet">scraped snippet</a>', { status: 200 });
       }
       return new Response("blocked", { status: 403 });
     });
@@ -257,7 +283,6 @@ describe("web_search provider policy", () => {
     });
   });
 
-
   it("auto uses a configured custom endpoint in the deterministic chain before keyed quota", async () => {
     keyedEnv();
     const hosts: string[] = [];
@@ -271,7 +296,11 @@ describe("web_search provider policy", () => {
         return new Response("custom unavailable", { status: 503 });
       }
       return new Response(
-        JSON.stringify({ web: { results: [{ title: "B", url: "https://b.io", description: "d" }] } }),
+        JSON.stringify({
+          web: {
+            results: [{ title: "B", url: "https://b.io", description: "d" }],
+          },
+        }),
         { status: 200 },
       );
     });
@@ -288,14 +317,7 @@ describe("web_search provider policy", () => {
       },
     );
     expect(r.isError).toBeFalsy();
-    expect(hosts).toEqual([
-      "mcp.exa.ai",
-      "api.tavily.com",
-      "mcp.parallel.ai",
-      "mcp.firecrawl.dev",
-      "search.internal.example",
-      "api.search.brave.com",
-    ]);
+    expect(hosts).toEqual(["mcp.exa.ai", "api.tavily.com", "mcp.parallel.ai", "mcp.firecrawl.dev", "search.internal.example", "api.search.brave.com"]);
     expect(hosts).not.toContain("html.duckduckgo.com");
     expect(r.structuredContent).toMatchObject({
       search: {
@@ -311,7 +333,6 @@ describe("web_search provider policy", () => {
     });
   });
 
-
   it("a custom-template key is not reused as a Brave credential in auto mode", async () => {
     const hosts: string[] = [];
     vi.stubGlobal("fetch", async (url: string) => {
@@ -324,7 +345,11 @@ describe("web_search provider policy", () => {
         return new Response("custom unavailable", { status: 503 });
       }
       return new Response(
-        JSON.stringify({ web: { results: [{ title: "B", url: "https://b.io", description: "d" }] } }),
+        JSON.stringify({
+          web: {
+            results: [{ title: "B", url: "https://b.io", description: "d" }],
+          },
+        }),
         { status: 200 },
       );
     });
@@ -364,10 +389,15 @@ describe("web_search provider policy", () => {
       const host = new URL(url).hostname;
       hosts.push(host);
       if (host === "api.search.brave.com") {
-        return new Response("rate limited", { status: 429, headers: { "retry-after": "0" } });
+        return new Response("rate limited", {
+          status: 429,
+          headers: { "retry-after": "0" },
+        });
       }
       return new Response(
-        JSON.stringify({ organic: [{ title: "S", link: "https://s.io", snippet: "snip" }] }),
+        JSON.stringify({
+          organic: [{ title: "S", link: "https://s.io", snippet: "snip" }],
+        }),
         { status: 200 },
       );
     });
@@ -386,11 +416,15 @@ describe("web_search provider policy", () => {
 
   it("annotates the tool telemetry span without recording the query", async () => {
     keyedEnv();
-    vi.stubGlobal("fetch", async () =>
-      new Response(
-        JSON.stringify({ organic: [{ title: "S", link: "https://s.io", snippet: "snip" }] }),
-        { status: 200 },
-      ),
+    vi.stubGlobal(
+      "fetch",
+      async () =>
+        new Response(
+          JSON.stringify({
+            organic: [{ title: "S", link: "https://s.io", snippet: "snip" }],
+          }),
+          { status: 200 },
+        ),
     );
     const span = {
       traceId: "1".repeat(32),
@@ -426,10 +460,15 @@ describe("web_search provider policy", () => {
     vi.stubGlobal("fetch", async (url: string) => {
       hosts.push(new URL(url).hostname);
       if (new URL(url).hostname === "api.search.brave.com") {
-        return new Response("rate limited", { status: 429, headers: { "retry-after": "120" } });
+        return new Response("rate limited", {
+          status: 429,
+          headers: { "retry-after": "120" },
+        });
       }
       return new Response(
-        JSON.stringify({ organic: [{ title: "S", link: "https://s.io", snippet: "snip" }] }),
+        JSON.stringify({
+          organic: [{ title: "S", link: "https://s.io", snippet: "snip" }],
+        }),
         { status: 200 },
       );
     });
@@ -470,10 +509,15 @@ describe("web_search provider policy", () => {
     vi.stubGlobal("fetch", async (url: string) => {
       hosts.push(new URL(url).hostname);
       if (new URL(url).hostname === "api.search.brave.com") {
-        return new Response("rate limited", { status: 429, headers: { "retry-after": "0" } });
+        return new Response("rate limited", {
+          status: 429,
+          headers: { "retry-after": "0" },
+        });
       }
       return new Response(
-        JSON.stringify({ organic: [{ title: "S", link: "https://s.io", snippet: "snip" }] }),
+        JSON.stringify({
+          organic: [{ title: "S", link: "https://s.io", snippet: "snip" }],
+        }),
         { status: 200 },
       );
     });
@@ -487,7 +531,6 @@ describe("web_search provider policy", () => {
     await webSearchTool.execute({ query: "q3" }, keyedFirstCtx("different-session"));
     expect(hosts).toEqual(["api.search.brave.com", "google.serper.dev"]);
   });
-
 
   it("classifies an aborted provider attempt as retriable network exhaustion", () => {
     expect(classifySearchError(new DOMException("aborted", "AbortError")).kind).toBe("network");
@@ -529,14 +572,19 @@ describe("web_search provider policy", () => {
           JSON.stringify({
             jsonrpc: "2.0",
             id: 1,
-            result: { isError: true, content: [{ type: "text", text: "free allowance exhausted" }] },
+            result: {
+              isError: true,
+              content: [{ type: "text", text: "free allowance exhausted" }],
+            },
           }),
           { status: 200 },
         );
       }
       if (host === "api.tavily.com") {
         return new Response(
-          JSON.stringify({ results: [{ title: "Tavily Hit", url: "https://t.dev", content: "snippet" }] }),
+          JSON.stringify({
+            results: [{ title: "Tavily Hit", url: "https://t.dev", content: "snippet" }],
+          }),
           { status: 200 },
         );
       }
@@ -554,7 +602,9 @@ describe("web_search provider policy", () => {
     expect(second.isError).toBeFalsy();
     expect(hosts).toEqual(["api.tavily.com"]);
     expect(second.structuredContent).toMatchObject({
-      search: { cooldownSkips: [{ provider: "exa", kind: "keyless-exhaustion" }] },
+      search: {
+        cooldownSkips: [{ provider: "exa", kind: "keyless-exhaustion" }],
+      },
     });
   });
 
@@ -567,14 +617,19 @@ describe("web_search provider policy", () => {
           JSON.stringify({
             jsonrpc: "2.0",
             id: 1,
-            result: { isError: true, content: [{ type: "text", text: "credits exhausted" }] },
+            result: {
+              isError: true,
+              content: [{ type: "text", text: "credits exhausted" }],
+            },
           }),
           { status: 200 },
         );
       }
       if (host === "api.tavily.com") {
         return new Response(
-          JSON.stringify({ results: [{ title: "Tavily Hit", url: "https://t.dev", content: "snippet" }] }),
+          JSON.stringify({
+            results: [{ title: "Tavily Hit", url: "https://t.dev", content: "snippet" }],
+          }),
           { status: 200 },
         );
       }

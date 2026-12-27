@@ -4,19 +4,16 @@
 
 import type { ToolUseBlock } from "@codepilot/contracts/blocks.js";
 import type { Event } from "@codepilot/contracts/events.js";
-import type { AgentDeps } from "@codepilot/agentkernel/types.js";
+import type { AgentDeps } from "@codepilot/kernel/agentTypes.js";
 import type { ToolCallSnapshot, ToolScheduler } from "../toolScheduler.js";
-import { STREAM_INTERRUPTED_CALL, USER_INTERRUPTED_CALL } from "../agent-resume.js";
-import type { SealLadder } from "./sealLadder.js";
+import { STREAM_INTERRUPTED_CALL, USER_INTERRUPTED_CALL } from "../agentResume.js";
+import type { SealState } from "./stepDecision.js";
 import type { AttemptExtra, AttemptOutcome } from "./attemptEvents.js";
-import { unexecutedInvocationFinished } from "@codepilot/toolkernel/toolInvocation.js";
+import { unexecutedInvocationFinished } from "@codepilot/kernel/toolInvocation.js";
 
 /** Detach a scheduler from the current attempt. Optionally wait for already
  * in-flight tools so their real results can settle instead of being erased. */
-export async function discardAttemptScheduler(
-  scheduler: ToolScheduler | null,
-  waitForInFlight = false,
-): Promise<void> {
+export async function discardAttemptScheduler(scheduler: ToolScheduler | null, waitForInFlight = false): Promise<void> {
   if (!scheduler) return;
   scheduler.discard();
   if (waitForInFlight && scheduler.pending > 0) {
@@ -26,11 +23,7 @@ export async function discardAttemptScheduler(
 
 /** Remove this discarded attempt's partial output from the produced event
  * vector. Only reached when retryGate proved none of its tools started. */
-export function dropDiscardedPartialEvents(
-  produced: Event[],
-  messageId: string,
-  callIds: ReadonlySet<string>,
-): void {
+export function dropDiscardedPartialEvents(produced: Event[], messageId: string, callIds: ReadonlySet<string>): void {
   for (let i = produced.length - 1; i >= 0; i--) {
     const e = produced[i]!;
     if (isDiscardedPartialEvent(e, messageId, callIds)) {
@@ -41,15 +34,8 @@ export function dropDiscardedPartialEvents(
 
 /** Matches the partial-output rows of one discarded attempt: streamed text
  * deltas and the tool_call admissions that never started. */
-export function isDiscardedPartialEvent(
-  e: Event,
-  messageId: string,
-  callIds: ReadonlySet<string>,
-): boolean {
-  return (
-    (e.type === "message_delta" && e.messageId === messageId) ||
-    (e.type === "tool_call" && callIds.has(e.id))
-  );
+export function isDiscardedPartialEvent(e: Event, messageId: string, callIds: ReadonlySet<string>): boolean {
+  return (e.type === "message_delta" && e.messageId === messageId) || (e.type === "tool_call" && callIds.has(e.id));
 }
 
 /** Persist terminal audit rows for streamed calls whose attempt is discarded.
@@ -64,11 +50,15 @@ export async function emitSupersededInvocationAudit(args: {
   for (const id of args.toolCallIds) {
     const tc = args.toolCalls.find((call) => call.id === id);
     if (!tc) continue;
-    await args.emit(unexecutedInvocationFinished(
-      tc,
-      args.deps.tools.get(tc.name),
-      { code: "superseded", retryable: true, origin: "runtime" },
-    )).catch(() => undefined);
+    await args
+      .emit(
+        unexecutedInvocationFinished(tc, args.deps.tools.get(tc.name), {
+          code: "superseded",
+          retryable: true,
+          origin: "runtime",
+        }),
+      )
+      .catch(() => undefined);
   }
 }
 
@@ -97,7 +87,7 @@ export async function executeUserAbort(
  * Returns the fatal error string when the ladder denies continuation. */
 export async function executeSeal(args: {
   attemptScheduler: ToolScheduler;
-  sealLadder: SealLadder;
+  sealLadder: SealState;
   failureKind: NonNullable<AttemptExtra["failureKind"]>;
   attempt: number;
   turnRetries: number;
@@ -105,6 +95,7 @@ export async function executeSeal(args: {
   emitAttempt: (outcome: AttemptOutcome, extra?: AttemptExtra) => Promise<void>;
   emitAux: (e: Event) => Promise<void>;
   exclusiveStarted: boolean;
+  retryAfterMs?: number | undefined;
 }): Promise<{ fatalError: string | null }> {
   const { attemptScheduler, sealLadder, failureKind, attempt, turnRetries, sawError, emitAttempt, emitAux } = args;
   attemptScheduler.stubMatching(() => true, {
@@ -112,7 +103,7 @@ export async function executeSeal(args: {
     isError: true,
     error: { code: "interrupted", retryable: true, origin: "runtime" },
   });
-  const seal = sealLadder.recordSeal(failureKind, attempt, turnRetries);
+  const seal = sealLadder.recordSeal(failureKind, attempt, turnRetries, Date.now(), args.retryAfterMs);
   const { retryable, delayMs } = seal;
   const sealedToolCalls = attemptScheduler.snapshot().filter((slot) => slot.ran).length;
   await emitAttempt(retryable ? "sealed" : "error", {

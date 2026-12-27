@@ -20,4 +20,3 @@ export function isFenceClose(trimmedLine: string, openTicks: number): boolean {
   const f = parseFenceLine(trimmedLine);
   return f !== null && f.ticks >= openTicks && f.info === "";
 }
-

@@ -6,11 +6,21 @@ import type { Event } from "@codepilot/contracts/events.js";
 import { buildTranscriptEvidence } from "@codepilot/permissions/reviewEvidence.js";
 
 function userMsg(id: string, text: string): Event {
-  return { type: "message", id, role: "user", content: [{ type: "text", text }] } as Event;
+  return {
+    type: "message",
+    id,
+    role: "user",
+    content: [{ type: "text", text }],
+  } as Event;
 }
 
 function assistantMsg(id: string, text: string): Event {
-  return { type: "message", id, role: "assistant", content: [{ type: "text", text }] } as Event;
+  return {
+    type: "message",
+    id,
+    role: "assistant",
+    content: [{ type: "text", text }],
+  } as Event;
 }
 
 function call(id: string, name: string, input: unknown): Event {
@@ -18,7 +28,13 @@ function call(id: string, name: string, input: unknown): Event {
 }
 
 function result(toolCallId: string, name: string, content: string, isError?: boolean): Event {
-  return { type: "tool_result", toolCallId, name, content, ...(isError ? { isError } : {}) } as Event;
+  return {
+    type: "tool_result",
+    toolCallId,
+    name,
+    content,
+    ...(isError ? { isError } : {}),
+  } as Event;
 }
 
 /** Every rendered evidence line mentions at most one side of a pair; find
@@ -84,11 +100,7 @@ describe("buildTranscriptEvidence", () => {
   });
 
   it("drops the oldest units first when the token budget bites", () => {
-    const events: Event[] = [
-      userMsg("u1", `old ${"x".repeat(400)}`),
-      userMsg("u2", `mid ${"y".repeat(400)}`),
-      userMsg("u3", "newest context"),
-    ];
+    const events: Event[] = [userMsg("u1", `old ${"x".repeat(400)}`), userMsg("u2", `mid ${"y".repeat(400)}`), userMsg("u3", "newest context")];
     const snap = buildTranscriptEvidence(events, { tokenBudget: 160 })!;
     expect(snap.text).toContain("newest context");
     expect(snap.truncated).toBe(true);
@@ -116,7 +128,11 @@ describe("buildTranscriptEvidence", () => {
     const events: Event[] = [
       userMsg("u1", "real content"),
       { type: "permission_mode", mode: "auto" } as unknown as Event,
-      { type: "system_notice", noticeId: "n1", text: "session resumed" } as unknown as Event,
+      {
+        type: "system_notice",
+        noticeId: "n1",
+        text: "session resumed",
+      } as unknown as Event,
     ];
     const snap = buildTranscriptEvidence(events)!;
     expect(snap.text).toBe("user: real content");
@@ -139,10 +155,7 @@ describe("buildTranscriptEvidence", () => {
   });
 
   it("flattens multiline content into single evidence lines", () => {
-    const events: Event[] = [
-      call("c1", "write_file", { path: "a.ts" }),
-      result("c1", "write_file", "line one\nline two\nline three"),
-    ];
+    const events: Event[] = [call("c1", "write_file", { path: "a.ts" }), result("c1", "write_file", "line one\nline two\nline three")];
     const snap = buildTranscriptEvidence(events)!;
     for (const line of snap.text.split("\n")) expect(line).not.toContain("\n");
     expect(snap.text).toContain("line one line two line three");
@@ -158,11 +171,7 @@ describe("buildTranscriptEvidence", () => {
   it("renders a pair at the result's transcript position", () => {
     // Ordering evidence: the unit carries what happened, and its place in the
     // sequence is where the outcome landed — not where the call was issued.
-    const events: Event[] = [
-      call("c1", "bash", { command: "slow build" }),
-      userMsg("u1", "while that runs, note this"),
-      result("c1", "bash", "build done"),
-    ];
+    const events: Event[] = [call("c1", "bash", { command: "slow build" }), userMsg("u1", "while that runs, note this"), result("c1", "bash", "build done")];
     const snap = buildTranscriptEvidence(events)!;
     const lines = snap.text.split("\n");
     const toolLine = lines.findIndex((l) => l.includes("slow build"));

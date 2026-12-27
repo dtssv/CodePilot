@@ -4,13 +4,7 @@ import { createPortal } from "react-dom";
 import type { CodepilotClient, ContextReport } from "../protocol/client.js";
 import type { AppState } from "../state/reducer.js";
 import { formatTokens } from "../state/selectors.js";
-import {
-  contextFraction,
-  contextSeverity,
-  effectiveContextTokens,
-  severityColor,
-  type ContextSeverity,
-} from "../state/context.js";
+import { contextFraction, contextSeverity, effectiveContextTokens, severityColor, type ContextSeverity } from "../state/context.js";
 import { t } from "../i18n.js";
 import { useAnchoredMenu } from "./useAnchoredMenu.js";
 
@@ -44,29 +38,14 @@ function tintFor(category: string): string {
 }
 
 /** Small SVG ring showing the fraction of the context window in use. */
-function Ring({
-  fraction,
-  color,
-  size = 15,
-}: {
-  fraction: number;
-  color: string;
-  size?: number;
-}): React.ReactElement {
+function Ring({ fraction, color, size = 15 }: { fraction: number; color: string; size?: number }): React.ReactElement {
   const stroke = 2.5;
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
   const dash = Math.max(0, Math.min(1, fraction)) * c;
   return (
     <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="shrink-0">
-      <circle
-        cx={size / 2}
-        cy={size / 2}
-        r={r}
-        fill="none"
-        stroke="var(--color-surface-sunken)"
-        strokeWidth={stroke}
-      />
+      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--color-surface-sunken)" strokeWidth={stroke} />
       <circle
         cx={size / 2}
         cy={size / 2}
@@ -105,7 +84,11 @@ export function ContextGauge({
   state: AppState;
 }): React.ReactElement | null {
   const [report, setReport] = useState<ContextReport | null>(null);
-  const { open, setOpen, pos, btnRef, menuRef } = useAnchoredMenu({ fixedWidth: 320, availFloor: 240, bottomOffset: 8 });
+  const { open, setOpen, pos, btnRef, menuRef } = useAnchoredMenu({
+    fixedWidth: 320,
+    availFloor: 240,
+    bottomOffset: 8,
+  });
   // Track the session the current `report` belongs to so we can drop a stale
   // report the instant the session changes, without flickering on in-session
   // refreshes (which share this effect via `refreshKey`).
@@ -114,8 +97,6 @@ export function ContextGauge({
   // Trigger-only key: refetch when the transcript grows, the run status
   // changes (a turn just settled → the new send cost is known), or the
   // model/endpoint changes (window caps come from the active model).
-  const refreshKey = `${state.rows.length}:${state.status}:${state.usage.input}:${state.model ?? ""}`;
-
   useEffect(() => {
     if (!sessionId || state.connection !== "connected") {
       setReport(null);
@@ -143,7 +124,7 @@ export function ContextGauge({
       alive = false;
     };
     // refreshKey is the intentional trigger dependency.
-  }, [client, sessionId, state.connection, refreshKey]);
+  }, [client, sessionId, state.connection]);
 
   if (!sessionId || !report || report.window <= 0) return null;
 
@@ -171,9 +152,7 @@ export function ContextGauge({
         style={{ left: pos.left, bottom: pos.bottom, width: pos.width }}
       >
         <div className="mb-2 flex items-baseline justify-between">
-          <span className="text-[12px] font-semibold text-[var(--color-ink)]">
-            {t("Context window")}
-          </span>
+          <span className="text-[12px] font-semibold text-[var(--color-ink)]">{t("Context window")}</span>
           <span className="tabular-nums text-[11px]" style={{ color: SEVERITY_TEXT[sev] }}>
             {pct.toFixed(1)}%
           </span>
@@ -185,13 +164,15 @@ export function ContextGauge({
             // the stacked bar agrees with the ring/percent even when the ground
             // truth is the provider-reported input; each category keeps its
             // share of the category estimate.
-            const widthPct =
-              catTotal > 0 ? (c.tokens / catTotal) * frac * 100 : 0;
+            const widthPct = catTotal > 0 ? (c.tokens / catTotal) * frac * 100 : 0;
             return (
               <div
                 key={c.category}
                 title={`${t(CATEGORY_LABELS[c.category] ?? c.category)} · ${formatTokens(c.tokens)}`}
-                style={{ width: `${widthPct}%`, background: tintFor(c.category) }}
+                style={{
+                  width: `${widthPct}%`,
+                  background: tintFor(c.category),
+                }}
               />
             );
           })}
@@ -199,9 +180,7 @@ export function ContextGauge({
         <div className="mb-2.5 text-[11px] text-[var(--color-ink-faint)]">
           {formatTokens(used)} / {formatTokens(report.window)} {t("tokens")}
           {estimated ? ` · ${t("estimated")}` : ""}
-          {report.autoCompactEnabled
-            ? ` · ${t("auto-compact at")} ${(report.triggerFraction * 100).toFixed(0)}%`
-            : ""}
+          {report.autoCompactEnabled ? ` · ${t("auto-compact at")} ${(report.triggerFraction * 100).toFixed(0)}%` : ""}
         </div>
 
         <ul className="space-y-1">
@@ -209,13 +188,8 @@ export function ContextGauge({
             const share = catTotal > 0 ? (c.tokens / catTotal) * 100 : 0;
             return (
               <li key={c.category} className="flex items-center gap-2 text-[11px]">
-                <span
-                  className="h-2.5 w-2.5 shrink-0 rounded-sm"
-                  style={{ background: tintFor(c.category) }}
-                />
-                <span className="min-w-0 flex-1 truncate text-[var(--color-ink-dim)]">
-                  {t(CATEGORY_LABELS[c.category] ?? c.category)}
-                </span>
+                <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: tintFor(c.category) }} />
+                <span className="min-w-0 flex-1 truncate text-[var(--color-ink-dim)]">{t(CATEGORY_LABELS[c.category] ?? c.category)}</span>
                 <span className="shrink-0 tabular-nums text-[var(--color-ink-faint)]">
                   {share.toFixed(0)}% · {formatTokens(c.tokens)}
                 </span>
@@ -228,9 +202,7 @@ export function ContextGauge({
           <div className="mt-2 border-t border-[var(--color-edge-subtle)] pt-2 text-[11px] text-[var(--color-ink-faint)]">
             {deferredCats.map((c) => (
               <div key={c.category} className="flex items-center justify-between gap-2">
-                <span className="min-w-0 truncate">
-                  {t(CATEGORY_LABELS[c.category] ?? c.category)}
-                </span>
+                <span className="min-w-0 truncate">{t(CATEGORY_LABELS[c.category] ?? c.category)}</span>
                 <span className="shrink-0 tabular-nums">
                   {formatTokens(c.tokens)} · {t("on demand, not counted")}
                 </span>

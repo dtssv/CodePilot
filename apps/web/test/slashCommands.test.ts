@@ -8,16 +8,31 @@ function mockCp(over: Partial<Codepilot> = {}): Codepilot {
     client: {
       sessionCompact: vi.fn(async () => ({ ok: true })),
       sessionClearContext: vi.fn(async () => ({ cleared: true })),
-      undoSession: vi.fn(async () => ({ label: "x", restored: [], deleted: [] })),
-      redoSession: vi.fn(async () => ({ label: "x", restored: [], deleted: [] })),
-      initWorkspace: vi.fn(async () => ({ path: "/w/AGENTS.md", created: true, skipped: false })),
+      undoSession: vi.fn(async () => ({
+        label: "x",
+        restored: [],
+        deleted: [],
+      })),
+      redoSession: vi.fn(async () => ({
+        label: "x",
+        restored: [],
+        deleted: [],
+      })),
+      initWorkspace: vi.fn(async () => ({
+        path: "/w/AGENTS.md",
+        created: true,
+        skipped: false,
+      })),
       gcSessionArtifacts: vi.fn(async () => ({
         removed: 0,
         bytesReclaimed: 0,
         scanned: 0,
         referenced: 0,
       })),
-      startSessionGoal: vi.fn(async () => ({ accepted: true as const, running: true })),
+      startSessionGoal: vi.fn(async () => ({
+        accepted: true as const,
+        running: true,
+      })),
       exportSessionTranscript: vi.fn(async () => ({
         format: "markdown" as const,
         body: "# hi",
@@ -30,10 +45,17 @@ function mockCp(over: Partial<Codepilot> = {}): Codepilot {
         permissionMode: "ask",
         sandbox: { mode: "read-only" },
       })),
-      describeSessionHooks: vi.fn(async () => ({ text: "No hooks configured." })),
+      describeSessionHooks: vi.fn(async () => ({
+        text: "No hooks configured.",
+      })),
       sessionIntrospectionInvocationLedger: vi.fn(async () => ({
         entries: [
-          { invocationId: "outer", name: "code_mode", outcome: "interrupted", recordKind: "canonical" },
+          {
+            invocationId: "outer",
+            name: "code_mode",
+            outcome: "interrupted",
+            recordKind: "canonical",
+          },
         ],
       })),
       describeSessionAgents: vi.fn(async () => ({ text: "No custom agents." })),
@@ -48,7 +70,10 @@ function mockCp(over: Partial<Codepilot> = {}): Codepilot {
 
 describe("parseSlash", () => {
   it("parses name + args", () => {
-    expect(parseSlash("/plan add tests")).toEqual({ name: "plan", args: "add tests" });
+    expect(parseSlash("/plan add tests")).toEqual({
+      name: "plan",
+      args: "add tests",
+    });
     expect(parseSlash("/compact")).toEqual({ name: "compact", args: "" });
     expect(parseSlash("hello")).toBeNull();
     expect(parseSlash("/")).toBeNull();
@@ -99,26 +124,37 @@ describe("interpretSlash — local-first semantics", () => {
     const out = await interpretSlash("/goal ship it", cp);
     expect(out.handled).toBe(true);
     expect(out.forward).toBeUndefined();
-    expect(
-      (cp.client as never as { startSessionGoal: ReturnType<typeof vi.fn> }).startSessionGoal,
-    ).toHaveBeenCalledWith("s1", "ship it");
+    expect((cp.client as never as { startSessionGoal: ReturnType<typeof vi.fn> }).startSessionGoal).toHaveBeenCalledWith("s1", "ship it");
     expect(cp.send).not.toHaveBeenCalled();
   });
 
   it("opens /invocations as a local diagnostics panel", async () => {
     const cp = mockCp();
-    const ui = { setNotice: vi.fn(), openPanel: vi.fn(), knownLocalNames: new Set(["invocations"]) };
+    const ui = {
+      setNotice: vi.fn(),
+      openPanel: vi.fn(),
+      knownLocalNames: new Set(["invocations"]),
+    };
     const out = await interpretSlash("/invocations --interrupted code_mode", cp, ui as never);
     expect(out.handled).toBe(true);
     expect(out.forward).toBeUndefined();
     expect(ui.openPanel).toHaveBeenCalledWith("invocations", "--interrupted code_mode");
-    expect((cp.client as never as { sessionIntrospectionInvocationLedger: ReturnType<typeof vi.fn> }).sessionIntrospectionInvocationLedger)
-      .not.toHaveBeenCalled();
+    expect(
+      (
+        cp.client as never as {
+          sessionIntrospectionInvocationLedger: ReturnType<typeof vi.fn>;
+        }
+      ).sessionIntrospectionInvocationLedger,
+    ).not.toHaveBeenCalled();
   });
 
   it("opens /tasks as the background sub-agent center", async () => {
     const cp = mockCp();
-    const ui = { setNotice: vi.fn(), openPanel: vi.fn(), knownLocalNames: new Set(["tasks"]) };
+    const ui = {
+      setNotice: vi.fn(),
+      openPanel: vi.fn(),
+      knownLocalNames: new Set(["tasks"]),
+    };
     const out = await interpretSlash("/tasks", cp, ui as never);
     expect(out.handled).toBe(true);
     expect(out.forward).toBeUndefined();
@@ -130,20 +166,31 @@ describe("interpretSlash — local-first semantics", () => {
     const out = await interpretSlash("/export invocations audit.jsonl", cp);
     expect(out.handled).toBe(true);
     expect(
-      (cp.client as never as { exportSessionTranscript: ReturnType<typeof vi.fn> }).exportSessionTranscript,
+      (
+        cp.client as never as {
+          exportSessionTranscript: ReturnType<typeof vi.fn>;
+        }
+      ).exportSessionTranscript,
     ).toHaveBeenCalledWith("s1", "invocations");
-    expect(
-      (cp.client as never as { writeWorkspace: ReturnType<typeof vi.fn> }).writeWorkspace,
-    ).toHaveBeenCalledWith("audit.jsonl", "# hi", undefined, undefined, "/w");
+    expect((cp.client as never as { writeWorkspace: ReturnType<typeof vi.fn> }).writeWorkspace).toHaveBeenCalledWith(
+      "audit.jsonl",
+      "# hi",
+      undefined,
+      undefined,
+      "/w",
+    );
   });
-
 
   it("uses the shared case-insensitive export format grammar", async () => {
     const cp = mockCp();
     const out = await interpretSlash("/export JSON audit.jsonl", cp);
     expect(out.handled).toBe(true);
     expect(
-      (cp.client as never as { exportSessionTranscript: ReturnType<typeof vi.fn> }).exportSessionTranscript,
+      (
+        cp.client as never as {
+          exportSessionTranscript: ReturnType<typeof vi.fn>;
+        }
+      ).exportSessionTranscript,
     ).toHaveBeenCalledWith("s1", "jsonl");
   });
 
@@ -151,9 +198,7 @@ describe("interpretSlash — local-first semantics", () => {
     const cp = mockCp();
     const out = await interpretSlash("/init", cp);
     expect(out.handled).toBe(true);
-    expect(
-      (cp.client as never as { initWorkspace: ReturnType<typeof vi.fn> }).initWorkspace,
-    ).toHaveBeenCalledWith({ force: false });
+    expect((cp.client as never as { initWorkspace: ReturnType<typeof vi.fn> }).initWorkspace).toHaveBeenCalledWith({ force: false });
   });
 
   it("/resume with an id resumes that session", async () => {
@@ -176,7 +221,9 @@ describe("interpretSlash — local-first semantics", () => {
   it("a prompt-expanding md command is NOT caught by knownLocalNames (still forwards)", async () => {
     const cp = mockCp();
     const knownLocalNames = new Set(["retry", "goal"]);
-    const out = await interpretSlash("/my-custom-prompt do a thing", cp, { knownLocalNames });
+    const out = await interpretSlash("/my-custom-prompt do a thing", cp, {
+      knownLocalNames,
+    });
     expect(out.handled).toBe(false);
   });
 

@@ -22,8 +22,15 @@ export async function setImageGen(
     model?: string;
     enabled?: boolean;
   },
-): Promise<{ imageGen: { baseURL?: string; model?: string; enabled: boolean; hasApiKey: boolean } }> {
-  return host.wire.configSetImageGen( patch);
+): Promise<{
+  imageGen: {
+    baseURL?: string;
+    model?: string;
+    enabled: boolean;
+    hasApiKey: boolean;
+  };
+}> {
+  return host.wire.configSetImageGen(patch);
 }
 
 /**
@@ -45,23 +52,29 @@ export async function setBrowser(
     openLinksIn?: "system" | "browser";
     extensions?: string[];
   },
-): Promise<{ browser: { enabled: boolean; backend: string; headless: boolean; profile: string; allowLocal: boolean; tunnel: boolean; openLinksIn: string; extensions: string[] } }> {
-  return host.wire.configSetBrowser( patch);
+): Promise<{
+  browser: {
+    enabled: boolean;
+    backend: string;
+    headless: boolean;
+    profile: string;
+    allowLocal: boolean;
+    tunnel: boolean;
+    openLinksIn: string;
+    extensions: string[];
+  };
+}> {
+  return host.wire.configSetBrowser(patch);
 }
 
 /** Detected browser profiles sign-in state can be imported from. */
-export async function listBrowserImportSources(
-  host: ClientRpcHost,
-): Promise<{ sources: Array<{ id: string; name: string }> }> {
+export async function listBrowserImportSources(host: ClientRpcHost): Promise<{ sources: Array<{ id: string; name: string }> }> {
   return host.wire.browserListImportSources({});
 }
 
 /** Import cookies from one source into the encrypted jar; future browser
  * sessions are seeded from it. */
-export async function importBrowserLoginState(
-  host: ClientRpcHost,
-  sourceId: string,
-): Promise<{ imported: number; source: string }> {
+export async function importBrowserLoginState(host: ClientRpcHost, sourceId: string): Promise<{ imported: number; source: string }> {
   return host.wire.browserImportLoginState({ sourceId });
 }
 
@@ -85,7 +98,7 @@ export async function setWebSearch(
     env?: Record<string, string>;
   };
 }> {
-  return host.wire.configSetWebSearch( patch);
+  return host.wire.configSetWebSearch(patch);
 }
 
 /** Stamp the first-run marker in the shared config (idempotent). */
@@ -107,7 +120,7 @@ export async function setSandbox(
 ): Promise<{
   sandbox: SandboxStatusInfo;
 }> {
-  return host.wire.configSetSandbox( patch);
+  return host.wire.configSetSandbox(patch);
 }
 
 export async function upsertProvider(
@@ -124,10 +137,7 @@ export async function upsertProvider(
   });
 }
 
-export async function deleteProvider(
-  host: ClientRpcHost,
-  id: string,
-): Promise<{ providers: Record<string, ConfigProviderRedacted> }> {
+export async function deleteProvider(host: ClientRpcHost, id: string): Promise<{ providers: Record<string, ConfigProviderRedacted> }> {
   return host.wire.configDeleteProvider({ id });
 }
 
@@ -154,9 +164,7 @@ export async function listRemoteModels(
     headers?: Record<string, string>;
   },
 ): Promise<RemoteModelInfo[]> {
-  const { models } = await host.wire.configListRemoteModels(
-    opts,
-  );
+  const { models } = await host.wire.configListRemoteModels(opts);
   return models;
 }
 /**
@@ -164,11 +172,8 @@ export async function listRemoteModels(
  * daemon keeps polling GitHub in the background, so follow up with
  * {@link copilotAuthStatus} until it leaves the `pending` state.
  */
-export async function startCopilotAuth(
-  host: ClientRpcHost,
-  opts?: { providerId?: string; clientId?: string },
-): Promise<CopilotAuthSnapshot> {
-  return host.wire.providerCopilotAuthStart( opts ?? {});
+export async function startCopilotAuth(host: ClientRpcHost, opts?: { providerId?: string; clientId?: string }): Promise<CopilotAuthSnapshot> {
+  return host.wire.providerCopilotAuthStart(opts ?? {});
 }
 
 /** Poll the in-flight device flow (token is persisted by the daemon on success). */

@@ -1,7 +1,7 @@
 // UI strings in English and Chinese. Keys are English phrases so a missing
 // translation degrades to readable English.
 //
- // Preference order: ?lang= URL → saved localStorage → host IDE → browser.
+// Preference order: ?lang= URL → saved localStorage → host IDE → browser.
 
 import { useEffect, useState } from "react";
 
@@ -9,6 +9,7 @@ export type Locale = "en" | "zh";
 
 const STORAGE_KEY = "codepilot.locale";
 
+import { setUiLocale } from "@codepilot/ui-kit";
 import { ZH } from "./zh.js";
 
 const listeners = new Set<() => void>();
@@ -38,11 +39,7 @@ function detectLocale(): Locale {
     // IDE webview often has navigator.language=en even when the host UI is
     // Chinese — prefer the bootstrap locale injected by the extension/IDE.
     const hostLocale =
-      typeof window !== "undefined"
-        ? normalizeLocale(
-            (window as Window & { __codepilotHost?: { locale?: string } }).__codepilotHost?.locale,
-          )
-        : undefined;
+      typeof window !== "undefined" ? normalizeLocale((window as Window & { __codepilotHost?: { locale?: string } }).__codepilotHost?.locale) : undefined;
     if (hostLocale) return hostLocale;
     return normalizeLocale(navigator.language) ?? "en";
   } catch {
@@ -51,6 +48,7 @@ function detectLocale(): Locale {
 }
 
 let current: Locale = detectLocale();
+setUiLocale(current);
 try {
   document.documentElement.lang = current === "zh" ? "zh-CN" : "en";
 } catch {
@@ -84,14 +82,12 @@ export function hasSavedLocale(): boolean {
  * Settings so it survives refresh. Host/IDE calls should omit persist (or use
  * {@link applyHostLocale}) so a user preference is not overwritten.
  */
-export function setLocale(
-  locale: string | undefined,
-  opts?: { persist?: boolean },
-): void {
+export function setLocale(locale: string | undefined, opts?: { persist?: boolean }): void {
   const next = normalizeLocale(locale);
   if (!next) return;
   const changed = next !== current;
   current = next;
+  setUiLocale(current);
   try {
     document.documentElement.lang = current === "zh" ? "zh-CN" : "en";
   } catch {

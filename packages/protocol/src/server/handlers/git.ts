@@ -26,21 +26,10 @@ const execFileAsync = promisify(execFile);
 const COMMIT_MESSAGE_MAX_TOKENS = 8192;
 const COMMIT_MESSAGE_RETRY_MAX_TOKENS = 16384;
 
-export async function handleWorkspaceGitStatus(
-  ctx: ServerContext,
-  params?: { cwd?: string },
-): Promise<WorkspaceGitStatusResult> {
+export async function handleWorkspaceGitStatus(ctx: ServerContext, params?: { cwd?: string | undefined }): Promise<WorkspaceGitStatusResult> {
   assertInitialized(ctx);
   try {
-    const { stdout } = await execFileAsync("git", [
-      "-C",
-      gitCwd(ctx, params?.cwd),
-      "status",
-      "--short",
-      "--branch",
-      "--porcelain=v1",
-      "-uall",
-    ]);
+    const { stdout } = await execFileAsync("git", ["-C", gitCwd(ctx, params?.cwd), "status", "--short", "--branch", "--porcelain=v1", "-uall"]);
     const lines = stdout.split(/\r?\n/).filter(Boolean);
     const branch = lines.find((l) => l.startsWith("## "))?.slice(3) ?? "(detached/unknown)";
     const files = lines
@@ -53,24 +42,20 @@ export async function handleWorkspaceGitStatus(
       }));
     return { branch, files };
   } catch (err) {
-    throw new RpcError(
-      ErrorCode.InvalidRequest,
-      `git status unavailable: ${err instanceof Error ? err.message : String(err)}`,
-    );
+    throw new RpcError(ErrorCode.InvalidRequest, `git status unavailable: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
-export async function handleWorkspaceGitDiff(
-  ctx: ServerContext,
-  params: WorkspaceGitDiffParams,
-): Promise<WorkspaceGitDiffResult> {
+export async function handleWorkspaceGitDiff(ctx: ServerContext, params: WorkspaceGitDiffParams): Promise<WorkspaceGitDiffResult> {
   assertInitialized(ctx);
   const root = gitCwd(ctx, params.cwd);
   const args = ["-C", root, "diff", "--no-ext-diff", "--no-color", "--no-renames"];
   if (params.staged) args.push("--cached");
   if (params.path) args.push("--", workspacePath(ctx, params.path, params.cwd).rel);
   try {
-    const { stdout } = await execFileAsync("git", args, { maxBuffer: 1024 * 1024 });
+    const { stdout } = await execFileAsync("git", args, {
+      maxBuffer: 1024 * 1024,
+    });
     const bytes = Buffer.from(stdout, "utf8");
     const truncated = bytes.byteLength > WORKSPACE_MAX_BYTES;
     return {
@@ -79,10 +64,7 @@ export async function handleWorkspaceGitDiff(
       truncated,
     };
   } catch (err) {
-    throw new RpcError(
-      ErrorCode.InvalidRequest,
-      `git diff unavailable: ${err instanceof Error ? err.message : String(err)}`,
-    );
+    throw new RpcError(ErrorCode.InvalidRequest, `git diff unavailable: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
@@ -94,16 +76,17 @@ async function runGit(root: string, args: string[]): Promise<string> {
     });
     return (stdout + (stderr ? `\n${stderr}` : "")).trim();
   } catch (err) {
-    const e = err as { stderr?: string; stdout?: string; message?: string };
+    const e = err as {
+      stderr?: string | undefined;
+      stdout?: string | undefined;
+      message?: string | undefined;
+    };
     const msg = (e.stderr || e.stdout || e.message || String(err)).trim();
     throw new RpcError(ErrorCode.InvalidRequest, msg);
   }
 }
 
-export async function handleGitBranches(
-  ctx: ServerContext,
-  params?: { cwd?: string },
-): Promise<GitBranchesResult> {
+export async function handleGitBranches(ctx: ServerContext, params?: { cwd?: string | undefined }): Promise<GitBranchesResult> {
   assertInitialized(ctx);
   const root = gitCwd(ctx, params?.cwd);
   const out = await runGit(root, ["branch", "--list", "-vv", "--no-color", "--sort=-committerdate"]);
@@ -144,10 +127,7 @@ export async function handleGitBranches(
   return { current, branches, tags, detached };
 }
 
-export async function handleGitInit(
-  ctx: ServerContext,
-  params?: { cwd?: string },
-): Promise<GitGenericResult> {
+export async function handleGitInit(ctx: ServerContext, params?: { cwd?: string | undefined }): Promise<GitGenericResult> {
   assertInitialized(ctx);
   const output = await runGit(gitCwd(ctx, params?.cwd), ["init"]);
   return { ok: true, output };
@@ -164,10 +144,7 @@ export async function handleGitStage(ctx: ServerContext, params: GitActionParams
 export async function handleGitUnstage(ctx: ServerContext, params: GitActionParams): Promise<GitGenericResult> {
   assertInitialized(ctx);
   const root = gitCwd(ctx, params.cwd);
-  const args =
-    params.paths && params.paths.length > 0
-      ? ["restore", "--staged", "--", ...params.paths]
-      : ["reset", "-q"];
+  const args = params.paths && params.paths.length > 0 ? ["restore", "--staged", "--", ...params.paths] : ["reset", "-q"];
   const output = await runGit(root, args);
   return { ok: true, output };
 }
@@ -223,7 +200,7 @@ export async function handleGitCheckout(ctx: ServerContext, params: GitCheckoutP
 /** Generate a commit message from the staged diff using the active model. */
 export async function handleGitCommitMessage(
   ctx: ServerContext,
-  params?: { cwd?: string; sessionId?: string },
+  params?: { cwd?: string | undefined; sessionId?: string | undefined },
 ): Promise<GitCommitMessageResult> {
   assertInitialized(ctx);
   const root = gitCwd(ctx, params?.cwd);
@@ -255,27 +232,25 @@ export async function handleGitCommitMessage(
   // model when available so we don't hammer the rate-limited chat model.
   // Also relax the retry policy so a transient 429 doesn't abort after a few
   // tries the way the chat loop's fast-fail does.
-  const patientRetry = { retryAbortOnDelayMs: 0, maxRetries: 3, baseRetryDelayMs: 1000 };
+  const patientRetry = {
+    retryAbortOnDelayMs: 0,
+    maxRetries: 3,
+    baseRetryDelayMs: 1000,
+  };
   if (live) {
     try {
       const cfg = { ...live.session.meta.getConfig(), ...patientRetry };
       provider = buildSingleProvider(cfg);
       model = provider.smallModel || live.session.models.getModel() || provider.defaultModel;
     } catch (err) {
-      throw new RpcError(
-        ErrorCode.InternalError,
-        `no model configured for commit messages: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      throw new RpcError(ErrorCode.InternalError, `no model configured for commit messages: ${err instanceof Error ? err.message : String(err)}`);
     }
   } else {
     const config = { ...((await loadConfigSafe(root)) ?? {}), ...patientRetry };
     try {
       provider = buildSingleProvider(config);
     } catch (err) {
-      throw new RpcError(
-        ErrorCode.InternalError,
-        `no model configured for commit messages: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      throw new RpcError(ErrorCode.InternalError, `no model configured for commit messages: ${err instanceof Error ? err.message : String(err)}`);
     }
     model = provider.smallModel || provider.defaultModel;
   }
@@ -314,9 +289,7 @@ export async function handleGitCommitMessage(
   } catch (err) {
     const raw = err instanceof Error ? err.message : String(err);
     const rateLimited = /rate.?limit|429|backoff|fast-fail|too many requests/i.test(raw);
-    const hint = rateLimited
-      ? " The model is being rate-limited — set a lighter `smallModel` in settings, or try again shortly."
-      : "";
+    const hint = rateLimited ? " The model is being rate-limited — set a lighter `smallModel` in settings, or try again shortly." : "";
     throw new RpcError(ErrorCode.InternalError, `commit message generation failed: ${raw}${hint}`);
   }
   if (!message) throw new RpcError(ErrorCode.InternalError, "model returned an empty commit message");

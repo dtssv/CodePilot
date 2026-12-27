@@ -3,13 +3,25 @@ import { matchLines, matchRows, nextMatch } from "../src/ui/ToolViewer.js";
 import type { ToolRow } from "../src/ui/state.js";
 
 const tool = (over: Partial<ToolRow>): ToolRow =>
-  ({ id: "t", name: "bash", category: "bash", status: "ok", input: {}, ...over }) as ToolRow;
+  ({
+    id: "t",
+    name: "bash",
+    category: "bash",
+    status: "ok",
+    input: {},
+    ...over,
+  }) as ToolRow;
 
 describe("viewer search", () => {
   it("matches rows by label/subject/name case-insensitively", () => {
     const tools = [
       tool({ id: "1", input: { command: "npm test" } }),
-      tool({ id: "2", name: "read_file", category: "read", input: { path: "src/auth.ts" } }),
+      tool({
+        id: "2",
+        name: "read_file",
+        category: "read",
+        input: { path: "src/auth.ts" },
+      }),
       tool({ id: "3", input: { command: "git status" } }),
     ];
     expect(matchRows(tools, "AUTH")).toEqual([1]);

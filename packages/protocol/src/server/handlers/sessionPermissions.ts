@@ -5,32 +5,40 @@
 import { ErrorCode, RpcError } from "../../rpc.js";
 import { assertInitialized, requireSession, type ServerContext } from "../context.js";
 import { liveForRequest, settlePrompt, toResolution } from "../liveSessions.js";
-import { type PermissionRespondParams, type PermissionRuleScope, type PermissionsAddResult, type PermissionsEditParams, type PermissionsListParams, type PermissionsListResult, type PermissionsRemoveResult, type QuestionRespondParams } from "../wireTypes.js";
+import {
+  type PermissionRespondParams,
+  type PermissionRuleScope,
+  type PermissionsAddResult,
+  type PermissionsEditParams,
+  type PermissionsListParams,
+  type PermissionsListResult,
+  type PermissionsRemoveResult,
+  type QuestionRespondParams,
+} from "../wireTypes.js";
 import { assertRuleEffect } from "./sessionHandlerShared.js";
 
 /** `permissions/list`: persisted rules for a scope (repo default). */
-export async function handlePermissionsList(
-  ctx: ServerContext,
-  params: PermissionsListParams,
-): Promise<PermissionsListResult> {
+export async function handlePermissionsList(ctx: ServerContext, params: PermissionsListParams): Promise<PermissionsListResult> {
   assertInitialized(ctx);
   if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
   const session = requireSession(ctx, params.sessionId);
-  const scope: PermissionRuleScope =
-    params.scope === "user" ? "user" : params.scope === "session" ? "session" : "repo";
+  const scope: PermissionRuleScope = params.scope === "user" ? "user" : params.scope === "session" ? "session" : "repo";
   if (scope === "session") {
     const snap = session.getSessionRuleSnapshot();
-    return { scope, allow: snap.allow, ask: snap.ask, deny: snap.deny, escalation: snap.escalation };
+    return {
+      scope,
+      allow: snap.allow,
+      ask: snap.ask,
+      deny: snap.deny,
+      escalation: snap.escalation,
+    };
   }
   const rules = await session.permissions.listSavedPermissionRules(scope);
   return { scope, allow: rules.allow, ask: rules.ask, deny: rules.deny };
 }
 
 /** `permissions/add`: persist a rule and hot-apply it to the live session. */
-export async function handlePermissionsAdd(
-  ctx: ServerContext,
-  params: PermissionsEditParams,
-): Promise<PermissionsAddResult> {
+export async function handlePermissionsAdd(ctx: ServerContext, params: PermissionsEditParams): Promise<PermissionsAddResult> {
   assertInitialized(ctx);
   if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
   const session = requireSession(ctx, params.sessionId);
@@ -43,10 +51,7 @@ export async function handlePermissionsAdd(
 }
 
 /** `permissions/remove`: delete a persisted rule and hot-apply the removal. */
-export async function handlePermissionsRemove(
-  ctx: ServerContext,
-  params: PermissionsEditParams,
-): Promise<PermissionsRemoveResult> {
+export async function handlePermissionsRemove(ctx: ServerContext, params: PermissionsEditParams): Promise<PermissionsRemoveResult> {
   assertInitialized(ctx);
   if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
   const session = requireSession(ctx, params.sessionId);
@@ -58,30 +63,18 @@ export async function handlePermissionsRemove(
   return { removed };
 }
 
-export async function handlePermissionRespond(
-  ctx: ServerContext,
-  params: PermissionRespondParams,
-): Promise<Record<string, never>> {
+export async function handlePermissionRespond(ctx: ServerContext, params: PermissionRespondParams): Promise<Record<string, never>> {
   const live = liveForRequest(params.requestId);
   if (!live || !settlePrompt(live, params.requestId, toResolution(params.decision, params.feedback), ctx)) {
-    throw new RpcError(
-      ErrorCode.InvalidParams,
-      `no pending permission request: ${params.requestId}`,
-    );
+    throw new RpcError(ErrorCode.InvalidParams, `no pending permission request: ${params.requestId}`);
   }
   return {};
 }
 
-export async function handleQuestionRespond(
-  ctx: ServerContext,
-  params: QuestionRespondParams,
-): Promise<Record<string, never>> {
+export async function handleQuestionRespond(ctx: ServerContext, params: QuestionRespondParams): Promise<Record<string, never>> {
   const live = liveForRequest(params.requestId);
   if (!live || !settlePrompt(live, params.requestId, params.answers ?? {}, ctx)) {
-    throw new RpcError(
-      ErrorCode.InvalidParams,
-      `no pending question request: ${params.requestId}`,
-    );
+    throw new RpcError(ErrorCode.InvalidParams, `no pending question request: ${params.requestId}`);
   }
   return {};
 }

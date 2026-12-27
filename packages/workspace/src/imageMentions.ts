@@ -13,7 +13,7 @@ const TRAILING_PUNCT = /[,.;:!?)]+$/;
 
 interface ImageMentionResult {
   images: ImageAttachment[];
- /** Mentions that looked like images but could not be attached, with why. */
+  /** Mentions that looked like images but could not be attached, with why. */
   failures: string[];
 }
 

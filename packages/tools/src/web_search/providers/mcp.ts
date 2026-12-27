@@ -3,13 +3,13 @@ import { httpSearchError, SearchProviderError } from "../types.js";
 const MAX_RESPONSE_BYTES = 256 * 1024;
 
 interface JsonRpcFailure {
-  error?: unknown;
-  result?: unknown;
-  id?: unknown;
-  method?: unknown;
+  error?: unknown | undefined;
+  result?: unknown | undefined;
+  id?: unknown | undefined;
+  method?: unknown | undefined;
 }
 
-function parseJsonRpcPayload(payload: string): { result?: unknown; error?: Error } | undefined {
+function parseJsonRpcPayload(payload: string): { result?: unknown | undefined; error?: Error | undefined } | undefined {
   const trimmed = payload.trim();
   if (!trimmed.startsWith("{")) return undefined;
   let message: JsonRpcFailure;
@@ -21,8 +21,10 @@ function parseJsonRpcPayload(payload: string): { result?: unknown; error?: Error
   if (!message || typeof message !== "object") return undefined;
   if (!("id" in message) || "method" in message) return undefined;
   if (message.error && typeof message.error === "object") {
-    const text = (message.error as { message?: unknown }).message;
-    return { error: new Error(typeof text === "string" ? text : "MCP request failed") };
+    const text = (message.error as { message?: unknown | undefined }).message;
+    return {
+      error: new Error(typeof text === "string" ? text : "MCP request failed"),
+    };
   }
   if (!("result" in message)) return undefined;
   return { result: message.result };
@@ -31,7 +33,7 @@ function parseJsonRpcPayload(payload: string): { result?: unknown; error?: Error
 /** MCP streamable-HTTP endpoints may answer as one JSON document or as SSE.
  * Notifications can precede the response; only an id-bearing message without a
  * method is the tools/call response. */
-export function extractMcpJsonRpcResult(body: string): { result?: unknown; error?: Error } | undefined {
+export function extractMcpJsonRpcResult(body: string): { result?: unknown | undefined; error?: Error | undefined } | undefined {
   const direct = parseJsonRpcPayload(body);
   if (direct) return direct;
   for (const event of body.split(/\r?\n\r?\n/)) {
@@ -54,10 +56,10 @@ function badResponse(label: string): SearchProviderError {
 }
 
 export function mcpTextContent(result: unknown): string | undefined {
-  const content = (result as { content?: unknown } | undefined)?.content;
+  const content = (result as { content?: unknown | undefined } | undefined)?.content;
   if (!Array.isArray(content)) return undefined;
   for (const item of content) {
-    const text = (item as { text?: unknown } | undefined)?.text;
+    const text = (item as { text?: unknown | undefined } | undefined)?.text;
     if (typeof text === "string" && text.trim()) return text;
   }
   return undefined;
@@ -96,7 +98,7 @@ export async function callMcpTool(
   if (extracted.error) {
     throw new SearchProviderError(extracted.error.message, { status: 502 });
   }
-  const result = extracted.result as { isError?: unknown; content?: unknown } | undefined;
+  const result = extracted.result as { isError?: unknown | undefined; content?: unknown | undefined } | undefined;
   if (result?.isError === true) {
     throw new SearchProviderError(mcpTextContent(result) ?? `${tool} returned an error`, { status: 502, mcpToolError: true });
   }

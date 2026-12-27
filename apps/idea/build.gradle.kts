@@ -55,10 +55,10 @@ dependencies {
     // ----- Test dependencies -----
     // JUnit 5 (Jupiter) — test engine + assertions.
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.3")
-    // JUnit Platform launcher must be declared explicitly: Gradle 9 no longer
-    // adds it automatically, and we exclude the IntelliJ test-runtime fix
-    // classpath (above) that used to pull it in transitively. Without it the
-    // test task fails with "Failed to load JUnit Platform ... launcher".
+    // JUnit Platform launcher must be declared explicitly: Gradle 9 does not
+    // add it automatically, and the excluded IntelliJ test-runtime classpath
+    // above does not provide it transitively. Without it the test task fails
+    // with "Failed to load JUnit Platform ... launcher".
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.10.3")
     // MockK — mocking framework for Kotlin (used for spying the client's NDJSON sink).
     testImplementation("io.mockk:mockk-jvm:1.13.12")

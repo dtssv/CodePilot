@@ -6,8 +6,8 @@
 
 import { z } from "zod";
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
+import { PERMISSION_MODES } from "@codepilot/contracts/modes.js";
 import { PROVIDER_NAMES } from "@codepilot/contracts/provider.js";
-
 
 const RetryMilliseconds = z.number().int().positive();
 
@@ -41,7 +41,10 @@ const DetachedEndpointSnapshotSchema = z
     // may diverge from every preset — re-flattening a preset can pair the
     // wrong key with the frozen baseURL.
     apiKey: z.string().optional(),
-    promptCache: z.object({ ttl: z.enum(["5m", "1h"]).optional() }).strict().optional(),
+    promptCache: z
+      .object({ ttl: z.enum(["5m", "1h"]).optional() })
+      .strict()
+      .optional(),
     fallbacks: z
       .array(
         z
@@ -53,7 +56,10 @@ const DetachedEndpointSnapshotSchema = z
           .strict(),
       )
       .optional(),
-    fallbackPolicy: z.object({ onQuota: z.enum(["next", "fail"]).optional() }).strict().optional(),
+    fallbackPolicy: z
+      .object({ onQuota: z.enum(["next", "fail"]).optional() })
+      .strict()
+      .optional(),
     virtualModels: z
       .record(
         z
@@ -110,7 +116,7 @@ export function snapshotDetachedEndpoint(config: CodepilotConfig, providerPreset
  * prompt is denied — background execution is non-interactive by contract. */
 const DetachedPermissionSnapshotSchema = z
   .object({
-    mode: z.enum(["ask", "auto", "yolo"]),
+    mode: z.enum(PERMISSION_MODES),
     rules: z.array(z.string()).default([]),
     ruleBuckets: z
       .object({
@@ -192,6 +198,9 @@ export const DetachedSubagentSpecSchema = z
     /** Session id the child writes its transcript under — stable across
      * adoption so a continue after daemon restart reattaches. */
     sessionId: z.string().min(1),
+    /** Dispatch sequence of this run. Adoption after a restart must reuse the
+     * same value so the durable completion notice id stays `bg_${runSeq}_${sessionId}`. */
+    runSeq: z.number().int().nonnegative().optional(),
     /** Parent session for completion delivery after restart. */
     parentSessionId: z.string().min(1),
     ownerId: z.string().min(1),
@@ -208,7 +217,10 @@ export const DetachedSubagentSpecSchema = z
     continueText: z.string().optional(),
     /** W3C traceparent of the spawning tool call. Optional for specs written
      * before trace propagation; invalid values are ignored by the child. */
-    traceparent: z.string().regex(/^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/).optional(),
+    traceparent: z
+      .string()
+      .regex(/^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/)
+      .optional(),
     /** Append-only JSONL the parent steers into; the child consumes by
      * atomic rename so no line is ever lost to a read/write race. */
     mailboxPath: z.string().optional(),

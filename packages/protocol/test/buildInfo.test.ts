@@ -4,8 +4,8 @@ import { BUILD_SHA, BUILD_TIME, buildInfoPayload } from "../src/buildInfo.js";
 
 describe("buildInfo", () => {
   it("dev builds report zero time and empty sha so they never win a freshness vote", () => {
- // vitest runs unpackaged sources: the bundler-injected identifiers are
- // undeclared, so both reads must hit the dev fallback exactly.
+    // vitest runs unpackaged sources: the bundler-injected identifiers are
+    // undeclared, so both reads must hit the dev fallback exactly.
     expect(BUILD_TIME).toBe(0);
     expect(BUILD_SHA).toBe("");
   });

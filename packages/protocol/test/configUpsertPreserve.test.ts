@@ -5,7 +5,6 @@
 // customization of that same field.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { handleConfigUpsertProvider } from "../src/server/handlers/config.js";
@@ -28,10 +27,17 @@ function seedConfig(providers: Record<string, unknown>): void {
 }
 
 function readProviders(): Record<string, Record<string, unknown>> {
-  return (JSON.parse(readFileSync(configPath(), "utf-8")) as { providers: Record<string, Record<string, unknown>> }).providers;
+  return (
+    JSON.parse(readFileSync(configPath(), "utf-8")) as {
+      providers: Record<string, Record<string, unknown>>;
+    }
+  ).providers;
 }
 
-const ctx = { initialized: true, defaultCwd: process.env.CODEPILOT_HOME } as never;
+const ctx = {
+  initialized: true,
+  defaultCwd: process.env.CODEPILOT_HOME,
+} as never;
 
 describe("handleConfigUpsertProvider preservation", () => {
   it("keeps unknown keys, custom baseURL, and apiKey when the wizard posts template defaults", async () => {

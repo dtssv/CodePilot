@@ -11,11 +11,11 @@ vi.mock("node:crypto", async (importOriginal) => {
 
 import { randomUUID } from "node:crypto";
 import { defaultAgentFactory, runAgent, type AgentDeps, type AgentFactory } from "@codepilot/agentloop/agent.js";
-import { Session } from "../src/session/session.js";
-import { sessionPath } from "../src/session/session-utils.js";
+import { Session } from "@codepilot/session/session.js";
+import { sessionPath } from "@codepilot/session/sessionUtils.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import type { Event } from "../src/types.js";
 import { ScriptedChatProvider, textTurn } from "./helpers/sessionTestkit.js";
 
@@ -65,7 +65,6 @@ describe("agent factory contract", () => {
     expect(JSON.stringify(factoryEvents)).toBe(JSON.stringify(directEvents));
     time.mockRestore();
   });
-
 
   it("Session resolves the built-in runtime through its injected agent factory", async () => {
     dir = mkdtempSync(join(tmpdir(), "agent-factory-session-"));

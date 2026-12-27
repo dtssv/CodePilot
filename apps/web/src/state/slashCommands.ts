@@ -5,24 +5,26 @@
 
 import type { AgentMode, PermissionMode, PermissionPresetName } from "@codepilot/core";
 import { parseExportArgs, parseRewindArgs, browserTaskPrompt, BROWSER_TASK_USAGE, isBrowserDirectLine } from "@codepilot/ui-kit";
-import {
-  applyThemeName,
-  THEME_NAMES,
-  type ThemeName,
-} from "../surface.js";
+import { applyThemeName, THEME_NAMES, type ThemeName } from "../surface.js";
 import { savePermissionMode } from "../prefs.js";
 import { sandboxStatusWarning } from "../sandboxStatus.js";
 import type { Codepilot } from "./useCodepilot.js";
 
 /** Mirror of core `PERMISSION_PRESETS` — keep local so the web bundle does not
  * pull Node-only `@codepilot/core` runtime into the IDE embed build. */
-const PERMISSION_PRESETS: Record<
-  PermissionPresetName,
-  { permissionMode: PermissionMode; description: string }
-> = {
-  safe: { permissionMode: "ask", description: "read-only sandbox, prompt for every tool" },
-  standard: { permissionMode: "auto-edit", description: "workspace-write sandbox, auto-approve edits" },
-  "full-access": { permissionMode: "yolo", description: "no sandbox, never prompt (trusted/unattended)" },
+const PERMISSION_PRESETS: Record<PermissionPresetName, { permissionMode: PermissionMode; description: string }> = {
+  safe: {
+    permissionMode: "ask",
+    description: "read-only sandbox, prompt for every tool",
+  },
+  standard: {
+    permissionMode: "auto-edit",
+    description: "workspace-write sandbox, auto-approve edits",
+  },
+  "full-access": {
+    permissionMode: "yolo",
+    description: "no sandbox, never prompt (trusted/unattended)",
+  },
   "supervised-auto": {
     permissionMode: "auto",
     description: "workspace-write sandbox, classifier auto-approves benign calls and prompts for risky ones",
@@ -67,17 +69,9 @@ const MODE_COMMANDS: Record<string, AgentMode> = {
   chat: "chat",
 };
 
-const PERMISSION_MODES = new Set<PermissionMode>([
-  "ask",
-  "auto-edit",
-  "yolo",
-  "auto",
-  "dont-ask",
-]);
+const PERMISSION_MODES = new Set<PermissionMode>(["ask", "auto-edit", "yolo", "auto", "dont-ask"]);
 
-const PRESET_NAMES = new Set<PermissionPresetName>(
-  Object.keys(PERMISSION_PRESETS) as PermissionPresetName[],
-);
+const PRESET_NAMES = new Set<PermissionPresetName>(Object.keys(PERMISSION_PRESETS) as PermissionPresetName[]);
 
 function triggerDownload(filename: string, body: string): void {
   try {
@@ -96,114 +90,119 @@ function triggerDownload(filename: string, body: string): void {
   }
 }
 
-/**
- * Interpret a composer submission: returns whether handled locally and what to
- * still send. `ui` is all optional so a minimal host degrades gracefully
- * (unknown command → sent as prompt).
- */
-export async function interpretSlash(
-  text: string,
-  cp: Codepilot,
-  ui: {
-    openModelPicker?: () => void;
-    openModePicker?: () => void;
-    setNotice?: (text: string) => void;
-    openPanel?: (name: string, args?: string) => void;
-    /** Names of known LOCAL commands (kind === "local") advertised by the
-     * `commands/list` RPC. A local command this surface can't yet carry out is
-     * reported as unsupported instead of leaking to the model as a prompt — a
-     * local action must never silently become a model turn. Prompt-expanding
-     * markdown commands are NOT in this set, so they still flow to the server. */
-    knownLocalNames?: ReadonlySet<string>;
-  } = {},
-): Promise<SlashOutcome> {
-  const parsed = parseSlash(text);
-  if (!parsed) return { handled: false };
-  const { name, args } = parsed;
-  const sessionId = cp.state.sessionId;
+interface SlashUi {
+  openModelPicker?: () => void;
+  openModePicker?: () => void;
+  setNotice?: (text: string) => void;
+  openPanel?: (name: string, args?: string) => void;
+  /** Names of known LOCAL commands (kind === "local") advertised by the
+   * `commands/list` RPC. A local command this surface can't yet carry out is
+   * reported as unsupported instead of leaking to the model as a prompt — a
+   * local action must never silently become a model turn. Prompt-expanding
+   * markdown commands are NOT in this set, so they still flow to the server. */
+  knownLocalNames?: ReadonlySet<string>;
+}
 
-  // --- Mode switches: /plan, /agent, /chat. No args → switch only (no LLM).
-  //     With args → switch, then forward the args to the model.
+interface SlashContext {
+  cp: Codepilot;
+  ui: SlashUi;
+  sessionId: string | undefined;
+  name: string;
+  args: string;
+}
+
+async function handleModeSwitch(ctx: SlashContext): Promise<SlashOutcome | null> {
+  const { cp, ui, name, args } = ctx;
+  // Mode switches: /plan, /agent, /chat. No args → switch only (no LLM).
+  // With args → switch, then forward the args to the model.
   const mode = MODE_COMMANDS[name];
-  if (mode) {
-    await cp.setMode(mode).catch(() => {});
-    if (args) return { handled: true, forward: args, notice: `→ ${mode} mode` };
-    ui.setNotice?.(`Switched to ${mode} mode`);
-    return { handled: true, notice: `Switched to ${mode} mode` };
-  }
+  if (!mode) return null;
+  await cp.setMode(mode).catch(() => {});
+  if (args) return { handled: true, forward: args, notice: `→ ${mode} mode` };
+  ui.setNotice?.(`Switched to ${mode} mode`);
+  return { handled: true, notice: `Switched to ${mode} mode` };
+}
 
-  // --- /browser …: direct verbs are user-driven control; anything else is a
-  //     natural-language browser task expanded into a pinned prompt turn.
-  if (name === "browser") {
-    if (!args) {
-      ui.setNotice?.(BROWSER_TASK_USAGE);
-      return { handled: true, notice: BROWSER_TASK_USAGE };
-    }
-    if (isBrowserDirectLine(args)) {
-      if (!sessionId) {
-        ui.setNotice?.("No active session for browser control.");
-        return { handled: true, notice: "No active session for browser control." };
-      }
-      try {
-        await cp.client.sessionBrowserDirect(sessionId, args);
-        ui.setNotice?.(`Browser: ${args}`);
-        return { handled: true, notice: `Browser: ${args}` };
-      } catch (err) {
-        const notice = `/browser failed: ${err instanceof Error ? err.message : String(err)}`;
-        ui.setNotice?.(notice);
-        return { handled: true, notice };
-      }
-    }
-    return { handled: true, forward: browserTaskPrompt(args), forwardDisplay: `/browser ${args}` };
+async function handleBrowserCommand(ctx: SlashContext): Promise<SlashOutcome | null> {
+  const { cp, ui, sessionId, name, args } = ctx;
+  // /browser …: direct verbs are user-driven control; anything else is a
+  // natural-language browser task expanded into a pinned prompt turn.
+  if (name !== "browser") return null;
+  if (!args) {
+    ui.setNotice?.(BROWSER_TASK_USAGE);
+    return { handled: true, notice: BROWSER_TASK_USAGE };
   }
-
-  // --- /model [provider/model]: with an arg, set it; else open the picker.
-  if (name === "model") {
-    if (args) {
-      const [a, b] = args.includes("/") ? [args.split("/")[0]!, args.split("/").slice(1).join("/")] : ["", args];
-      await cp.setModel(b, a || undefined).catch(() => {});
-      ui.setNotice?.(`Model → ${args}`);
-    } else {
-      ui.openModelPicker?.();
-      ui.setNotice?.("Pick a model");
+  if (isBrowserDirectLine(args)) {
+    if (!sessionId) {
+      ui.setNotice?.("No active session for browser control.");
+      return {
+        handled: true,
+        notice: "No active session for browser control.",
+      };
     }
-    return { handled: true };
+    try {
+      await cp.client.sessionBrowserDirect(sessionId, args);
+      ui.setNotice?.(`Browser: ${args}`);
+      return { handled: true, notice: `Browser: ${args}` };
+    } catch (err) {
+      const notice = `/browser failed: ${err instanceof Error ? err.message : String(err)}`;
+      ui.setNotice?.(notice);
+      return { handled: true, notice };
+    }
   }
+  return {
+    handled: true,
+    forward: browserTaskPrompt(args),
+    forwardDisplay: `/browser ${args}`,
+  };
+}
 
-  // --- /retry: resend last user prompt.
+async function handleModelCommand(ctx: SlashContext): Promise<SlashOutcome | null> {
+  const { cp, ui, name, args } = ctx;
+  // /model [provider/model]: with an arg, set it; else open the picker.
+  if (name !== "model") return null;
+  if (args) {
+    const [a, b] = args.includes("/") ? [args.split("/")[0]!, args.split("/").slice(1).join("/")] : ["", args];
+    await cp.setModel(b, a || undefined).catch(() => {});
+    ui.setNotice?.(`Model → ${args}`);
+  } else {
+    ui.openModelPicker?.();
+    ui.setNotice?.("Pick a model");
+  }
+  return { handled: true };
+}
+
+async function handleBasicSessionCommands(ctx: SlashContext): Promise<SlashOutcome | null> {
+  const { cp, ui, sessionId, name, args } = ctx;
+  // /retry: resend last user prompt.
   if (name === "retry") {
     await cp.retryLast?.().catch(() => {});
     ui.setNotice?.("Retrying last prompt…");
     return { handled: true };
   }
-
-  // --- /provider: open Models settings (GUI) — not a separate picker here.
+  // /provider: open Models settings (GUI) — not a separate picker here.
   if (name === "provider") {
     ui.openPanel?.("provider");
     return { handled: true };
   }
-
-  // --- /tasks: open the background sub-agent task center.
+  // /tasks: open the background sub-agent task center.
   if (name === "tasks") {
     ui.openPanel?.("tasks", args);
     return { handled: true };
   }
-
-  // --- /schedule: open Schedule settings.
+  // /schedule: open Schedule settings.
   if (name === "schedule") {
     ui.openPanel?.("schedule");
     return { handled: true };
   }
-
-  // --- /compact [focus…]: manual compaction, same task. The optional focus
-  //     text tells the summariser what to preserve this run. No LLM turn.
+  // /compact [focus…]: manual compaction, same task. The optional focus
+  // text tells the summariser what to preserve this run. No LLM turn.
   if (name === "compact") {
     if (sessionId) await cp.client.sessionCompact(sessionId, args || undefined).catch(() => {});
     ui.setNotice?.(args ? `Compacting conversation (focus: ${args})…` : "Compacting conversation…");
     return { handled: true };
   }
-
-  // --- /clear: task boundary — archive context, clean slate. No LLM turn.
+  // /clear: task boundary — archive context, clean slate. No LLM turn.
   if (name === "clear") {
     if (sessionId) {
       const r = await cp.client.sessionClearContext(sessionId, "user ran /clear").catch(() => ({ cleared: false }));
@@ -211,8 +210,7 @@ export async function interpretSlash(
     }
     return { handled: true };
   }
-
-  // --- /undo, /redo: file-edit history. No LLM turn.
+  // /undo, /redo: file-edit history. No LLM turn.
   if ((name === "undo" || name === "redo") && sessionId) {
     try {
       const r = name === "undo" ? await cp.client.undoSession(sessionId) : await cp.client.redoSession(sessionId);
@@ -222,9 +220,13 @@ export async function interpretSlash(
     }
     return { handled: true };
   }
+  return null;
+}
 
-  // --- /rewind [n] [--keep-files]: drop the last n prompts (and their file
-  //     edits unless --keep-files), then reload the trimmed history.
+async function handleWorkspaceCommands(ctx: SlashContext): Promise<SlashOutcome | null> {
+  const { cp, ui, sessionId, name, args } = ctx;
+  // /rewind [n] [--keep-files]: drop the last n prompts (and their file
+  // edits unless --keep-files), then reload the trimmed history.
   if (name === "rewind" && sessionId) {
     const opts = parseRewindArgs(args);
     try {
@@ -234,7 +236,10 @@ export async function interpretSlash(
         ui.setNotice?.("Nothing to rewind.");
         return { handled: true };
       }
-      const r = await cp.client.rewindSession(sessionId, { messageId: target.messageId, files: opts.files });
+      const r = await cp.client.rewindSession(sessionId, {
+        messageId: target.messageId,
+        files: opts.files,
+      });
       await cp.resumeSession(sessionId);
       ui.setNotice?.(`Rewound ${r.turns} prompt(s) to "${r.text.slice(0, 60)}"${rewindFileSummary(r)}`);
     } catch (err) {
@@ -242,24 +247,20 @@ export async function interpretSlash(
     }
     return { handled: true };
   }
-
-  // --- /init [--force]: scaffold AGENTS.md via workspace/init.
+  // /init [--force]: scaffold AGENTS.md via workspace/init.
   if (name === "init") {
     try {
       const force = /\b--force\b/.test(args);
       const r = await cp.client.initWorkspace({ force });
       ui.setNotice?.(
-        r.skipped
-          ? `Already exists: ${r.path} (pass --force to overwrite)`
-          : `Wrote ${r.path} — review and commit so future sessions inherit it.`,
+        r.skipped ? `Already exists: ${r.path} (pass --force to overwrite)` : `Wrote ${r.path} — review and commit so future sessions inherit it.`,
       );
     } catch (err) {
       ui.setNotice?.(`Init failed: ${err instanceof Error ? err.message : String(err)}`);
     }
     return { handled: true };
   }
-
-  // --- /gc-artifacts: reclaim unreferenced spilled artifacts for this project.
+  // /gc-artifacts: reclaim unreferenced spilled artifacts for this project.
   if (name === "gc-artifacts") {
     if (!sessionId) {
       ui.setNotice?.("Open a session first.");
@@ -278,8 +279,7 @@ export async function interpretSlash(
     }
     return { handled: true };
   }
-
-  // --- /resume [session-id]: resume a named session, else open the history panel.
+  // /resume [session-id]: resume a named session, else open the history panel.
   if (name === "resume") {
     if (args) {
       try {
@@ -293,8 +293,7 @@ export async function interpretSlash(
     }
     return { handled: true };
   }
-
-  // --- /goal <objective>: drive a long-horizon loop on the live session.
+  // /goal <objective>: drive a long-horizon loop on the live session.
   if (name === "goal") {
     if (!args) {
       ui.setNotice?.("Usage: /goal <objective>");
@@ -306,18 +305,13 @@ export async function interpretSlash(
     }
     try {
       const r = await cp.client.startSessionGoal(sessionId, args);
-      ui.setNotice?.(
-        r.running
-          ? `Goal started: ${args}`
-          : `Goal queued (session busy): ${args}`,
-      );
+      ui.setNotice?.(r.running ? `Goal started: ${args}` : `Goal queued (session busy): ${args}`);
     } catch (err) {
       ui.setNotice?.(`Goal failed: ${err instanceof Error ? err.message : String(err)}`);
     }
     return { handled: true };
   }
-
-  // --- /export [md|jsonl|invocations] [path]: export transcript/ledger; write to workspace + download.
+  // /export [md|jsonl|invocations] [path]: export transcript/ledger; write to workspace + download.
   if (name === "export") {
     if (!sessionId) {
       ui.setNotice?.("Open a session first.");
@@ -339,8 +333,12 @@ export async function interpretSlash(
     }
     return { handled: true };
   }
+  return null;
+}
 
-  // --- /mode [ask|auto-edit|yolo|auto|dont-ask]: set permission posture.
+async function handlePermissionCommands(ctx: SlashContext): Promise<SlashOutcome | null> {
+  const { cp, ui, sessionId, name, args } = ctx;
+  // /mode [ask|auto-edit|yolo|auto|dont-ask]: set permission posture.
   if (name === "mode") {
     if (!args) {
       ui.openPanel?.("mode");
@@ -362,14 +360,11 @@ export async function interpretSlash(
     ui.setNotice?.(`Permission mode: ${mode}`);
     return { handled: true };
   }
-
-  // --- /preset [safe|standard|full-access|supervised-auto]
+  // /preset [safe|standard|full-access|supervised-auto]
   if (name === "preset") {
     if (!args) {
       ui.openPanel?.("mode");
-      ui.setNotice?.(
-        `Presets: ${[...PRESET_NAMES].map((n) => `${n} (${PERMISSION_PRESETS[n].description})`).join("; ")}`,
-      );
+      ui.setNotice?.(`Presets: ${[...PRESET_NAMES].map((n) => `${n} (${PERMISSION_PRESETS[n].description})`).join("; ")}`);
       return { handled: true };
     }
     const preset = args.split(/\s+/)[0]!.toLowerCase() as PermissionPresetName;
@@ -392,8 +387,12 @@ export async function interpretSlash(
     ui.setNotice?.(`Preset ${preset} saved for next session`);
     return { handled: true };
   }
+  return null;
+}
 
-  // --- /hooks, /agents: show configured hooks / custom sub-agents as a notice.
+async function handleInspectionCommands(ctx: SlashContext): Promise<SlashOutcome | null> {
+  const { cp, ui, sessionId, name, args } = ctx;
+  // /hooks, /agents: show configured hooks / custom sub-agents as a notice.
   if (name === "hooks") {
     if (!sessionId) {
       ui.setNotice?.("Open a session first.");
@@ -419,8 +418,7 @@ export async function interpretSlash(
     }
     return { handled: true };
   }
-
-  // --- /invocations: open the filterable canonical lifecycle diagnostics panel.
+  // /invocations: open the filterable canonical lifecycle diagnostics panel.
   if (name === "invocations" || name === "invocation-ledger") {
     if (!sessionId) {
       ui.setNotice?.("Open a session first.");
@@ -429,8 +427,7 @@ export async function interpretSlash(
     ui.openPanel?.("invocations", args || undefined);
     return { handled: true };
   }
-
-  // --- /theme [name]: apply a named colour palette (client-side).
+  // /theme [name]: apply a named colour palette (client-side).
   if (name === "theme") {
     const raw = args.split(/\s+/)[0]?.toLowerCase();
     if (!raw) {
@@ -445,14 +442,12 @@ export async function interpretSlash(
     ui.setNotice?.(`Theme → ${raw}`);
     return { handled: true };
   }
-
-  // --- Panel-opening informational commands (mcp/skills/…):
-  //     surface a panel/notice locally; never a prompt.
+  // Panel-opening informational commands (mcp/skills/…):
+  // surface a panel/notice locally; never a prompt.
   if (["mcp", "skills", "context", "plugins", "sessions", "help"].includes(name)) {
     ui.openPanel?.(name);
     return { handled: true };
   }
-
   // A known LOCAL command this surface doesn't implement (e.g. /vim, /web):
   // surface it as unsupported rather than forwarding — a local action must not
   // turn into a model prompt. Handled locally (no forward).
@@ -460,7 +455,57 @@ export async function interpretSlash(
     ui.setNotice?.(`/${name} isn't available here yet.`);
     return { handled: true, notice: `/${name} isn't available here yet.` };
   }
+  return null;
+}
 
+/**
+ * Interpret a composer submission: returns whether handled locally and what to
+ * still send. `ui` is all optional so a minimal host degrades gracefully
+ * (unknown command → sent as prompt).
+ */
+export async function interpretSlash(text: string, cp: Codepilot, ui: SlashUi = {}): Promise<SlashOutcome> {
+  const parsed = parseSlash(text);
+  if (!parsed) return { handled: false };
+  const ctx: SlashContext = {
+    cp,
+    ui,
+    sessionId: cp.state.sessionId,
+    name: parsed.name,
+    args: parsed.args,
+  };
+  const { name } = ctx;
+  if (MODE_COMMANDS[name]) return (await handleModeSwitch(ctx)) ?? { handled: false };
+  if (name === "browser") return (await handleBrowserCommand(ctx)) ?? { handled: false };
+  if (name === "model") return (await handleModelCommand(ctx)) ?? { handled: false };
+  if (
+    name === "retry" ||
+    name === "provider" ||
+    name === "tasks" ||
+    name === "schedule" ||
+    name === "compact" ||
+    name === "clear" ||
+    name === "undo" ||
+    name === "redo"
+  ) {
+    return (await handleBasicSessionCommands(ctx)) ?? { handled: false };
+  }
+  if (name === "rewind" || name === "init" || name === "gc-artifacts" || name === "resume" || name === "goal" || name === "export") {
+    return (await handleWorkspaceCommands(ctx)) ?? { handled: false };
+  }
+  if (name === "mode" || name === "preset") {
+    return (await handlePermissionCommands(ctx)) ?? { handled: false };
+  }
+  if (
+    name === "hooks" ||
+    name === "agents" ||
+    name === "invocations" ||
+    name === "invocation-ledger" ||
+    name === "theme" ||
+    ["mcp", "skills", "context", "plugins", "sessions", "help"].includes(name) ||
+    ui.knownLocalNames?.has(name)
+  ) {
+    return (await handleInspectionCommands(ctx)) ?? { handled: false };
+  }
   // Unknown command → not a known local action (a project/user/plugin markdown
   // command is prompt-expanding). Let it flow to the server, which resolves it
   // or echoes an "unknown command" hint. The caller forwards the full text.

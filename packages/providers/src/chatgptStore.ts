@@ -36,10 +36,7 @@ export function loadOrCreateDeviceId(): string {
   return id;
 }
 
-const store = oauthCredentialStore<ChatGptCredential>(
-  "chatgpt-oauth.json",
-  (c) => typeof c.clientId === "string" && Array.isArray(c.scopes),
-);
+const store = oauthCredentialStore<ChatGptCredential>("chatgpt-oauth.json", (c) => typeof c.clientId === "string" && Array.isArray(c.scopes));
 
 export function saveChatGptCredential(credential: ChatGptCredential): void {
   store.save(credential);

@@ -9,7 +9,10 @@
 
 import type { Event, PlanStep } from "@codepilot/contracts";
 export * from "./transcriptProjectionTypes.js";
-export { clearTransientProjectionRows, isTransientRateLimitMessage } from "./transcriptRowOps.js";
+export {
+  clearTransientProjectionRows,
+  isTransientRateLimitMessage,
+} from "./transcriptRowOps.js";
 export {
   addUsageInfo,
   applyProjectionStateEffect,
@@ -17,16 +20,14 @@ export {
   formatProjectionNotice,
   terminalTranscriptProjectionPolicy,
 } from "./transcriptHost.js";
-export type { ProjectionEffectCarrier, ProjectionNoticeCopy } from "./transcriptHost.js";
+export type {
+  ProjectionEffectCarrier,
+  ProjectionNoticeCopy,
+} from "./transcriptHost.js";
 
-import {
-  projectMessage,
-  projectMessageDelta,
-  projectToolResultIntoRows,
-} from "./transcriptMessageProjection.js";
+import { projectMessage, projectMessageDelta, projectToolResultIntoRows } from "./transcriptMessageProjection.js";
 import {
   appendSkeleton,
-  clearTransientProjectionRows,
   findLastSkeletonIndex,
   findLastToolIndex,
   isTransientRateLimitMessage,
@@ -44,21 +45,14 @@ import type {
   ProjectTranscriptOptions,
 } from "./transcriptProjectionTypes.js";
 
-function upsertPlanRow<R, P>(
-  rows: R[],
-  steps: PlanStep[],
-  adapter: TranscriptProjectionAdapter<R, P>,
-  context: SkeletonRowContext<P, R>,
-): R[] {
+function upsertPlanRow<R, P>(rows: R[], steps: PlanStep[], adapter: TranscriptProjectionAdapter<R, P>, context: SkeletonRowContext<P, R>): R[] {
   if (adapter.policy.planRows === "append") {
     return appendSkeleton(rows, { kind: "plan", steps }, adapter, context);
   }
   for (let i = rows.length - 1; i >= 0; i--) {
     const skeleton = skeletonAt(rows, i, adapter);
     if (skeleton?.kind !== "plan") continue;
-    const done =
-      skeleton.steps.length > 0 &&
-      skeleton.steps.every((step) => step.status !== "pending" && step.status !== "in_progress");
+    const done = skeleton.steps.length > 0 && skeleton.steps.every((step) => step.status !== "pending" && step.status !== "in_progress");
     if (done) break;
     return writeSkeleton(rows, i, { kind: "plan", steps }, adapter, context);
   }
@@ -95,6 +89,63 @@ export function projectTranscriptEvent<R, P>(
   };
 
   switch (event.type) {
+    case "message_delta":
+    case "message":
+    case "tool_call":
+    case "permission_decision":
+    case "tool_result":
+    case "bash_output":
+      return projectStreamAndToolEvent(rows, event, adapter, context, at, replay);
+
+    case "plan":
+    case "usage":
+    case "compaction":
+    case "token_budget_reset":
+    case "branch_summary":
+    case "team_message":
+    case "attempt":
+      return projectMarkerEvent(rows, event, adapter, context, at);
+
+    case "retry":
+    case "error":
+    case "browser_direct":
+    case "system_notice":
+      return projectDiagnosticEvent(rows, event, adapter, context, at);
+
+    case "activity":
+    case "turn_budget":
+    case "stop_continue":
+    case "provider_capability_degraded":
+    case "provider_failover":
+    case "followup":
+    case "mode":
+    case "model":
+    case "mode_request":
+    case "goal_request":
+    case "goal_progress":
+    case "edit_delta":
+    case "interrupted_run":
+    case "status":
+      return projectStateEvent(rows, event, adapter, context, at);
+
+    case "content_replacement":
+    case "context_injection":
+      return result(rows, at);
+
+    default:
+      return { handled: false };
+  }
+}
+
+function projectStreamAndToolEvent<R, P>(
+  rows: R[],
+  event: Event,
+  adapter: TranscriptProjectionAdapter<R, P>,
+  context: SkeletonRowContext<P, R>,
+  at: number,
+  replay: boolean,
+): TranscriptProjectionResult<R> {
+  switch (event.type) {
     case "message_delta": {
       const next = projectMessageDelta(rows, event, adapter, context);
       const textual = event.delta.type === "text" || event.delta.type === "reasoning";
@@ -108,7 +159,16 @@ export function projectTranscriptEvent<R, P>(
         at,
         {
           ...(event.model !== undefined
-            ? { model: { model: event.model, ...(event as { providerId?: string }).providerId ? { providerId: (event as { providerId?: string }).providerId } : {} } }
+            ? {
+                model: {
+                  model: event.model,
+                  ...((event as { providerId?: string | undefined }).providerId
+                    ? {
+                        providerId: (event as { providerId?: string | undefined }).providerId,
+                      }
+                    : {}),
+                },
+              }
             : {}),
         },
         { message: projected.message },
@@ -136,10 +196,7 @@ export function projectTranscriptEvent<R, P>(
           inputStream: undefined,
           ...(existing.tool.status === "streaming" ? { status: "running" as const } : {}),
         };
-        return result(
-          writeSkeleton(rows, existingIndex, { kind: "tool", tool: enriched }, adapter, context),
-          at,
-        );
+        return result(writeSkeleton(rows, existingIndex, { kind: "tool", tool: enriched }, adapter, context), at);
       }
       const tool: ToolSkeleton = {
         id: event.id,
@@ -148,12 +205,7 @@ export function projectTranscriptEvent<R, P>(
         status: "running",
         startedAt: at,
       };
-      const next = appendSkeleton(
-        prepareRows(rows, adapter, replay),
-        { kind: "tool", tool },
-        adapter,
-        context,
-      );
+      const next = appendSkeleton(prepareRows(rows, adapter, replay), { kind: "tool", tool }, adapter, context);
       return result(next, at, { status: "thinking" });
     }
 
@@ -177,12 +229,7 @@ export function projectTranscriptEvent<R, P>(
 
     case "tool_result": {
       if (event.name === "memory_write") return result(rows, at);
-      const projected = projectToolResultIntoRows(
-        prepareRows(rows, adapter, replay),
-        event,
-        adapter,
-        context,
-      );
+      const projected = projectToolResultIntoRows(prepareRows(rows, adapter, replay), event, adapter, context);
       return result(projected.rows, at, {}, { toolResult: projected.tool });
     }
 
@@ -197,16 +244,26 @@ export function projectTranscriptEvent<R, P>(
       };
       return result(writeSkeleton(rows, index, { kind: "tool", tool }, adapter, context), at);
     }
+    default:
+      return { handled: false };
+  }
+}
 
+function projectMarkerEvent<R, P>(
+  rows: R[],
+  event: Event,
+  adapter: TranscriptProjectionAdapter<R, P>,
+  context: SkeletonRowContext<P, R>,
+  at: number,
+): TranscriptProjectionResult<R> {
+  switch (event.type) {
     case "plan":
-      return result(upsertPlanRow(rows, event.steps, adapter, context), at, { plan: event.steps });
+      return result(upsertPlanRow(rows, event.steps, adapter, context), at, {
+        plan: event.steps,
+      });
 
     case "usage":
-      return result(
-        appendSkeleton(rows, { kind: "usage", usage: event.usage }, adapter, context),
-        at,
-        { usageDelta: event.usage },
-      );
+      return result(appendSkeleton(rows, { kind: "usage", usage: event.usage }, adapter, context), at, { usageDelta: event.usage });
 
     case "compaction": {
       const skeleton = {
@@ -220,11 +277,7 @@ export function projectTranscriptEvent<R, P>(
       // A fold pass re-persists the previous summary with the same text, and a
       // reconnect can deliver that event again. One summary is one row: refresh
       // the existing marker instead of appending a second "compacted" divider.
-      const existingIndex = findLastSkeletonIndex(
-        rows,
-        adapter,
-        (candidate) => candidate.kind === "compaction" && candidate.summary === event.summary,
-      );
+      const existingIndex = findLastSkeletonIndex(rows, adapter, (candidate) => candidate.kind === "compaction" && candidate.summary === event.summary);
       if (existingIndex >= 0) {
         const previous = rows[existingIndex];
         const previousAt =
@@ -257,10 +310,7 @@ export function projectTranscriptEvent<R, P>(
       );
 
     case "branch_summary":
-      return result(
-        appendSkeleton(rows, { kind: "branch_summary", summary: event.summary }, adapter, context),
-        at,
-      );
+      return result(appendSkeleton(rows, { kind: "branch_summary", summary: event.summary }, adapter, context), at);
 
     case "team_message":
       return result(
@@ -283,21 +333,26 @@ export function projectTranscriptEvent<R, P>(
       );
 
     case "attempt":
-      return result(
-        appendSkeleton(rows, { kind: "attempt", attempt: event }, adapter, context, event.ts ?? at),
-        at,
-      );
+      return result(appendSkeleton(rows, { kind: "attempt", attempt: event }, adapter, context, event.ts ?? at), at);
+    default:
+      return { handled: false };
+  }
+}
 
+function projectDiagnosticEvent<R, P>(
+  rows: R[],
+  event: Event,
+  adapter: TranscriptProjectionAdapter<R, P>,
+  context: SkeletonRowContext<P, R>,
+  at: number,
+): TranscriptProjectionResult<R> {
+  switch (event.type) {
     case "retry": {
       const discardMessageId = event.discardMessageId;
       const discardTools = new Set(event.discardToolCallIds ?? []);
       const filtered = rows.filter((row) => {
         const skeleton = adapter.toSkeleton(row);
-        if (
-          skeleton?.kind === "message" &&
-          discardMessageId !== undefined &&
-          skeleton.message.id === discardMessageId
-        ) {
+        if (skeleton?.kind === "message" && discardMessageId !== undefined && skeleton.message.id === discardMessageId) {
           return false;
         }
         return !(skeleton?.kind === "tool" && discardTools.has(skeleton.tool.id));
@@ -313,11 +368,7 @@ export function projectTranscriptEvent<R, P>(
         delayMs: event.delayMs,
         reason: event.reason,
       };
-      return result(
-        appendSkeleton(filtered, { kind: "retry", retry }, adapter, context),
-        at,
-        { status: "thinking" },
-      );
+      return result(appendSkeleton(filtered, { kind: "retry", retry }, adapter, context), at, { status: "thinking" });
     }
 
     case "error": {
@@ -329,37 +380,56 @@ export function projectTranscriptEvent<R, P>(
           {},
           {
             notice: { kind: "transient_error" },
-            error: { message: event.message, recoverable: event.recoverable, transient, ...(event.recoveryHint ? { recoveryHint: event.recoveryHint } : {}) },
+            error: {
+              message: event.message,
+              recoverable: event.recoverable,
+              transient,
+              ...(event.recoveryHint ? { recoveryHint: event.recoveryHint } : {}),
+            },
           },
         );
       }
       return result(
         appendSkeleton(
           rows,
-          { kind: "error", message: event.message, recoverable: event.recoverable, ...(event.recoveryHint ? { recoveryHint: event.recoveryHint } : {}) },
+          {
+            kind: "error",
+            message: event.message,
+            recoverable: event.recoverable,
+            ...(event.recoveryHint ? { recoveryHint: event.recoveryHint } : {}),
+          },
           adapter,
           context,
         ),
         at,
         {},
-        { error: { message: event.message, recoverable: event.recoverable, transient, ...(event.recoveryHint ? { recoveryHint: event.recoveryHint } : {}) } },
+        {
+          error: {
+            message: event.message,
+            recoverable: event.recoverable,
+            transient,
+            ...(event.recoveryHint ? { recoveryHint: event.recoveryHint } : {}),
+          },
+        },
       );
     }
 
     case "browser_direct": {
       const duplicate = rows.some((row) => {
         const skeleton = adapter.toSkeleton(row);
-        return (
-          skeleton?.kind === "browser_direct" &&
-          event.id !== undefined &&
-          (skeleton as { id?: string }).id === event.id
-        );
+        return skeleton?.kind === "browser_direct" && event.id !== undefined && (skeleton as { id?: string | undefined }).id === event.id;
       });
       if (duplicate) return result(rows, at);
       return result(
         appendSkeleton(
           rows,
-          { kind: "browser_direct", id: event.id, command: event.command, output: event.output, ok: event.ok },
+          {
+            kind: "browser_direct",
+            id: event.id,
+            command: event.command,
+            output: event.output,
+            ok: event.ok,
+          },
           adapter,
           context,
         ),
@@ -395,7 +465,19 @@ export function projectTranscriptEvent<R, P>(
         { notice: { kind: "system_notice", noticeKind: event.kind } },
       );
     }
+    default:
+      return { handled: false };
+  }
+}
 
+function projectStateEvent<R, P>(
+  rows: R[],
+  event: Event,
+  adapter: TranscriptProjectionAdapter<R, P>,
+  context: SkeletonRowContext<P, R>,
+  at: number,
+): TranscriptProjectionResult<R> {
+  switch (event.type) {
     case "activity": {
       const tools = event.tools?.filter((name) => name !== "memory_write");
       return result(rows, at, {
@@ -435,38 +517,51 @@ export function projectTranscriptEvent<R, P>(
       );
 
     case "provider_capability_degraded":
-      return result(rows, at, {}, {
-        notice: { kind: "provider_capability_degraded", detail: event.detail },
-      });
+      return result(
+        rows,
+        at,
+        {},
+        {
+          notice: {
+            kind: "provider_capability_degraded",
+            detail: event.detail,
+          },
+        },
+      );
 
     case "provider_failover":
-      return result(rows, at, {}, {
-        notice: {
-          kind: "provider_failover",
-          from: event.from,
-          to: event.to,
-          failureKind: event.failureKind,
+      return result(
+        rows,
+        at,
+        {},
+        {
+          notice: {
+            kind: "provider_failover",
+            from: event.from,
+            to: event.to,
+            failureKind: event.failureKind,
+          },
         },
-      });
+      );
 
     case "followup":
       return result(rows, at, { followUps: event.items });
 
     case "mode": {
       const next = appendSkeleton(rows, { kind: "mode", mode: event.mode }, adapter, context);
-      return result(
-        next,
-        at,
-        { agentMode: event.mode },
-        { notice: { kind: "mode", mode: event.mode } },
-      );
+      return result(next, at, { agentMode: event.mode }, { notice: { kind: "mode", mode: event.mode } });
     }
 
     case "model":
       return result(
         rows,
         at,
-        { model: { model: event.model, ...(event.providerId ? { providerId: event.providerId } : {}) } },
+        {
+          model: {
+            model: event.model,
+            ...(event.providerId ? { providerId: event.providerId } : {}),
+          },
+        },
         adapter.policy.modelNotice
           ? {
               notice: {
@@ -491,7 +586,7 @@ export function projectTranscriptEvent<R, P>(
           event.status === "completed"
             ? event.reason
             : event.status === "blocked"
-              ? event.blockedReason ?? event.reason
+              ? (event.blockedReason ?? event.reason)
               : event.status === "round_limit"
                 ? event.reason
                 : undefined;
@@ -501,59 +596,64 @@ export function projectTranscriptEvent<R, P>(
           status: event.status,
           ...(detail !== undefined ? { detail } : {}),
         };
-        const index = findLastSkeletonIndex(rows, adapter, (skeleton) =>
-          skeleton.kind === "goal" && skeleton.goal.status === "running",
-        );
+        const index = findLastSkeletonIndex(rows, adapter, (skeleton) => skeleton.kind === "goal" && skeleton.goal.status === "running");
         next =
-          index >= 0
-            ? writeSkeleton(rows, index, { kind: "goal", goal }, adapter, context)
-            : appendSkeleton(rows, { kind: "goal", goal }, adapter, context);
+          index >= 0 ? writeSkeleton(rows, index, { kind: "goal", goal }, adapter, context) : appendSkeleton(rows, { kind: "goal", goal }, adapter, context);
       }
-      return result(next, at, {}, {
-        notice: {
-          kind: "goal_progress",
-          round: event.round,
-          ...(event.maxRounds !== undefined ? { maxRounds: event.maxRounds } : {}),
-          status: event.status,
-          ...(event.reason !== undefined ? { reason: event.reason } : {}),
-          ...(event.blockedReason !== undefined ? { blockedReason: event.blockedReason } : {}),
+      return result(
+        next,
+        at,
+        {},
+        {
+          notice: {
+            kind: "goal_progress",
+            round: event.round,
+            ...(event.maxRounds !== undefined ? { maxRounds: event.maxRounds } : {}),
+            status: event.status,
+            ...(event.reason !== undefined ? { reason: event.reason } : {}),
+            ...(event.blockedReason !== undefined ? { blockedReason: event.blockedReason } : {}),
+          },
         },
-      });
+      );
     }
 
     case "edit_delta": {
       if (event.total <= 1) return result(rows, at);
-      return result(rows, at, {}, {
-        notice: {
-          kind: "edit_progress",
-          path: event.path,
-          index: event.index,
-          total: event.total,
+      return result(
+        rows,
+        at,
+        {},
+        {
+          notice: {
+            kind: "edit_progress",
+            path: event.path,
+            index: event.index,
+            total: event.total,
+          },
         },
-      });
+      );
     }
 
     case "interrupted_run": {
-      const allNames = [
-        ...(event.sealedTools ?? []).map((tool) => tool.name),
-        ...(event.sealedNestedInvocations ?? []).map((row) => row.name),
-      ];
+      const allNames = [...(event.sealedTools ?? []).map((tool) => tool.name), ...(event.sealedNestedInvocations ?? []).map((row) => row.name)];
       const shown = [...new Set(allNames)].slice(0, 3);
-      return result(rows, at, {}, {
-        notice: {
-          kind: "interrupted_run",
-          sealedToolCalls: event.sealedToolCalls,
-          names: shown,
-          totalInvocations: allNames.length,
+      return result(
+        rows,
+        at,
+        {},
+        {
+          notice: {
+            kind: "interrupted_run",
+            sealedToolCalls: event.sealedToolCalls,
+            names: shown,
+            totalInvocations: allNames.length,
+          },
         },
-      });
+      );
     }
 
     case "status": {
-      const next =
-        event.status === "idle"
-          ? rows.filter((row) => adapter.toSkeleton(row)?.kind !== "retry")
-          : rows;
+      const next = event.status === "idle" ? rows.filter((row) => adapter.toSkeleton(row)?.kind !== "retry") : rows;
       return result(next, at, {
         rawStatus: event.status,
         ...(event.status === "idle" ? { status: "idle", clearActivity: true, clearTurnBudget: true } : {}),
@@ -561,10 +661,6 @@ export function projectTranscriptEvent<R, P>(
         ...(event.status === "waiting_permission" ? { status: "waiting_permission" } : {}),
       });
     }
-
-    case "content_replacement":
-      return result(rows, at);
-
     default:
       return { handled: false };
   }

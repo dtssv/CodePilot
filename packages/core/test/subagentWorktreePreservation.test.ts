@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { createSubagentRunner } from "../src/subagent/subagent.js";
+import { createSubagentRunner } from "@codepilot/session/subagent/subagent.js";
 import { buildSubagentToolRegistry } from "@codepilot/subagent/subagentTools.js";
 import type { CodepilotConfig } from "../src/types.js";
 
@@ -29,34 +29,50 @@ describe("sub-agent worktree preservation", () => {
         const chunk = (payload: object): string => `data: ${JSON.stringify(payload)}\n\n`;
         if (call === 1) {
           res.end(
-            chunk({
+            `${chunk({
               id: "write",
               object: "chat.completion.chunk",
-              choices: [{
-                index: 0,
-                delta: {
-                  role: "assistant",
-                  tool_calls: [{
-                    index: 0,
-                    id: "tc_write",
-                    type: "function",
-                    function: {
-                      name: "write_file",
-                      arguments: JSON.stringify({ path: "deliverable.ts", content: "export const preserved = true;\n" }),
-                    },
-                  }],
+              choices: [
+                {
+                  index: 0,
+                  delta: {
+                    role: "assistant",
+                    tool_calls: [
+                      {
+                        index: 0,
+                        id: "tc_write",
+                        type: "function",
+                        function: {
+                          name: "write_file",
+                          arguments: JSON.stringify({
+                            path: "deliverable.ts",
+                            content: "export const preserved = true;\n",
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                  finish_reason: "tool_calls",
                 },
-                finish_reason: "tool_calls",
-              }],
-            }) + "data: [DONE]\n\n",
+              ],
+            })}data: [DONE]\n\n`,
           );
         } else {
           res.end(
-            chunk({
+            `${chunk({
               id: "final",
               object: "chat.completion.chunk",
-              choices: [{ index: 0, delta: { role: "assistant", content: "### Findings\n- wrote the deliverable" }, finish_reason: "stop" }],
-            }) + "data: [DONE]\n\n",
+              choices: [
+                {
+                  index: 0,
+                  delta: {
+                    role: "assistant",
+                    content: "### Findings\n- wrote the deliverable",
+                  },
+                  finish_reason: "stop",
+                },
+              ],
+            })}data: [DONE]\n\n`,
           );
         }
       });
@@ -66,8 +82,17 @@ describe("sub-agent worktree preservation", () => {
     url = `http://127.0.0.1:${port}/v1`;
 
     repo = mkdtempSync(join(tempHome, "sub-wt-preserve-"));
-    const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
-    const git = (args: string[]) => execFileSync("git", args, { cwd: repo, env, stdio: ["ignore", "ignore", "ignore"] });
+    const env = {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_SYSTEM: "/dev/null",
+    };
+    const git = (args: string[]) =>
+      execFileSync("git", args, {
+        cwd: repo,
+        env,
+        stdio: ["ignore", "ignore", "ignore"],
+      });
     git(["init", "-q", "-b", "main"]);
     git(["config", "user.name", "test"]);
     git(["config", "user.email", "test@test"]);
@@ -91,8 +116,11 @@ describe("sub-agent worktree preservation", () => {
       smallModel: "fake",
     } as unknown as CodepilotConfig;
     const runner = createSubagentRunner({
-
-      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
+      buildSystemPrompt: async () => ({
+        staticPrefix: "",
+        dynamicSuffix: "",
+        full: "",
+      }),
       cwd: repo,
       config,
       model: "fake",
@@ -112,8 +140,16 @@ describe("sub-agent worktree preservation", () => {
     const branch = result.conclusion.match(/worktree changes — branch ([^,\]\n]+)/)?.[1];
     expect(branch).toBeTruthy();
     expect(result.conclusion).toContain("snapshot");
-    const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
-    expect(execFileSync("git", ["show", `${branch}:deliverable.ts`], { cwd: repo, env }).toString())
-      .toContain("preserved = true");
+    const env = {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_SYSTEM: "/dev/null",
+    };
+    expect(
+      execFileSync("git", ["show", `${branch}:deliverable.ts`], {
+        cwd: repo,
+        env,
+      }).toString(),
+    ).toContain("preserved = true");
   });
 });

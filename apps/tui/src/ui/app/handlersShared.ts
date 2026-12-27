@@ -2,11 +2,12 @@
  * Shared helpers for slash-command handlers. Split from commandHandlers.ts.
  */
 
+import { reasoningEffortFromChoice } from "@codepilot/config/reasoningEffort.js";
 import type { ReasoningEffort, ReasoningEffortChoice } from "@codepilot/core";
-import type { TuiState } from "../state.js";
+import { t } from "../../i18n.js";
 import { applyReasoningEffort } from "../modelEffort.js";
 import { loadDefaultReasoningPref, loadReasoningPrefChoice, reasoningChoiceLabel, saveDefaultReasoningPref, saveReasoningPref } from "../reasoningPref.js";
-import { reasoningEffortFromChoice } from "@codepilot/core";
+import type { TuiState } from "../state.js";
 import { toolFilePaths } from "../theme.js";
 import type { SlashCommandHost } from "./slashTypes.js";
 
@@ -32,17 +33,16 @@ export function pathsMatch(toolPath: string, diffPath: string): boolean {
   return a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
 }
 
-export async function applyThink(
-  host: SlashCommandHost,
-  choice: ReasoningEffortChoice | undefined,
-): Promise<void> {
+export async function applyThink(host: SlashCommandHost, choice: ReasoningEffortChoice | undefined): Promise<void> {
   const model = host.state.model;
   if (!model) {
-    host.dispatch({ type: "set-notice", text: "No model selected — run /model first" });
+    host.dispatch({
+      type: "set-notice",
+      text: t("No model selected — run /model first"),
+    });
     return;
   }
-  const effort =
-    choice === undefined ? loadDefaultReasoningPref() : reasoningEffortFromChoice(choice);
+  const effort = choice === undefined ? loadDefaultReasoningPref() : reasoningEffortFromChoice(choice);
   try {
     saveReasoningPref(model, host.state.providerId, choice);
     await applyReasoningEffort(host.session, effort ?? "off");
@@ -54,10 +54,7 @@ export async function applyThink(
     });
     host.dispatch({
       type: "set-notice",
-      text:
-        choice === undefined
-          ? `follow default (${reasoningChoiceLabel(effort ?? "off")}) · ${model}`
-          : `${reasoningChoiceLabel(choice)} · ${model}`,
+      text: choice === undefined ? `follow default (${reasoningChoiceLabel(effort ?? "off")}) · ${model}` : `${reasoningChoiceLabel(choice)} · ${model}`,
     });
   } catch (err: unknown) {
     host.dispatch({
@@ -67,10 +64,7 @@ export async function applyThink(
   }
 }
 
-export async function applyThinkDefault(
-  host: SlashCommandHost,
-  effort: ReasoningEffort | undefined,
-): Promise<void> {
+export async function applyThinkDefault(host: SlashCommandHost, effort: ReasoningEffort | undefined): Promise<void> {
   try {
     saveDefaultReasoningPref(effort);
     const model = host.state.model;

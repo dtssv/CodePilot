@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampExplicitMaxTokensToHardCap, resolveOutputBudget } from "@codepilot/providers/outputBudget.js";
+import { clampExplicitMaxTokensToHardCap, resolveOutputBudget } from "../src/outputBudget.js";
 
 const base = {
   defaultMaxTokens: 4096,

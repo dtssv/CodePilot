@@ -21,21 +21,13 @@ afterEach(() => {
 /** Command hook emitting the given JSON decision, via a shell script so the
  * invocation needs no nested quoting on any platform. */
 function decisionHook(file: string, decision: string, extra = ""): string {
-  writeFileSync(
-    join(dir, file),
-    `#!/bin/sh\ncat >/dev/null\necho '{"decision":"${decision}"${extra}}'\n`,
-    { mode: 0o755 },
-  );
+  writeFileSync(join(dir, file), `#!/bin/sh\ncat >/dev/null\necho '{"decision":"${decision}"${extra}}'\n`, { mode: 0o755 });
   return `sh ${file}`;
 }
 
 /** Hook recording the order it ran in a shared file, then deciding. */
 function orderHook(file: string, tag: string, decision: string, orderFile: string): string {
-  writeFileSync(
-    join(dir, file),
-    `#!/bin/sh\ncat >/dev/null\necho "${tag}" >> "${orderFile}"\necho '{"decision":"${decision}"}'\n`,
-    { mode: 0o755 },
-  );
+  writeFileSync(join(dir, file), `#!/bin/sh\ncat >/dev/null\necho "${tag}" >> "${orderFile}"\necho '{"decision":"${decision}"}'\n`, { mode: 0o755 });
   return `sh ${file}`;
 }
 
@@ -139,7 +131,13 @@ describe("PermissionCheck adjudication chain", () => {
   });
 
   it("observer output is neutralized before adjudication and surfaced as a warning", async () => {
-    const e = engine([{ matcher: "*", command: decisionHook("ob.sh", "deny"), mode: "observer" }]);
+    const e = engine([
+      {
+        matcher: "*",
+        command: decisionHook("ob.sh", "deny"),
+        mode: "observer",
+      },
+    ]);
     const warnings: string[] = [];
     e.onWarning = (m) => warnings.push(m);
     const r = await e.runPermissionCheck(INPUT);
@@ -160,9 +158,7 @@ describe("PermissionCheck adjudication chain", () => {
 
   it("failClosed: true turns a crash into a chain-level deny", async () => {
     writeFileSync(join(dir, "crash2.sh"), "#!/bin/sh\ncat >/dev/null\nexit 1\n", { mode: 0o755 });
-    const e = engine([
-      { matcher: "*", command: `sh crash2.sh`, failClosed: true },
-    ]);
+    const e = engine([{ matcher: "*", command: `sh crash2.sh`, failClosed: true }]);
     const r = await e.runPermissionCheck(INPUT);
     expect(r?.decision).toBe("deny");
     expect(r?.reason).toContain("failClosed");
@@ -171,23 +167,57 @@ describe("PermissionCheck adjudication chain", () => {
 
 describe("tier derivation", () => {
   it("managed config layer derives managed; plugin derives builtin; else user", () => {
-    expect(effectiveHookTier({ matcher: "*", provenance: { kind: "config", layer: "managed" } })).toBe("managed");
-    expect(effectiveHookTier({ matcher: "*", provenance: { kind: "plugin", name: "p" } })).toBe("builtin");
-    expect(effectiveHookTier({ matcher: "*", provenance: { kind: "config", layer: "user" } })).toBe("user");
-    expect(effectiveHookTier({ matcher: "*", provenance: { kind: "config", layer: "repo" } })).toBe("user");
+    expect(
+      effectiveHookTier({
+        matcher: "*",
+        provenance: { kind: "config", layer: "managed" },
+      }),
+    ).toBe("managed");
+    expect(
+      effectiveHookTier({
+        matcher: "*",
+        provenance: { kind: "plugin", name: "p" },
+      }),
+    ).toBe("builtin");
+    expect(
+      effectiveHookTier({
+        matcher: "*",
+        provenance: { kind: "config", layer: "user" },
+      }),
+    ).toBe("user");
+    expect(
+      effectiveHookTier({
+        matcher: "*",
+        provenance: { kind: "config", layer: "repo" },
+      }),
+    ).toBe("user");
     expect(effectiveHookTier({ matcher: "*" })).toBe("user");
   });
 
   it("explicit tier may de-escalate but never self-promote", () => {
     // user-layer hook claiming managed: the claim is ignored.
     expect(
-      effectiveHookTier({ matcher: "*", tier: "managed", provenance: { kind: "config", layer: "user" } }),
+      effectiveHookTier({
+        matcher: "*",
+        tier: "managed",
+        provenance: { kind: "config", layer: "user" },
+      }),
     ).toBe("user");
     // managed hook may step down to user.
     expect(
-      effectiveHookTier({ matcher: "*", tier: "user", provenance: { kind: "config", layer: "managed" } }),
+      effectiveHookTier({
+        matcher: "*",
+        tier: "user",
+        provenance: { kind: "config", layer: "managed" },
+      }),
     ).toBe("user");
     // plugin (builtin) claiming managed: ignored.
-    expect(effectiveHookTier({ matcher: "*", tier: "managed", provenance: { kind: "plugin" } })).toBe("builtin");
+    expect(
+      effectiveHookTier({
+        matcher: "*",
+        tier: "managed",
+        provenance: { kind: "plugin" },
+      }),
+    ).toBe("builtin");
   });
 });

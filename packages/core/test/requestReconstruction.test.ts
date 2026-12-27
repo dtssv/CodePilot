@@ -10,7 +10,7 @@ import { runAgent, type AgentDeps } from "@codepilot/agentloop/agent.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { snapshotProviderRequestWire } from "@codepilot/providers/requestInspection.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import { redactSecrets } from "@codepilot/trust/redact.js";
 import type { Event } from "../src/types.js";
 import { reconstructProviderRequestsOffline } from "../src/requestReconstruction.js";
@@ -66,20 +66,35 @@ describe("offline provider-request reconstruction", () => {
     }
   });
 
-
   it("reconstructs compaction, branch, hook/permission, bang, and memory-recall inputs exactly", async () => {
     const dir = mkdtempSync(join(tmpdir(), "request-reconstruction-corpus-"));
     try {
       const provider = new ScriptedChatProvider([textTurn("ok")]);
       const events: Event[] = [];
       const deps = baseDeps(dir, provider, events);
-      deps.relevantMemories = "<relevant_memories>remember the release freeze</relevant_memories>";
+      deps.systemPrompt = {
+        ...deps.systemPrompt!,
+        volatileSuffix: `${deps.systemPrompt!.volatileSuffix}\n\n<relevant_memories>remember the release freeze</relevant_memories>`,
+      };
       const history = [
-        { type: "message", role: "user", content: [{ type: "text", text: "inspect the file" }], nodeId: "n_old", treeParent: "root" },
+        {
+          type: "message",
+          role: "user",
+          content: [{ type: "text", text: "inspect the file" }],
+          nodeId: "n_old",
+          treeParent: "root",
+        },
         {
           type: "message",
           role: "assistant",
-          content: [{ type: "tool_use", id: "call_old", name: "read_file", input: { path: "a.txt" } }],
+          content: [
+            {
+              type: "tool_use",
+              id: "call_old",
+              name: "read_file",
+              input: { path: "a.txt" },
+            },
+          ],
         },
         {
           type: "tool_result",
@@ -115,9 +130,25 @@ describe("offline provider-request reconstruction", () => {
           cancelled: false,
           exitCode: 0,
         },
-        { type: "compaction", summary: "old inspection state", keepFrom: 4, generation: 1, level: "summarize" },
-        { type: "branch_summary", summary: "alternative branch explored tests", fromNodeId: "n_branch" },
-        { type: "message", role: "user", content: [{ type: "text", text: "continue after compaction" }], nodeId: "n_forked", treeParent: "n_old" },
+        {
+          type: "compaction",
+          summary: "old inspection state",
+          keepFrom: 4,
+          generation: 1,
+          level: "summarize",
+        },
+        {
+          type: "branch_summary",
+          summary: "alternative branch explored tests",
+          fromNodeId: "n_branch",
+        },
+        {
+          type: "message",
+          role: "user",
+          content: [{ type: "text", text: "continue after compaction" }],
+          nodeId: "n_forked",
+          treeParent: "n_old",
+        },
       ] as Event[];
       const projectedHistory = liveTranscript(history);
       await runAgent({ history: projectedHistory, userText: "final question" }, deps);
@@ -133,9 +164,9 @@ describe("offline provider-request reconstruction", () => {
       expect(reconstructed.fingerprintStatus).toBe("match");
       expect(snapshotProviderRequestWire(reconstructed.call!)).toEqual(snapshotProviderRequestWire(provider.calls[0]!));
 
-      const wireText = reconstructed.call!.messages
-        .flatMap((m) => m.content)
-        .map((c) => c.type === "text" ? c.text : c.type === "tool_result" ? c.content : "")
+      const wireText = reconstructed
+        .call!.messages.flatMap((m) => m.content)
+        .map((c) => (c.type === "text" ? c.text : c.type === "tool_result" ? c.content : ""))
         .join("\n");
       expect(wireText).toContain("[Earlier conversation summary]\nold inspection state");
       expect(wireText).toContain("[Branch exploration summary]\nalternative branch explored tests");
@@ -150,7 +181,6 @@ describe("offline provider-request reconstruction", () => {
     }
   });
 
-
   it("reconstructs hook rewrites and permission-audited tool results exactly before compaction", async () => {
     const dir = mkdtempSync(join(tmpdir(), "request-reconstruction-hook-"));
     try {
@@ -158,11 +188,22 @@ describe("offline provider-request reconstruction", () => {
       const events: Event[] = [];
       const deps = baseDeps(dir, provider, events);
       const history = [
-        { type: "message", role: "user", content: [{ type: "text", text: "read it" }] },
+        {
+          type: "message",
+          role: "user",
+          content: [{ type: "text", text: "read it" }],
+        },
         {
           type: "message",
           role: "assistant",
-          content: [{ type: "tool_use", id: "call_hook", name: "read_file", input: { path: "secret.txt" } }],
+          content: [
+            {
+              type: "tool_use",
+              id: "call_hook",
+              name: "read_file",
+              input: { path: "secret.txt" },
+            },
+          ],
         },
         {
           type: "tool_result",
@@ -198,9 +239,9 @@ describe("offline provider-request reconstruction", () => {
       });
       const reconstructed = result.requests[0]!;
       expect(reconstructed.status).toBe("exact");
-      const wireText = reconstructed.call!.messages
-        .flatMap((m) => m.content)
-        .map((c) => c.type === "text" ? c.text : c.type === "tool_result" ? c.content : "")
+      const wireText = reconstructed
+        .call!.messages.flatMap((m) => m.content)
+        .map((c) => (c.type === "text" ? c.text : c.type === "tool_result" ? c.content : ""))
         .join("\n");
       expect(wireText).toContain("redacted file body");
       expect(wireText).not.toContain("raw file body");
@@ -218,9 +259,21 @@ describe("offline provider-request reconstruction", () => {
       const deps = baseDeps(dir, provider, events);
       deps.transcriptProjection = "full-history-fork-raw";
       const history = [
-        { type: "message", role: "user", content: [{ type: "text", text: "inherited before compaction" }] },
-        { type: "compaction", summary: "inherited parent summary", keepFrom: 0 },
-        { type: "message", role: "user", content: [{ type: "text", text: "inherited after compaction" }] },
+        {
+          type: "message",
+          role: "user",
+          content: [{ type: "text", text: "inherited before compaction" }],
+        },
+        {
+          type: "compaction",
+          summary: "inherited parent summary",
+          keepFrom: 0,
+        },
+        {
+          type: "message",
+          role: "user",
+          content: [{ type: "text", text: "inherited after compaction" }],
+        },
       ] as Event[];
       // A full-history fork intentionally sends the raw inherited log until
       // the child compacts on its own; do not pre-project through liveTranscript.
@@ -244,7 +297,6 @@ describe("offline provider-request reconstruction", () => {
     }
   });
 
-
   it("reconstructs durable micro-fold overlays exactly", async () => {
     const dir = mkdtempSync(join(tmpdir(), "request-reconstruction-microfold-"));
     try {
@@ -252,11 +304,22 @@ describe("offline provider-request reconstruction", () => {
       const events: Event[] = [];
       const deps = baseDeps(dir, provider, events);
       const history = [
-        { type: "message", role: "user", content: [{ type: "text", text: "read large" }] },
+        {
+          type: "message",
+          role: "user",
+          content: [{ type: "text", text: "read large" }],
+        },
         {
           type: "message",
           role: "assistant",
-          content: [{ type: "tool_use", id: "call_large", name: "read_file", input: { path: "large.txt" } }],
+          content: [
+            {
+              type: "tool_use",
+              id: "call_large",
+              name: "read_file",
+              input: { path: "large.txt" },
+            },
+          ],
         },
         {
           type: "tool_result",
@@ -269,7 +332,14 @@ describe("offline provider-request reconstruction", () => {
           type: "compaction",
           kind: "micro-fold",
           summary: "",
-          folds: [{ toolCallId: "call_large", content: "[folded large output]", originalChars: 15, name: "read_file" }],
+          folds: [
+            {
+              toolCallId: "call_large",
+              content: "[folded large output]",
+              originalChars: 15,
+              name: "read_file",
+            },
+          ],
         },
       ] as Event[];
       const projectedHistory = liveTranscript(history);
@@ -299,7 +369,14 @@ describe("offline provider-request reconstruction", () => {
         {
           type: "message",
           role: "assistant",
-          content: [{ type: "tool_use", id: "call_orphan", name: "write_file", input: { path: "out.txt" } }],
+          content: [
+            {
+              type: "tool_use",
+              id: "call_orphan",
+              name: "write_file",
+              input: { path: "out.txt" },
+            },
+          ],
         },
         { type: "tool_started", toolCallId: "call_orphan", name: "write_file" },
       ] as Event[];

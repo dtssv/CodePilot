@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noArrayIndexKey: positional rendered rows have no stable id; index preserves display order
 // Reusable `/` (slash command) + `@` (mention) autocomplete menu for the
 // composer. UI-only + keyboard nav; all candidates come from the server via
 // callbacks the parent wires to the protocol client (commandsList /
@@ -29,14 +30,15 @@ export interface CommandCandidate {
 export interface MenuProvider {
   listCommands(): Promise<CommandCandidate[]>;
   /** Fetch candidates for one chosen category. `truncated` when more matches exist. */
-  complete(
-    query: string,
-    kind: CompletionKind,
-  ): Promise<{ candidates: MentionCandidate[]; truncated?: boolean }>;
+  complete(query: string, kind: CompletionKind): Promise<{ candidates: MentionCandidate[]; truncated?: boolean }>;
 }
 
 /** Category rows shown when the user typed `@` but hasn't chosen a kind yet. */
-const AT_CATEGORIES: Array<{ kind: CompletionKind; label: string; detail: string }> = [
+const AT_CATEGORIES: Array<{
+  kind: CompletionKind;
+  label: string;
+  detail: string;
+}> = [
   { kind: "file", label: "Files", detail: "reference a file" },
   { kind: "dir", label: "Folders", detail: "reference a directory" },
   { kind: "git", label: "Git", detail: "a changed file" },
@@ -85,7 +87,13 @@ export function detectTrigger(text: string, caret: number): Trigger | null {
         // `@kind:query` → category chosen; `@query` → category menu (atKind null).
         const m = /^([a-z]+):([\s\S]*)$/.exec(raw);
         if (m && (AT_KINDS as string[]).includes(m[1]!)) {
-          return { kind: "at", atKind: m[1] as CompletionKind, query: m[2]!, start: i, end: caret };
+          return {
+            kind: "at",
+            atKind: m[1] as CompletionKind,
+            query: m[2]!,
+            start: i,
+            end: caret,
+          };
         }
         return { kind: "at", atKind: null, query: raw, start: i, end: caret };
       }
@@ -187,9 +195,7 @@ export function MentionMenu({ trigger, provider, onPick, onClose, anchorRef }: M
           // categories, filtered by what they've typed. Picking one inserts
           // `@kind:` so the next keystrokes query that category.
           const q = trigger.query.toLowerCase();
-          const cats = AT_CATEGORIES.filter(
-            (c) => !q || c.kind.startsWith(q) || c.label.toLowerCase().startsWith(q),
-          ).map<Row>((c) => ({
+          const cats = AT_CATEGORIES.filter((c) => !q || c.kind.startsWith(q) || c.label.toLowerCase().startsWith(q)).map<Row>((c) => ({
             insert: `@${c.kind}:`,
             primary: t(c.label),
             secondary: t(c.detail),
@@ -246,37 +252,43 @@ export function MentionMenu({ trigger, provider, onPick, onClose, anchorRef }: M
 
   // Expose keyboard handling to the parent textarea via a window-less ref
   // pattern: parent calls handleKey(e) in its onKeyDown before its own logic.
-  (MentionMenu as unknown as { _activeHandler?: (e: KeyboardEvent | React.KeyboardEvent) => boolean })._activeHandler =
-    (e) => {
-      if (!trigger || rows.length === 0) return false;
-      const selectable = () => {
-        const idxs = rows.map((r, i) => (r.disabled ? -1 : i)).filter((i) => i >= 0);
-        return idxs;
-      };
-      if (e.key === "ArrowDown") {
-        const idxs = selectable();
-        if (idxs.length === 0) return true;
-        const pos = idxs.indexOf(active);
-        setActive(idxs[(pos + 1) % idxs.length]!);
-        return true;
-      }
-      if (e.key === "ArrowUp") {
-        const idxs = selectable();
-        if (idxs.length === 0) return true;
-        const pos = idxs.indexOf(active);
-        setActive(idxs[(pos - 1 + idxs.length) % idxs.length]!);
-        return true;
-      }
-      if (e.key === "Enter" || e.key === "Tab") {
-        const row = rows[active];
-        if (row && !row.disabled) {
-          onPick({ insert: row.insert, keepOpen: row.keepOpen });
-          return true;
-        }
-      }
-      if (e.key === "Escape") { onClose(); return true; }
-      return false;
+  (
+    MentionMenu as unknown as {
+      _activeHandler?: (e: KeyboardEvent | React.KeyboardEvent) => boolean;
+    }
+  )._activeHandler = (e) => {
+    if (!trigger || rows.length === 0) return false;
+    const selectable = () => {
+      const idxs = rows.map((r, i) => (r.disabled ? -1 : i)).filter((i) => i >= 0);
+      return idxs;
     };
+    if (e.key === "ArrowDown") {
+      const idxs = selectable();
+      if (idxs.length === 0) return true;
+      const pos = idxs.indexOf(active);
+      setActive(idxs[(pos + 1) % idxs.length]!);
+      return true;
+    }
+    if (e.key === "ArrowUp") {
+      const idxs = selectable();
+      if (idxs.length === 0) return true;
+      const pos = idxs.indexOf(active);
+      setActive(idxs[(pos - 1 + idxs.length) % idxs.length]!);
+      return true;
+    }
+    if (e.key === "Enter" || e.key === "Tab") {
+      const row = rows[active];
+      if (row && !row.disabled) {
+        onPick({ insert: row.insert, keepOpen: row.keepOpen });
+        return true;
+      }
+    }
+    if (e.key === "Escape") {
+      onClose();
+      return true;
+    }
+    return false;
+  };
 
   if (!trigger || rows.length === 0 || !anchorRect) return null;
 
@@ -293,11 +305,7 @@ export function MentionMenu({ trigger, provider, onPick, onClose, anchorRef }: M
     >
       {rows.map((r, i) =>
         r.disabled ? (
-          <div
-            key={`hint-${i}`}
-            data-index={i}
-            className="px-3 py-1.5 text-[11px] text-[var(--color-ink-faint)]"
-          >
+          <div key={`hint-${i}`} data-index={i} className="px-3 py-1.5 text-[11px] text-[var(--color-ink-faint)]">
             {r.primary}
           </div>
         ) : (
@@ -312,19 +320,11 @@ export function MentionMenu({ trigger, provider, onPick, onClose, anchorRef }: M
               onPick({ insert: r.insert, keepOpen: r.keepOpen });
             }}
             onMouseEnter={() => setActive(i)}
-            className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] ${
-              i === active ? "bg-[var(--color-surface-sunken)]" : ""
-            }`}
+            className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] ${i === active ? "bg-[var(--color-surface-sunken)]" : ""}`}
           >
             <span className="truncate font-medium text-[var(--color-ink)]">{r.primary}</span>
-            {r.badge && (
-              <span className="shrink-0 rounded-sm bg-[var(--color-surface-sunken)] px-1 text-[11px] text-[var(--color-ink-dim)]">
-                {r.badge}
-              </span>
-            )}
-            {r.secondary && (
-              <span className="ml-auto truncate text-[11px] text-[var(--color-ink-faint)]">{r.secondary}</span>
-            )}
+            {r.badge && <span className="shrink-0 rounded-sm bg-[var(--color-surface-sunken)] px-1 text-[11px] text-[var(--color-ink-dim)]">{r.badge}</span>}
+            {r.secondary && <span className="ml-auto truncate text-[11px] text-[var(--color-ink-faint)]">{r.secondary}</span>}
           </button>
         ),
       )}
@@ -337,7 +337,11 @@ export function MentionMenu({ trigger, provider, onPick, onClose, anchorRef }: M
 /** Returns a keydown handler the textarea calls first; returns true if the
  * menu consumed the key (so the parent skips its own Enter/Esc handling). */
 export function mentionMenuHandleKey(e: React.KeyboardEvent): boolean {
-  const h = (MentionMenu as unknown as { _activeHandler?: (e: React.KeyboardEvent) => boolean })._activeHandler;
+  const h = (
+    MentionMenu as unknown as {
+      _activeHandler?: (e: React.KeyboardEvent) => boolean;
+    }
+  )._activeHandler;
   return h ? h(e) : false;
 }
 

@@ -16,7 +16,7 @@ import { HookEngine } from "@codepilot/hooks/hooks.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { redactSecrets } from "@codepilot/trust/redact.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import { ScriptedChatProvider, textTurn, errorTurn } from "./helpers/sessionTestkit.js";
 import { writeHookScript } from "./helpers/hookScript.js";
 
@@ -30,11 +30,7 @@ function hookScript(name: string, json: string): string {
   return writeHookScript(dir, name, `#!/bin/sh\ncat >/dev/null\necho '${json}'\nexit 0\n`).command;
 }
 
-function makeDeps(
-  provider: ScriptedChatProvider,
-  hooks: HookEngine | undefined,
-  turnRetries = 2,
-): AgentDeps {
+function makeDeps(provider: ScriptedChatProvider, hooks: HookEngine | undefined, turnRetries = 2): AgentDeps {
   const tools = new ToolRegistry();
   tools.register({
     name: "read_file",
@@ -67,12 +63,12 @@ function engineWith(entries: Array<{ matcher: string; command: string }>): HookE
 describe("TurnError adjudication at the agent loop", () => {
   it("a hook chain can tighten a transient retry into an end", async () => {
     dir = mkdtempSync(join(tmpdir(), "turnerr-tighten-"));
-    const provider = new ScriptedChatProvider([
-      errorTurn("socket hang up (ECONNRESET)"),
-      textTurn("recovered"),
-    ]);
+    const provider = new ScriptedChatProvider([errorTurn("socket hang up (ECONNRESET)"), textTurn("recovered")]);
     const hooks = engineWith([
-      { matcher: "*", command: hookScript("end.sh", '{"decision":"end","reason":"cost cap"}') },
+      {
+        matcher: "*",
+        command: hookScript("end.sh", '{"decision":"end","reason":"cost cap"}'),
+      },
     ]);
     const warnings: string[] = [];
     hooks.onWarning = (m) => warnings.push(m);
@@ -85,10 +81,7 @@ describe("TurnError adjudication at the agent loop", () => {
 
   it("without hooks the kernel retries a transient failure as before", async () => {
     dir = mkdtempSync(join(tmpdir(), "turnerr-plain-"));
-    const provider = new ScriptedChatProvider([
-      errorTurn("socket hang up (ECONNRESET)"),
-      textTurn("recovered"),
-    ]);
+    const provider = new ScriptedChatProvider([errorTurn("socket hang up (ECONNRESET)"), textTurn("recovered")]);
     await runAgent({ history: [], userText: "go" }, makeDeps(provider, undefined));
     expect(provider.calls.length).toBe(2);
   });
@@ -97,12 +90,12 @@ describe("TurnError adjudication at the agent loop", () => {
     dir = mkdtempSync(join(tmpdir(), "turnerr-loosen-"));
     // turnRetries is 1: the very first failure already exhausts the kernel
     // cap, so only the chain's retry saves the turn.
-    const provider = new ScriptedChatProvider([
-      errorTurn("socket hang up (ECONNRESET)"),
-      textTurn("recovered"),
-    ]);
+    const provider = new ScriptedChatProvider([errorTurn("socket hang up (ECONNRESET)"), textTurn("recovered")]);
     const hooks = engineWith([
-      { matcher: "*", command: hookScript("re.sh", '{"decision":"retry","delayMs":1}') },
+      {
+        matcher: "*",
+        command: hookScript("re.sh", '{"decision":"retry","delayMs":1}'),
+      },
     ]);
     await runAgent({ history: [], userText: "go" }, makeDeps(provider, hooks, 1));
     expect(provider.calls.length).toBe(2);
@@ -112,11 +105,12 @@ describe("TurnError adjudication at the agent loop", () => {
     dir = mkdtempSync(join(tmpdir(), "turnerr-ceiling-"));
     // Every attempt fails transiently; the chain always says retry. With
     // turnRetries 1 and the extra cap of 3, attempts stop at 4 total.
-    const provider = new ScriptedChatProvider(
-      Array.from({ length: 10 }, () => errorTurn("socket hang up (ECONNRESET)")),
-    );
+    const provider = new ScriptedChatProvider(Array.from({ length: 10 }, () => errorTurn("socket hang up (ECONNRESET)")));
     const hooks = engineWith([
-      { matcher: "*", command: hookScript("always.sh", '{"decision":"retry","delayMs":1}') },
+      {
+        matcher: "*",
+        command: hookScript("always.sh", '{"decision":"retry","delayMs":1}'),
+      },
     ]);
     const warnings: string[] = [];
     hooks.onWarning = (m) => warnings.push(m);
@@ -127,12 +121,12 @@ describe("TurnError adjudication at the agent loop", () => {
 
   it("content_policy ends are final even when the chain says retry", async () => {
     dir = mkdtempSync(join(tmpdir(), "turnerr-policy-"));
-    const provider = new ScriptedChatProvider([
-      errorTurn("content_policy violation: request blocked by safety filter"),
-      textTurn("recovered"),
-    ]);
+    const provider = new ScriptedChatProvider([errorTurn("content_policy violation: request blocked by safety filter"), textTurn("recovered")]);
     const hooks = engineWith([
-      { matcher: "*", command: hookScript("cp.sh", '{"decision":"retry","delayMs":1}') },
+      {
+        matcher: "*",
+        command: hookScript("cp.sh", '{"decision":"retry","delayMs":1}'),
+      },
     ]);
     const warnings: string[] = [];
     hooks.onWarning = (m) => warnings.push(m);

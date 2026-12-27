@@ -52,7 +52,10 @@ describe("BoundedSinkQueue", () => {
       },
     };
     const errors: Error[] = [];
-    const q = new BoundedSinkQueue(sink, { maxQueue: 2, onError: (e) => errors.push(e) });
+    const q = new BoundedSinkQueue(sink, {
+      maxQueue: 2,
+      onError: (e) => errors.push(e),
+    });
     // "0" starts draining and blocks; "1","2" queue; "3" overflows → drops "1".
     q.enqueue("s", "0");
     await tick();

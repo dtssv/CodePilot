@@ -26,10 +26,11 @@ export function postOtlpJson(endpoint: string, path: string, payload: unknown, e
   return new Promise((resolve, reject) => {
     const url = new URL(path, endpoint);
     const body = JSON.stringify(payload);
-    const headers = { "content-type": "application/json", "content-length": Buffer.byteLength(body) };
-    const req = url.protocol === "https:"
-      ? requestHttps(url, { method: "POST", headers })
-      : request(url, { method: "POST", headers });
+    const headers = {
+      "content-type": "application/json",
+      "content-length": Buffer.byteLength(body),
+    };
+    const req = url.protocol === "https:" ? requestHttps(url, { method: "POST", headers }) : request(url, { method: "POST", headers });
     req.on("response", (res) => {
       res.resume();
       if ((res.statusCode ?? 0) < 300) resolve();

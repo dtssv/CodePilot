@@ -4,8 +4,8 @@
 /** Ordered context-reduction ladder, cheapest-first. `"offload"` is
  * preemptive and owned by the write path (large payloads move to the
  * artifact store before first send, recorded as `content_replacement`
- * events); the remaining three are the compact() pipeline stages. */
-export const COMPACTION_RUNGS = ["offload", "prune", "summarize", "hard-trim"] as const;
+ * events); the remaining two are the compact() pipeline stages. */
+export const COMPACTION_RUNGS = ["offload", "summarize", "hard-trim"] as const;
 
 export type CompactionRungKind = (typeof COMPACTION_RUNGS)[number];
 

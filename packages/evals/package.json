@@ -23,10 +23,21 @@
     "eval:host": "vitest run",
     "eval:matrix": "vitest run test/live-matrix.test.ts",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "eval:offline": "tsx src/offline/reportCli.ts",
+    "eval:offline:test": "vitest run test/offline-evals.test.ts"
   },
   "dependencies": {
-    "@codepilot/core": "workspace:*"
+    "@codepilot/agentloop": "workspace:*",
+    "@codepilot/browser": "workspace:*",
+    "@codepilot/context": "workspace:*",
+    "@codepilot/core": "workspace:*",
+    "@codepilot/kernel": "workspace:*",
+    "@codepilot/memory": "workspace:*",
+    "@codepilot/sandbox": "workspace:*",
+    "@codepilot/session": "workspace:*",
+    "@codepilot/skills": "workspace:*",
+    "@codepilot/system-prompt": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

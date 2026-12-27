@@ -1,0 +1,83 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`diff viewer display lines > handles a large file and summarizes its rendered window 1`] = `
+{
+  "count": 4001,
+  "head": [
+    "@@ -0,0 +1,4000 @@",
+    "+line 0 xxxxxxxx",
+    "+line 1 xxxxxxxx",
+  ],
+  "tail": [
+    "+line 3997 xxxxxxxx",
+    "+line 3998 xxxxxxxx",
+    "+line 3999 xxxxxxxx",
+  ],
+}
+`;
+
+exports[`diff viewer display lines > renders unified and side-by-side rows with inline spans 1`] = `
+[
+  "@@ -1,2 +1,2 @@",
+  "   1 - const name = "old";   │    1 + const name = "new";",
+  "   2   keep();               │    2   keep();",
+]
+`;
+
+exports[`diff viewer display lines > renders unified and side-by-side rows with inline spans 2`] = `
+[
+  "@@ -1,2 +1,2 @@",
+  "-const name = "old";",
+  "+const name = "new";",
+  " keep();",
+]
+`;
+
+exports[`diff viewer display lines > snapshots binary, missing newline and rename metadata 1`] = `
+[
+  "binary file",
+]
+`;
+
+exports[`diff viewer display lines > snapshots binary, missing newline and rename metadata 2`] = `
+[
+  "@@ -1 +1 @@",
+  "-export const x = 1;",
+  "\\ No newline at end of file",
+  "+export const x = 2;",
+  "\\ No newline at end of file",
+]
+`;
+
+exports[`diff viewer display lines > snapshots binary, missing newline and rename metadata 3`] = `
+[
+  {
+    "binary": false,
+    "missingNewline": false,
+    "oldPath": "src/old.ts",
+    "path": "src/new.ts",
+    "tags": true,
+  },
+  {
+    "binary": true,
+    "missingNewline": false,
+    "oldPath": undefined,
+    "path": "assets/logo.png",
+    "tags": false,
+  },
+  {
+    "binary": false,
+    "missingNewline": true,
+    "oldPath": undefined,
+    "path": "src/no-newline.ts",
+    "tags": false,
+  },
+  {
+    "binary": false,
+    "missingNewline": false,
+    "oldPath": undefined,
+    "path": "src/tail.ts",
+    "tags": false,
+  },
+]
+`;

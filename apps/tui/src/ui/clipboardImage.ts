@@ -61,8 +61,7 @@ function readMacClipboardImage(): ClipboardImage | null {
   const direct = run("pngpaste", ["-"]);
   if (direct && looksLikeImage(direct)) return { bytes: direct, mimeType: mimeForBytes(direct) };
   // Fallback: osascript can emit the clipboard PNG as hex inside «data PNG…».
-  const script =
-    'try\nset d to (the clipboard as «class PNGf»)\nreturn d\non error\nreturn ""\nend try';
+  const script = 'try\nset d to (the clipboard as «class PNGf»)\nreturn d\non error\nreturn ""\nend try';
   const out = run("osascript", ["-e", script]);
   if (!out) return null;
   const text = out.toString("utf8").trim();

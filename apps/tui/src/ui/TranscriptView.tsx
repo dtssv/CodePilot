@@ -19,6 +19,4 @@ export {
   subagentRuns,
   tailMarkdown,
 } from "./transcriptCore.js";
-export type {
-  RowView,
-} from "./transcriptCore.js";
+export type { RowView } from "./transcriptCore.js";

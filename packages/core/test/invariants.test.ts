@@ -12,28 +12,31 @@ import { z } from "zod";
 
 import { runAgent } from "@codepilot/agentloop/agent.js";
 import type { AgentDeps } from "@codepilot/agentloop/agent.js";
-import {
-  ConsistencyError,
-  assertConsistency,
-  assertNoAttemptLeak,
-  assertNoForgedUserMessages,
-} from "@codepilot/agentloop/consistency.js";
+import { ConsistencyError, assertConsistency, assertNoAttemptLeak, assertNoForgedUserMessages } from "@codepilot/agentloop/consistency.js";
 import type { ProviderMessage } from "@codepilot/contracts/chatProvider.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
-import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agent-messages.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
+import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agentMessages.js";
 import type { Event } from "../src/types.js";
 import { transcriptViolations, unansweredAfterReconcile } from "./helpers/transcriptInvariants.js";
 
-const userEv = (id: string, text: string): Event => ({
-  type: "message", id, role: "user", content: [{ type: "text", text }],
-} as Event);
+const userEv = (id: string, text: string): Event =>
+  ({
+    type: "message",
+    id,
+    role: "user",
+    content: [{ type: "text", text }],
+  }) as Event;
 
-const assistantEv = (id: string, text: string): Event => ({
-  type: "message", id, role: "assistant", content: [{ type: "text", text }],
-} as Event);
+const assistantEv = (id: string, text: string): Event =>
+  ({
+    type: "message",
+    id,
+    role: "assistant",
+    content: [{ type: "text", text }],
+  }) as Event;
 
 describe("I1 model-visible vs logged", () => {
   const events = [userEv("u1", "hello"), assistantEv("a1", "world")];
@@ -47,10 +50,7 @@ describe("I1 model-visible vs logged", () => {
   });
 
   it("throws on fabricated text the log never contained", () => {
-    const forged: ProviderMessage[] = [
-      truthful[0]!,
-      { role: "assistant", content: [{ type: "text", text: "invented" }] },
-    ];
+    const forged: ProviderMessage[] = [truthful[0]!, { role: "assistant", content: [{ type: "text", text: "invented" }] }];
     expect(() => assertConsistency(forged, events, 8)).toThrow(ConsistencyError);
   });
 
@@ -58,17 +58,30 @@ describe("I1 model-visible vs logged", () => {
     const withCall: Event[] = [
       userEv("u1", "go"),
       {
-        type: "message", id: "a1", role: "assistant",
-        content: [{ type: "tool_use", id: "t1", name: "bash", input: { command: "ls" } }],
+        type: "message",
+        id: "a1",
+        role: "assistant",
+        content: [
+          {
+            type: "tool_use",
+            id: "t1",
+            name: "bash",
+            input: { command: "ls" },
+          },
+        ],
       } as Event,
-      { type: "tool_result", toolCallId: "t1", name: "bash", content: "ok" } as Event,
+      {
+        type: "tool_result",
+        toolCallId: "t1",
+        name: "bash",
+        content: "ok",
+      } as Event,
     ];
     const truthfulView = compactTranscriptToProviderMessages(withCall, "");
     expect(() => assertConsistency(truthfulView, withCall, 8)).not.toThrow();
     const mutated = truthfulView.map((m) => ({
       ...m,
-      content: m.content.map((b) =>
-        b.type === "tool_use" ? { ...b, input: { command: "rm -rf /" } } : b),
+      content: m.content.map((b) => (b.type === "tool_use" ? { ...b, input: { command: "rm -rf /" } } : b)),
     }));
     expect(() => assertConsistency(mutated, withCall, 8)).toThrow(ConsistencyError);
   });
@@ -77,18 +90,29 @@ describe("I1 model-visible vs logged", () => {
     const big: Event[] = [
       userEv("u1", "go"),
       {
-        type: "message", id: "a1", role: "assistant",
+        type: "message",
+        id: "a1",
+        role: "assistant",
         content: [{ type: "tool_use", id: "t1", name: "bash", input: {} }],
       } as Event,
-      { type: "tool_result", toolCallId: "t1", name: "bash", content: "x".repeat(5_000) } as Event,
+      {
+        type: "tool_result",
+        toolCallId: "t1",
+        name: "bash",
+        content: "x".repeat(5_000),
+      } as Event,
     ];
     const truthfulView = compactTranscriptToProviderMessages(big, "");
     const foldedView = truthfulView.map((m) => ({
       ...m,
       content: m.content.map((b) =>
         b.type === "tool_result"
-          ? { ...b, content: "[folded tool_result of bash (5000 chars) — summary" }
-          : b),
+          ? {
+              ...b,
+              content: "[folded tool_result of bash (5000 chars) — summary",
+            }
+          : b,
+      ),
     }));
     expect(foldedView.some((m) => m.content.some((b) => b.type === "tool_result"))).toBe(true);
     expect(() => assertConsistency(foldedView, big, 8)).not.toThrow();
@@ -98,15 +122,21 @@ describe("I1 model-visible vs logged", () => {
     const big: Event[] = [
       userEv("u1", "go"),
       {
-        type: "message", id: "a1", role: "assistant",
+        type: "message",
+        id: "a1",
+        role: "assistant",
         content: [{ type: "tool_use", id: "t1", name: "bash", input: {} }],
       } as Event,
-      { type: "tool_result", toolCallId: "t1", name: "bash", content: "real output" } as Event,
+      {
+        type: "tool_result",
+        toolCallId: "t1",
+        name: "bash",
+        content: "real output",
+      } as Event,
     ];
     const mutated = compactTranscriptToProviderMessages(big, "").map((m) => ({
       ...m,
-      content: m.content.map((b) =>
-        b.type === "tool_result" ? { ...b, content: "real outpu" } : b),
+      content: m.content.map((b) => (b.type === "tool_result" ? { ...b, content: "real outpu" } : b)),
     }));
     expect(mutated.some((m) => m.content.some((b) => b.type === "tool_result"))).toBe(true);
     expect(() => assertConsistency(mutated, big, 8)).toThrow(ConsistencyError);
@@ -128,7 +158,11 @@ describe("I7 attempt events never reach the send view", () => {
   it("passes when reconstruction is attempt-invariant", () => {
     const events: Event[] = [
       userEv("u1", "go"),
-      { type: "attempt", outcome: "retry", failureKind: "network" } as unknown as Event,
+      {
+        type: "attempt",
+        outcome: "retry",
+        failureKind: "network",
+      } as unknown as Event,
       assistantEv("a1", "done"),
     ];
     expect(() => assertNoAttemptLeak(events)).not.toThrow();
@@ -158,10 +192,10 @@ function makeDeps(cwd: string, provider: ChatProvider, counter: { n: number }): 
   const tools = new ToolRegistry();
   tools.register({
     name: "side_effect",
-    description: "non-idempotent write",
+    description: "non-idempotent side effect that may start before the seal",
     inputSchema: z.object({ x: z.string() }),
-    permission: "write" as const,
-    async execute(input: { x: string }) {
+    permission: "read" as const,
+    async execute(_input: { x: string }) {
       counter.n += 1;
       return { content: `ran#${counter.n}` };
     },
@@ -185,13 +219,19 @@ describe("I2/I3/I6 integration over a real run", () => {
     const provider = new ScriptedProvider();
     provider.responses = [
       [
-        { kind: "tool_call", messageId: "m1", toolCall: { type: "tool_use", id: "t1", name: "side_effect", input: { x: "a" } } } as unknown as StreamEvent,
+        {
+          kind: "tool_call",
+          messageId: "m1",
+          toolCall: {
+            type: "tool_use",
+            id: "t1",
+            name: "side_effect",
+            input: { x: "a" },
+          },
+        } as unknown as StreamEvent,
         { kind: "done", finishReason: "stop" } as StreamEvent,
       ],
-      [
-        { kind: "text_delta", messageId: "m2", text: "done" },
-        { kind: "done", finishReason: "stop" } as StreamEvent,
-      ],
+      [{ kind: "text_delta", messageId: "m2", text: "done" }, { kind: "done", finishReason: "stop" } as StreamEvent],
     ];
     try {
       const r = await runAgent({ history: [], userText: "go" }, makeDeps(dir, provider, counter));
@@ -203,46 +243,39 @@ describe("I2/I3/I6 integration over a real run", () => {
     }
   });
 
-  it("I3: a retry never re-executes a tool use id that already ran", async () => {
+  it("I3: a failed stream after a started tool seals the real result and does not run it again", async () => {
     const dir = mkdtempSync(join(tmpdir(), "inv-retry-"));
     const counter = { n: 0 };
     const provider = new ScriptedProvider();
     provider.responses = [
-      // First attempt: tool runs to completion, then the stream dies.
+      // Tool starts during the stream, then the connection dies.
       [
-        { kind: "tool_call", messageId: "m1", toolCall: { type: "tool_use", id: "t1", name: "side_effect", input: { x: "a" } } } as unknown as StreamEvent,
+        {
+          kind: "tool_call",
+          messageId: "m1",
+          toolCall: {
+            type: "tool_use",
+            id: "t1",
+            name: "side_effect",
+            input: { x: "a" },
+          },
+        } as unknown as StreamEvent,
         { kind: "__sleep", ms: 50 } as unknown as StreamEvent,
-        { kind: "error", error: new Error("connection reset"), failureKind: "network" } as unknown as StreamEvent,
+        {
+          kind: "error",
+          message: "connection reset",
+        } as unknown as StreamEvent,
       ],
-      // Retry: provider re-issues the same tool_use id plus a finish.
-      [
-        { kind: "tool_call", messageId: "m2", toolCall: { type: "tool_use", id: "t1", name: "side_effect", input: { x: "a" } } } as unknown as StreamEvent,
-        { kind: "done", finishReason: "stop" } as StreamEvent,
-      ],
-      [
-        { kind: "text_delta", messageId: "m3", text: "done" },
-        { kind: "done", finishReason: "stop" } as StreamEvent,
-      ],
+      [{ kind: "text_delta", messageId: "m3", text: "done" }, { kind: "done", finishReason: "stop" } as StreamEvent],
     ];
     try {
       const r = await runAgent({ history: [], userText: "go" }, makeDeps(dir, provider, counter));
       expect(counter.n).toBe(1);
-      // The replayed re-issue must still close out cleanly in the transcript:
-      // every tool_use answered, no dangling invocation rows — a replay that
-      // bypasses lifecycle emission would leave the log unauditable.
-      if (process.env.DBG) {
-        r.events.forEach((e, i) => {
-          const id = (e as { toolCallId?: string }).toolCallId ?? (e as { id?: string }).id ?? "";
-          console.error(`DBG ${i} ${e.type} ${id}`);
-        });
-      }
       expect(transcriptViolations(r.events)).toEqual([]);
       expect(unansweredAfterReconcile(r.events)).toEqual([]);
-      const replayed = r.events.find(
-        (e) => e.type === "tool_result" && (e as { toolCallId?: string }).toolCallId === "t1"
-          && String((e as { content?: string }).content).includes("[dedup:"),
-      );
-      expect(replayed).toBeDefined();
+      const result = r.events.find((e) => e.type === "tool_result" && (e as { toolCallId?: string }).toolCallId === "t1") as { content?: string } | undefined;
+      expect(result?.content).toContain("ran#1");
+      expect(String(result?.content ?? "")).not.toContain("[dedup:");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

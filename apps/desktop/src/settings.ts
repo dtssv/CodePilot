@@ -23,7 +23,7 @@ export function loadSettings(file: string): DesktopSettings {
       return out;
     }
   } catch {
- /* missing or corrupt: start fresh */
+    /* missing or corrupt: start fresh */
   }
   return {};
 }

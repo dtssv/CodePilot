@@ -1,0 +1,207 @@
+{
+  "name": "@codepilot/session",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Session orchestration: state ownership, lifecycle, prompts, compaction, persistence bindings.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./autoResume.js": {
+      "source": "./src/autoResume.ts",
+      "types": "./dist/autoResume.d.ts",
+      "import": "./dist/autoResume.js"
+    },
+    "./browserHostRegistry.js": {
+      "source": "./src/browserHostRegistry.ts",
+      "types": "./dist/browserHostRegistry.d.ts",
+      "import": "./dist/browserHostRegistry.js"
+    },
+    "./browserLoginState.js": {
+      "source": "./src/browserLoginState.ts",
+      "types": "./dist/browserLoginState.d.ts",
+      "import": "./dist/browserLoginState.js"
+    },
+    "./compaction/run.js": {
+      "source": "./src/compaction/run.ts",
+      "types": "./dist/compaction/run.d.ts",
+      "import": "./dist/compaction/run.js"
+    },
+    "./compaction/types.js": {
+      "source": "./src/compaction/types.ts",
+      "types": "./dist/compaction/types.d.ts",
+      "import": "./dist/compaction/types.js"
+    },
+    "./compactionBind.js": {
+      "source": "./src/compactionBind.ts",
+      "types": "./dist/compactionBind.d.ts",
+      "import": "./dist/compactionBind.js"
+    },
+    "./compactionMeasure.js": {
+      "source": "./src/compactionMeasure.ts",
+      "types": "./dist/compactionMeasure.d.ts",
+      "import": "./dist/compactionMeasure.js"
+    },
+    "./compactionState.js": {
+      "source": "./src/compactionState.ts",
+      "types": "./dist/compactionState.d.ts",
+      "import": "./dist/compactionState.js"
+    },
+    "./detachedRunner.js": {
+      "source": "./src/detachedRunner.ts",
+      "types": "./dist/detachedRunner.d.ts",
+      "import": "./dist/detachedRunner.js"
+    },
+    "./inboxState.js": {
+      "source": "./src/inboxState.ts",
+      "types": "./dist/inboxState.d.ts",
+      "import": "./dist/inboxState.js"
+    },
+    "./interfaces.js": {
+      "source": "./src/interfaces.ts",
+      "types": "./dist/interfaces.d.ts",
+      "import": "./dist/interfaces.js"
+    },
+    "./invocationLedger.js": {
+      "source": "./src/invocationLedger.ts",
+      "types": "./dist/invocationLedger.d.ts",
+      "import": "./dist/invocationLedger.js"
+    },
+    "./mcp/sessionBind.js": {
+      "source": "./src/mcp/sessionBind.ts",
+      "types": "./dist/mcp/sessionBind.d.ts",
+      "import": "./dist/mcp/sessionBind.js"
+    },
+    "./promptImages.js": {
+      "source": "./src/promptImages.ts",
+      "types": "./dist/promptImages.d.ts",
+      "import": "./dist/promptImages.js"
+    },
+    "./session.js": {
+      "source": "./src/session.ts",
+      "types": "./dist/session.d.ts",
+      "import": "./dist/session.js"
+    },
+    "./sessionBuiltins.js": {
+      "source": "./src/sessionBuiltins.ts",
+      "types": "./dist/sessionBuiltins.d.ts",
+      "import": "./dist/sessionBuiltins.js"
+    },
+    "./sessionClaims.js": {
+      "source": "./src/sessionClaims.ts",
+      "types": "./dist/sessionClaims.d.ts",
+      "import": "./dist/sessionClaims.js"
+    },
+    "./sessionCompaction.js": {
+      "source": "./src/sessionCompaction.ts",
+      "types": "./dist/sessionCompaction.d.ts",
+      "import": "./dist/sessionCompaction.js"
+    },
+    "./sessionDomains.js": {
+      "source": "./src/sessionDomains.ts",
+      "types": "./dist/sessionDomains.d.ts",
+      "import": "./dist/sessionDomains.js"
+    },
+    "./sessionFactory.js": {
+      "source": "./src/sessionFactory.ts",
+      "types": "./dist/sessionFactory.d.ts",
+      "import": "./dist/sessionFactory.js"
+    },
+    "./sessionInbox.js": {
+      "source": "./src/sessionInbox.ts",
+      "types": "./dist/sessionInbox.d.ts",
+      "import": "./dist/sessionInbox.js"
+    },
+    "./sessionRehydrate.js": {
+      "source": "./src/sessionRehydrate.ts",
+      "types": "./dist/sessionRehydrate.d.ts",
+      "import": "./dist/sessionRehydrate.js"
+    },
+    "./sessionReload.js": {
+      "source": "./src/sessionReload.ts",
+      "types": "./dist/sessionReload.d.ts",
+      "import": "./dist/sessionReload.js"
+    },
+    "./sessionSteer.js": {
+      "source": "./src/sessionSteer.ts",
+      "types": "./dist/sessionSteer.d.ts",
+      "import": "./dist/sessionSteer.js"
+    },
+    "./sessionUtils.js": {
+      "source": "./src/sessionUtils.ts",
+      "types": "./dist/sessionUtils.d.ts",
+      "import": "./dist/sessionUtils.js"
+    },
+    "./skillPathTrigger.js": {
+      "source": "./src/skillPathTrigger.ts",
+      "types": "./dist/skillPathTrigger.d.ts",
+      "import": "./dist/skillPathTrigger.js"
+    },
+    "./subagent/subagent.js": {
+      "source": "./src/subagent/subagent.ts",
+      "types": "./dist/subagent/subagent.d.ts",
+      "import": "./dist/subagent/subagent.js"
+    },
+    "./systemNotices.js": {
+      "source": "./src/systemNotices.ts",
+      "types": "./dist/systemNotices.d.ts",
+      "import": "./dist/systemNotices.js"
+    },
+    "./usageState.js": {
+      "source": "./src/usageState.ts",
+      "types": "./dist/usageState.d.ts",
+      "import": "./dist/usageState.js"
+    },
+    "./userBash.js": {
+      "source": "./src/userBash.ts",
+      "types": "./dist/userBash.d.ts",
+      "import": "./dist/userBash.js"
+    },
+    "./package.json": "./package.json",
+    "./tools/index.js": {
+      "source": "./src/tools/index.ts",
+      "types": "./dist/tools/index.d.ts",
+      "import": "./dist/tools/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@codepilot/agentloop": "workspace:*",
+    "@codepilot/browser": "workspace:*",
+    "@codepilot/config": "workspace:*",
+    "@codepilot/context": "workspace:*",
+    "@codepilot/contracts": "workspace:*",
+    "@codepilot/hooks": "workspace:*",
+    "@codepilot/kernel": "workspace:*",
+    "@codepilot/mcp": "workspace:*",
+    "@codepilot/memory": "workspace:*",
+    "@codepilot/permissions": "workspace:*",
+    "@codepilot/platform": "workspace:*",
+    "@codepilot/plugins": "workspace:*",
+    "@codepilot/providers": "workspace:*",
+    "@codepilot/sandbox": "workspace:*",
+    "@codepilot/session-store": "workspace:*",
+    "@codepilot/skills": "workspace:*",
+    "@codepilot/subagent": "workspace:*",
+    "@codepilot/system-prompt": "workspace:*",
+    "@codepilot/telemetry": "workspace:*",
+    "@codepilot/tools": "workspace:*",
+    "@codepilot/trust": "workspace:*",
+    "@codepilot/workspace": "workspace:*"
+  },
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "zod": "^3.23.8"
+  }
+}

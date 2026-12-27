@@ -9,12 +9,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 
 import WebSocket from "ws";
-import {
-  discoverOrSpawnDaemon,
-  serveInfoWsUrl,
-  splitDaemonArgs,
-  type ServeInfo,
-} from "@codepilot/protocol/engine-connect";
+import { discoverOrSpawnDaemon, serveInfoWsUrl, splitDaemonArgs, type ServeInfo } from "@codepilot/protocol/engine-connect";
 
 import type { CodepilotSettings } from "./config.js";
 import type { Event, UsageInfo } from "./types.js";
@@ -33,6 +28,7 @@ export declare interface Engine {
 
 export type Spawner = typeof spawn;
 
+// biome-ignore lint/suspicious/noUnsafeDeclarationMerging: typed EventEmitter overloads merge into the Engine class
 export class Engine extends EventEmitter {
   private proc: ChildProcessWithoutNullStreams | null = null;
   private ws: WebSocket | null = null;
@@ -47,18 +43,12 @@ export class Engine extends EventEmitter {
   // each side only resolves ids it generated. Response lines are broadcast to
   // both; the one that didn't issue the id simply ignores it.
   private hostReqSeq = 0;
-  private readonly hostPending = new Map<
-    string,
-    { resolve: (v: unknown) => void; reject: (e: Error) => void }
-  >();
+  private readonly hostPending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
 
   // Server→client requests the extension host answers itself (not the webview,
   // which has no `vscode` API). Keyed by method name. The handler returns the
   // JSON-RPC `result`; the line is answered here and NOT relayed to the webview.
-  private readonly reverseHandlers = new Map<
-    string,
-    (params: unknown) => Promise<unknown>
-  >();
+  private readonly reverseHandlers = new Map<string, (params: unknown) => Promise<unknown>>();
 
   constructor(
     private readonly settings: () => CodepilotSettings,
@@ -78,11 +68,7 @@ export class Engine extends EventEmitter {
    * Rejects if the engine is not running, on timeout, or on peer error. `signal`
    * abandons the wait — it does not cancel on the server.
    */
-  request<R = unknown>(
-    method: string,
-    params: unknown,
-    opts?: { timeoutMs?: number; signal?: AbortSignal },
-  ): Promise<R> {
+  request<R = unknown>(method: string, params: unknown, opts?: { timeoutMs?: number; signal?: AbortSignal }): Promise<R> {
     const id = `vsc-host-${++this.hostReqSeq}`;
     const line = JSON.stringify({ jsonrpc: "2.0", id, method, params });
     return new Promise<R>((resolve, reject) => {
@@ -96,10 +82,7 @@ export class Engine extends EventEmitter {
         fn();
       };
       const onAbort = (): void => done(() => reject(new Error("aborted")));
-      const timer = setTimeout(
-        () => done(() => reject(new Error(`request ${method} timed out`))),
-        opts?.timeoutMs ?? 10_000,
-      );
+      const timer = setTimeout(() => done(() => reject(new Error(`request ${method} timed out`))), opts?.timeoutMs ?? 10_000);
       if (opts?.signal) {
         if (opts.signal.aborted) {
           clearTimeout(timer);
@@ -151,8 +134,7 @@ export class Engine extends EventEmitter {
         this.emit("line", line);
         return;
       }
-      const handler =
-        typeof msg.method === "string" ? this.reverseHandlers.get(msg.method) : undefined;
+      const handler = typeof msg.method === "string" ? this.reverseHandlers.get(msg.method) : undefined;
       if (handler && msg.id !== undefined) {
         const id = msg.id;
         void handler(msg.params)
@@ -169,7 +151,10 @@ export class Engine extends EventEmitter {
                 JSON.stringify({
                   jsonrpc: "2.0",
                   id,
-                  error: { code: -32603, message: err instanceof Error ? err.message : String(err) },
+                  error: {
+                    code: -32603,
+                    message: err instanceof Error ? err.message : String(err),
+                  },
                 }),
               );
             } catch {
@@ -283,9 +268,7 @@ export class Engine extends EventEmitter {
       this.emit("exit", detail);
     };
     proc.on("error", (err) => done(`could not start \`${cmd}\`: ${err.message}`));
-    proc.on("exit", (code, signal) =>
-      done(`engine exited (code=${code ?? "?"}${signal ? `, ${signal}` : ""})`),
-    );
+    proc.on("exit", (code, signal) => done(`engine exited (code=${code ?? "?"}${signal ? `, ${signal}` : ""})`));
   }
 
   private async startShared(): Promise<void> {
@@ -299,7 +282,13 @@ export class Engine extends EventEmitter {
       // explicitly configured cliPath is pinned as the only candidate.
       const explicitCli = Boolean(s.cliPath && s.cliPath.trim());
       const candidates = explicitCli
-        ? [{ command: cmd, prefixArgs: splitDaemonArgs(args).prefixArgs, label: "configured-cli" }]
+        ? [
+            {
+              command: cmd,
+              prefixArgs: splitDaemonArgs(args).prefixArgs,
+              label: "configured-cli",
+            },
+          ]
         : undefined;
       // Orphan spawn via protocol — daemon is never a long-lived child of the
       // extension host (avoids VS Code "running in background" on quit).
@@ -322,7 +311,8 @@ export class Engine extends EventEmitter {
   private attachWs(info: ServeInfo, gen: number): Promise<void> {
     const url = serveInfoWsUrl(info);
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(url);
+      const originHost = new URL(url.replace(/^ws/, "http"));
+      const ws = new WebSocket(url, { origin: `http://${originHost.host}` });
       this.ws = ws;
       ws.on("open", () => {
         if (gen !== this.generation) {
@@ -374,15 +364,9 @@ export class Engine extends EventEmitter {
   }
 }
 
-export function resolveLaunchCommand(
-  s: CodepilotSettings,
-  bundledCliPath?: string,
-  mode: "stdio" | "shared" = "stdio",
-): { cmd: string; args: string[] } {
+export function resolveLaunchCommand(s: CodepilotSettings, bundledCliPath?: string, mode: "stdio" | "shared" = "stdio"): { cmd: string; args: string[] } {
   const daemonArgs = mode === "shared" ? ["serve", "--daemon", "--port", "18765"] : ["serve"];
-  const cli =
-    (s.cliPath && s.cliPath.trim()) ||
-    (bundledCliPath && existsSync(bundledCliPath) ? bundledCliPath : "");
+  const cli = (s.cliPath && s.cliPath.trim()) || (bundledCliPath && existsSync(bundledCliPath) ? bundledCliPath : "");
   if (cli) {
     return { cmd: s.nodePath || "node", args: [cli, ...daemonArgs] };
   }
@@ -428,4 +412,3 @@ export function tapServerLine(line: string, handlers: TapHandlers): void {
     if (p?.usage) handlers.onUsage?.(p.usage);
   }
 }
-

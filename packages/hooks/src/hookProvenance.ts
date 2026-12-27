@@ -4,12 +4,6 @@
 
 import type { HookEntryConfig } from "@codepilot/contracts/hooks.js";
 
-export function withRuntimeHookProvenance(
-  entries: readonly HookEntryConfig[] | undefined,
-): HookEntryConfig[] {
-  return (entries ?? []).map((entry) =>
-    entry.provenance
-      ? { ...entry }
-      : { ...entry, provenance: { kind: "runtime" as const } },
-  );
+export function withRuntimeHookProvenance(entries: readonly HookEntryConfig[] | undefined): HookEntryConfig[] {
+  return (entries ?? []).map((entry) => (entry.provenance ? { ...entry } : { ...entry, provenance: { kind: "runtime" as const } }));
 }

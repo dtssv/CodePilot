@@ -195,7 +195,7 @@ export function isPreapprovedHost(hostname: string, pathname = "/"): boolean {
   if (prefixes) {
     for (const p of prefixes) {
       // Segment boundary: "/docs" must not match "/docs-evil".
-      if (pathname === p || pathname.startsWith(p + "/")) return true;
+      if (pathname === p || pathname.startsWith(`${p}/`)) return true;
     }
   }
   return false;
@@ -219,7 +219,7 @@ export function hostMatchesDomainPattern(host: string, pattern: string): boolean
   if (!h || !p) return false;
   if (p.startsWith("*.")) {
     const base = p.slice(2);
-    return base.length > 0 && h.endsWith("." + base);
+    return base.length > 0 && h.endsWith(`.${base}`);
   }
   return h === p;
 }
@@ -234,17 +234,16 @@ const DOMAIN_RULE_RE = /^([A-Za-z0-9_*-]+)\(\s*domain:([^)\s]+)\s*\)$/;
 function toolNameMatches(pattern: string, toolName: string): boolean {
   if (pattern === toolName) return true;
   if (!pattern.includes("*")) return false;
-  const re = "^" + pattern.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$";
+  const re = `^${pattern
+    .split("*")
+    .map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+    .join(".*")}$`;
   return new RegExp(re).test(toolName);
 }
 
 /** First `<tool>(domain:<pattern>)` rule whose tool part matches `toolName`
  * and whose pattern covers `host`; null when none (or no host). */
-export function firstDomainRuleMatch(
-  rules: readonly string[],
-  toolName: string,
-  host: string | undefined,
-): string | null {
+export function firstDomainRuleMatch(rules: readonly string[], toolName: string, host: string | undefined): string | null {
   if (!host) return null;
   for (const rule of rules) {
     const m = DOMAIN_RULE_RE.exec(rule.trim());
@@ -257,11 +256,7 @@ export function firstDomainRuleMatch(
 
 /** Deny / ask semantics for a multi-host call (e.g. a search with fallback
  * providers): a rule covering ANY contacted host decides. */
-export function firstDomainRuleMatchAnyHost(
-  rules: readonly string[],
-  toolName: string,
-  hosts: readonly string[],
-): string | null {
+export function firstDomainRuleMatchAnyHost(rules: readonly string[], toolName: string, hosts: readonly string[]): string | null {
   for (const host of hosts) {
     const hit = firstDomainRuleMatch(rules, toolName, host);
     if (hit) return hit;
@@ -272,15 +267,8 @@ export function firstDomainRuleMatchAnyHost(
 /** Allow semantics for a multi-host call: EVERY contacted host must be covered
  * by a domain rule — one uncovered host means the call still asks, so a grant
  * for the primary provider can never vouch for its fallbacks. */
-export function allHostsCoveredByDomainRules(
-  rules: readonly string[],
-  toolName: string,
-  hosts: readonly string[],
-): boolean {
-  return (
-    hosts.length > 0 &&
-    hosts.every((host) => firstDomainRuleMatch(rules, toolName, host) !== null)
-  );
+export function allHostsCoveredByDomainRules(rules: readonly string[], toolName: string, hosts: readonly string[]): boolean {
+  return hosts.length > 0 && hosts.every((host) => firstDomainRuleMatch(rules, toolName, host) !== null);
 }
 
 /** Host of an http(s) URL, or undefined. */
@@ -310,8 +298,8 @@ function isExplicitFullNetwork(net: SandboxConfig["network"] | undefined): boole
  * - Otherwise `"ask"` (domain approval).
  */
 export function resolveNetworkApproval(config?: {
-  permissions?: Pick<PermissionRules, "network">;
-  sandbox?: Pick<SandboxConfig, "network">;
+  permissions?: Pick<PermissionRules, "network"> | undefined;
+  sandbox?: Pick<SandboxConfig, "network"> | undefined;
 }): NetworkApproval {
   const explicit = config?.permissions?.network;
   if (explicit === "ask" || explicit === "full") return explicit;

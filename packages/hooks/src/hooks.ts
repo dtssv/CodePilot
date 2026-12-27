@@ -6,7 +6,12 @@
 // hookRunner (execution mechanics), hooks-handlers (handler dispatch),
 // hooks-trust (hash trust store). This facade keeps `from "./hooks.js"` stable.
 
-export { bindScriptContent, hashCommand, trustSubject, HookTrustStore } from "./hooks-trust.js";
+export {
+  bindScriptContent,
+  hashCommand,
+  trustSubject,
+  HookTrustStore,
+} from "./hooksTrust.js";
 export {
   interpretDecision,
   extractJson,
@@ -17,12 +22,12 @@ export {
   runMcpToolHook,
   runPromptHook,
   runAgentHook,
-} from "./hooks-handlers.js";
+} from "./hooksHandlers.js";
 export type {
   HookDecision,
   HookRawResult,
   HookResolvers,
-} from "./hooks-handlers.js";
+} from "./hooksHandlers.js";
 export {
   ALL_HOOK_EVENTS,
   DEFAULT_MATCH_FIELD,

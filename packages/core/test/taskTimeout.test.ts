@@ -18,9 +18,13 @@ function hangingRunner() {
         specs.push(spec);
         aborts.push(false);
         const index = aborts.length - 1;
-        spec.signal?.addEventListener("abort", () => {
-          aborts[index] = true;
-        }, { once: true });
+        spec.signal?.addEventListener(
+          "abort",
+          () => {
+            aborts[index] = true;
+          },
+          { once: true },
+        );
         return new Promise<SubagentRunResult>(() => {});
       },
     },
@@ -39,8 +43,8 @@ function ctx() {
 afterEach(() => {
   taskTool.subagentTimeoutMs = undefined;
   taskTool.runner = undefined;
-  taskTool._sem = undefined;
-  taskTool._spawned = 0;
+  taskTool.admission = undefined;
+
   taskTool._runSeq = 0;
 });
 
@@ -48,8 +52,8 @@ describe("task sub-agent timeout cancellation", () => {
   it("aborts the child signal when an awaited sub-agent exceeds its time budget", async () => {
     const mock = hangingRunner();
     taskTool.runner = mock.runner;
-    taskTool._sem = undefined;
-    taskTool._spawned = 0;
+    taskTool.admission = undefined;
+
     taskTool._runSeq = 0;
     taskTool.subagentTimeoutMs = 15;
 

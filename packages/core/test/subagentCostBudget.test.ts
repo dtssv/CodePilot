@@ -8,9 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 
-import { createSubagentRunner } from "../src/subagent/subagent.js";
+import { createSubagentRunner } from "@codepilot/session/subagent/subagent.js";
 import { createCostLedger, createTreeCostLedger, subagentCostBudget } from "@codepilot/subagent/subagentCostLedger.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import { taskTool } from "@codepilot/subagent/task.js";
 import type { CodepilotConfig } from "../src/types.js";
 
@@ -29,9 +29,7 @@ function usageChunk(): object {
   };
 }
 
-async function fakeOpenAi(
-  decide: (call: number) => "tool" | "final",
-): Promise<{ server: Server; url: string; calls: () => number }> {
+async function fakeOpenAi(decide: (call: number) => "tool" | "final"): Promise<{ server: Server; url: string; calls: () => number }> {
   let call = 0;
   const server = createServer((req, res) => {
     let body = "";
@@ -41,35 +39,45 @@ async function fakeOpenAi(
       res.writeHead(200, { "Content-Type": "text/event-stream" });
       if (decide(call) === "tool") {
         res.end(
-          sse({
-            id: "tool",
-            object: "chat.completion.chunk",
-            choices: [{
-              index: 0,
-              delta: {
-                role: "assistant",
-                tool_calls: [{
+          `${
+            sse({
+              id: "tool",
+              object: "chat.completion.chunk",
+              choices: [
+                {
                   index: 0,
-                  id: `tc_${call}`,
-                  type: "function",
-                  function: { name: "probe_noop", arguments: "{}" },
-                }],
-              },
-              finish_reason: "tool_calls",
-            }],
-          }) + sse(usageChunk()) + "data: [DONE]\n\n",
+                  delta: {
+                    role: "assistant",
+                    tool_calls: [
+                      {
+                        index: 0,
+                        id: `tc_${call}`,
+                        type: "function",
+                        function: { name: "probe_noop", arguments: "{}" },
+                      },
+                    ],
+                  },
+                  finish_reason: "tool_calls",
+                },
+              ],
+            }) + sse(usageChunk())
+          }data: [DONE]\n\n`,
         );
       } else {
         res.end(
-          sse({
-            id: "final",
-            object: "chat.completion.chunk",
-            choices: [{
-              index: 0,
-              delta: { role: "assistant", content: "### Findings\ndone" },
-              finish_reason: "stop",
-            }],
-          }) + sse(usageChunk()) + "data: [DONE]\n\n",
+          `${
+            sse({
+              id: "final",
+              object: "chat.completion.chunk",
+              choices: [
+                {
+                  index: 0,
+                  delta: { role: "assistant", content: "### Findings\ndone" },
+                  finish_reason: "stop",
+                },
+              ],
+            }) + sse(usageChunk())
+          }data: [DONE]\n\n`,
         );
       }
     });
@@ -122,15 +130,22 @@ describe("sub-agent cost budget", () => {
     const fake = await fakeOpenAi(() => "tool");
     servers.push(fake.server);
     const runner = createSubagentRunner({
-
-      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
+      buildSystemPrompt: async () => ({
+        staticPrefix: "",
+        dynamicSuffix: "",
+        full: "",
+      }),
       cwd: dir,
       config: configFor(fake.url, { subagentMaxCostUSD: 2 }),
       model: "claude-sonnet-4.5",
       projectStateDir: () => dir,
       buildToolRegistry: () => probeRegistry(),
     });
-    const result = await runner.run({ objective: "loop forever", cwd: dir, ownerId: "sub_cost" });
+    const result = await runner.run({
+      objective: "loop forever",
+      cwd: dir,
+      ownerId: "sub_cost",
+    });
     expect(result.ok).toBe(false);
     expect(result.conclusion).toContain("cost budget exceeded");
     expect(result.conclusion).toContain("$2");
@@ -141,14 +156,17 @@ describe("sub-agent cost budget", () => {
   it("a shared tree ceiling aborts a later run once the pool is exhausted", async () => {
     const dir = mkdtempSync(join(tempHome, "subtreecost-"));
     dirs.push(dir);
- // tree ceiling $4: run 1 (3 roundtrips ≈ $3.15) completes under it, then
- // run 2 (unbounded loop) trips the pool after its first roundtrip or two.
+    // tree ceiling $4: run 1 (3 roundtrips ≈ $3.15) completes under it, then
+    // run 2 (unbounded loop) trips the pool after its first roundtrip or two.
     const tree = createTreeCostLedger(4);
     const fake = await fakeOpenAi((call) => (call > 2 ? "final" : "tool"));
     servers.push(fake.server);
     const runner = createSubagentRunner({
-
-      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
+      buildSystemPrompt: async () => ({
+        staticPrefix: "",
+        dynamicSuffix: "",
+        full: "",
+      }),
       cwd: dir,
       config: configFor(fake.url),
       model: "claude-sonnet-4.5",
@@ -156,7 +174,11 @@ describe("sub-agent cost budget", () => {
       buildToolRegistry: () => probeRegistry(),
       treeCostLedger: tree,
     });
-    const first = await runner.run({ objective: "short task", cwd: dir, ownerId: "sub_tree_a" });
+    const first = await runner.run({
+      objective: "short task",
+      cwd: dir,
+      ownerId: "sub_tree_a",
+    });
     expect(first.ok).toBe(true);
     expect(tree.usd).toBeGreaterThan(2);
     expect(tree.exceeded).toBe(false);
@@ -164,8 +186,11 @@ describe("sub-agent cost budget", () => {
     const fakeLoop = await fakeOpenAi(() => "tool");
     servers.push(fakeLoop.server);
     const runner2 = createSubagentRunner({
-
-      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
+      buildSystemPrompt: async () => ({
+        staticPrefix: "",
+        dynamicSuffix: "",
+        full: "",
+      }),
       cwd: dir,
       config: configFor(fakeLoop.url),
       model: "claude-sonnet-4.5",
@@ -173,12 +198,16 @@ describe("sub-agent cost budget", () => {
       buildToolRegistry: () => probeRegistry(),
       treeCostLedger: tree,
     });
-    const second = await runner2.run({ objective: "loop forever", cwd: dir, ownerId: "sub_tree_b" });
+    const second = await runner2.run({
+      objective: "loop forever",
+      cwd: dir,
+      ownerId: "sub_tree_b",
+    });
     expect(second.ok).toBe(false);
     expect(second.conclusion).toContain("subagentTreeMaxCostUSD");
     expect(second.conclusion).toContain("cost budget exceeded");
     expect(tree.exceeded).toBe(true);
- // the pool stopped the loop almost immediately — nowhere near uncapped
+    // the pool stopped the loop almost immediately — nowhere near uncapped
     expect(fakeLoop.calls()).toBeLessThan(6);
   }, 20_000);
 
@@ -191,8 +220,11 @@ describe("sub-agent cost budget", () => {
     const fake = await fakeOpenAi(() => "tool");
     servers.push(fake.server);
     const runner = createSubagentRunner({
-
-      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
+      buildSystemPrompt: async () => ({
+        staticPrefix: "",
+        dynamicSuffix: "",
+        full: "",
+      }),
       cwd: dir,
       config: configFor(fake.url),
       model: "claude-sonnet-4.5",
@@ -200,7 +232,11 @@ describe("sub-agent cost budget", () => {
       buildToolRegistry: () => probeRegistry(),
       treeCostLedger: tree,
     });
-    const result = await runner.run({ objective: "anything", cwd: dir, ownerId: "sub_tree_pre" });
+    const result = await runner.run({
+      objective: "anything",
+      cwd: dir,
+      ownerId: "sub_tree_pre",
+    });
     expect(result.ok).toBe(false);
     expect(result.conclusion).toContain("Refused");
     expect(result.conclusion).toContain("subagentTreeMaxCostUSD");
@@ -210,11 +246,11 @@ describe("sub-agent cost budget", () => {
   it("a nested spawn inside a run draws from the same tree pool", async () => {
     const dir = mkdtempSync(join(tempHome, "subnested-"));
     dirs.push(dir);
- // Scripted sequence over one shared fake server: the parent's first turn
- // dispatches task, the child runs two probe rounds and finishes, then the
- // parent finishes. Every roundtrip reports the same usage chunk (~$1.05 at
- // sonnet prices), so pool total must equal all five roundtrips — parent-only
- // accounting would stop at two.
+    // Scripted sequence over one shared fake server: the parent's first turn
+    // dispatches task, the child runs two probe rounds and finishes, then the
+    // parent finishes. Every roundtrip reports the same usage chunk (~$1.05 at
+    // sonnet prices), so pool total must equal all five roundtrips — parent-only
+    // accounting would stop at two.
     const server = createServer((req, res) => {
       let body = "";
       req.on("data", (c) => (body += c));
@@ -224,55 +260,76 @@ describe("sub-agent cost budget", () => {
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         if (call === 1) {
           res.end(
-            sse({
-              id: "tool",
-              object: "chat.completion.chunk",
-              choices: [{
-                index: 0,
-                delta: {
-                  role: "assistant",
-                  tool_calls: [{
+            `${
+              sse({
+                id: "tool",
+                object: "chat.completion.chunk",
+                choices: [
+                  {
                     index: 0,
-                    id: "tc_task",
-                    type: "function",
-                    function: { name: "task", arguments: JSON.stringify({ objective: "child work" }) },
-                  }],
-                },
-                finish_reason: "tool_calls",
-              }],
-            }) + sse(usageChunk()) + "data: [DONE]\n\n",
+                    delta: {
+                      role: "assistant",
+                      tool_calls: [
+                        {
+                          index: 0,
+                          id: "tc_task",
+                          type: "function",
+                          function: {
+                            name: "task",
+                            arguments: JSON.stringify({
+                              objective: "child work",
+                            }),
+                          },
+                        },
+                      ],
+                    },
+                    finish_reason: "tool_calls",
+                  },
+                ],
+              }) + sse(usageChunk())
+            }data: [DONE]\n\n`,
           );
         } else if (call <= 3) {
           res.end(
-            sse({
-              id: "tool",
-              object: "chat.completion.chunk",
-              choices: [{
-                index: 0,
-                delta: {
-                  role: "assistant",
-                  tool_calls: [{
+            `${
+              sse({
+                id: "tool",
+                object: "chat.completion.chunk",
+                choices: [
+                  {
                     index: 0,
-                    id: `tc_${call}`,
-                    type: "function",
-                    function: { name: "probe_noop", arguments: "{}" },
-                  }],
-                },
-                finish_reason: "tool_calls",
-              }],
-            }) + sse(usageChunk()) + "data: [DONE]\n\n",
+                    delta: {
+                      role: "assistant",
+                      tool_calls: [
+                        {
+                          index: 0,
+                          id: `tc_${call}`,
+                          type: "function",
+                          function: { name: "probe_noop", arguments: "{}" },
+                        },
+                      ],
+                    },
+                    finish_reason: "tool_calls",
+                  },
+                ],
+              }) + sse(usageChunk())
+            }data: [DONE]\n\n`,
           );
         } else {
           res.end(
-            sse({
-              id: "final",
-              object: "chat.completion.chunk",
-              choices: [{
-                index: 0,
-                delta: { role: "assistant", content: "### Findings\ndone" },
-                finish_reason: "stop",
-              }],
-            }) + sse(usageChunk()) + "data: [DONE]\n\n",
+            `${
+              sse({
+                id: "final",
+                object: "chat.completion.chunk",
+                choices: [
+                  {
+                    index: 0,
+                    delta: { role: "assistant", content: "### Findings\ndone" },
+                    finish_reason: "stop",
+                  },
+                ],
+              }) + sse(usageChunk())
+            }data: [DONE]\n\n`,
           );
         }
       });
@@ -291,8 +348,11 @@ describe("sub-agent cost budget", () => {
       return r;
     };
     const runner = createSubagentRunner({
-
-      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
+      buildSystemPrompt: async () => ({
+        staticPrefix: "",
+        dynamicSuffix: "",
+        full: "",
+      }),
       cwd: dir,
       config: configFor(url),
       model: "claude-sonnet-4.5",
@@ -303,10 +363,14 @@ describe("sub-agent cost budget", () => {
     const prevRunner = (taskTool as { runner?: unknown }).runner;
     (taskTool as { runner?: unknown }).runner = runner;
     try {
-      const result = await runner.run({ objective: "parent work", cwd: dir, ownerId: "sub_nested_parent" });
+      const result = await runner.run({
+        objective: "parent work",
+        cwd: dir,
+        ownerId: "sub_nested_parent",
+      });
       expect(result.ok).toBe(true);
- // five roundtrips at $1.05: parent 2 (task dispatch + final), child 3.
- // Without propagation the pool would hold only the parent's $2.10.
+      // five roundtrips at $1.05: parent 2 (task dispatch + final), child 3.
+      // Without propagation the pool would hold only the parent's $2.10.
       expect(tree.usd).toBeCloseTo(5.25, 2);
     } finally {
       (taskTool as { runner?: unknown }).runner = prevRunner;
@@ -381,8 +445,11 @@ describe("sub-agent cost budget", () => {
     const fake = await fakeOpenAi(() => "tool");
     servers.push(fake.server);
     const runner = createSubagentRunner({
-
-      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
+      buildSystemPrompt: async () => ({
+        staticPrefix: "",
+        dynamicSuffix: "",
+        full: "",
+      }),
       cwd: dir,
       config: configFor(fake.url),
       model: "claude-sonnet-4.5",
@@ -390,7 +457,11 @@ describe("sub-agent cost budget", () => {
       buildToolRegistry: () => probeRegistry(),
       treeCostLedger: tree,
     });
-    const result = await runner.run({ objective: "loop forever", cwd: dir, ownerId: "sub_tree_only" });
+    const result = await runner.run({
+      objective: "loop forever",
+      cwd: dir,
+      ownerId: "sub_tree_only",
+    });
     expect(result.ok).toBe(false);
     expect(result.conclusion).toContain("subagentTreeMaxCostUSD");
     expect(result.conclusion).not.toContain("subagentMaxCostUSD ceiling");
@@ -402,15 +473,22 @@ describe("sub-agent cost budget", () => {
     const fake = await fakeOpenAi((call) => (call > 2 ? "final" : "tool"));
     servers.push(fake.server);
     const runner = createSubagentRunner({
-
-      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
+      buildSystemPrompt: async () => ({
+        staticPrefix: "",
+        dynamicSuffix: "",
+        full: "",
+      }),
       cwd: dir,
       config: configFor(fake.url),
       model: "claude-sonnet-4.5",
       projectStateDir: () => dir,
       buildToolRegistry: () => probeRegistry(),
     });
-    const result = await runner.run({ objective: "short task", cwd: dir, ownerId: "sub_uncapped" });
+    const result = await runner.run({
+      objective: "short task",
+      cwd: dir,
+      ownerId: "sub_uncapped",
+    });
     expect(result.ok).toBe(true);
     expect(result.conclusion).not.toContain("cost budget exceeded");
   }, 15_000);
@@ -421,15 +499,22 @@ describe("sub-agent cost budget", () => {
     const fake = await fakeOpenAi((call) => (call > 2 ? "final" : "tool"));
     servers.push(fake.server);
     const runner = createSubagentRunner({
-
-      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
+      buildSystemPrompt: async () => ({
+        staticPrefix: "",
+        dynamicSuffix: "",
+        full: "",
+      }),
       cwd: dir,
       config: configFor(fake.url, { subagentMaxCostUSD: 500 }),
       model: "claude-sonnet-4.5",
       projectStateDir: () => dir,
       buildToolRegistry: () => probeRegistry(),
     });
-    const result = await runner.run({ objective: "short task", cwd: dir, ownerId: "sub_bigbudget" });
+    const result = await runner.run({
+      objective: "short task",
+      cwd: dir,
+      ownerId: "sub_bigbudget",
+    });
     expect(result.ok).toBe(true);
     expect(result.conclusion).not.toContain("cost budget exceeded");
   }, 15_000);
@@ -440,8 +525,11 @@ describe("sub-agent cost budget", () => {
     const fake = await fakeOpenAi((call) => (call > 2 ? "final" : "tool"));
     servers.push(fake.server);
     const runner = createSubagentRunner({
-
-      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
+      buildSystemPrompt: async () => ({
+        staticPrefix: "",
+        dynamicSuffix: "",
+        full: "",
+      }),
       cwd: dir,
       config: configFor(fake.url, {
         subagentMaxCostUSD: 2,
@@ -463,9 +551,7 @@ describe("sub-agent cost budget", () => {
     expect(result.ok).toBe(true);
     // The degraded enforcement is visible — an operator never believes a
     // ceiling holds when it cannot.
-    const degraded = live.find(
-      (e) => e.type === "error" && e.message.includes("NOT enforced"),
-    );
+    const degraded = live.find((e) => e.type === "error" && e.message.includes("NOT enforced"));
     expect(degraded).toBeTruthy();
     // Exactly once — not per usage event.
     expect(live.filter((e) => e.type === "error" && e.message.includes("NOT enforced")).length).toBe(1);

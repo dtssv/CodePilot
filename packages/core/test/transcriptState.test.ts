@@ -67,7 +67,11 @@ describe("RunTranscriptState", () => {
   it("dropProduced never splices: the pre-drop array is untouched", () => {
     const state = RunTranscriptState.init([]);
     state.append(ev("p1"));
-    state.append({ type: "message_delta", messageId: "m1", text: "x" } as unknown as Event);
+    state.append({
+      type: "message_delta",
+      messageId: "m1",
+      text: "x",
+    } as unknown as Event);
     state.append(ev("p2"));
 
     const before = state.produced;

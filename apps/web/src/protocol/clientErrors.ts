@@ -21,7 +21,7 @@ export function parseServeUrl(input: string): { url: string; token?: string } {
     const u = new URL(trimmed);
     const token = u.searchParams.get("token") ?? undefined;
     u.searchParams.delete("token");
- // `URL` keeps a trailing "?" once the only param is removed.
+    // `URL` keeps a trailing "?" once the only param is removed.
     return { url: u.toString().replace(/\?$/, ""), token };
   } catch {
     return { url: trimmed };
@@ -55,8 +55,8 @@ export function sessionLockedOwner(err: unknown): SessionLockOwnerInfo | null {
 /** Human-readable message for an RPC failure. */
 export function describeError(err: unknown): string {
   if (err instanceof RpcError) {
- // -32000 is SessionNotFound: the common case after a server restart, and
- // "session not found" alone does not tell the user what to do about it.
+    // -32000 is SessionNotFound: the common case after a server restart, and
+    // "session not found" alone does not tell the user what to do about it.
     if (err.code === -32000) {
       return `${err.message} — the server may have restarted; pick or start another session`;
     }
@@ -68,10 +68,7 @@ export function describeError(err: unknown): string {
       if (owner?.url) {
         return `Session is open on another CodePilot (pid ${owner.pid}) — attaching to that daemon…`;
       }
-      return (
-        `Session is in use by another process (pid ${owner?.pid ?? "?"}). ` +
-        `Open it read-only, or close the other client and try again.`
-      );
+      return `Session is in use by another process (pid ${owner?.pid ?? "?"}). Open it read-only, or close the other client and try again.`;
     }
     return err.message;
   }

@@ -40,6 +40,82 @@ function normalizeAddress(raw: string): string {
   return `https://${trimmed}`;
 }
 
+function BrowserNavBar({
+  containerRef,
+  hasView,
+  canBack,
+  canFwd,
+  address,
+  navUrl,
+  addressFocused,
+  onAddressChange,
+  onNavigate,
+}: {
+  containerRef: React.RefObject<HTMLDivElement>;
+  hasView: boolean;
+  canBack: boolean;
+  canFwd: boolean;
+  address: string;
+  navUrl: string;
+  addressFocused: React.MutableRefObject<boolean>;
+  onAddressChange(value: string): void;
+  onNavigate(raw: string): void;
+}): React.ReactElement {
+  return (
+    <div className="flex h-9 shrink-0 items-center gap-1 border-b border-[var(--color-edge-subtle)] px-2">
+      <button
+        type="button"
+        className="cp-icon-btn shrink-0 disabled:opacity-30"
+        title={t("Back")}
+        disabled={!canBack}
+        onClick={() => activeWebview(containerRef.current)?.goBack()}
+      >
+        <ArrowRightIcon className="h-3.5 w-3.5 rotate-180" />
+      </button>
+      <button
+        type="button"
+        className="cp-icon-btn shrink-0 disabled:opacity-30"
+        title={t("Forward")}
+        disabled={!canFwd}
+        onClick={() => activeWebview(containerRef.current)?.goForward()}
+      >
+        <ArrowRightIcon className="h-3.5 w-3.5" />
+      </button>
+      <button
+        type="button"
+        className="cp-icon-btn shrink-0 disabled:opacity-30"
+        title={t("Reload")}
+        disabled={!hasView}
+        onClick={() => activeWebview(containerRef.current)?.reload()}
+      >
+        <RefreshIcon className="h-3.5 w-3.5" />
+      </button>
+      <input
+        type="text"
+        className="min-w-0 flex-1 rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-2 py-1 text-[12px] text-[var(--color-ink)] outline-none focus:border-[var(--color-ink)] disabled:opacity-50"
+        placeholder={hasView ? t("Enter a URL") : t("No page yet — the agent opens one when browsing")}
+        value={address}
+        disabled={!hasView}
+        onFocus={() => {
+          addressFocused.current = true;
+        }}
+        onBlur={() => {
+          addressFocused.current = false;
+        }}
+        onChange={(e) => onAddressChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") onNavigate(address);
+          if (e.key === "Escape") {
+            onAddressChange(navUrl === "about:blank" ? "" : navUrl);
+            (e.target as HTMLInputElement).blur();
+          }
+        }}
+        spellCheck={false}
+      />
+    </div>
+  );
+}
+
 export function AgentBrowserPanel({
   open,
   onClose,
@@ -108,7 +184,7 @@ export function AgentBrowserPanel({
     return () => observer.disconnect();
     // containerRef identity is stable for the panel's lifetime.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [containerRef.current]);
 
   const navigate = useCallback(
     (raw: string) => {
@@ -133,39 +209,37 @@ export function AgentBrowserPanel({
     return Number.isFinite(saved) && saved >= 320 ? saved : 640;
   });
   const dragState = useRef<{ startX: number; startWidth: number } | null>(null);
-  const onDragStart = useCallback((e: ReactMouseEvent) => {
-    e.preventDefault();
-    dragState.current = { startX: e.clientX, startWidth: width };
-    const onMove = (ev: MouseEvent) => {
-      const start = dragState.current;
-      if (!start) return;
-      const max = Math.floor(window.innerWidth * 0.85);
-      const next = Math.min(max, Math.max(320, start.startWidth + (start.startX - ev.clientX)));
-      setWidth(next);
-    };
-    const onUp = (ev: MouseEvent) => {
-      const start = dragState.current;
-      if (start) {
+  const onDragStart = useCallback(
+    (e: ReactMouseEvent) => {
+      e.preventDefault();
+      dragState.current = { startX: e.clientX, startWidth: width };
+      const onMove = (ev: MouseEvent) => {
+        const start = dragState.current;
+        if (!start) return;
         const max = Math.floor(window.innerWidth * 0.85);
-        const finalWidth = Math.min(max, Math.max(320, start.startWidth + (start.startX - ev.clientX)));
-        window.localStorage.setItem("codepilot.browserPanelWidth", String(finalWidth));
-      }
-      dragState.current = null;
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-  }, [width]);
+        const next = Math.min(max, Math.max(320, start.startWidth + (start.startX - ev.clientX)));
+        setWidth(next);
+      };
+      const onUp = (ev: MouseEvent) => {
+        const start = dragState.current;
+        if (start) {
+          const max = Math.floor(window.innerWidth * 0.85);
+          const finalWidth = Math.min(max, Math.max(320, start.startWidth + (start.startX - ev.clientX)));
+          window.localStorage.setItem("codepilot.browserPanelWidth", String(finalWidth));
+        }
+        dragState.current = null;
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    },
+    [width],
+  );
 
   return (
     <aside aria-hidden={!open} className={open ? docked : parked} style={open ? { width } : undefined}>
-      {open ? (
-        <div
-          onMouseDown={onDragStart}
-          className="absolute left-0 top-0 z-10 h-full w-1 cursor-col-resize hover:bg-[var(--color-accent)]"
-        />
-      ) : null}
+      {open ? <div onMouseDown={onDragStart} className="absolute left-0 top-0 z-10 h-full w-1 cursor-col-resize hover:bg-[var(--color-accent)]" /> : null}
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--color-edge-subtle)] px-3">
         {active ? (
           <span className="flex min-w-0 flex-1 items-center gap-2 text-[12px] text-[var(--color-ink-dim)]">
@@ -173,9 +247,7 @@ export function AgentBrowserPanel({
             {t("Agent is controlling this browser")}
           </span>
         ) : (
-          <span className="min-w-0 flex-1 text-[12px] text-[var(--color-ink-dim)]">
-            {t("Browser")}
-          </span>
+          <span className="min-w-0 flex-1 text-[12px] text-[var(--color-ink-dim)]">{t("Browser")}</span>
         )}
         {active && (
           <button
@@ -191,57 +263,17 @@ export function AgentBrowserPanel({
           <XIcon className="h-4 w-4" />
         </button>
       </div>
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-[var(--color-edge-subtle)] px-2">
-        <button
-          type="button"
-          className="cp-icon-btn shrink-0 disabled:opacity-30"
-          title={t("Back")}
-          disabled={!canBack}
-          onClick={() => activeWebview(containerRef.current)?.goBack()}
-        >
-          <ArrowRightIcon className="h-3.5 w-3.5 rotate-180" />
-        </button>
-        <button
-          type="button"
-          className="cp-icon-btn shrink-0 disabled:opacity-30"
-          title={t("Forward")}
-          disabled={!canFwd}
-          onClick={() => activeWebview(containerRef.current)?.goForward()}
-        >
-          <ArrowRightIcon className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          className="cp-icon-btn shrink-0 disabled:opacity-30"
-          title={t("Reload")}
-          disabled={!hasView}
-          onClick={() => activeWebview(containerRef.current)?.reload()}
-        >
-          <RefreshIcon className="h-3.5 w-3.5" />
-        </button>
-        <input
-          type="text"
-          className="min-w-0 flex-1 rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-2 py-1 text-[12px] text-[var(--color-ink)] outline-none focus:border-[var(--color-ink)] disabled:opacity-50"
-          placeholder={hasView ? t("Enter a URL") : t("No page yet — the agent opens one when browsing")}
-          value={address}
-          disabled={!hasView}
-          onFocus={() => {
-            addressFocused.current = true;
-          }}
-          onBlur={() => {
-            addressFocused.current = false;
-          }}
-          onChange={(e) => setAddress(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") navigate(address);
-            if (e.key === "Escape") {
-              setAddress(navUrl === "about:blank" ? "" : navUrl);
-              (e.target as HTMLInputElement).blur();
-            }
-          }}
-          spellCheck={false}
-        />
-      </div>
+      <BrowserNavBar
+        containerRef={containerRef}
+        hasView={hasView}
+        canBack={canBack}
+        canFwd={canFwd}
+        address={address}
+        navUrl={navUrl}
+        addressFocused={addressFocused}
+        onAddressChange={setAddress}
+        onNavigate={navigate}
+      />
       <div ref={containerRef} className="min-h-0 flex-1 [&>webview]:h-full [&>webview]:w-full" />
     </aside>
   );

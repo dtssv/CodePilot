@@ -49,17 +49,21 @@ function toolRow(rows: TestRow[], id: string): ToolSkeleton | undefined {
 
 describe("tool input stream projection", () => {
   it("creates a streaming row when the first fragment arrives", () => {
-    const rows = project([], inputDelta("tc1", "{\"path\":", "write_file"));
+    const rows = project([], inputDelta("tc1", '{"path":', "write_file"));
     const tool = toolRow(rows, "tc1");
-    expect(tool).toMatchObject({ id: "tc1", name: "write_file", status: "streaming" });
+    expect(tool).toMatchObject({
+      id: "tc1",
+      name: "write_file",
+      status: "streaming",
+    });
     expect(tool?.input).toBeUndefined();
-    expect(tool?.inputStream?.bytes).toBe("{\"path\":".length);
+    expect(tool?.inputStream?.bytes).toBe('{"path":'.length);
   });
 
   it("exposes the path only once its string closes", () => {
-    let rows = project([], inputDelta("tc1", "{\"path\":\"src/x", "write_file"));
+    let rows = project([], inputDelta("tc1", '{"path":"src/x', "write_file"));
     expect(toolRow(rows, "tc1")?.inputStream?.path).toBeUndefined();
-    rows = project(rows, inputDelta("tc1", "y.ts\",\"content\":"));
+    rows = project(rows, inputDelta("tc1", 'y.ts","content":'));
     expect(toolRow(rows, "tc1")?.inputStream?.path).toBe("src/xy.ts");
   });
 
@@ -90,7 +94,7 @@ describe("tool input stream projection", () => {
   });
 
   it("the seal retires the stream and moves the row to running with authoritative input", () => {
-    let rows = project([], inputDelta("tc1", "{\"path\":\"f.ts\",\"content\":\"abc", "write_file"));
+    let rows = project([], inputDelta("tc1", '{"path":"f.ts","content":"abc', "write_file"));
     rows = project(rows, toolCallEvent("tc1", "write_file", { path: "f.ts", content: "abc" }));
     const tool = toolRow(rows, "tc1");
     expect(tool?.status).toBe("running");
@@ -99,16 +103,16 @@ describe("tool input stream projection", () => {
   });
 
   it("late fragments after the seal are ignored", () => {
-    let rows = project([], inputDelta("tc1", "{\"path\":\"f.ts\"", "write_file"));
+    let rows = project([], inputDelta("tc1", '{"path":"f.ts"', "write_file"));
     rows = project(rows, toolCallEvent("tc1", "write_file", { path: "f.ts" }));
-    rows = project(rows, inputDelta("tc1", ",\"content\":\"late"));
+    rows = project(rows, inputDelta("tc1", ',"content":"late'));
     const tool = toolRow(rows, "tc1");
     expect(tool?.inputStream).toBeUndefined();
     expect(tool?.input).toEqual({ path: "f.ts" });
   });
 
   it("a tool result drops the stream state even without a seal", () => {
-    let rows = project([], inputDelta("tc1", "{\"path\":\"f.ts\"", "write_file"));
+    let rows = project([], inputDelta("tc1", '{"path":"f.ts"', "write_file"));
     rows = project(rows, {
       type: "tool_result",
       toolCallId: "tc1",
@@ -121,14 +125,14 @@ describe("tool input stream projection", () => {
   });
 
   it("backfills the row name when a later fragment first carries it", () => {
-    let rows = project([], inputDelta("tc1", "{\"pa"));
+    let rows = project([], inputDelta("tc1", '{"pa'));
     expect(toolRow(rows, "tc1")?.name).toBe("");
-    rows = project(rows, inputDelta("tc1", "th\":\"x\"", "write_file"));
+    rows = project(rows, inputDelta("tc1", 'th":"x"', "write_file"));
     expect(toolRow(rows, "tc1")?.name).toBe("write_file");
   });
 
   it("text and reasoning deltas are unaffected by input streaming rows", () => {
-    let rows = project([], inputDelta("tc1", "{\"path\":\"x\"", "write_file"));
+    let rows = project([], inputDelta("tc1", '{"path":"x"', "write_file"));
     rows = project(rows, {
       type: "message_delta",
       messageId: "m1",

@@ -35,12 +35,14 @@ function stableStringify(value: unknown): string {
 }
 
 interface ToolSurfaceInput {
-  description?: string;
+  description?: string | undefined;
   inputSchema: Record<string, unknown>;
-  annotations?: {
-    readOnlyHint?: boolean;
-    destructiveHint?: boolean;
-  };
+  annotations?:
+    | {
+        readOnlyHint?: boolean | undefined;
+        destructiveHint?: boolean | undefined;
+      }
+    | undefined;
 }
 
 /** Fingerprint the trust-relevant surface of one tool: what it claims to do
@@ -54,10 +56,7 @@ export function mcpToolFingerprint(tool: ToolSurfaceInput): string {
       readOnlyHint: tool.annotations?.readOnlyHint === true,
       // Tri-state preserved: explicit false differs from absent (the MCP
       // default is destructive=true only when the field is missing).
-      destructiveHint:
-        tool.annotations?.destructiveHint === undefined
-          ? null
-          : tool.annotations.destructiveHint === true,
+      destructiveHint: tool.annotations?.destructiveHint === undefined ? null : tool.annotations.destructiveHint === true,
     },
   };
   return createHash("sha256").update(stableStringify(surface)).digest("hex");
@@ -73,10 +72,7 @@ interface ToolSurfaceDiff {
 }
 
 /** Diff a server's live tool surface against its recorded baseline. Pure. */
-export function diffToolSurface(
-  baseline: Record<string, string>,
-  current: ReadonlyMap<string, string>,
-): ToolSurfaceDiff {
+export function diffToolSurface(baseline: Record<string, string>, current: ReadonlyMap<string, string>): ToolSurfaceDiff {
   const added: string[] = [];
   const changed: string[] = [];
   for (const [name, fp] of current) {
@@ -112,7 +108,9 @@ export class McpToolSurfaceStore {
     this.servers = new Map();
     try {
       const text = await readFile(this.file, "utf-8");
-      const data = JSON.parse(text) as { servers?: Record<string, Record<string, string>> };
+      const data = JSON.parse(text) as {
+        servers?: Record<string, Record<string, string>> | undefined;
+      };
       for (const [server, tools] of Object.entries(data.servers ?? {})) {
         if (tools && typeof tools === "object" && !Array.isArray(tools)) {
           const clean: Record<string, string> = {};

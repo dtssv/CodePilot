@@ -174,71 +174,97 @@ export function InteractiveTerminal({
     const ro = new ResizeObserver(() => fitAndResize());
     ro.observe(hostRef.current);
     return () => ro.disconnect();
-  }, [fitAndResize, status]);
+  }, [fitAndResize]);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[#0d1117]">
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-white/10 bg-[#161b22] px-3 py-1.5">
-        <span className="rounded-sm bg-white/10 px-1.5 py-0.5 text-[11px] font-medium uppercase tracking-wide text-white/70">
-          {platformLabel(platform)}
-        </span>
-        <select
-          className="cp-input max-w-[12rem] border-white/10 bg-[#0d1117] py-0.5 text-[11px] text-[#e6edf3]"
-          value={shellId}
-          disabled={status === "running" || status === "starting"}
-          onChange={(e) => setShellId(e.target.value)}
-          aria-label={t("Shell")}
-        >
-          {shells.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.label}
-            </option>
-          ))}
-          {shells.length === 0 && <option value="">{t("No shell found")}</option>}
-        </select>
-        {status === "running" || status === "starting" ? (
-          <button
-            type="button"
-            className="rounded-sm px-2 py-0.5 text-[11px] text-white/70 hover:bg-white/10 hover:text-white"
-            onClick={() => {
-              disposeTerm();
-              setStatus("idle");
-              client.setTerminalHandlers(null);
-            }}
-          >
-            {t("Close")}
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="rounded-sm bg-[var(--color-accent)] px-2 py-0.5 text-[11px] text-white disabled:opacity-40"
-            disabled={!connected || !shellId}
-            onClick={() => void start()}
-          >
-            {status === "exited" ? t("Restart") : t("Open")}
-          </button>
-        )}
-        {shellPath && (
-          <span className="truncate font-mono text-[11px] text-white/40" title={shellPath}>
-            {shellPath}
-          </span>
-        )}
-        <span className="ml-auto text-[11px] text-white/40">
-          {status === "running"
-            ? t("Interactive — Tab completes in the shell")
-            : status === "starting"
-              ? t("Starting…")
-              : status === "exited"
-                ? t("Exited")
-                : t("Click Open to start")}
-        </span>
-      </div>
-      {error && (
-        <div className="shrink-0 border-b border-red-500/30 bg-red-950/40 px-3 py-1.5 text-[11px] text-red-300">
-          {error}
-        </div>
-      )}
+      <TerminalToolbar
+        platform={platform}
+        shells={shells}
+        shellId={shellId}
+        status={status}
+        shellPath={shellPath}
+        connected={connected}
+        onShellChange={setShellId}
+        onStart={() => void start()}
+        onClose={() => {
+          disposeTerm();
+          setStatus("idle");
+          client.setTerminalHandlers(null);
+        }}
+      />
+      {error && <div className="shrink-0 border-b border-red-500/30 bg-red-950/40 px-3 py-1.5 text-[11px] text-red-300">{error}</div>}
       <div ref={hostRef} className="min-h-0 flex-1 px-2 py-1" />
+    </div>
+  );
+}
+
+function TerminalToolbar({
+  platform,
+  shells,
+  shellId,
+  status,
+  shellPath,
+  connected,
+  onShellChange,
+  onStart,
+  onClose,
+}: {
+  platform: HostPlatform;
+  shells: ShellInfo[];
+  shellId: string;
+  status: "idle" | "starting" | "running" | "exited";
+  shellPath: string;
+  connected: boolean;
+  onShellChange(id: string): void;
+  onStart(): void;
+  onClose(): void;
+}): React.ReactElement {
+  return (
+    <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-white/10 bg-[#161b22] px-3 py-1.5">
+      <span className="rounded-sm bg-white/10 px-1.5 py-0.5 text-[11px] font-medium uppercase tracking-wide text-white/70">{platformLabel(platform)}</span>
+      <select
+        className="cp-input max-w-[12rem] border-white/10 bg-[#0d1117] py-0.5 text-[11px] text-[#e6edf3]"
+        value={shellId}
+        disabled={status === "running" || status === "starting"}
+        onChange={(e) => onShellChange(e.target.value)}
+        aria-label={t("Shell")}
+      >
+        {shells.map((s) => (
+          <option key={s.id} value={s.id}>
+            {s.label}
+          </option>
+        ))}
+        {shells.length === 0 && <option value="">{t("No shell found")}</option>}
+      </select>
+      {status === "running" || status === "starting" ? (
+        <button type="button" className="rounded-sm px-2 py-0.5 text-[11px] text-white/70 hover:bg-white/10 hover:text-white" onClick={onClose}>
+          {t("Close")}
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="rounded-sm bg-[var(--color-accent)] px-2 py-0.5 text-[11px] text-white disabled:opacity-40"
+          disabled={!connected || !shellId}
+          onClick={onStart}
+        >
+          {status === "exited" ? t("Restart") : t("Open")}
+        </button>
+      )}
+      {shellPath && (
+        <span className="truncate font-mono text-[11px] text-white/40" title={shellPath}>
+          {shellPath}
+        </span>
+      )}
+      <span className="ml-auto text-[11px] text-white/40">
+        {status === "running"
+          ? t("Interactive — Tab completes in the shell")
+          : status === "starting"
+            ? t("Starting…")
+            : status === "exited"
+              ? t("Exited")
+              : t("Click Open to start")}
+      </span>
     </div>
   );
 }

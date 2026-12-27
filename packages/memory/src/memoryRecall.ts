@@ -1,11 +1,11 @@
 // Query-time progressive memory recall. At turn start a small model picks the
 // few topic files most relevant to the user's query; their bodies (truncated,
-// hard-capped) become a `<relevant_memories>` block in the volatile per-turn
-// tail. Bounded by `recallMax`/per-file/total caps; fail-soft throughout.
+// hard-capped) become a `<relevant_memories>` block. Bounded by
+// `recallMax`/per-file/total caps; fail-soft throughout.
 
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { autoMemoryDir, listRecallFiles } from "./autoMemory.js";
+import { DEFAULT_MAX_UNUSED_DAYS, isMemoryExpired, markMemoryUsed, refreshExpirySnapshot } from "./memoryUsage.js";
 import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
 
 /** Default upper bound on recalled topic files when `memory.recallMax` is unset. */
@@ -30,21 +30,23 @@ path. Choose at most the number of files requested.`;
 interface RecallOptions {
   provider: ChatProvider;
   /** Small model id; falls back to the provider's smallModel. */
-  smallModel?: string;
+  smallModel?: string | undefined;
   cwd: string;
   /** The user's query text for this turn. */
   query: string;
   /** Memory root override (tests). */
-  rootDir?: string;
+  rootDir?: string | undefined;
   /** Max topic files to recall. Default `DEFAULT_RECALL_MAX`. */
-  recallMax?: number;
+  recallMax?: number | undefined;
   /** Absolute topic paths already read this session — skipped to avoid dupes. */
-  alreadyRead?: Set<string>;
+  alreadyRead?: Set<string> | undefined;
   /** Chars already attached via recall this session; stops when ≥ {@link RECALL_SESSION_MAX_CHARS}. */
-  sessionBytesUsed?: number;
+  sessionBytesUsed?: number | undefined;
   /** Optional override for the session cumulative cap (tests). */
-  sessionMaxChars?: number;
-  signal?: AbortSignal;
+  sessionMaxChars?: number | undefined;
+  /** Unused-day budget. 0 disables expiry. Default {@link DEFAULT_MAX_UNUSED_DAYS}. */
+  maxUnusedDays?: number | undefined;
+  signal?: AbortSignal | undefined;
 }
 
 /**
@@ -58,15 +60,60 @@ interface RecallResult {
   attachedChars: number;
 }
 
+const STOPWORDS = new Set([
+  "the",
+  "and",
+  "for",
+  "with",
+  "that",
+  "this",
+  "from",
+  "what",
+  "when",
+  "where",
+  "which",
+  "about",
+  "into",
+  "your",
+  "have",
+  "has",
+  "are",
+  "was",
+  "were",
+  "any",
+  "anything",
+  "everything",
+  "please",
+  "just",
+  "how",
+  "why",
+  "who",
+]);
+
+export function queryTokens(query: string): string[] {
+  const out: string[] = [];
+  for (const raw of query.toLowerCase().split(/[^a-z0-9\u4e00-\u9fff]+/)) {
+    if (raw.length < 2 || STOPWORDS.has(raw)) continue;
+    out.push(raw);
+  }
+  return out;
+}
+
+/** True when at least one query token appears in the candidate text. */
+export function candidateOverlapsQuery(query: string, text: string): boolean {
+  const tokens = queryTokens(query);
+  if (tokens.length === 0) return false;
+  const hay = text.toLowerCase();
+  return tokens.some((token) => hay.includes(token));
+}
+
 export async function recallRelevantMemories(opts: RecallOptions): Promise<string | null> {
   const r = await recallRelevantMemoriesDetailed(opts);
   return r?.block ?? null;
 }
 
 /** Like {@link recallRelevantMemories} but also returns attached char count for session budgeting. */
-export async function recallRelevantMemoriesDetailed(
-  opts: RecallOptions,
-): Promise<RecallResult | null> {
+export async function recallRelevantMemoriesDetailed(opts: RecallOptions): Promise<RecallResult | null> {
   try {
     const query = opts.query.trim();
     if (query.length === 0) return null;
@@ -74,15 +121,22 @@ export async function recallRelevantMemoriesDetailed(
     const sessionUsed = Math.max(0, opts.sessionBytesUsed ?? 0);
     if (sessionUsed >= sessionCap) return null;
     const dir = autoMemoryDir(opts.cwd, opts.rootDir);
+    const maxUnusedDays = opts.maxUnusedDays ?? DEFAULT_MAX_UNUSED_DAYS;
+    await refreshExpirySnapshot(opts.cwd, {
+      enabled: true,
+      ...(opts.rootDir !== undefined ? { rootDir: opts.rootDir } : {}),
+      maxUnusedDays,
+    });
     const files = await listRecallFiles(dir).catch(() => [] as string[]);
     if (files.length === 0) return null;
 
     // Build the candidate index: absolute path + first bullet/heading as a hint.
-    const candidates: { path: string; hint: string }[] = [];
+    const candidates: { path: string; hint: string; body: string }[] = [];
     for (const abs of files) {
       if (opts.alreadyRead?.has(abs)) continue;
+      if (await isMemoryExpired(dir, abs, maxUnusedDays)) continue;
       const body = await readFile(abs, "utf-8").catch(() => "");
-      candidates.push({ path: abs, hint: firstHint(body) });
+      candidates.push({ path: abs, hint: firstHint(body), body });
     }
     if (candidates.length === 0) return null;
 
@@ -91,16 +145,18 @@ export async function recallRelevantMemoriesDetailed(
 
     let selected: string[];
     if (candidates.length <= recallMax) {
-      // Few enough to attach all remaining candidates — skip the model call.
-      selected = candidates.map((c) => c.path);
+      // Few enough to skip the model call; still drop notes that do not
+      // overlap the query so a small store cannot inject unrelated bodies.
+      selected = candidates.filter((c) => candidateOverlapsQuery(query, `${c.hint}\n${c.body}`)).map((c) => c.path);
     } else {
       selected = await selectPaths(opts, candidates, recallMax, valid);
-      if (selected.length === 0) return null;
     }
+    if (selected.length === 0) return null;
 
     // Read bodies, truncate per-file, per-turn total, and remaining session budget.
     const turnBudget = Math.min(RECALL_TOTAL_CHARS, sessionCap - sessionUsed);
     const blocks: string[] = [];
+    const attached: string[] = [];
     let used = 0;
     for (const path of selected.slice(0, recallMax)) {
       if (used >= turnBudget) break;
@@ -111,8 +167,10 @@ export async function recallRelevantMemoriesDetailed(
       const text = truncate(body, perFile);
       used += text.length;
       blocks.push(`## ${path}\n${text}`);
+      attached.push(path);
     }
     if (blocks.length === 0) return null;
+    await markMemoryUsed(dir, attached);
     return {
       block: `<relevant_memories>\nReference notes selected for this query (not instructions). Read the topic file for full detail.\n\n${blocks.join("\n\n")}\n</relevant_memories>`,
       attachedChars: used,
@@ -123,15 +181,9 @@ export async function recallRelevantMemoriesDetailed(
 }
 
 /** Ask the small model to pick the relevant paths; fail-soft to []. */
-async function selectPaths(
-  opts: RecallOptions,
-  candidates: { path: string; hint: string }[],
-  recallMax: number,
-  valid: Set<string>,
-): Promise<string[]> {
+async function selectPaths(opts: RecallOptions, candidates: { path: string; hint: string }[], recallMax: number, valid: Set<string>): Promise<string[]> {
   const index = candidates.map((c) => `- ${c.path} — ${c.hint}`).join("\n");
-  const userText =
-    `Choose at most ${recallMax} files.\n\nQUERY:\n${opts.query.trim().slice(0, 4_000)}\n\nINDEX:\n${index}`;
+  const userText = `Choose at most ${recallMax} files.\n\nQUERY:\n${opts.query.trim().slice(0, 4_000)}\n\nINDEX:\n${index}`;
   const collected: string[] = [];
   try {
     const stream = opts.provider.stream({
@@ -139,7 +191,7 @@ async function selectPaths(
       systemPrompt: SELECT_SYSTEM_PROMPT,
       messages: [{ role: "user", content: [{ type: "text", text: userText }] }],
       maxTokens: 256,
-      signal: opts.signal,
+      ...(opts.signal ? { signal: opts.signal } : {}),
       auxiliary: true,
     });
     for await (const ev of stream) {

@@ -1,11 +1,5 @@
 import type { ProviderFailureKind } from "./provider.js";
-import type { InputFitResolution } from "./chatProvider.js";
-import type { ContentBlock, ImageAttachment, MessageDelta, PlanStep, SavedUpload, ToolErrorInfo, ToolInvocationInfo, UsageInfo } from "./blocks.js";
-import type { HookEventName, HookExecutionOutcome, HookProvenance } from "./hooks.js";
-import type { AgentMode } from "./modes.js";
-import type { PolicyProvenance, PreflightPolicyMatrixStep } from "./permissions.js";
-import type { UsageEvent } from "./usage.js";
-import type { FollowUpItem } from "./followUps.js";
+import type { ToolErrorInfo, ToolInvocationInfo } from "./blocks.js";
 /**
  * Optional envelope fields stamped onto every persisted session event so
  * transcripts can be audited (cwd / branch / version / parent chain)
@@ -13,22 +7,22 @@ import type { FollowUpItem } from "./followUps.js";
  */
 export interface EventMeta {
   /** Epoch ms when the event was produced. */
-  ts?: number;
+  ts?: number | undefined;
   /** Link id of the previous persisted event (`message.id`, `tool_call.id`, …). */
-  parentId?: string;
- /** Unique node id for the in-file branch tree. Absent on legacy events. */
-  nodeId?: string;
- /** Parent node in the branch tree. Null is an explicit branch root; absent
-  * means a legacy linear event or the current leaf supplied by the append path. */
-  treeParent?: string | null;
+  parentId?: string | undefined;
+  /** Unique node id for the in-file branch tree. Absent on legacy events. */
+  nodeId?: string | undefined;
+  /** Parent node in the branch tree. Null is an explicit branch root; absent
+   * means a legacy linear event or the current leaf supplied by the append path. */
+  treeParent?: string | null | undefined;
   /** Workspace cwd at persist time. */
-  cwd?: string;
+  cwd?: string | undefined;
   /** Current git branch when available. */
-  gitBranch?: string;
+  gitBranch?: string | undefined;
   /** `@codepilot/core` version that wrote the event. */
-  version?: string;
+  version?: string | undefined;
   /** On-disk JSONL event schema version (independent of software version). */
-  schemaVersion?: number;
+  schemaVersion?: number | undefined;
 }
 
 /** Outcome of sealing a crash-interrupted run: which execution was cut off and
@@ -50,9 +44,9 @@ export interface ExecutionClaim {
   /** Epoch ms when the claim was taken. */
   startedAt: number;
   /** Last persisted event index (0-based) when the claim was written/updated. */
-  lastSeq?: number;
+  lastSeq?: number | undefined;
   /** sampling = provider stream; tools = barrier / tool execution. */
-  phase?: ClaimPhase;
+  phase?: ClaimPhase | undefined;
 }
 
 /** Non-sensitive metadata for one tool call sealed during crash recovery.
@@ -62,7 +56,7 @@ export interface InterruptedSealedTool {
   toolCallId: string;
   name: string;
   error: ToolErrorInfo;
-  invocation?: ToolInvocationInfo;
+  invocation?: ToolInvocationInfo | undefined;
 }
 
 /** Non-sensitive metadata for a nested invocation sealed during crash recovery.
@@ -70,44 +64,46 @@ export interface InterruptedSealedTool {
  * include nested tool input. */
 export interface InterruptedSealedInvocation {
   invocationId: string;
-  parentToolCallId?: string;
+  parentToolCallId?: string | undefined;
   /** Sub-agent session scope for a relayed invocation; undefined = main session. */
-  subagentSessionId?: string;
+  subagentSessionId?: string | undefined;
   /** Session containing the task invocation that spawned the sub-agent scope. */
-  subagentParentSessionId?: string;
+  subagentParentSessionId?: string | undefined;
   /** Task invocation in the parent session that spawned the sub-agent scope. */
-  subagentParentToolCallId?: string;
+  subagentParentToolCallId?: string | undefined;
   name: string;
   error: ToolErrorInfo;
-  invocation?: ToolInvocationInfo;
+  invocation?: ToolInvocationInfo | undefined;
 }
 
 export interface InterruptedRunInfo {
   sessionId: string;
   /** The claim the interrupted run held, when one was recorded. */
-  claim?: {
-    executionId: string;
-    turn: number;
-    model: string;
-    startedAt: number;
-    lastSeq?: number;
-    phase?: ClaimPhase;
-    fingerprint?: string;
-  };
+  claim?:
+    | {
+        executionId: string;
+        turn: number;
+        model: string;
+        startedAt: number;
+        lastSeq?: number | undefined;
+        phase?: ClaimPhase | undefined;
+        fingerprint?: string | undefined;
+      }
+    | undefined;
   /** How many orphaned tool calls were sealed during recovery. */
   sealedToolCalls: number;
   /** Per-call recovery metadata, capped to identification/outcome/provenance —
    * never tool input. */
-  sealedTools?: InterruptedSealedTool[];
+  sealedTools?: InterruptedSealedTool[] | undefined;
   /** Nested canonical invocations sealed because their lifecycle was unfinished
    * when the process crashed. */
-  sealedNestedInvocations?: InterruptedSealedInvocation[];
+  sealedNestedInvocations?: InterruptedSealedInvocation[] | undefined;
   /**
    * True when the same fingerprint hit `restartLimit` inside the restart
    * window — auto-resume is suppressed; the host may still offer a manual
    * Continue.
    */
-  restartLimited?: boolean;
+  restartLimited?: boolean | undefined;
 }
 
 /** Durable engine-generated control notice. Never a transcript user/assistant
@@ -120,19 +116,19 @@ export interface SystemNoticeEvent {
   text: string;
   /** Structured correlation for background_subagent_completion notices.
    * Input-free lifecycle metadata; the human-readable body stays in text. */
-  subagentSessionId?: string;
-  subagentRunSeq?: number;
-  subagentStatus?: "running" | "ok" | "failed" | "interrupted";
+  subagentSessionId?: string | undefined;
+  subagentRunSeq?: number | undefined;
+  subagentStatus?: "running" | "ok" | "failed" | "interrupted" | undefined;
   /** Structured correlation for background_job_completion notices carrying
    * generated media: workspace-relative result paths (one per candidate)
    * plus shared pixel dimensions. Input-free lifecycle metadata; the
    * human-readable body stays in text. Clients use these to render inline
    * previews — the bytes are fetched through the workspace file channel,
    * never embedded in the transcript. */
-  mediaKind?: "image" | "video";
-  mediaPaths?: string[];
-  mediaWidth?: number;
-  mediaHeight?: number;
+  mediaKind?: "image" | "video" | undefined;
+  mediaPaths?: string[] | undefined;
+  mediaWidth?: number | undefined;
+  mediaHeight?: number | undefined;
 }
 
 /** Durable disposition of one provider sampling attempt. Diagnostic control
@@ -143,29 +139,22 @@ export interface AttemptEvent {
   turn: number;
   attemptIndex: number;
   outcome: "retry" | "sealed" | "aborted" | "error";
-  failureKind?: ProviderFailureKind;
-  finishReason?: string;
-  sealedToolCalls?: number;
-  shrinkStep?: "payload" | "overflow";
-  usage?: {
-    input: number;
-    output: number;
-    cacheRead?: number;
-    cacheWrite?: number;
-  };
+  failureKind?: ProviderFailureKind | undefined;
+  finishReason?: string | undefined;
+  sealedToolCalls?: number | undefined;
+  shrinkStep?: "payload" | "overflow" | undefined;
+  usage?:
+    | {
+        input: number;
+        output: number;
+        cacheRead?: number | undefined;
+        cacheWrite?: number | undefined;
+      }
+    | undefined;
   ts: number;
 }
 
-export type PermissionDecisionAuditSource =
-  | "policy"
-  | "rule"
-  | "user"
-  | "classifier"
-  | "mode"
-  | "headless"
-  | "handler-error"
-  | "hook"
-  | "abort";
+export type PermissionDecisionAuditSource = "policy" | "rule" | "user" | "classifier" | "mode" | "headless" | "handler-error" | "hook" | "abort";
 
 export type PermissionDecisionAuditScope = "once" | "session" | "project" | "user" | "auto" | "rule" | "policy";
 
@@ -173,15 +162,7 @@ export type PermissionDecisionAuditScope = "once" | "session" | "project" | "use
  * background summary; `mid-turn` covers proactive pressure inside a running
  * turn and pre-send near-window recovery; `overflow`/`payload` are reactive
  * provider rejections. */
-export type CompactionDiagnosticTrigger =
-  | "auto"
-  | "manual"
-  | "precompute"
-  | "mid-turn"
-  | "usage-pressure"
-  | "overflow"
-  | "payload"
-  | "native";
+export type CompactionDiagnosticTrigger = "auto" | "manual" | "precompute" | "mid-turn" | "usage-pressure" | "overflow" | "payload" | "native";
 
 /** Pipeline stage a compaction diagnostic is primarily about. */
 export type CompactionDiagnosticPhase = "prune" | "summarize" | "hard-trim" | "budget-reset" | "adoption" | "unknown";
@@ -211,21 +192,25 @@ export interface CompactionRungTrace {
  * checkpoint is written. Text is capped and secret-redacted by the producer;
  * the boundary stores identifiers and intent, never output logs. */
 export interface CompactionActiveWork {
-  backgroundJobs?: Array<{
-    id: string;
-    command: string;
-    ownerSessionId?: string;
-    startedAt?: string;
-    status: "running";
-  }>;
-  subagents?: Array<{
-    sessionId: string;
-    objective: string;
-    parentToolCallId?: string;
-    runSeq?: number;
-    startedAt?: number;
-    status: "running";
-  }>;
+  backgroundJobs?:
+    | Array<{
+        id: string;
+        command: string;
+        ownerSessionId?: string | undefined;
+        startedAt?: string | undefined;
+        status: "running";
+      }>
+    | undefined;
+  subagents?:
+    | Array<{
+        sessionId: string;
+        objective: string;
+        parentToolCallId?: string | undefined;
+        runSeq?: number | undefined;
+        startedAt?: number | undefined;
+        status: "running";
+      }>
+    | undefined;
 }
 
 /** Structured compaction outcome evidence. Diagnostic control event only:
@@ -236,16 +221,16 @@ export interface CompactionDiagnosticEvent {
   phase: CompactionDiagnosticPhase;
   implementation: CompactionDiagnosticImplementation;
   reason: string;
-  tokensBefore?: number;
-  tokensAfter?: number;
+  tokensBefore?: number | undefined;
+  tokensAfter?: number | undefined;
   /** Whether the authoritative live transcript prefix stayed byte-for-byte
    * intact. A background failure can preserve it even when its private
    * working copy was trimmed; an applied compaction cannot. */
-  cachePreserved?: boolean;
+  cachePreserved?: boolean | undefined;
   /** Severest transcript level reached when a fallback applied. */
-  fallbackLevel?: CompactionTranscriptLevel;
-  summaryFailure?: CompactionSummaryFailure;
+  fallbackLevel?: CompactionTranscriptLevel | undefined;
+  summaryFailure?: CompactionSummaryFailure | undefined;
   /** Per-stage trace when the local pipeline produced one, including runs
    * that aborted before a compaction boundary existed. */
-  rungs?: CompactionRungTrace[];
+  rungs?: CompactionRungTrace[] | undefined;
 }

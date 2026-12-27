@@ -26,18 +26,29 @@ function replHome(): string {
   mkdirSync(join(dir, ".codepilot"), { recursive: true });
   writeFileSync(
     join(dir, ".codepilot", "config.json"),
-    JSON.stringify({ provider: "openai", baseURL: "http://127.0.0.1:1/x", apiKey: "x", model: "m", sandbox: { mode: "off" } }),
+    JSON.stringify({
+      provider: "openai",
+      baseURL: "http://127.0.0.1:1/x",
+      apiKey: "x",
+      model: "m",
+      sandbox: { mode: "off" },
+    }),
   );
   return dir;
 }
 
 function runPipedRepl(input: string, home: string): { status: number | null; stderr: string } {
-  const driver = `import(${JSON.stringify("file://" + cliReplSource)}).then(async (m) => {
+  const driver = `import(${JSON.stringify(`file://${cliReplSource}`)}).then(async (m) => {
     process.exitCode = await m.cmdRepl([], { local: true, cwd: ${JSON.stringify(home)} });
   })`;
   const r = spawnSync(process.execPath, [tsxCli, "--conditions=source", "--input-type=module", "-e", driver], {
     input,
-    env: { ...process.env, HOME: home, USERPROFILE: home, CODEPILOT_HOME: home },
+    env: {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      CODEPILOT_HOME: home,
+    },
     timeout: 25_000,
     encoding: "utf8",
   });

@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { killBashProcessTree } from "@codepilot/tools/bashKillTree.js";
+import { killBashProcessTree } from "../src/bashKillTree.js";
 import { reapOrphanedBashProcesses } from "@codepilot/tools/bashProcessLedger.js";
 
 const children: number[] = [];
@@ -51,10 +51,7 @@ function spawnSleeper(): number {
 function writeLedger(pid: number, ownerPid: number, startedAt: string): void {
   const dir = join(homedir(), ".codepilot");
   mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    join(dir, "bash-processes.json"),
-    JSON.stringify({ processes: [{ pid, ownerPid, startedAt }] }),
-  );
+  writeFileSync(join(dir, "bash-processes.json"), JSON.stringify({ processes: [{ pid, ownerPid, startedAt }] }));
 }
 
 describe("bash orphan reap", () => {
@@ -81,7 +78,11 @@ describe("bash orphan reap", () => {
         "-e",
         "const {spawn}=require('child_process'); const c=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'}); process.stdout.write(String(c.pid)); setInterval(()=>{},1000);",
       ],
-      { stdio: ["ignore", "pipe", "ignore"], windowsHide: true, detached: process.platform !== "win32" },
+      {
+        stdio: ["ignore", "pipe", "ignore"],
+        windowsHide: true,
+        detached: process.platform !== "win32",
+      },
     );
     if (!parent.pid) throw new Error("parent has no pid");
     children.push(parent.pid);

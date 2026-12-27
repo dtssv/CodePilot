@@ -31,12 +31,7 @@ export function mergeUiPrefs(ctx: vscode.ExtensionContext, patch: UiPrefs): UiPr
   }
   if (typeof patch.themeName === "string" && patch.themeName.trim()) next.themeName = patch.themeName.trim();
   if (patch.locale === "zh" || patch.locale === "en") next.locale = patch.locale;
-  if (
-    patch.panelPosition === "left" ||
-    patch.panelPosition === "right" ||
-    patch.panelPosition === "top" ||
-    patch.panelPosition === "bottom"
-  ) {
+  if (patch.panelPosition === "left" || patch.panelPosition === "right" || patch.panelPosition === "top" || patch.panelPosition === "bottom") {
     next.panelPosition = patch.panelPosition;
   }
   if (patch.endpoint?.model) {

@@ -1,19 +1,19 @@
 // Golden transcript replay harness. A scenario drives a real Session
 // end-to-end against a scripted provider; the persisted JSONL transcript is normalized into a
-// deterministic shape and compared against a committed golden file. Any
-// orchestration refactor (seal order, resume ladder) that
-// changes transcript semantics shows up here as an exact diff — not as a
-// vague downstream breakage weeks later.
+// deterministic shape and compared against a committed golden file. Any change
+// to orchestration semantics shows up here as an exact diff instead of a vague
+// downstream breakage.
 //
 // Regenerate after an INTENTIONAL semantic change: GOLDEN_UPDATE=1 pnpm test.
 
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-
+import { projectStateRoot } from "@codepilot/platform/projectState.js";
+import { fingerprintProviderCalls, normalizeValue } from "@codepilot/providers/requestFingerprint.js";
+import { hashVolatileText } from "@codepilot/system-prompt";
 import type { Event } from "../../src/types.js";
-import { projectStateRoot } from "@codepilot/paths/projectState.js";
-import { fingerprintProviderCalls, normalizeValue, stableStringify } from "@codepilot/providers/requestFingerprint.js";
+
 export { fingerprintProviderCalls } from "@codepilot/providers/requestFingerprint.js";
 
 const GOLDEN_DIR = fileURLToPath(new URL("../golden/", import.meta.url));
@@ -35,7 +35,31 @@ function normalizeArtifactRefs(value: unknown, refs: Map<string, string>): unkno
   if (value !== null && typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = normalizeArtifactRefs(v, refs);
+      // A summary names a file under the home directory, so its size varies.
+      if (k === "tokensAfter") {
+        out[k] = "<tokens>";
+        continue;
+      }
+      // Fork byte cuts include session-id bytes, whose length is not stable
+      // across runs. The event sequence is the durable cut.
+      if (k === "atByteOffset") {
+        out[k] = "<bytes>";
+        continue;
+      }
+      const ref = normalizeArtifactRefs(v, refs);
+      // This suffix embeds the wall clock, so whether two requests share it
+      // depends on when the test ran.
+      if (k === "generatedSuffixArtifactRef" && ref !== undefined) {
+        out[k] = "<art>";
+        continue;
+      }
+      // Ephemeral local test servers bind a random port; keep scheme, host
+      // and path so real endpoint changes still surface.
+      if (k === "endpoint" && typeof ref === "string") {
+        out[k] = ref.replace(/^(https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])):\d+(.*)$/, "$1:<port>$2");
+        continue;
+      }
+      out[k] = ref;
     }
     return out;
   }
@@ -52,12 +76,27 @@ export function normalizeTranscript(events: readonly Event[], cwd = ""): unknown
     ? [
         [projectStateRoot(cwd), "<project-state>"],
         [cwd, "<cwd>"],
+        [homedir(), "<home>"],
       ]
     : [];
   // Artifact refs are exact content hashes. The manifest/component hashes pin
   // semantic drift; the refs themselves include volatile wall-clock/env bytes
   // by design, so goldens preserve only their repeat identity.
-  return events.map((e) => normalizeArtifactRefs(normalizeValue(e, ids, paths), artifactRefs));
+  return events.map((e) => {
+    const normalized = normalizeArtifactRefs(normalizeValue(e, ids, paths), artifactRefs);
+    // Injection hashes cover the live text, including absolute scratch paths
+    // that normalization rewrites. Rehash the placeholder text so goldens
+    // stay machine-independent without dropping the channel identity.
+    if (
+      normalized !== null &&
+      typeof normalized === "object" &&
+      (normalized as { type?: unknown }).type === "context_injection" &&
+      typeof (normalized as { text?: unknown }).text === "string"
+    ) {
+      (normalized as { hash: string }).hash = hashVolatileText((normalized as { text: string }).text);
+    }
+    return normalized;
+  });
 }
 
 export interface GoldenComparison {
@@ -70,13 +109,9 @@ export interface GoldenComparison {
 /** Compare a live transcript against the committed golden, or write/update
  * the golden when GOLDEN_UPDATE=1. Missing goldens are created on first run
  * with GOLDEN_UPDATE=1 and fail otherwise (a new scenario must be reviewed). */
-export function compareWithGolden(
-  scenario: string,
-  events: readonly Event[],
-  cwd = "",
-): GoldenComparison {
+export function compareWithGolden(scenario: string, events: readonly Event[], cwd = ""): GoldenComparison {
   const goldenPath = join(GOLDEN_DIR, `${scenario}.golden.json`);
-  const actual = JSON.stringify(normalizeTranscript(events, cwd), null, 2) + "\n";
+  const actual = `${JSON.stringify(normalizeTranscript(events, cwd), null, 2)}\n`;
   if (process.env.GOLDEN_UPDATE === "1") {
     mkdirSync(GOLDEN_DIR, { recursive: true });
     writeFileSync(goldenPath, actual, "utf8");
@@ -98,14 +133,17 @@ export function compareWithGolden(
   while (i < a.length && i < b.length && a[i] === b[i]) i++;
   const start = Math.max(0, i - 2);
   const ctx = (lines: string[], mark: string) =>
-    lines.slice(start, start + 8).map((l, j) => `${start + j === i ? mark : " "} ${l}`).join("\n");
+    lines
+      .slice(start, start + 8)
+      .map((l, j) => `${start + j === i ? mark : " "} ${l}`)
+      .join("\n");
   return {
     ok: false,
     goldenPath,
     diff:
       `first difference at line ${i + 1} of ${goldenPath}\n` +
       `--- golden\n${ctx(a, "-")}\n+++ actual\n${ctx(b, "+")}\n` +
-      `(if this change is intentional, regenerate: GOLDEN_UPDATE=1)`,
+      `(if the transcript change is intentional, regenerate: GOLDEN_UPDATE=1)`,
   };
 }
 
@@ -118,21 +156,15 @@ export function compareWithGolden(
 // tool-declaration drift, or message-ordering change fails here even when the
 // transcript happens to come out identical.
 
-import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import type { StreamChatOptions } from "@codepilot/contracts/chatProvider.js";
-
 
 /** Compare a run's provider-input fingerprint sequence against the committed
  * sidecar golden (`<scenario>.input-fp.golden.json`), same GOLDEN_UPDATE=1
  * regeneration discipline as the transcript golden. */
-export function compareFingerprintsWithGolden(
-  scenario: string,
-  calls: readonly StreamChatOptions[],
-  cwd = "",
-): GoldenComparison {
+export function compareFingerprintsWithGolden(scenario: string, calls: readonly StreamChatOptions[], cwd = ""): GoldenComparison {
   const goldenPath = join(GOLDEN_DIR, `${scenario}.input-fp.golden.json`);
-  const actual = JSON.stringify(fingerprintProviderCalls(calls, cwd), null, 2) + "\n";
+  const actual = `${JSON.stringify(fingerprintProviderCalls(calls, cwd), null, 2)}\n`;
   if (process.env.GOLDEN_UPDATE === "1") {
     mkdirSync(GOLDEN_DIR, { recursive: true });
     writeFileSync(goldenPath, actual, "utf8");

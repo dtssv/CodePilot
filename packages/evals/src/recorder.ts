@@ -103,15 +103,7 @@ export function nonProviderTraffic(url: URL): boolean {
   return !isProviderApiUrl(url);
 }
 
-const DEFAULT_REDACT_HEADERS = [
-  "authorization",
-  "proxy-authorization",
-  "x-api-key",
-  "api-key",
-  "x-goog-api-key",
-  "cookie",
-  "set-cookie",
-];
+const DEFAULT_REDACT_HEADERS = ["authorization", "proxy-authorization", "x-api-key", "api-key", "x-goog-api-key", "cookie", "set-cookie"];
 const DEFAULT_REDACT_QUERY = ["key", "api_key", "apikey", "token", "access_token"];
 // fetch already decoded the body; replaying these would mislabel it.
 const DROP_RESPONSE_HEADERS = new Set(["content-encoding", "content-length", "transfer-encoding"]);
@@ -145,9 +137,7 @@ export class HttpRecorder {
     this.opts = opts;
     this.cassettePath = opts.cassettePath;
     this.mode = resolveRecordMode(opts.mode ?? "auto", opts.cassettePath);
-    this.redactHeaderSet = new Set(
-      (opts.redactHeaders ?? DEFAULT_REDACT_HEADERS).map((h) => h.toLowerCase()),
-    );
+    this.redactHeaderSet = new Set((opts.redactHeaders ?? DEFAULT_REDACT_HEADERS).map((h) => h.toLowerCase()));
     this.redactQuerySet = new Set(opts.redactQuery ?? DEFAULT_REDACT_QUERY);
   }
 
@@ -163,8 +153,7 @@ export class HttpRecorder {
     const original = globalThis.fetch;
     this.original = original;
     installed = this;
-    (globalThis as { fetch: typeof fetch }).fetch = ((input: string | URL | Request, init?: RequestInit) =>
-      this.handle(original, input, init)) as typeof fetch;
+    (globalThis as { fetch: typeof fetch }).fetch = ((input: string | URL | Request, init?: RequestInit) => this.handle(original, input, init)) as typeof fetch;
   }
 
   /** Restore `globalThis.fetch`; in record mode, write the cassette. */
@@ -175,10 +164,7 @@ export class HttpRecorder {
     if (installed === this) installed = null;
     if (this.mode === "record") {
       // Bodies the run never finished reading stay marked incomplete.
-      await Promise.race([
-        Promise.all([...this.pendingBodies]),
-        new Promise((r) => setTimeout(r, 50)),
-      ]);
+      await Promise.race([Promise.all([...this.pendingBodies]), new Promise((r) => setTimeout(r, 50))]);
       const cassette: Cassette = {
         version: 1,
         recordedAt: new Date().toISOString(),
@@ -210,7 +196,11 @@ export class HttpRecorder {
   private async snapshot(req: Request, init?: RequestInit): Promise<RecordedRequest> {
     let body: string | undefined;
     if (typeof init?.body === "string") body = init.body;
-    else if (req.body) body = await req.clone().text().catch(() => undefined);
+    else if (req.body)
+      body = await req
+        .clone()
+        .text()
+        .catch(() => undefined);
     return {
       method: req.method,
       url: this.redactUrl(req.url),
@@ -219,11 +209,7 @@ export class HttpRecorder {
     };
   }
 
-  private async handle(
-    original: typeof fetch,
-    input: string | URL | Request,
-    init?: RequestInit,
-  ): Promise<Response> {
+  private async handle(original: typeof fetch, input: string | URL | Request, init?: RequestInit): Promise<Response> {
     // Clone a Request input so the snapshot never consumes the body the real
     // fetch still has to send.
     const req = new Request(input instanceof Request ? input.clone() : input, init);
@@ -233,12 +219,7 @@ export class HttpRecorder {
     return this.replay(snap, init?.signal ?? req.signal);
   }
 
-  private async record(
-    original: typeof fetch,
-    input: string | URL | Request,
-    init: RequestInit | undefined,
-    request: RecordedRequest,
-  ): Promise<Response> {
+  private async record(original: typeof fetch, input: string | URL | Request, init: RequestInit | undefined, request: RecordedRequest): Promise<Response> {
     const res = await original(input, init);
     const response: RecordedResponse = {
       status: res.status,
@@ -290,7 +271,11 @@ export class HttpRecorder {
         return reader.cancel(reason);
       },
     });
-    return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+    return new Response(body, {
+      status: res.status,
+      statusText: res.statusText,
+      headers: res.headers,
+    });
   }
 
   private replay(incoming: RecordedRequest, signal: AbortSignal | null | undefined): Response {
@@ -314,11 +299,7 @@ export class HttpRecorder {
     const bytes = hit.response.chunks.map((c) => new TextEncoder().encode(c));
     const limit = fault ? fault.atByte : Number.POSITIVE_INFINITY;
     const endError =
-      fault?.kind === "reset"
-        ? new TypeError(fault.message ?? "terminated")
-        : !fault && hit.response.error
-          ? new TypeError(hit.response.error)
-          : null;
+      fault?.kind === "reset" ? new TypeError(fault.message ?? "terminated") : !fault && hit.response.error ? new TypeError(hit.response.error) : null;
     let i = 0;
     let sent = 0;
     const body = new ReadableStream<Uint8Array>({

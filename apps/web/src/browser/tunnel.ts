@@ -9,21 +9,10 @@ export interface TunnelEndpoint {
 }
 
 export interface TunnelDesktopBridge {
-  configureBrowserTunnel(config: {
-    partition: string;
-    proxyHost: string;
-    proxyPort: number;
-    token: string;
-  }): Promise<boolean>;
+  configureBrowserTunnel(config: { partition: string; proxyHost: string; proxyPort: number; token: string }): Promise<boolean>;
 }
 
-export type TunnelOutcome =
-  | "configured"
-  | "loopback"
-  | "no-endpoint"
-  | "no-bridge"
-  | "refused"
-  | "unparseable";
+export type TunnelOutcome = "configured" | "loopback" | "no-endpoint" | "no-bridge" | "refused" | "unparseable";
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 

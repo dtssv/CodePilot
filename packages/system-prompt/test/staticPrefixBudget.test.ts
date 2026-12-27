@@ -3,12 +3,7 @@
 // held to a large-context prefix allowance, and evals can assert the surface.
 
 import { describe, expect, it, vi } from "vitest";
-import {
-  STATIC_PREFIX_TARGET_TOKENS,
-  staticPrefixBudget,
-  warnStaticPrefixBudget,
-  assertStaticPrefixBudget,
-} from "@codepilot/system-prompt/build.js";
+import { STATIC_PREFIX_TARGET_TOKENS, staticPrefixBudget, warnStaticPrefixBudget, assertStaticPrefixBudget } from "../src/build.js";
 
 describe("staticPrefixBudget window scaling", () => {
   it("falls back to the global constant when the window is unknown", () => {

@@ -10,10 +10,14 @@
  * only "nothing to add".
  */
 
-import type { PolicyProvenance, PermissionRuleScope } from "@codepilot/contracts/permissions.js";
+import type { PermissionRuleScope, PolicyProvenance } from "@codepilot/contracts/permissions.js";
+import { t } from "./locale.js";
 
 const SCOPE_EXPLANATION: Record<PermissionRuleScope, { label: string; consequence: string }> = {
-  policy: { label: "your organization's policy", consequence: "set by your administrator" },
+  policy: {
+    label: "your organization's policy",
+    consequence: "set by your administrator",
+  },
   user: { label: "user-config", consequence: "applies in all projects" },
   project: { label: "project-config", consequence: "applies in this project" },
   session: { label: "session", consequence: "applies until this session ends" },
@@ -25,40 +29,47 @@ const FLOOR_LINES: Record<string, string> = {
   "git-config": "asked because the command would change repository configuration",
   "sensitive-read": "asked because the read target may contain secrets",
   "system-root": "asked because the target is a system root",
+  "unresolved-command": "asked because one of your rules may apply and part of the command is only known when it runs",
   "dangerous-command": "asked because the command is destructive or hard to reverse",
 };
 
-/** Render the English trigger line for a decision cause, or null when the
+/** Render the localized trigger line for a decision cause, or null when the
  * cause is the plain default ("no rule covers this") which the card's own
  * reason already states. */
 export function permissionTriggerLine(provenance: PolicyProvenance): string | null {
   const kind = provenance.kind;
-  if (
-    kind === "ask-rule" ||
-    kind === "deny-rule" ||
-    kind === "allow-rule"
-  ) {
-    const verb = kind === "deny-rule" ? "denied" : kind === "allow-rule" ? "allowed" : "asked";
+  if (kind === "ask-rule" || kind === "deny-rule" || kind === "allow-rule") {
+    const verbKey = kind === "deny-rule" ? "denied" : kind === "allow-rule" ? "allowed" : "asked";
+    const verb = t(verbKey);
     const rule = provenance.detail ?? "";
     if (provenance.ruleScope) {
       const scope = SCOPE_EXPLANATION[provenance.ruleScope];
       // A managed-policy rule is not the user's own setting and cannot be
       // edited away — it reads as a requirement, with the rule as an appendix.
       if (provenance.ruleScope === "policy") {
-        return `${verb === "asked" ? "required" : verb} by ${scope.label} — rule "${rule}"`;
+        return t('{verb} by {scope} — rule "{rule}"', {
+          verb: (kind === "ask-rule" ? t("required") : verb) as string,
+          scope: t(scope.label),
+          rule,
+        });
       }
-      return `${verb} by ${scope.label} rule "${rule}" (${scope.consequence})`;
+      return t('{verb} by {scope} rule "{rule}" ({consequence})', {
+        verb: verb as string,
+        scope: t(scope.label),
+        rule,
+        consequence: t(scope.consequence),
+      });
     }
-    return `${verb} by rule "${rule}"`;
+    return t('{verb} by rule "{rule}"', { verb, rule });
   }
   if (kind === "sensitive-floor") {
-    return FLOOR_LINES[provenance.detail ?? ""] ?? "asked because the target hits a protected floor";
+    return t(FLOOR_LINES[provenance.detail ?? ""] ?? "asked because the target hits a protected floor");
   }
   if (kind === "workspace-boundary") {
-    return "asked because the target is outside the workspace boundary";
+    return t("asked because the target is outside the workspace boundary");
   }
   if (kind === "escalation") {
-    return "asked because the command requests leaving the sandbox";
+    return t("asked because the command requests leaving the sandbox");
   }
   return null;
 }

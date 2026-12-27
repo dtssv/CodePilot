@@ -6,11 +6,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { Session } from "../src/session/session.js";
+import { Session } from "@codepilot/session/session.js";
 import { ScriptedChatProvider, textTurn, readPersistedEvents } from "./helpers/sessionTestkit.js";
 import type { ImageAttachment } from "../src/types.js";
 
-const image: ImageAttachment = { mediaType: "image/png", base64: "aGVsbG8=", fileName: "x.png" };
+const image: ImageAttachment = {
+  mediaType: "image/png",
+  base64: "aGVsbG8=",
+  fileName: "x.png",
+};
 
 let dir: string | undefined;
 let session: Session | undefined;
@@ -34,9 +38,7 @@ async function makeSession(capabilities: Record<string, { modalities: string[] }
       sandbox: { mode: "off" },
       autoCompact: false,
       autoMemoryEnabled: false,
-      ...(capabilities
-        ? { providers: { openai: { modelCapabilities: capabilities } } }
-        : {}),
+      ...(capabilities ? { providers: { openai: { modelCapabilities: capabilities } } } : {}),
     } as never,
     model: "mock-model",
     provider,
@@ -48,9 +50,7 @@ async function makeSession(capabilities: Record<string, { modalities: string[] }
 
 function degradationWarnings(events: unknown[]) {
   return events.filter(
-    (e) =>
-      (e as { type: string }).type === "error" &&
-      String((e as { message?: string }).message).includes("does not advertise image input"),
+    (e) => (e as { type: string }).type === "error" && String((e as { message?: string }).message).includes("does not advertise image input"),
   );
 }
 
@@ -67,7 +67,9 @@ describe("capability degradation visibility", () => {
   });
 
   it("stays silent when the model advertises image input", async () => {
-    const s = await makeSession({ "mock-model": { modalities: ["text", "image"] } });
+    const s = await makeSession({
+      "mock-model": { modalities: ["text", "image"] },
+    });
     await s.turns.prompt("look at this", [image]);
     await s.lifecycle.waitUntilIdle();
     expect(degradationWarnings(readPersistedEvents(s.id))).toHaveLength(0);

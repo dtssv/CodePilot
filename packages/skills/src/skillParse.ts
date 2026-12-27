@@ -1,20 +1,34 @@
 import { frontmatterLines, stripQuotes } from "./frontmatter.js";
 
 // SKILL.md parsing: frontmatter keys + body separation. Pure text — no
-// filesystem access. Only name/description/when/tools/user-invocable-only are
-// recognised; lists use YAML flow or repeated keys, no full YAML parser.
+// filesystem access. Recognised keys: name/description/when/tools/paths/
+// user-invocable-only. Lists use YAML flow or repeated keys, no full YAML parser.
+
+export class SkillParseError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SkillParseError";
+  }
+}
 
 /** Parse a SKILL.md into frontmatter keys + body. Only `name`, `description`,
- * `when`, `tools`, `user-invocable-only` are recognised; lists use YAML flow
- * `[a,b,c]` or repeated `- ` keys. No anchors/includes (no full YAML parser). */
-export function parseSkillMd(
-  text: string
-): { name?: string; description?: string; when?: string; tools?: string[]; userInvocableOnly?: boolean } {
+ * `when`, `tools`, `paths`, `user-invocable-only` are recognised; lists use YAML
+ * flow `[a,b,c]` or repeated `- ` keys. No anchors/includes (no full YAML parser).
+ * A present but unparseable `paths` list throws — it must not become always-on. */
+export function parseSkillMd(text: string): {
+  name?: string;
+  description?: string;
+  when?: string;
+  tools?: string[];
+  paths?: string[];
+  userInvocableOnly?: boolean;
+} {
   const out: {
     name?: string;
     description?: string;
     when?: string;
     tools?: string[];
+    paths?: string[];
     userInvocableOnly?: boolean;
   } = {};
   const fmLines = frontmatterLines(text);
@@ -32,10 +46,7 @@ export function parseSkillMd(
     if (blockKind === "|") {
       out.description = blockLines.join("\n").replace(/\s+$/, "");
     } else {
-      out.description = blockLines
-        .join(" ")
-        .replace(/\s+/g, " ")
-        .trim();
+      out.description = blockLines.join(" ").replace(/\s+/g, " ").trim();
     }
     blockKind = null;
     blockLines.length = 0;
@@ -56,12 +67,19 @@ export function parseSkillMd(
     }
     if (line.length === 0) continue;
     if (/^\s/.test(line) && currentKey) {
- // Continuation — list item under the current key.
+      // Continuation — list item under the current key.
       const trimmed = line.trim();
-      if (currentKey === "tools") {
+      if (currentKey === "tools" || currentKey === "paths") {
         if (trimmed.startsWith("- ")) {
-          out.tools = out.tools ?? [];
-          out.tools.push(trimmed.slice(2).trim());
+          const item = stripQuotes(trimmed.slice(2).trim());
+          if (currentKey === "tools") {
+            out.tools = out.tools ?? [];
+            out.tools.push(item);
+          } else {
+            if (item.length === 0) throw new SkillParseError("paths list contains an empty item");
+            out.paths = out.paths ?? [];
+            out.paths.push(item);
+          }
         }
       }
       continue;
@@ -76,7 +94,10 @@ export function parseSkillMd(
       blockLines.length = 0;
       continue;
     }
-    if (value.length === 0) continue; // list starts on next line
+    if (value.length === 0) {
+      if (key === "paths") out.paths = out.paths ?? [];
+      continue; // list starts on next line
+    }
     if (key === "name") out.name = stripQuotes(value);
     else if (key === "description") out.description = stripQuotes(value);
     else if (key === "when") out.when = stripQuotes(value);
@@ -85,7 +106,7 @@ export function parseSkillMd(
       // it out of the model-facing <skills> catalog. Accepts true/yes/1.
       out.userInvocableOnly = /^(true|yes|1)$/i.test(stripQuotes(value));
     } else if (key === "tools") {
- // Either flow list `[a, b, c]` or a single bare value.
+      // Either flow list `[a, b, c]` or a single bare value.
       const flow = value.match(/^\[(.*)\]$/);
       if (flow) {
         out.tools = flow[1]!
@@ -95,9 +116,26 @@ export function parseSkillMd(
       } else {
         out.tools = [stripQuotes(value)];
       }
+    } else if (key === "paths") {
+      const flow = value.match(/^\[(.*)\]$/);
+      if (flow) {
+        const items = flow[1]!
+          .split(",")
+          .map((s) => stripQuotes(s.trim()))
+          .filter((s) => s.length > 0);
+        if (items.length === 0) throw new SkillParseError("paths flow list is empty or unparseable");
+        out.paths = items;
+      } else {
+        const single = stripQuotes(value);
+        if (single.length === 0) throw new SkillParseError("paths value is empty");
+        out.paths = [single];
+      }
     }
   }
   flushBlock();
+  if (out.paths && out.paths.length === 0) {
+    throw new SkillParseError("paths list is empty or unparseable");
+  }
   return out;
 }
 
@@ -109,7 +147,10 @@ export function stripFrontmatter(text: string): string {
   if (lines.length === 0 || lines[0]?.trim() !== "---") return text;
   for (let i = 1; i < lines.length; i++) {
     if (lines[i]?.trim() === "---") {
-      return lines.slice(i + 1).join("\n").replace(/^\s*\n/, "");
+      return lines
+        .slice(i + 1)
+        .join("\n")
+        .replace(/^\s*\n/, "");
     }
   }
   return text;

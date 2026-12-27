@@ -6,8 +6,15 @@ import { describe, expect, it } from "vitest";
 import { eventsForLiveSession, type TaggedEvent } from "../src/state/liveEventGuard.js";
 
 const ev = (id: string): Event =>
-  ({ type: "message_delta", messageId: id, delta: { type: "text", text: "x" } }) as Event;
-const tag = (sessionId: string, id: string): TaggedEvent => ({ sessionId, event: ev(id) });
+  ({
+    type: "message_delta",
+    messageId: id,
+    delta: { type: "text", text: "x" },
+  }) as Event;
+const tag = (sessionId: string, id: string): TaggedEvent => ({
+  sessionId,
+  event: ev(id),
+});
 
 describe("eventsForLiveSession", () => {
   it("keeps only events of the live session, in arrival order", () => {

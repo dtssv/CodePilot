@@ -20,7 +20,11 @@ function frameWith(root: PluginUiNode): PluginUiFrame {
 
 function render(node: PluginUiNode): string {
   return renderToStaticMarkup(
-    createElement(PluginUiPanel, { plugin: "plug", frame: frameWith(node), onEvent: () => {} }),
+    createElement(PluginUiPanel, {
+      plugin: "plug",
+      frame: frameWith(node),
+      onEvent: () => {},
+    }),
   );
 }
 
@@ -85,7 +89,10 @@ describe("plugin UI renderer XSS inertness", () => {
 
   it("markdown routes through the safe pipeline: raw HTML never interpreted", () => {
     const payload = `<script>alert(1)</script>`;
-    const html = render({ type: "markdown", text: `# hi\n\n${payload}\n\n<img src=x onerror="alert(1)">` });
+    const html = render({
+      type: "markdown",
+      text: `# hi\n\n${payload}\n\n<img src=x onerror="alert(1)">`,
+    });
     expectInert(html, payload);
   });
 
@@ -122,7 +129,11 @@ describe("plugin UI renderer XSS inertness", () => {
     const tree: PluginUiNode = {
       type: "box",
       children: [
-        { type: "card", title: payload, children: [{ type: "text", text: payload }] },
+        {
+          type: "card",
+          title: payload,
+          children: [{ type: "text", text: payload }],
+        },
         { type: "keyValue", entries: [{ label: payload, value: payload }] },
         { type: "markdown", text: payload },
       ],
@@ -144,7 +155,10 @@ describe("plugin UI state fold", () => {
       frame: frameWith({ type: "text", text: "v1" }) as never,
     };
     let state = applyEvent(opened, render);
-    expect(state.pluginUi?.["plug/p1"]?.frame.root).toMatchObject({ type: "text", text: "v1" });
+    expect(state.pluginUi?.["plug/p1"]?.frame.root).toMatchObject({
+      type: "text",
+      text: "v1",
+    });
 
     const update: Event = {
       type: "plugin_ui",
@@ -154,9 +168,17 @@ describe("plugin UI state fold", () => {
       frame: frameWith({ type: "text", text: "v2" }) as never,
     };
     state = applyEvent(state, update);
-    expect(state.pluginUi?.["plug/p1"]?.frame.root).toMatchObject({ type: "text", text: "v2" });
+    expect(state.pluginUi?.["plug/p1"]?.frame.root).toMatchObject({
+      type: "text",
+      text: "v2",
+    });
 
-    const unrender: Event = { type: "plugin_ui", plugin: "plug", panelId: "p1", op: "unrender" };
+    const unrender: Event = {
+      type: "plugin_ui",
+      plugin: "plug",
+      panelId: "p1",
+      op: "unrender",
+    };
     state = applyEvent(state, unrender);
     expect(state.pluginUi).toBeUndefined();
   });
@@ -183,8 +205,16 @@ describe("plugin UI state fold", () => {
   it("the plugin-ui-state action seeds the late-joiner mirror", () => {
     const seeded = reducer(opened, {
       type: "plugin-ui-state",
-      frames: [{ plugin: "plug", panelId: "p1", frame: frameWith({ type: "text", text: "live" }) }],
+      frames: [
+        {
+          plugin: "plug",
+          panelId: "p1",
+          frame: frameWith({ type: "text", text: "live" }),
+        },
+      ],
     });
-    expect(seeded.pluginUi?.["plug/p1"]?.frame.root).toMatchObject({ text: "live" });
+    expect(seeded.pluginUi?.["plug/p1"]?.frame.root).toMatchObject({
+      text: "live",
+    });
   });
 });

@@ -9,15 +9,8 @@
 import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parsePluginManifest } from "./manifestSchema.js";
-import {
-  describePluginCapabilities,
-  pluginPermissionReport,
-} from "./capabilities.js";
-import type {
-  PluginCapabilityReport,
-  PluginManifest,
-  PluginPermissionReport,
-} from "./types.js";
+import { describePluginCapabilities, pluginPermissionReport } from "./capabilities.js";
+import type { PluginCapabilityReport, PluginManifest, PluginPermissionReport } from "./types.js";
 
 export interface PluginValidationIssue {
   severity: "error" | "warning";
@@ -25,17 +18,17 @@ export interface PluginValidationIssue {
   code: string;
   message: string;
   /** Where in the manifest the issue lives, e.g. hooks.PermissionCheck[0]. */
-  where?: string;
+  where?: string | undefined;
 }
 
 export interface PluginValidationReport {
   path: string;
-  pluginName?: string;
+  pluginName?: string | undefined;
   /** True when no error-severity issue was found. */
   ok: boolean;
   issues: PluginValidationIssue[];
-  permissionReport?: PluginPermissionReport;
-  capabilities?: PluginCapabilityReport;
+  permissionReport?: PluginPermissionReport | undefined;
+  capabilities?: PluginCapabilityReport | undefined;
 }
 
 /** Events whose entries form adjudication chains — tier declarations mean
@@ -61,10 +54,7 @@ async function fileExists(path: string): Promise<boolean> {
  * regex is an error here even though the runtime shrugs it off. */
 function matcherRegexCompiles(matcher: string): boolean {
   if (matcher === "*" || matcher === "") return true;
-  const body =
-    matcher.startsWith("/") && matcher.endsWith("/") && matcher.length > 1
-      ? matcher.slice(1, -1)
-      : matcher;
+  const body = matcher.startsWith("/") && matcher.endsWith("/") && matcher.length > 1 ? matcher.slice(1, -1) : matcher;
   try {
     new RegExp(body);
     return true;
@@ -94,9 +84,7 @@ function validateHooks(manifest: PluginManifest, issues: PluginValidationIssue[]
         issues.push({
           severity: "warning",
           code: "hook-multiple-handlers",
-          message:
-            `entry declares ${handlers.join(" + ")} but dispatch is first-wins ` +
-            `(command → http → mcpTool → prompt → agent) — the rest never execute`,
+          message: `entry declares ${handlers.join(" + ")} but dispatch is first-wins (command → http → mcpTool → prompt → agent) — the rest never execute`,
           where,
         });
       }
@@ -210,7 +198,12 @@ export async function validatePlugin(dir: string): Promise<PluginValidationRepor
 
   const parsed = parsePluginManifest(text);
   if (!parsed.ok) {
-    issues.push({ severity: "error", code: "manifest-schema", message: parsed.reason, where: "plugin.json" });
+    issues.push({
+      severity: "error",
+      code: "manifest-schema",
+      message: parsed.reason,
+      where: "plugin.json",
+    });
     return report;
   }
   const manifest = parsed.manifest;
@@ -226,9 +219,7 @@ export async function validatePlugin(dir: string): Promise<PluginValidationRepor
     issues.push({
       severity: "warning",
       code: "permission-undeclared-capability",
-      message:
-        `manifest ships ${violation} capability but does not declare it in permissions — ` +
-        `with permission enforcement the contribution is refused at load`,
+      message: `manifest ships ${violation} capability but does not declare it in permissions — with permission enforcement the contribution is refused at load`,
       where: "permissions",
     });
   }
@@ -246,11 +237,7 @@ export async function validatePlugin(dir: string): Promise<PluginValidationRepor
  * production loader uses, never in the validation process — which is why it
  * is a flag and not the default. A plugin with no runtime declaration has
  * nothing to load; the probe reports it as a pass with zero work done. */
-export async function validatePluginLoad(
-  dir: string,
-  manifest: PluginManifest,
-  timeoutMs = 10_000,
-): Promise<PluginValidationIssue[]> {
+export async function validatePluginLoad(dir: string, manifest: PluginManifest, timeoutMs = 10_000): Promise<PluginValidationIssue[]> {
   const r = manifest.runtime;
   if (!r) return [];
   const runtimeMod = typeof r === "string" ? r : r.module;
@@ -263,7 +250,7 @@ export async function validatePluginLoad(
   // static-only scan never needs — keeping it out of the static import graph
   // also keeps `plugin validate` startup lean for the common case.
   const { IsolatedPluginRuntime } = await import("./isolatedRuntime.js");
-  let runtime: { dispose(): void; ready?: Promise<void> } | undefined;
+  let runtime: { dispose(): void; ready?: Promise<void> | undefined } | undefined;
   try {
     const rt = new IsolatedPluginRuntime(
       manifest.name,
@@ -275,14 +262,10 @@ export async function validatePluginLoad(
       },
       toolModulePaths,
       {},
+      { cwd: dir, pluginRoot: dir, permissions: manifest.permissions },
     ) as unknown as { dispose(): void; ready: Promise<void> };
     runtime = rt;
-    await Promise.race([
-      rt.ready,
-      new Promise((_, reject) =>
-        setTimeout(() => reject(new Error(`worker load timed out after ${timeoutMs}ms`)), timeoutMs),
-      ),
-    ]);
+    await Promise.race([rt.ready, new Promise((_, reject) => setTimeout(() => reject(new Error(`worker load timed out after ${timeoutMs}ms`)), timeoutMs))]);
   } catch (err) {
     issues.push({
       severity: "error",

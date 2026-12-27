@@ -69,18 +69,18 @@ function rewriteMatcher(matcher: string): string {
 }
 
 interface CcHookCommand {
-  type?: string;
-  command?: string;
-  url?: string;
-  headers?: Record<string, string>;
-  timeout?: number;
-  prompt?: string;
+  type?: string | undefined;
+  command?: string | undefined;
+  url?: string | undefined;
+  headers?: Record<string, string> | undefined;
+  timeout?: number | undefined;
+  prompt?: string | undefined;
   [k: string]: unknown;
 }
 
 interface CcHookMatcher {
-  matcher?: string;
-  hooks?: CcHookCommand[];
+  matcher?: string | undefined;
+  hooks?: CcHookCommand[] | undefined;
 }
 
 const UNSUPPORTED_KEYS: Record<string, string> = {
@@ -94,12 +94,7 @@ const UNSUPPORTED_KEYS: Record<string, string> = {
   allowedEnvVars: "allowedEnvVars header interpolation",
 };
 
-function mapOneEvent(
-  ccEvent: string,
-  matchers: CcHookMatcher[],
-  out: CompatHooksResult,
-  source: string,
-): void {
+function mapOneEvent(ccEvent: string, matchers: CcHookMatcher[], out: CompatHooksResult, source: string): void {
   const cpEvent = EVENT_MAP[ccEvent];
   if (!cpEvent) {
     out.warnings.push(`${source}: hooks.${ccEvent} has no CP counterpart — skipped (not silently half-mapped)`);
@@ -111,9 +106,7 @@ function mapOneEvent(
     for (const h of list) {
       const unsupported = Object.keys(UNSUPPORTED_KEYS).filter((k) => h?.[k] !== undefined);
       if (unsupported.length > 0) {
-        out.warnings.push(
-          `${source}: hooks.${ccEvent} entry uses ${unsupported.map((k) => UNSUPPORTED_KEYS[k]).join(", ")} — skipped; CP has no equivalent`,
-        );
+        out.warnings.push(`${source}: hooks.${ccEvent} entry uses ${unsupported.map((k) => UNSUPPORTED_KEYS[k]).join(", ")} — skipped; CP has no equivalent`);
         continue;
       }
       const entry: Record<string, unknown> = { matcher };
@@ -128,7 +121,7 @@ function mapOneEvent(
       } else if (h?.type === "prompt" && typeof h.prompt === "string") {
         // The source prompt hooks use a $ARGUMENTS placeholder protocol CP does not
         // speak — refusing is the honest mapping.
-        out.warnings.push(`${source}: hooks.${ccEvent} prompt hook uses the \$ARGUMENTS protocol — skipped; rewrite as a CP prompt hook`);
+        out.warnings.push(`${source}: hooks.${ccEvent} prompt hook uses the $ARGUMENTS protocol — skipped; rewrite as a CP prompt hook`);
         continue;
       } else if (h?.type === "agent") {
         out.warnings.push(`${source}: hooks.${ccEvent} agent hooks are not yet mapped — skipped`);
@@ -148,7 +141,7 @@ function mapOneEvent(
 /** Parse one settings.json-shaped object. Pure — exported for testing. */
 export function mapClaudeSettingsHooks(settings: unknown, source: string): CompatHooksResult {
   const out: CompatHooksResult = { hooks: {}, warnings: [], mapped: 0 };
-  const hooks = (settings as { hooks?: unknown } | null)?.hooks;
+  const hooks = (settings as { hooks?: unknown | undefined } | null)?.hooks;
   if (!hooks || typeof hooks !== "object") return out;
   for (const [event, matchers] of Object.entries(hooks as Record<string, unknown>)) {
     if (!Array.isArray(matchers)) {
@@ -163,10 +156,7 @@ export function mapClaudeSettingsHooks(settings: unknown, source: string): Compa
 /** Load and map `.claude/settings.json` hooks from the project and user level.
  * `projectTrusted` gates the project file — a repo's hooks are executable
  * content and must never load from an untrusted tree. */
-export function loadClaudeCompatHooks(
-  cwd: string,
-  opts: { projectTrusted: boolean; homeDir?: string },
-): CompatHooksResult {
+export function loadClaudeCompatHooks(cwd: string, opts: { projectTrusted: boolean; homeDir?: string | undefined }): CompatHooksResult {
   const merged: CompatHooksResult = { hooks: {}, warnings: [], mapped: 0 };
   const absorb = (r: CompatHooksResult) => {
     for (const [event, entries] of Object.entries(r.hooks)) {

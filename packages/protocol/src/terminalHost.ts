@@ -24,11 +24,11 @@ export interface TerminalShellsResult {
 }
 
 interface TerminalOpenOpts {
-  shell?: string;
-  cwd?: string;
-  cols?: number;
-  rows?: number;
-  env?: Record<string, string>;
+  shell?: string | undefined;
+  cwd?: string | undefined;
+  cols?: number | undefined;
+  rows?: number | undefined;
+  env?: Record<string, string> | undefined;
   onData: (data: string) => void;
   onExit: (exitCode: number) => void;
 }
@@ -91,9 +91,7 @@ async function loadPty(): Promise<PtyModule> {
     return ptyModule;
   } catch (err) {
     ptyModule = null;
-    throw new Error(
-      `Interactive terminal requires node-pty (${err instanceof Error ? err.message : String(err)})`,
-    );
+    throw new Error(`Interactive terminal requires node-pty (${err instanceof Error ? err.message : String(err)})`);
   }
 }
 
@@ -108,8 +106,7 @@ function whichOnPath(name: string): string | undefined {
   const pathEnv = process.env.PATH ?? "";
   for (const dir of pathEnv.split(delimiter)) {
     if (!dir) continue;
-    const candidate =
-      process.platform === "win32" ? `${dir}\\${name}` : `${dir}/${name}`;
+    const candidate = process.platform === "win32" ? `${dir}\\${name}` : `${dir}/${name}`;
     if (existsSync(candidate)) return candidate;
   }
   return undefined;
@@ -134,9 +131,7 @@ export function listTerminalShells(): TerminalShellsResult {
   if (platform === "win32") {
     const pwsh = whichOnPath("pwsh.exe");
     if (pwsh) add("pwsh", pwsh, "PowerShell 7");
-    const ps =
-      whichOnPath("powershell.exe") ??
-      "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+    const ps = whichOnPath("powershell.exe") ?? "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
     add("powershell", ps, "Windows PowerShell");
     const cmd = whichOnPath("cmd.exe") ?? "C:\\Windows\\System32\\cmd.exe";
     add("cmd", cmd, "Command Prompt");
@@ -177,9 +172,7 @@ export function listTerminalShells(): TerminalShellsResult {
 function resolveShellPath(requested?: string): string {
   const shells = listAvailableShells();
   if (requested?.trim()) {
-    const hit = shells.find(
-      (s) => s.id === requested || s.path === requested || s.label === requested,
-    );
+    const hit = shells.find((s) => s.id === requested || s.path === requested || s.label === requested);
     if (hit) return hit.path;
     if (existsSync(requested)) return requested;
     throw new Error(`Shell not found: ${requested}`);
@@ -204,10 +197,7 @@ function shellArgs(shellPath: string): string[] {
 
 /** Per-connection PTY registry. */
 export class TerminalHost {
-  private readonly terminals = new Map<
-    string,
-    { pty: import("node-pty").IPty; shell: string }
-  >();
+  private readonly terminals = new Map<string, { pty: import("node-pty").IPty; shell: string }>();
 
   async open(opts: TerminalOpenOpts): Promise<TerminalHandle> {
     const pty = await loadPty();
@@ -243,9 +233,7 @@ export class TerminalHost {
         env,
       });
     } catch (err) {
-      throw new Error(
-        `Failed to spawn shell ${shell}: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      throw new Error(`Failed to spawn shell ${shell}: ${err instanceof Error ? err.message : String(err)}`);
     }
 
     this.terminals.set(id, { pty: child, shell });

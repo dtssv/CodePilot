@@ -1,16 +1,6 @@
 import { PlusIcon } from "../Icons.js";
 
-export function NewButton({
-  label,
-  onClick,
-  disabled,
-  title,
-}: {
-  label: string;
-  onClick(): void;
-  disabled?: boolean;
-  title?: string;
-}): React.ReactElement {
+export function NewButton({ label, onClick, disabled, title }: { label: string; onClick(): void; disabled?: boolean; title?: string }): React.ReactElement {
   return (
     <button
       type="button"

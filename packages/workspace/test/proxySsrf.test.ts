@@ -13,7 +13,7 @@ import { startNetProxy, type RunningNetProxy } from "@codepilot/workspace/netPro
 type Addr = { address: string; family: number };
 
 function fixedLookup(answers: string[]): typeof dnsLookupCb {
-  const impl = (hostname: string, options: unknown, callback: unknown): void => {
+  const impl = (_hostname: string, options: unknown, callback: unknown): void => {
     const addrs: Addr[] = answers.map((a) => ({ address: a, family: 4 }));
     const all = (options as { all?: boolean } | undefined)?.all === true;
     queueMicrotask(() => {
@@ -36,7 +36,10 @@ function httpViaProxy(proxyPort: number, targetHost: string, targetPort: number)
     conn.on("data", (d) => (buf += d.toString()));
     conn.on("close", () => resolve(buf));
     conn.on("error", () => resolve(buf));
-    setTimeout(() => { conn.destroy(); resolve(buf); }, 5000);
+    setTimeout(() => {
+      conn.destroy();
+      resolve(buf);
+    }, 5000);
   });
 }
 
@@ -61,11 +64,7 @@ describe("egress proxy SSRF guard", () => {
     await startVictim();
     // victim.test is not a local-shaped name — the operator approved internet
     // egress for it, never loopback. Its (injected) DNS answers 127.0.0.1.
-    const proxy = await startNetProxy(
-      { allow: ["victim.test"], allowPorts: [victimPort] },
-      undefined,
-      { baseLookup: fixedLookup(["127.0.0.1"]) },
-    );
+    const proxy = await startNetProxy({ allow: ["victim.test"], allowPorts: [victimPort] }, undefined, { baseLookup: fixedLookup(["127.0.0.1"]) });
     proxies.push(proxy);
     const out = await httpViaProxy(proxy.port, "victim.test", victimPort);
     expect(out).not.toContain("internal-victim-data");
@@ -73,11 +72,9 @@ describe("egress proxy SSRF guard", () => {
 
   it("counterfactual: the same shape with allowLocal reaches the victim", async () => {
     await startVictim();
-    const proxy = await startNetProxy(
-      { allow: ["victim.test"], allowPorts: [victimPort], allowLocal: true },
-      undefined,
-      { baseLookup: fixedLookup(["127.0.0.1"]) },
-    );
+    const proxy = await startNetProxy({ allow: ["victim.test"], allowPorts: [victimPort], allowLocal: true }, undefined, {
+      baseLookup: fixedLookup(["127.0.0.1"]),
+    });
     proxies.push(proxy);
     const out = await httpViaProxy(proxy.port, "victim.test", victimPort);
     expect(out).toContain("internal-victim-data");
@@ -89,7 +86,10 @@ describe("egress proxy SSRF guard", () => {
     // Non-canonical encodings (decimal/octal forms) are NOT this shape: they
     // fail isLiteralIpHost, fall into the validating lookup, and the system
     // resolver's own decoding of them is what gets blocked there.
-    const proxy = await startNetProxy({ allow: ["127.0.0.1"], allowPorts: [victimPort] });
+    const proxy = await startNetProxy({
+      allow: ["127.0.0.1"],
+      allowPorts: [victimPort],
+    });
     proxies.push(proxy);
     const out = await httpViaProxy(proxy.port, "127.0.0.1", victimPort);
     expect(out).toContain("internal-victim-data");
@@ -100,7 +100,10 @@ describe("egress proxy SSRF guard", () => {
     // 2130706433 is decimal for 127.0.0.1 — not a literal to the matcher, so
     // the validating lookup applies; the resolver decodes it inward and the
     // answer is poisoned.
-    const proxy = await startNetProxy({ allow: ["2130706433"], allowPorts: [victimPort] });
+    const proxy = await startNetProxy({
+      allow: ["2130706433"],
+      allowPorts: [victimPort],
+    });
     proxies.push(proxy);
     const out = await httpViaProxy(proxy.port, "2130706433", victimPort);
     expect(out).not.toContain("internal-victim-data");
@@ -108,7 +111,10 @@ describe("egress proxy SSRF guard", () => {
 
   it("explicit localhost consent keeps working", async () => {
     await startVictim();
-    const proxy = await startNetProxy({ allow: ["localhost"], allowPorts: [victimPort] });
+    const proxy = await startNetProxy({
+      allow: ["localhost"],
+      allowPorts: [victimPort],
+    });
     proxies.push(proxy);
     const out = await httpViaProxy(proxy.port, "localhost", victimPort);
     expect(out).toContain("internal-victim-data");

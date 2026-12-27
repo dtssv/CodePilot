@@ -14,20 +14,20 @@ function parseReasoningEffort(v: unknown): ReasoningEffort | undefined {
 export interface ParsedRequest {
   /** Upstream model id the client asked for (may be a route alias). */
   model: string;
-  system?: string;
-  systemBlocks?: string[];
+  system?: string | undefined;
+  systemBlocks?: string[] | undefined;
   messages: ProviderMessage[];
-  tools?: ProviderToolDef[];
-  maxTokens?: number;
-  temperature?: number;
+  tools?: ProviderToolDef[] | undefined;
+  maxTokens?: number | undefined;
+  temperature?: number | undefined;
   stream: boolean;
   /** Chat/Responses: `tool_choice`; Anthropic: `tool_choice`. Normalised to
    * the internal vocabulary the providers understand. */
-  toolChoice?: "auto" | "none" | "required";
+  toolChoice?: "auto" | "none" | "required" | undefined;
   /** Requested reasoning effort level from Chat (`reasoning_effort`) or Responses (`reasoning.effort`). */
-  reasoningEffort?: ReasoningEffort;
+  reasoningEffort?: ReasoningEffort | undefined;
   /** Requested extended-thinking token budget from Anthropic (`thinking.budget_tokens`). */
-  thinkingBudget?: number;
+  thinkingBudget?: number | undefined;
 }
 
 /** A bad request body, carrying the dialect so the caller can shape the error. */
@@ -87,7 +87,12 @@ function toToolUseBlocks(blocks: unknown[]): ProviderMessageContent[] {
     }
     const fn = b.function;
     if (isObject(fn) && typeof fn.name === "string") {
-      out.push({ type: "tool_use", id, name: fn.name, input: parseJsonObject(fn.arguments) });
+      out.push({
+        type: "tool_use",
+        id,
+        name: fn.name,
+        input: parseJsonObject(fn.arguments),
+      });
     }
   }
   return out;
@@ -133,7 +138,12 @@ function parseAnthropic(body: Record<string, unknown>): ParsedRequest {
         if (block.type === "text" && typeof block.text === "string") {
           content.push({ type: "text", text: block.text });
         } else if (block.type === "tool_use" && str(block.id) && typeof block.name === "string") {
-          content.push({ type: "tool_use", id: str(block.id)!, name: block.name, input: block.input ?? {} });
+          content.push({
+            type: "tool_use",
+            id: str(block.id)!,
+            name: block.name,
+            input: block.input ?? {},
+          });
         } else if (block.type === "tool_result" && str(block.tool_use_id)) {
           content.push({
             type: "tool_result",
@@ -162,7 +172,11 @@ function parseAnthropic(body: Record<string, unknown>): ParsedRequest {
     const name = str(t.name);
     const schema = t.input_schema;
     if (!name || !isObject(schema)) continue;
-    tools.push({ name, description: str(t.description) ?? "", inputSchema: schema });
+    tools.push({
+      name,
+      description: str(t.description) ?? "",
+      inputSchema: schema,
+    });
   }
 
   const tc = body.tool_choice;
@@ -172,10 +186,7 @@ function parseAnthropic(body: Record<string, unknown>): ParsedRequest {
   else if (tc === "none") toolChoice = "none";
   else if (tc === "auto") toolChoice = "auto";
 
-  const thinkingBudget =
-    isObject(body.thinking) && body.thinking.type === "enabled"
-      ? num(body.thinking.budget_tokens)
-      : undefined;
+  const thinkingBudget = isObject(body.thinking) && body.thinking.type === "enabled" ? num(body.thinking.budget_tokens) : undefined;
 
   return {
     model,
@@ -213,7 +224,11 @@ function parseOpenAIChat(body: Record<string, unknown>): ParsedRequest {
       // carrying a tool_result block, which is the internal representation.
       const id = str(m.tool_call_id);
       if (id) {
-        content.push({ type: "tool_result", toolCallId: id, content: textOf(m.content) });
+        content.push({
+          type: "tool_result",
+          toolCallId: id,
+          content: textOf(m.content),
+        });
       }
     } else {
       if (typeof m.content === "string") {
@@ -249,7 +264,11 @@ function parseOpenAIChat(body: Record<string, unknown>): ParsedRequest {
     const name = str(fn.name);
     const schema = fn.parameters;
     if (!name || !isObject(schema)) continue;
-    tools.push({ name, description: str(fn.description) ?? "", inputSchema: schema });
+    tools.push({
+      name,
+      description: str(fn.description) ?? "",
+      inputSchema: schema,
+    });
   }
 
   const tc = body.tool_choice;
@@ -291,7 +310,13 @@ function parseOpenAIResponses(body: Record<string, unknown>): ParsedRequest {
       if (item.type === "function_call_output" && str(item.call_id)) {
         messages.push({
           role: "user",
-          content: [{ type: "tool_result", toolCallId: str(item.call_id)!, content: textOf(item.output) }],
+          content: [
+            {
+              type: "tool_result",
+              toolCallId: str(item.call_id)!,
+              content: textOf(item.output),
+            },
+          ],
         });
         continue;
       }
@@ -299,7 +324,12 @@ function parseOpenAIResponses(body: Record<string, unknown>): ParsedRequest {
         messages.push({
           role: "assistant",
           content: [
-            { type: "tool_use", id: str(item.call_id)!, name: item.name, input: parseJsonObject(item.arguments) },
+            {
+              type: "tool_use",
+              id: str(item.call_id)!,
+              name: item.name,
+              input: parseJsonObject(item.arguments),
+            },
           ],
         });
         continue;
@@ -326,7 +356,7 @@ function parseOpenAIResponses(body: Record<string, unknown>): ParsedRequest {
               const comma = url.indexOf(",");
               content.push({
                 type: "image",
-                mediaType: (url.slice(5, comma).split(";")[0] || "image/png"),
+                mediaType: url.slice(5, comma).split(";")[0] || "image/png",
                 base64: url.slice(comma + 1),
               });
             }
@@ -334,7 +364,10 @@ function parseOpenAIResponses(body: Record<string, unknown>): ParsedRequest {
         }
       }
       if (content.length > 0) {
-        messages.push({ role: role === "assistant" ? "assistant" : "user", content });
+        messages.push({
+          role: role === "assistant" ? "assistant" : "user",
+          content,
+        });
       }
     }
   }
@@ -345,7 +378,11 @@ function parseOpenAIResponses(body: Record<string, unknown>): ParsedRequest {
     const name = str(t.name);
     const schema = t.parameters;
     if (!name || !isObject(schema)) continue;
-    tools.push({ name, description: str(t.description) ?? "", inputSchema: schema });
+    tools.push({
+      name,
+      description: str(t.description) ?? "",
+      inputSchema: schema,
+    });
   }
 
   return {

@@ -59,12 +59,24 @@ function writePrivate(path: string, content: string): void {
 
 async function generateCa(keyPath: string, certPath: string): Promise<void> {
   await openssl([
-    "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-    "-keyout", keyPath, "-out", certPath,
-    "-sha256", "-days", "3650",
-    "-subj", "/CN=CodePilot Local Proxy CA",
-    "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0",
-    "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+    "req",
+    "-x509",
+    "-newkey",
+    "rsa:2048",
+    "-nodes",
+    "-keyout",
+    keyPath,
+    "-out",
+    certPath,
+    "-sha256",
+    "-days",
+    "3650",
+    "-subj",
+    "/CN=CodePilot Local Proxy CA",
+    "-addext",
+    "basicConstraints=critical,CA:TRUE,pathlen:0",
+    "-addext",
+    "keyUsage=critical,keyCertSign,cRLSign",
   ]);
   try {
     chmodSync(keyPath, 0o600);
@@ -109,7 +121,6 @@ export async function loadMitmCa(dir: string): Promise<MitmCa | null> {
     return null;
   }
 
-  const caKeyPem = readFileSync(keyPath, "utf8");
   const caCertPem = readFileSync(certPath, "utf8");
   const leafCache = new Map<string, Promise<{ keyPem: string; certPem: string }>>();
 
@@ -128,19 +139,29 @@ export async function loadMitmCa(dir: string): Promise<MitmCa | null> {
           "extendedKeyUsage=serverAuth\n" +
           `subjectAltName=${san}\n`,
       );
-      await openssl([
-        "req", "-new", "-newkey", "rsa:2048", "-nodes",
-        "-keyout", keyOut, "-out", csrOut, "-subj", `/CN=${host}`,
-      ]);
+      await openssl(["req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", keyOut, "-out", csrOut, "-subj", `/CN=${host}`]);
       // Random 128-bit serial instead of -CAcreateserial: concurrent mints
       // would race the shared .srl counter file, and random serials are
       // collision-safe by construction.
       const serial = `0x${randomBytes(16).toString("hex")}`;
       await openssl([
-        "x509", "-req", "-in", csrOut,
-        "-CA", certPath, "-CAkey", keyPath, "-set_serial", serial,
-        "-out", certOut, "-sha256", "-days", "825",
-        "-extfile", extFile,
+        "x509",
+        "-req",
+        "-in",
+        csrOut,
+        "-CA",
+        certPath,
+        "-CAkey",
+        keyPath,
+        "-set_serial",
+        serial,
+        "-out",
+        certOut,
+        "-sha256",
+        "-days",
+        "825",
+        "-extfile",
+        extFile,
       ]);
       return {
         keyPem: readFileSync(keyOut, "utf8"),

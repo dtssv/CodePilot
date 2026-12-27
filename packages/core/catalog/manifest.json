@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-15",
+  "updatedAt": "2026-12-26",
   "catalogs": {
     "connectors": {
       "file": "connectors.json",
@@ -8,7 +8,7 @@
     },
     "provider-templates": {
       "file": "provider-templates.json",
-      "sha256": "046c38014ef089f24bbdcab6ebd2b5ddee25ce27d7f57d36f48d2825b94e2f55"
+      "sha256": "cc709513f7ec52c37c51298405dd155a432cd5c5edfa1c9b673d1353e0b22b35"
     },
     "search-engines": {
       "file": "search-engines.json",
@@ -30,6 +30,6 @@
   "signature": {
     "keyId": "codepilot-catalog-2026-1",
     "algorithm": "ed25519",
-    "value": "eih/OufvhbVo7DvO2rdtthmzpt0cWQUm3Y87n9htYpYO4e0r2gNuZt7rV8w2Vp3BgVJVlMxWvF0fHJr6/cqlAg=="
+    "value": "ClUC0KiI+3aGBazvm9PzhxbnNHSOOjLU5xm99VVIIH8/hSBd8cXDAhAmwkkvePRN9wdiPhCo1/uEe6W9r1fYBA=="
   }
 }

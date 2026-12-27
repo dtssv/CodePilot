@@ -1,12 +1,16 @@
-import type { ToolContext } from "@codepilot/toolkernel/types.js";
-import { htmlToText } from "../../web_fetch.js";
+import type { ToolContext } from "@codepilot/kernel/types.js";
+import { htmlToText } from "../../webFetch.js";
 import { googleDateRestrict } from "../backend.js";
 import { httpSearchError, type SearchHit, type SearchLocale } from "../types.js";
 
 export async function googleSearch(
   query: string,
   max: number,
-  backend: { apiKey?: string; cx?: string; endpoint?: string },
+  backend: {
+    apiKey?: string | undefined;
+    cx?: string | undefined;
+    endpoint?: string | undefined;
+  },
   locale: SearchLocale,
   signal: AbortSignal,
   _ctx: ToolContext,
@@ -28,10 +32,19 @@ export async function googleSearch(
   const dr = googleDateRestrict(locale.freshness);
   if (dr) params.set("dateRestrict", dr);
   const url = `${base}?${params.toString()}`;
-  const res = await fetch(url, { signal, headers: { accept: "application/json" } });
+  const res = await fetch(url, {
+    signal,
+    headers: { accept: "application/json" },
+  });
   if (!res.ok) throw httpSearchError(res);
   const json = (await res.json()) as {
-    items?: Array<{ title?: string; link?: string; snippet?: string }>;
+    items?:
+      | Array<{
+          title?: string | undefined;
+          link?: string | undefined;
+          snippet?: string | undefined;
+        }>
+      | undefined;
   };
   return (json.items ?? []).map((r) => ({
     title: htmlToText(r.title ?? ""),

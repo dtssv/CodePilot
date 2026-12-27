@@ -1,0 +1,134 @@
+// State ownership and protocol-client setup for useCodepilot. The callback
+// bridge lets the client's reconnect handler reach the current resume logic
+// without capturing a stale declaration.
+
+import type { Dispatch, MutableRefObject } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { createEventCoalescer } from "@codepilot/ui-kit";
+import { eventsForLiveSession, type TaggedEvent } from "./liveEventGuard.js";
+import { loadDefaultAgentMode, loadPrefs } from "../prefs.js";
+import { CodepilotClient, describeError, type PendingPermission, type PendingQuestion } from "../protocol/client.js";
+import { initialState, reducer, type Action, type AppState } from "./reducer.js";
+import type { WsTarget } from "./useCodepilot.js";
+
+export interface CodepilotBridge {
+  resumeCurrent: () => void;
+}
+
+export interface CodepilotFoundation {
+  state: AppState;
+  dispatch: Dispatch<Action>;
+  workspaces: string[];
+  setWorkspaces: (ws: string[]) => void;
+  live: MutableRefObject<AppState>;
+  lastWs: MutableRefObject<WsTarget | null>;
+  refreshSessionsRef: MutableRefObject<() => void>;
+  client: CodepilotClient;
+  refreshSessions: () => Promise<void>;
+}
+
+export function useCodepilotFoundation(bridge: CodepilotBridge): CodepilotFoundation {
+  const prefs = useMemo(loadPrefs, []);
+  const [state, dispatch] = useReducer(reducer, initialState(prefs.cwd, loadDefaultAgentMode()));
+  const [workspaces, setWorkspaces] = useState<string[]>(prefs.workspaces);
+
+  // Mirrors of state the client callbacks need synchronously (a reconnect
+  // fires from inside the client, before React re-renders).
+  const live = useRef(state);
+  live.current = state;
+  const lastWs = useRef<WsTarget | null>(null);
+
+  // Lets the client's onEvent handler (created once, before refreshSessions is
+  // defined) ask for a sidebar refresh without a stale closure.
+  const refreshSessionsRef = useRef<() => void>(() => {});
+
+  const clientRef = useRef<CodepilotClient | null>(null);
+  if (clientRef.current === null) {
+    // Streaming traffic arrives per token; committing each one to React would
+    // multiply render work by the token count for no perceptible benefit. The
+    // coalescer flushes sparse events immediately and compresses bursts into
+    // one commit per frame. Control callbacks flush first so a permission or
+    // disconnect can never overtake the events that preceded it.
+    // Events carry their session id through the batching window: the live
+    // guard must be re-applied at flush time, since the user may have left the
+    // session while events sat in the queue — otherwise a stale batch would
+    // paint onto whatever session is now on screen.
+    const coalescer = createEventCoalescer<TaggedEvent>((tagged) => {
+      const events = eventsForLiveSession(tagged, live.current.sessionId ?? "");
+      if (events.length > 0) dispatch({ type: "events", events });
+    });
+    clientRef.current = new CodepilotClient({
+      onEvent: (sessionId, event) => {
+        // Only the session currently on screen receives events. When the user
+        // leaves a running session (close, or switch workspace), sessionId is
+        // cleared — without this guard, the old run's transcript would paint
+        // onto the empty / new-workspace view.
+        if (!live.current.sessionId || sessionId !== live.current.sessionId) return;
+        coalescer.push({ sessionId, event });
+        // A new session is a "draft" until its first user message is
+        // persisted, so refresh the sidebar once when that message arrives.
+        if (event.type === "message" && event.role === "user" && !live.current.sessions.some((s) => s.id === sessionId)) {
+          refreshSessionsRef.current();
+        }
+      },
+      onPermission: (req: PendingPermission) => {
+        if (!live.current.sessionId || req.sessionId !== live.current.sessionId) return;
+        coalescer.flushNow();
+        dispatch({ type: "permission", req });
+      },
+      onQuestion: (req: PendingQuestion) => {
+        if (!live.current.sessionId || req.sessionId !== live.current.sessionId) return;
+        coalescer.flushNow();
+        dispatch({ type: "question", req });
+      },
+      onPromptResolved: (kind: "permission" | "question", requestId: string) => {
+        coalescer.flushNow();
+        dispatch({
+          type: kind === "permission" ? "permission-resolved" : "question-resolved",
+          requestId,
+        });
+      },
+      onClose: (reason) => {
+        coalescer.flushNow();
+        dispatch({
+          type: "disconnected",
+          error: reason ?? "connection closed by the server",
+        });
+      },
+      onReconnecting: (attempt) => {
+        coalescer.flushNow();
+        dispatch({ type: "reconnecting", attempt });
+      },
+      onReconnected: () => {
+        coalescer.flushNow();
+        dispatch({ type: "reconnected" });
+        bridge.resumeCurrent();
+      },
+    });
+  }
+  const client = clientRef.current;
+
+  useEffect(() => () => void client.disconnect(), [client]);
+
+  const refreshSessions = useCallback(async () => {
+    try {
+      dispatch({ type: "sessions", sessions: await client.listSessions() });
+    } catch (err) {
+      dispatch({ type: "notice", text: describeError(err) });
+    }
+  }, [client]);
+  // Keep the ref used by onEvent pointed at the latest refreshSessions.
+  refreshSessionsRef.current = () => void refreshSessions();
+
+  return {
+    state,
+    dispatch,
+    workspaces,
+    setWorkspaces,
+    live,
+    lastWs,
+    refreshSessionsRef,
+    client,
+    refreshSessions,
+  };
+}

@@ -12,10 +12,7 @@ import { redactSecrets } from "../src/redact.js";
  * leaves the text unchanged — the manual scan re-reads after a vetoed
  * candidate, and the fuzz below proves the two agree anyway. */
 function referenceRedact(text: string): string {
-  return text.replace(
-    /([a-z][a-z0-9+.-]*:\/\/[^:\s/@]+:)[^@\s]+(@)/gi,
-    "$1[REDACTED:password]$2",
-  );
+  return text.replace(/([a-z][a-z0-9+.-]*:\/\/[^:\s/@]+:)[^@\s]+(@)/gi, "$1[REDACTED:password]$2");
 }
 
 function rng(seed: number): () => number {

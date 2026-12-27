@@ -10,10 +10,7 @@ function makeTransport() {
   const input = new PassThrough();
   const output = new PassThrough();
   // Tiny highWaterMark so saturation is reachable in-test without megabytes.
-  const transport = new StdioTransport(
-    input as unknown as NodeJS.ReadableStream,
-    output as unknown as NodeJS.WriteStream,
-  );
+  const transport = new StdioTransport(input as unknown as NodeJS.ReadableStream, output as unknown as NodeJS.WriteStream);
   return { input, output, transport };
 }
 
@@ -28,7 +25,7 @@ describe("write backpressure", () => {
     const { output, transport } = makeTransport();
     // Not resuming: the PassThrough fills and write() signals saturation once
     // its internal buffer exceeds highWaterMark (16KiB default).
-    const big = "x".repeat(64 * 1024) + "\n";
+    const big = `${"x".repeat(64 * 1024)}\n`;
     let resolved = false;
     const p = transport.write(big).then(() => {
       resolved = true;
@@ -45,7 +42,7 @@ describe("write backpressure", () => {
   it("hard cap: excessive buffered bytes close the transport and throw", async () => {
     const { transport } = makeTransport();
     // Never drain: force the pending-bytes accounting past the cap.
-    const big = "x".repeat(16 * 1024 * 1024) + "\n";
+    const big = `${"x".repeat(16 * 1024 * 1024)}\n`;
     // First writes may complete their promises or not — the throw contract
     // matters, not individual resolution. Write past 32 MiB cumulative.
     let threw: Error | undefined;
@@ -60,16 +57,11 @@ describe("write backpressure", () => {
   });
 });
 
-
 describe("stdio input bounds", () => {
   it("closes instead of retaining an unterminated oversized input line", async () => {
     const input = new PassThrough();
     const output = new PassThrough();
-    const transport = new StdioTransport(
-      input as unknown as NodeJS.ReadableStream,
-      output as unknown as NodeJS.WriteStream,
-      { maxBufferedBytes: 128 },
-    );
+    const transport = new StdioTransport(input as unknown as NodeJS.ReadableStream, output as unknown as NodeJS.WriteStream, { maxBufferedBytes: 128 });
 
     const read = transport.readLine();
     input.write("x".repeat(256));
@@ -80,11 +72,7 @@ describe("stdio input bounds", () => {
   it("accounts for buffered bytes when complete lines are consumed", async () => {
     const input = new PassThrough();
     const output = new PassThrough();
-    const transport = new StdioTransport(
-      input as unknown as NodeJS.ReadableStream,
-      output as unknown as NodeJS.WriteStream,
-      { maxBufferedBytes: 32 },
-    );
+    const transport = new StdioTransport(input as unknown as NodeJS.ReadableStream, output as unknown as NodeJS.WriteStream, { maxBufferedBytes: 32 });
 
     input.write('{"a":1}\n{"b":2}\n');
     await expect(transport.readLine()).resolves.toBe('{"a":1}');

@@ -20,17 +20,17 @@ export type HostCommand = { name: "new" } | { name: "cancel" } | { name: "mode";
 
 export interface ChatViewOptions {
   engine: Engine;
- /** Active workspace root shown in the UI (the engine runs there). */
+  /** Active workspace root shown in the UI (the engine runs there). */
   cwd(): string;
- /** All IDE folders for multi-root workspaces (includes the active cwd). */
+  /** All IDE folders for multi-root workspaces (includes the active cwd). */
   folders(): string[];
- /** Persist the user's active-folder pick (multi-root). */
+  /** Persist the user's active-folder pick (multi-root). */
   onSetCwd?(cwd: string): void;
- /** Open Settings in a wide editor WebviewPanel (sidebar cannot set exact width). */
+  /** Open Settings in a wide editor WebviewPanel (sidebar cannot set exact width). */
   onOpenWideSettings?(): void | Promise<void>;
- /** Broadcast UI prefs to every CodePilot webview (chat + Settings). */
+  /** Broadcast UI prefs to every CodePilot webview (chat + Settings). */
   onUiPrefs?(prefs: UiPrefs): void;
- /** Called after the engine (re)started on the webview's request. */
+  /** Called after the engine (re)started on the webview's request. */
   onEngineError?(message: string): void;
   /** Open a before↔after diff for an edit/write tool call (user clicked the step). */
   onOpenDiff?(toolCallId: string): void | Promise<void>;
@@ -52,7 +52,7 @@ type FromWebview =
 
 export class ChatViewProvider implements vscode.WebviewViewProvider {
   private view: vscode.WebviewView | null = null;
- /** Host messages sent before the webview exists; flushed on resolve. */
+  /** Host messages sent before the webview exists; flushed on resolve. */
   private readonly pending: unknown[] = [];
   private readonly disposables: vscode.Disposable[] = [];
 
@@ -62,9 +62,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   ) {
     opts.engine.on("line", (line) => this.post({ type: "rpc", line }));
     opts.engine.on("exit", (detail) => this.post({ type: "host/engine", state: "stopped", error: detail }));
-    const themeEvent = vscode.window.onDidChangeActiveColorTheme?.((t) =>
-      this.post({ type: "host/theme", theme: themeOf(t.kind) }),
-    );
+    const themeEvent = vscode.window.onDidChangeActiveColorTheme?.((t) => this.post({ type: "host/theme", theme: themeOf(t.kind) }));
     if (themeEvent) this.disposables.push(themeEvent);
   }
 
@@ -81,13 +79,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     });
   }
 
- /** Put text / structured refs into the composer, or send right away. */
-  prompt(
-    text: string,
-    send: boolean,
-    refs?: Array<{ path: string; startLine?: number; endLine?: number }>,
-  ): void {
-    this.post({ type: "host/prompt", text, send, ...(refs?.length ? { refs } : {}) });
+  /** Put text / structured refs into the composer, or send right away. */
+  prompt(text: string, send: boolean, refs?: Array<{ path: string; startLine?: number; endLine?: number }>): void {
+    this.post({
+      type: "host/prompt",
+      text,
+      send,
+      ...(refs?.length ? { refs } : {}),
+    });
   }
 
   command(cmd: HostCommand): void {
@@ -102,7 +101,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   /** Push the current workspace root(s) to the UI (folder open/close/switch). */
   notifyWorkspace(cwd: string, folderList?: string[]): void {
     const folders = folderList ?? this.opts.folders();
-    const prefs: UiPrefs = { ...loadUiPrefs(this.ctx), panelPosition: readPanelPosition() };
+    const prefs: UiPrefs = {
+      ...loadUiPrefs(this.ctx),
+      panelPosition: readPanelPosition(),
+    };
     this.post({
       type: "host/init",
       cwd,
@@ -131,7 +133,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         try {
           this.opts.engine.write(msg.line);
         } catch (err) {
-          this.post({ type: "host/engine", state: "stopped", error: errorText(err) });
+          this.post({
+            type: "host/engine",
+            state: "stopped",
+            error: errorText(err),
+          });
         }
         return;
       case "ready":
@@ -177,9 +183,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private async insertText(text: string): Promise<void> {
     const editor = vscode.window.activeTextEditor;
     if (!editor) {
-      void vscode.window.showInformationMessage(
-        nls("CodePilot: open a file and place the cursor where the code should go."),
-      );
+      void vscode.window.showInformationMessage(nls("CodePilot: open a file and place the cursor where the code should go."));
       return;
     }
     try {
@@ -226,12 +230,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         }
       }
     }
-    const uri = path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path)
-      ? vscode.Uri.file(path)
-      : vscode.Uri.joinPath(vscode.Uri.file(root), path);
+    const uri = path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path) ? vscode.Uri.file(path) : vscode.Uri.joinPath(vscode.Uri.file(root), path);
     try {
       const doc = await vscode.workspace.openTextDocument(uri);
-      const editor = await vscode.window.showTextDocument(doc, { preview: true });
+      const editor = await vscode.window.showTextDocument(doc, {
+        preview: true,
+      });
       if (line && line > 0) {
         const pos = new vscode.Position(line - 1, 0);
         editor.selection = new vscode.Selection(pos, pos);
@@ -288,10 +292,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 }
 
 /** Host boot tag (`window.__codepilotHost`) with CSP nonce already applied. */
-export function hostBootScript(
-  nonce: string,
-  host: { kind: string; locale?: string; theme?: string; view?: string },
-): string {
+export function hostBootScript(nonce: string, host: { kind: string; locale?: string; theme?: string; view?: string }): string {
   return `<script nonce="${nonce}">window.__codepilotHost=${JSON.stringify(host)};</script>`;
 }
 
@@ -300,8 +301,7 @@ export function hostBootScript(
  * Inline styles stay allowed for the bundled stylesheet. */
 export function injectCsp(html: string, cspSource: string, nonce: string): string {
   const csp =
-    `default-src 'none'; img-src ${cspSource} data: https:; font-src ${cspSource}; ` +
-    `style-src ${cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';`;
+    `default-src 'none'; img-src ${cspSource} data: https:; font-src ${cspSource}; ` + `style-src ${cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';`;
   return html
     .replace("<head>", () => `<head>\n    <meta http-equiv="Content-Security-Policy" content="${csp}" />`)
     .replace(/<script type="module">/g, () => `<script type="module" nonce="${nonce}">`);
@@ -316,7 +316,7 @@ function missingBuildHtml(cspSource: string): string {
 }
 
 export function themeOf(kind: number | undefined): "light" | "dark" {
- // ColorThemeKind: 1 Light, 2 Dark, 3 HighContrast, 4 HighContrastLight.
+  // ColorThemeKind: 1 Light, 2 Dark, 3 HighContrast, 4 HighContrastLight.
   return kind === 1 || kind === 4 ? "light" : "dark";
 }
 

@@ -11,7 +11,7 @@ import type { Event } from "@codepilot/contracts/events.js";
 interface ContextTransformCheck {
   ok: boolean;
   /** Human-readable reason when `ok` is false. */
-  reason?: string;
+  reason?: string | undefined;
 }
 
 const LEGAL_ROLES = new Set(["user", "assistant", "system"]);
@@ -21,11 +21,12 @@ const LEGAL_ROLES = new Set(["user", "assistant", "system"]);
  * untransformed view) when not a non-empty array, has an illegal role/non-array
  * content, or breaks the tool_use↔tool_result pairing. Does NOT require order/text.
  */
-export function validateTransformedView(
-  view: unknown,
-): ContextTransformCheck {
+export function validateTransformedView(view: unknown): ContextTransformCheck {
   if (!Array.isArray(view) || view.length === 0) {
-    return { ok: false, reason: "transform returned an empty or non-array view" };
+    return {
+      ok: false,
+      reason: "transform returned an empty or non-array view",
+    };
   }
   const toolUseIds = new Set<string>();
   const toolResultIds = new Set<string>();
@@ -52,12 +53,18 @@ export function validateTransformedView(
   // a pair produces a request the provider will reject.
   for (const id of toolUseIds) {
     if (!toolResultIds.has(id)) {
-      return { ok: false, reason: `tool_use ${id} has no matching tool_result` };
+      return {
+        ok: false,
+        reason: `tool_use ${id} has no matching tool_result`,
+      };
     }
   }
   for (const id of toolResultIds) {
     if (!toolUseIds.has(id)) {
-      return { ok: false, reason: `tool_result ${id} answers no present tool_use` };
+      return {
+        ok: false,
+        reason: `tool_result ${id} answers no present tool_use`,
+      };
     }
   }
   return { ok: true };
@@ -101,7 +108,7 @@ export async function applyContextTransform(
  * content into a placeholder and a string substitutes it. Edit events
  * themselves never render. The input array is not mutated.
  */
-export function projectContextEdits(transcript: Event[]): Event[] {
+export function projectContextEdits(transcript: readonly Event[]): Event[] {
   const edits = new Map<string, string | null>();
   let hasEdits = false;
   for (const e of transcript) {
@@ -110,7 +117,7 @@ export function projectContextEdits(transcript: Event[]): Event[] {
       hasEdits = true;
     }
   }
-  if (!hasEdits) return transcript;
+  if (!hasEdits) return transcript as Event[];
   const out: Event[] = [];
   for (const e of transcript) {
     if (e.type === "message" && edits.has(e.id)) {

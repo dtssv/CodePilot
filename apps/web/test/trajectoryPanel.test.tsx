@@ -26,7 +26,12 @@ describe("TrajectoryPanel", () => {
       {
         kind: "message",
         at: 1,
-        msg: { id: "u1", role: "user", text: "current session prompt", streaming: false },
+        msg: {
+          id: "u1",
+          role: "user",
+          text: "current session prompt",
+          streaming: false,
+        },
       },
       {
         kind: "tool",
@@ -67,12 +72,22 @@ describe("TrajectoryPanel", () => {
       {
         kind: "tool",
         at: 1,
-        tool: { id: "same", name: "bash", status: "ok", input: { command: "echo one" } },
+        tool: {
+          id: "same",
+          name: "bash",
+          status: "ok",
+          input: { command: "echo one" },
+        },
       },
       {
         kind: "tool",
         at: 2,
-        tool: { id: "same", name: "bash", status: "ok", input: { command: "echo two" } },
+        tool: {
+          id: "same",
+          name: "bash",
+          status: "ok",
+          input: { command: "echo two" },
+        },
       },
     ]);
     expect(html).toContain("echo one");

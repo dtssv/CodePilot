@@ -14,7 +14,7 @@ import { refreshXaiCredential, isXaiCredentialExpiring } from "./xaiAuth.js";
 import { loadXaiCredential, saveXaiCredential } from "./xaiStore.js";
 
 interface ProvidersShape {
-  providers?: Record<string, { apiKey?: string }>;
+  providers?: Record<string, { apiKey?: string | undefined }> | undefined;
 }
 
 interface SubscriptionFamily<B extends Bundle = Bundle> {

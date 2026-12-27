@@ -11,22 +11,22 @@ export interface ToolInvocationLedgerEntry {
   /** Invocation id carried by tool_invocation; for legacy rows this is the tool call id. */
   invocationId: string;
   /** Parent tool call for nested code_mode / tools.call invocations. */
-  parentToolCallId?: string;
+  parentToolCallId?: string | undefined;
   name: string;
-  invocation?: ToolInvocationInfo;
+  invocation?: ToolInvocationInfo | undefined;
   /** Sub-agent session when this invocation was relayed inside a subagent progress event. */
-  subagentSessionId?: string;
+  subagentSessionId?: string | undefined;
   /** Session containing the task invocation that spawned this sub-agent (undefined = main session). */
-  subagentParentSessionId?: string;
+  subagentParentSessionId?: string | undefined;
   /** Task invocation in the parent session that spawned this sub-agent. */
-  subagentParentToolCallId?: string;
-  startedAt?: number;
-  finishedAt?: number;
-  durationMs?: number;
+  subagentParentToolCallId?: string | undefined;
+  startedAt?: number | undefined;
+  finishedAt?: number | undefined;
+  durationMs?: number | undefined;
   outcome: ToolInvocationOutcome;
-  error?: ToolErrorInfo;
+  error?: ToolErrorInfo | undefined;
   /** Durable permission adjudication correlated to this invocation, when one was recorded. */
-  permission?: Omit<Extract<Event, { type: "permission_decision" }>, "type">;
+  permission?: Omit<Extract<Event, { type: "permission_decision" }>, "type"> | undefined;
   /** Whether the row came from canonical lifecycle events or legacy call/start/result rows. */
   recordKind: "canonical" | "legacy";
 }
@@ -38,15 +38,17 @@ interface MutableEntry extends Omit<ToolInvocationLedgerEntry, "outcome" | "reco
   sawFinished: boolean;
   finishedWithoutStarted: boolean;
   legacyStarted: boolean;
-  legacyResult?: { isError: boolean; error?: ToolErrorInfo; ts?: number };
-  canonicalOk?: boolean;
+  legacyResult?:
+    | {
+        isError: boolean;
+        error?: ToolErrorInfo | undefined;
+        ts?: number | undefined;
+      }
+    | undefined;
+  canonicalOk?: boolean | undefined;
 }
 
-function entryKey(e: {
-  invocationId: string;
-  parentToolCallId?: string;
-  subagentSessionId?: string;
-}): string {
+function entryKey(e: { invocationId: string; parentToolCallId?: string | undefined; subagentSessionId?: string | undefined }): string {
   return `${e.subagentSessionId ?? "main"}:${e.parentToolCallId ?? "root"}:${e.invocationId}`;
 }
 
@@ -56,19 +58,16 @@ export interface FlattenedToolInvocationEvent {
   index: number;
   /** Zero for rows persisted directly in this session; increases inside subagent relay wrappers. */
   relayDepth: number;
-  subagentSessionId?: string;
-  subagentParentSessionId?: string;
-  subagentParentToolCallId?: string;
+  subagentSessionId?: string | undefined;
+  subagentParentSessionId?: string | undefined;
+  subagentParentToolCallId?: string | undefined;
 }
 
-function flattenEvents(
-  events: readonly Event[],
-  subagentSessionId?: string,
-): FlattenedToolInvocationEvent[] {
+function flattenEvents(events: readonly Event[], subagentSessionId?: string): FlattenedToolInvocationEvent[] {
   interface CausalContext {
-    subagentSessionId?: string;
-    parentSessionId?: string;
-    parentToolCallId?: string;
+    subagentSessionId?: string | undefined;
+    parentSessionId?: string | undefined;
+    parentToolCallId?: string | undefined;
     relayDepth: number;
   }
   const out: FlattenedToolInvocationEvent[] = [];
@@ -79,16 +78,19 @@ function flattenEvents(
     // in the immediately enclosing session (undefined session = main). Nested
     // relays therefore form a chain rather than being incorrectly attributed
     // directly to main.
-    const current: CausalContext = event.type === "subagent" && event.sessionId !== undefined
-      ? {
-          subagentSessionId: event.sessionId,
-          ...(inherited.subagentSessionId ? { parentSessionId: inherited.subagentSessionId } : {}),
-          ...(event.parentToolCallId ?? inherited.parentToolCallId
-            ? { parentToolCallId: event.parentToolCallId ?? inherited.parentToolCallId }
-            : {}),
-          relayDepth: inherited.relayDepth + 1,
-        }
-      : inherited;
+    const current: CausalContext =
+      event.type === "subagent" && event.sessionId !== undefined
+        ? {
+            subagentSessionId: event.sessionId,
+            ...(inherited.subagentSessionId ? { parentSessionId: inherited.subagentSessionId } : {}),
+            ...((event.parentToolCallId ?? inherited.parentToolCallId)
+              ? {
+                  parentToolCallId: event.parentToolCallId ?? inherited.parentToolCallId,
+                }
+              : {}),
+            relayDepth: inherited.relayDepth + 1,
+          }
+        : inherited;
     // Recovery may persist a relayed invocation's terminal row at top level
     // with explicit sub-agent correlation metadata. Prefer that explicit scope
     // for the row itself, but do not let it mutate the inherited relay context.
@@ -158,31 +160,49 @@ export function buildToolInvocationLedger(events: readonly Event[]): ToolInvocat
 
   for (const { event: e, index, subagentSessionId, subagentParentSessionId, subagentParentToolCallId } of flat) {
     if (e.type === "permission_decision") {
-      const key = entryKey({ invocationId: e.invocationId, parentToolCallId: e.parentToolCallId, subagentSessionId });
-      const row = getOrCreate(entries, key, {
+      const key = entryKey({
         invocationId: e.invocationId,
-        ...(e.parentToolCallId ? { parentToolCallId: e.parentToolCallId } : {}),
-        name: e.tool,
-        ...(subagentSessionId ? { subagentSessionId } : {}),
-        ...(subagentParentSessionId ? { subagentParentSessionId } : {}),
-        ...(subagentParentToolCallId ? { subagentParentToolCallId } : {}),
-      }, index);
+        parentToolCallId: e.parentToolCallId,
+        subagentSessionId,
+      });
+      const row = getOrCreate(
+        entries,
+        key,
+        {
+          invocationId: e.invocationId,
+          ...(e.parentToolCallId ? { parentToolCallId: e.parentToolCallId } : {}),
+          name: e.tool,
+          ...(subagentSessionId ? { subagentSessionId } : {}),
+          ...(subagentParentSessionId ? { subagentParentSessionId } : {}),
+          ...(subagentParentToolCallId ? { subagentParentToolCallId } : {}),
+        },
+        index,
+      );
       const { type: _type, ...permission } = e;
       row.permission = permission;
       continue;
     }
 
     if (e.type === "tool_invocation") {
-      const key = entryKey({ invocationId: e.invocationId, parentToolCallId: e.parentToolCallId, subagentSessionId });
-      const row = getOrCreate(entries, key, {
+      const key = entryKey({
         invocationId: e.invocationId,
-        ...(e.parentToolCallId ? { parentToolCallId: e.parentToolCallId } : {}),
-        name: e.name,
-        ...(e.invocation ? { invocation: e.invocation } : {}),
-        ...(subagentSessionId ? { subagentSessionId } : {}),
-        ...(subagentParentSessionId ? { subagentParentSessionId } : {}),
-        ...(subagentParentToolCallId ? { subagentParentToolCallId } : {}),
-      }, index);
+        parentToolCallId: e.parentToolCallId,
+        subagentSessionId,
+      });
+      const row = getOrCreate(
+        entries,
+        key,
+        {
+          invocationId: e.invocationId,
+          ...(e.parentToolCallId ? { parentToolCallId: e.parentToolCallId } : {}),
+          name: e.name,
+          ...(e.invocation ? { invocation: e.invocation } : {}),
+          ...(subagentSessionId ? { subagentSessionId } : {}),
+          ...(subagentParentSessionId ? { subagentParentSessionId } : {}),
+          ...(subagentParentToolCallId ? { subagentParentToolCallId } : {}),
+        },
+        index,
+      );
       if (subagentSessionId && !row.subagentSessionId) row.subagentSessionId = subagentSessionId;
       if (subagentParentSessionId && !row.subagentParentSessionId) row.subagentParentSessionId = subagentParentSessionId;
       if (subagentParentToolCallId && !row.subagentParentToolCallId) row.subagentParentToolCallId = subagentParentToolCallId;
@@ -206,14 +226,19 @@ export function buildToolInvocationLedger(events: readonly Event[]): ToolInvocat
     if (e.type !== "tool_call" && e.type !== "tool_started" && e.type !== "tool_result") continue;
     const invocationId = e.type === "tool_call" ? e.id : e.toolCallId;
     const key = entryKey({ invocationId, subagentSessionId });
-    const row = getOrCreate(entries, key, {
-      invocationId,
-      name: e.name,
-      ...(e.invocation ? { invocation: e.invocation } : {}),
-      ...(subagentSessionId ? { subagentSessionId } : {}),
-      ...(subagentParentSessionId ? { subagentParentSessionId } : {}),
-      ...(subagentParentToolCallId ? { subagentParentToolCallId } : {}),
-    }, index);
+    const row = getOrCreate(
+      entries,
+      key,
+      {
+        invocationId,
+        name: e.name,
+        ...(e.invocation ? { invocation: e.invocation } : {}),
+        ...(subagentSessionId ? { subagentSessionId } : {}),
+        ...(subagentParentSessionId ? { subagentParentSessionId } : {}),
+        ...(subagentParentToolCallId ? { subagentParentToolCallId } : {}),
+      },
+      index,
+    );
     if (e.invocation && !row.invocation) row.invocation = e.invocation;
     if (e.type === "tool_call") {
       row.name = e.name;
@@ -221,7 +246,11 @@ export function buildToolInvocationLedger(events: readonly Event[]): ToolInvocat
       row.legacyStarted = true;
       row.startedAt ??= e.ts;
     } else {
-      row.legacyResult = { isError: e.isError === true, error: e.error, ts: e.ts };
+      row.legacyResult = {
+        isError: e.isError === true,
+        error: e.error,
+        ts: e.ts,
+      };
       row.finishedAt ??= e.ts;
       if (e.error) row.error = e.error;
     }
@@ -244,13 +273,7 @@ export function buildToolInvocationLedger(events: readonly Event[]): ToolInvocat
                 ? "error"
                 : "ok";
       } else if (row.legacyResult) {
-        outcome = unknownOutcome
-          ? "unknown_outcome"
-          : interruptedTerminal
-            ? "interrupted"
-            : row.legacyResult.isError
-              ? "error"
-              : "ok";
+        outcome = unknownOutcome ? "unknown_outcome" : interruptedTerminal ? "interrupted" : row.legacyResult.isError ? "error" : "ok";
       } else if (row.sawStarted || row.legacyStarted) {
         outcome = "interrupted";
       } else {
@@ -270,18 +293,17 @@ export function buildToolInvocationLedger(events: readonly Event[]): ToolInvocat
       return {
         ...publicRow,
         outcome,
-        recordKind: canonical ? "canonical" as const : "legacy" as const,
+        recordKind: canonical ? ("canonical" as const) : ("legacy" as const),
       };
     });
 }
 
-
 export interface ToolInvocationLedgerQuery {
-  outcome?: ToolInvocationOutcome;
+  outcome?: ToolInvocationOutcome | undefined;
   /** Case-insensitive text matched against non-sensitive metadata only. */
-  text?: string;
+  text?: string | undefined;
   /** Maximum rows shown. `--all` clears the default cap. */
-  limit?: number;
+  limit?: number | undefined;
 }
 
 /** Parse `/invocations` arguments shared by thin clients. Syntax:
@@ -303,10 +325,7 @@ export function parseToolInvocationLedgerQuery(args: string): ToolInvocationLedg
     } else if (part.startsWith("--limit=")) {
       const n = Number(part.slice("--limit=".length));
       if (Number.isInteger(n) && n > 0) out.limit = n;
-    } else if (
-      part === "--ok" || part === "--error" || part === "--rejected" ||
-      part === "--interrupted" || part === "--incomplete"
-    ) {
+    } else if (part === "--ok" || part === "--error" || part === "--rejected" || part === "--interrupted" || part === "--incomplete") {
       out.outcome = part.slice(2) as ToolInvocationOutcome;
     } else if (part === "--unknown-outcome" || part === "--unknown_outcome") {
       out.outcome = "unknown_outcome";
@@ -318,10 +337,7 @@ export function parseToolInvocationLedgerQuery(args: string): ToolInvocationLedg
   return out;
 }
 
-function matchesToolInvocationLedgerQuery(
-  row: ToolInvocationLedgerEntry,
-  query: ToolInvocationLedgerQuery,
-): boolean {
+function matchesToolInvocationLedgerQuery(row: ToolInvocationLedgerEntry, query: ToolInvocationLedgerQuery): boolean {
   if (query.outcome && row.outcome !== query.outcome) return false;
   if (!query.text) return true;
   const haystack = [
@@ -338,15 +354,15 @@ function matchesToolInvocationLedgerQuery(
     row.invocation?.pluginName,
     row.subagentSessionId,
     row.error?.code,
-  ].filter((v): v is string => typeof v === "string").join("\n").toLowerCase();
+  ]
+    .filter((v): v is string => typeof v === "string")
+    .join("\n")
+    .toLowerCase();
   return haystack.includes(query.text);
 }
 
 /** Apply a parsed diagnostics query before rendering. */
-export function filterToolInvocationLedger(
-  entries: readonly ToolInvocationLedgerEntry[],
-  query: ToolInvocationLedgerQuery,
-): ToolInvocationLedgerEntry[] {
+export function filterToolInvocationLedger(entries: readonly ToolInvocationLedgerEntry[], query: ToolInvocationLedgerQuery): ToolInvocationLedgerEntry[] {
   const matched = entries.filter((row) => matchesToolInvocationLedgerQuery(row, query));
   return query.limit === undefined ? matched : matched.slice(-query.limit);
 }
@@ -369,9 +385,13 @@ function invocationNodeKey(sessionId: string | undefined, invocationId: string):
   return `${sessionId ?? "main"}:${invocationId}`;
 }
 
-function invocationParentReference(
-  row: ToolInvocationLedgerEntry,
-): { invocationId: string; sessionId?: string; relation: "nested" | "subagent" } | undefined {
+function invocationParentReference(row: ToolInvocationLedgerEntry):
+  | {
+      invocationId: string;
+      sessionId?: string | undefined;
+      relation: "nested" | "subagent";
+    }
+  | undefined {
   if (row.parentToolCallId) {
     return {
       invocationId: row.parentToolCallId,
@@ -439,8 +459,11 @@ export function buildToolInvocationCausalRows(
   }
 
   const children = new Map<number, number[]>();
-  const roots: Array<{ index: number; relation: ToolInvocationCausalRelation }> = [];
-  entries.forEach((row, index) => {
+  const roots: Array<{
+    index: number;
+    relation: ToolInvocationCausalRelation;
+  }> = [];
+  entries.forEach((_row, index) => {
     const link = links.get(index);
     if (link) {
       const list = children.get(link.parent) ?? [];
@@ -454,9 +477,17 @@ export function buildToolInvocationCausalRows(
   const out: ToolInvocationCausalRow[] = [];
   // Iterative pre-order traversal: the ledger is derived from untrusted durable
   // history, so a pathological nested chain must not become a stack overflow.
-  const stack: Array<{ index: number; depth: number; relation: ToolInvocationCausalRelation }> = [];
+  const stack: Array<{
+    index: number;
+    depth: number;
+    relation: ToolInvocationCausalRelation;
+  }> = [];
   for (let i = roots.length - 1; i >= 0; i--) {
-    stack.push({ index: roots[i]!.index, depth: 0, relation: roots[i]!.relation });
+    stack.push({
+      index: roots[i]!.index,
+      depth: 0,
+      relation: roots[i]!.relation,
+    });
   }
   while (stack.length > 0) {
     const node = stack.pop()!;
@@ -495,9 +526,7 @@ export interface ToolInvocationTimelineSegment {
 /** Compute the shared time window for a waterfall view from lifecycle evidence
  * only. Returns undefined when the rows do not contain at least two distinct
  * timestamps; the UI must not invent a time axis in that case. */
-export function buildToolInvocationTimelineScale(
-  entries: readonly ToolInvocationLedgerEntry[],
-): ToolInvocationTimelineScale | undefined {
+export function buildToolInvocationTimelineScale(entries: readonly ToolInvocationLedgerEntry[]): ToolInvocationTimelineScale | undefined {
   let startAt = Number.POSITIVE_INFINITY;
   let endAt = Number.NEGATIVE_INFINITY;
   for (const row of entries) {
@@ -512,10 +541,7 @@ export function buildToolInvocationTimelineScale(
  * Incomplete rows without terminal timing return undefined rather than implying
  * that they are still running. Zero-duration rows receive a small visual width
  * only after their mathematical position has been computed. */
-export function toolInvocationTimelineSegment(
-  row: ToolInvocationLedgerEntry,
-  scale: ToolInvocationTimelineScale,
-): ToolInvocationTimelineSegment | undefined {
+export function toolInvocationTimelineSegment(row: ToolInvocationLedgerEntry, scale: ToolInvocationTimelineScale): ToolInvocationTimelineSegment | undefined {
   if (row.startedAt === undefined || row.finishedAt === undefined || row.finishedAt < row.startedAt) {
     return undefined;
   }
@@ -570,10 +596,7 @@ export function collapseToolInvocationCausalRows(
 /** Select rows for an interactive causal view. Outcome/text filters keep the
  * ancestors of matching rows as unmatched context; `--limit` is applied to the
  * matching rows before that ancestor expansion. No tool input is inspected. */
-export function selectToolInvocationCausalRows(
-  entries: readonly ToolInvocationLedgerEntry[],
-  query: ToolInvocationLedgerQuery,
-): ToolInvocationCausalRow[] {
+export function selectToolInvocationCausalRows(entries: readonly ToolInvocationLedgerEntry[], query: ToolInvocationLedgerQuery): ToolInvocationCausalRow[] {
   const matched = filterToolInvocationLedger(entries, query);
   const selectiveFilter = query.outcome !== undefined || query.text !== undefined || query.limit !== undefined;
   if (!selectiveFilter) return buildToolInvocationCausalRows(matched);
@@ -605,10 +628,7 @@ export function selectToolInvocationCausalRows(
  * This module is intentionally dependency-free so thin browser clients can
  * import the pure `@codepilot/core/invocation-ledger` subpath without pulling
  * in the Node-only core runtime. */
-export function formatToolInvocationLedger(
-  entries: readonly ToolInvocationLedgerEntry[],
-  opts: { limit?: number } = {},
-): string {
+export function formatToolInvocationLedger(entries: readonly ToolInvocationLedgerEntry[], opts: { limit?: number | undefined } = {}): string {
   if (entries.length === 0) return "No tool invocations recorded.";
   const limit = Math.max(1, opts.limit ?? 12);
   const counts = new Map<ToolInvocationOutcome, number>();
@@ -626,7 +646,10 @@ export function formatToolInvocationLedger(
     const retry = attention.filter((row) => row.error?.retryable === true);
     lines.push("Recovery attention:");
     const list = (items: typeof attention): string => {
-      const shown = items.slice(0, 5).map((row) => `${row.name}[${row.invocationId}]`).join(", ");
+      const shown = items
+        .slice(0, 5)
+        .map((row) => `${row.name}[${row.invocationId}]`)
+        .join(", ");
       return items.length > 5 ? `${shown}, +${items.length - 5} more` : shown;
     };
     if (verify.length > 0) lines.push(`- verify before replay: ${list(verify)}`);
@@ -634,30 +657,34 @@ export function formatToolInvocationLedger(
   }
   for (const causal of buildToolInvocationCausalRows(rows)) {
     const row = causal.entry;
-    const provenance = row.invocation?.source === "mcp"
-      ? `mcp:${row.invocation.mcpServer ?? "unknown"}`
-      : row.invocation?.source === "plugin"
-        ? `plugin:${row.invocation.pluginName ?? "unknown"}`
-        : "builtin";
+    const provenance =
+      row.invocation?.source === "mcp"
+        ? `mcp:${row.invocation.mcpServer ?? "unknown"}`
+        : row.invocation?.source === "plugin"
+          ? `plugin:${row.invocation.pluginName ?? "unknown"}`
+          : "builtin";
     const parts = [
       provenance,
       ...(row.durationMs !== undefined ? [`${row.durationMs}ms`] : []),
-      ...(row.error ? [
-        `${row.error.code}${row.error.retryable
-          ? " · retryable"
-          : row.error.code === "interrupted" || row.error.code === "outcome_unknown"
-            ? " · verify-before-replay"
-            : " · not-retryable"}`,
-      ] : []),
+      ...(row.error
+        ? [
+            `${row.error.code}${
+              row.error.retryable
+                ? " · retryable"
+                : row.error.code === "interrupted" || row.error.code === "outcome_unknown"
+                  ? " · verify-before-replay"
+                  : " · not-retryable"
+            }`,
+          ]
+        : []),
       ...(row.parentToolCallId ? [`parent ${row.parentToolCallId}`] : []),
       ...(row.subagentParentToolCallId ? [`spawned-by ${row.subagentParentToolCallId}`] : []),
       ...(row.subagentSessionId ? [`subagent ${row.subagentSessionId}`] : []),
       ...(causal.childCount > 0 ? [`${causal.childCount} child${causal.childCount === 1 ? "" : "ren"}`] : []),
       ...(row.recordKind === "legacy" ? ["legacy"] : []),
     ];
-    const branch = causal.depth === 0
-      ? causal.relation === "orphan" ? "! " : "- "
-      : `${"  ".repeat(causal.depth)}${causal.relation === "subagent" ? "→ " : "↳ "}`;
+    const branch =
+      causal.depth === 0 ? (causal.relation === "orphan" ? "! " : "- ") : `${"  ".repeat(causal.depth)}${causal.relation === "subagent" ? "→ " : "↳ "}`;
     lines.push(`${branch}[${row.outcome}] ${row.name} · ${parts.join(" · ")}`);
   }
   return lines.join("\n");

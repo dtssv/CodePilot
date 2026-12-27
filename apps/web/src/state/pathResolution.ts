@@ -102,20 +102,14 @@ export function resetPathResolutionScope(): void {
  * (direct stat + basename fallback), cached and deduped. Returns null when
  * the RPC itself fails — the caller treats unknown as not-proven, so the
  * reference stays plain rather than gambling on a broken link. */
-export function resolveWorkspacePathCached(
-  client: CodepilotClient,
-  cwd: string | undefined,
-  path: string,
-): Promise<ResolvedPath | null> {
+export function resolveWorkspacePathCached(client: CodepilotClient, cwd: string | undefined, path: string): Promise<ResolvedPath | null> {
   const k = key(cwd, path);
   const hit = cached(k);
   if (hit !== undefined) return Promise.resolve(hit);
   const pending = inflight.get(k);
   if (pending) return pending;
   const epoch = scopeEpoch;
-  const task: Promise<ResolvedPath | null> = withResolveSlot(epoch, () =>
-    client.resolveWorkspace(path, cwd),
-  )
+  const task: Promise<ResolvedPath | null> = withResolveSlot(epoch, () => client.resolveWorkspace(path, cwd))
     .then((r): ResolvedPath | null => {
       if (!r || epoch !== scopeEpoch) return null;
       return { exists: r.exists, path: r.path, absolute: r.absolute };

@@ -2,7 +2,7 @@
 // worktree creation, and degradation notes. Compute-and-return — no member
 // fan-out or merge state.
 
-import { createWorktree, resolveRepoRoot, type WorktreeHandle } from "@codepilot/gitops/worktree.js";
+import { createWorktree, resolveRepoRoot, type WorktreeHandle } from "@codepilot/platform/worktree.js";
 
 import type { TeamMessageEvent } from "@codepilot/contracts/events.js";
 import type { TeamSpec } from "./teamSpec.js";
@@ -26,14 +26,13 @@ export async function setupTeamWorkspace(params: {
   emit: (msg: Omit<TeamMessageEvent, "type" | "timestamp">) => Promise<void>;
 }): Promise<TeamWorkspace> {
   const { spec, cwd, names, notes, emit } = params;
- // --- workspace setup by isolation mode -------------------------------
+  // --- workspace setup by isolation mode -------------------------------
   // Default (neither field set) is per-member isolation:
   // concurrent member writes can never physically overwrite each other, and
   // the merge is a structured step. Legacy `shared_worktree` maps onto the
   // explicit modes.
   const isolation: "per-member" | "shared" | "none" =
-    spec.isolation ??
-    (spec.shared_worktree === true ? "shared" : spec.shared_worktree === false ? "none" : "per-member");
+    spec.isolation ?? (spec.shared_worktree === true ? "shared" : spec.shared_worktree === false ? "none" : "per-member");
 
   let worktree: WorktreeHandle | null = null; // shared mode: the one shared checkout
   let memberCwd = cwd;
@@ -49,14 +48,10 @@ export async function setupTeamWorkspace(params: {
         from: "team",
         to: "all",
         kind: "status",
-        content:
-          `shared worktree ready: ${wt.worktree.path} (branch ${wt.worktree.branch}, ` +
-          `base ${wt.worktree.baseRef})`,
+        content: `shared worktree ready: ${wt.worktree.path} (branch ${wt.worktree.branch}, ` + `base ${wt.worktree.baseRef})`,
       });
     } else {
-      notes.push(
-        `shared worktree unavailable (${wt.reason}: ${wt.message}); members ran in the parent cwd`,
-      );
+      notes.push(`shared worktree unavailable (${wt.reason}: ${wt.message}); members ran in the parent cwd`);
     }
   } else if (isolation === "per-member") {
     // One worktree per editing member, all forked from the same base commit —
@@ -67,8 +62,7 @@ export async function setupTeamWorkspace(params: {
     const repoRoot = await resolveRepoRoot(cwd);
     if (repoRoot === null) {
       notes.push(
-        "per-member isolation unavailable (not a git repo); members ran in the parent cwd — " +
-          "concurrent same-file writes could overwrite each other",
+        "per-member isolation unavailable (not a git repo); members ran in the parent cwd — " + "concurrent same-file writes could overwrite each other",
       );
     } else {
       const doerIndexes = spec.members
@@ -76,7 +70,10 @@ export async function setupTeamWorkspace(params: {
         .filter((x) => x.m.role !== "leader")
         .map((x) => x.i);
       const created = await Promise.all(
-        doerIndexes.map(async (i) => ({ i, wt: await createWorktree({ cwd: cwd, label: `team-m${i}` }) })),
+        doerIndexes.map(async (i) => ({
+          i,
+          wt: await createWorktree({ cwd: cwd, label: `team-m${i}` }),
+        })),
       );
       let failures = 0;
       for (const { i, wt } of created) {
@@ -84,10 +81,7 @@ export async function setupTeamWorkspace(params: {
           memberWorktrees.set(i, wt.worktree);
         } else {
           failures++;
-          notes.push(
-            `member ${names[i]} worktree unavailable (${wt.reason}: ${wt.message}); ` +
-              `that member ran in the parent cwd WITHOUT isolation`,
-          );
+          notes.push(`member ${names[i]} worktree unavailable (${wt.reason}: ${wt.message}); that member ran in the parent cwd WITHOUT isolation`);
         }
       }
       if (memberWorktrees.size > 0) {
@@ -103,15 +97,12 @@ export async function setupTeamWorkspace(params: {
       }
       if (failures > 0 && memberWorktrees.size === 0) {
         notes.push(
-          "per-member isolation unavailable entirely; ALL members ran in the parent cwd — " +
-            "concurrent same-file writes could overwrite each other",
+          "per-member isolation unavailable entirely; ALL members ran in the parent cwd — " + "concurrent same-file writes could overwrite each other",
         );
       }
     }
   } else {
-    notes.push(
-      'isolation explicitly disabled (isolation: "none"); members edited the parent checkout directly',
-    );
+    notes.push('isolation explicitly disabled (isolation: "none"); members edited the parent checkout directly');
   }
   return { isolation, worktree, memberCwd, memberWorktrees };
 }

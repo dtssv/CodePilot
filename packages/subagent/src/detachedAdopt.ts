@@ -7,7 +7,7 @@
 // @module subagent/detachedAdopt
 
 import { existsSync } from "node:fs";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { BackgroundSubagentRegistry } from "./subagentJobs.js";
@@ -48,19 +48,17 @@ export async function adoptDetachedSubagents(args: {
   stateDir: string;
   parentSessionId: string;
   registry: BackgroundSubagentRegistry;
-  deliver: (meta: { sessionId: string; summary: string; ok: boolean }) => void;
+  deliver: (meta: { sessionId: string; summary: string; ok: boolean; runSeq: number }) => void;
   /** Explicit attribution for entries NOT adopted (takeover must be
    * explicit or failure-attributed, never silent). Fired synchronously during
    * the scan — foreign-live-owner is the operator-actionable case. */
-  onSkip?: (info: { sessionId: string; reason: string }) => void;
- // Fired once when a live-adopted child finishes with usage in its result:
- // the dispatching turn's completion continuation died with the old process,
- // so without this hook the run's spend never reaches accounting or the pool.
-  onUsage?: (info: {
-    sessionId: string;
-    usage: { input: number; output: number; costUSD?: number };
-    model?: string;
-  }) => void;
+  onSkip?: ((info: { sessionId: string; reason: string }) => void) | undefined;
+  // Fired once when a live-adopted child finishes with usage in its result:
+  // the dispatching turn's completion continuation died with the old process,
+  // so without this hook the run's spend never reaches accounting or the pool.
+  onUsage?:
+    | ((info: { sessionId: string; usage: { input: number; output: number; costUSD?: number | undefined }; model?: string | undefined }) => void)
+    | undefined;
 }): Promise<number> {
   const root = join(args.stateDir, "detached");
   if (!existsSync(root)) return 0;
@@ -69,8 +67,11 @@ export async function adoptDetachedSubagents(args: {
   // and live-reattached): exactly-once follows the delivered marker — emission
   // rides the same scan/continuation that delivers, never a second channel.
   const emitUsage = (
-    spec: { sessionId: string; endpoint?: { model?: string } },
-    usage: { input: number; output: number; costUSD?: number } | undefined,
+    spec: {
+      sessionId: string;
+      endpoint?: { model?: string | undefined } | undefined;
+    },
+    usage: { input: number; output: number; costUSD?: number | undefined } | undefined,
   ): void => {
     if (!usage || (usage.input <= 0 && usage.output <= 0)) return;
     args.onUsage?.({
@@ -83,7 +84,7 @@ export async function adoptDetachedSubagents(args: {
     const dir = join(root, entry);
     const specPath = join(dir, "spec.json");
     if (!existsSync(specPath)) continue;
-    let spec;
+    let spec: ReturnType<typeof DetachedSubagentSpecSchema.parse>;
     try {
       spec = DetachedSubagentSpecSchema.parse(JSON.parse(await readFile(specPath, "utf8")));
     } catch {
@@ -104,6 +105,7 @@ export async function adoptDetachedSubagents(args: {
             sessionId: spec.sessionId,
             summary: parsed.conclusion || parsed.error || "",
             ok: parsed.outcome === "completed",
+            runSeq: spec.runSeq ?? 0,
           });
           emitUsage(spec, parsed.usage ? detachedUsageFromWire(parsed.usage) : undefined);
           await markDeliveredOnce(deliveredPath);
@@ -117,10 +119,28 @@ export async function adoptDetachedSubagents(args: {
 
     // 2. Child evidence without a result: alive → reattach, dead → crashed.
     const spawnMetaPath = join(dir, "spawn.json");
-    if (!existsSync(spawnMetaPath)) continue;
+    if (!existsSync(spawnMetaPath)) {
+      // Spec landed, pid never recorded: the parent died during dispatch.
+      if (!alreadyDelivered) {
+        args.deliver({
+          sessionId: spec.sessionId,
+          summary: "detached subagent dispatch did not record a child process",
+          ok: false,
+          runSeq: spec.runSeq ?? 0,
+        });
+        await markDeliveredOnce(deliveredPath);
+        adopted += 1;
+      }
+      continue;
+    }
     let pid = -1;
     try {
-      pid = (JSON.parse(await readFile(spawnMetaPath, "utf8")) as { pid?: number }).pid ?? -1;
+      pid =
+        (
+          JSON.parse(await readFile(spawnMetaPath, "utf8")) as {
+            pid?: number | undefined;
+          }
+        ).pid ?? -1;
     } catch {
       continue;
     }
@@ -134,8 +154,7 @@ export async function adoptDetachedSubagents(args: {
       if (leaseId === null) {
         args.onSkip?.({
           sessionId: spec.sessionId,
-          reason:
-            "detached child is owned by another live daemon process (or the ownership lock is contended) — not adopted here",
+          reason: "detached child is owned by another live daemon process (or the ownership lock is contended) — not adopted here",
         });
         continue;
       }
@@ -146,7 +165,9 @@ export async function adoptDetachedSubagents(args: {
         watched.kill();
         return innerAbort(reason);
       }) as typeof controller.abort;
-      const mailbox = { items: [] as Array<{ source: "user" | "system"; text: string }> };
+      const mailbox = {
+        items: [] as Array<{ source: "user" | "system"; text: string }>,
+      };
       const origPush = mailbox.items.push.bind(mailbox.items);
       mailbox.items.push = (...items) => {
         for (const item of items) void watched.steer(item.text);
@@ -162,7 +183,7 @@ export async function adoptDetachedSubagents(args: {
       args.registry.register({
         sessionId: spec.sessionId,
         objective: spec.objective,
-        runSeq: 0,
+        runSeq: spec.runSeq ?? 0,
         controller,
         done,
         mailbox,
@@ -174,6 +195,7 @@ export async function adoptDetachedSubagents(args: {
         sessionId: spec.sessionId,
         summary: "detached subagent process died with the daemon restart (no result written)",
         ok: false,
+        runSeq: spec.runSeq ?? 0,
       });
       await markDeliveredOnce(deliveredPath);
       adopted += 1;
@@ -186,4 +208,3 @@ export async function adoptDetachedSubagents(args: {
   }
   return adopted;
 }
-

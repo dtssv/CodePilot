@@ -32,7 +32,15 @@ export interface CaretOffset {
 export type CaretLocator = (width: number, height: number) => CaretOffset | null;
 
 interface Region {
-  node: { yogaNode?: { getComputedTop(): number; getComputedLeft(): number; getComputedWidth(): number; getComputedHeight(): number }; parentNode?: unknown };
+  node: {
+    yogaNode?: {
+      getComputedTop(): number;
+      getComputedLeft(): number;
+      getComputedWidth(): number;
+      getComputedHeight(): number;
+    };
+    parentNode?: unknown;
+  };
   locate: CaretLocator;
 }
 
@@ -102,7 +110,11 @@ export function createCaretStdout(real: NodeJS.WriteStream): CaretStdout {
     },
   }) as unknown as NodeJS.WriteStream;
 
-  Object.assign(out, { columns: real.columns, rows: real.rows, isTTY: real.isTTY });
+  Object.assign(out, {
+    columns: real.columns,
+    rows: real.rows,
+    isTTY: real.isTTY,
+  });
   const onResize = (): void => {
     Object.assign(out, { columns: real.columns, rows: real.rows });
     out.emit("resize");

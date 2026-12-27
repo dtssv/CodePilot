@@ -6,10 +6,12 @@
  * where and how must not drift across vendors.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { writeSensitiveFileSync } from "@codepilot/platform/sensitiveWrite.js";
+import { decryptSecretSync, encryptSecretSync, isEncryptedSecret } from "@codepilot/trust/secretCrypto.js";
 
 export interface OAuthCredentialStore<T> {
   save(credential: T): void;
@@ -30,17 +32,23 @@ export function oauthCredentialStore<T extends { access: string; refresh: string
   return {
     save(credential) {
       mkdirSync(configHome(), { recursive: true });
-      writeFileSync(path(), `${JSON.stringify(credential, null, 2)}\n`, { mode: 0o600 });
+      writeSensitiveFileSync(path(), `${JSON.stringify({ enc: encryptSecretSync(JSON.stringify(credential)) })}\n`);
     },
     load() {
       try {
         const raw: unknown = JSON.parse(readFileSync(path(), "utf8"));
         if (typeof raw !== "object" || raw === null) return undefined;
-        const c = raw as Partial<T>;
+        const wrapped = raw as { enc?: unknown | undefined };
+        const parsed = typeof wrapped.enc === "string" && isEncryptedSecret(wrapped.enc) ? (JSON.parse(decryptSecretSync(wrapped.enc)) as unknown) : raw;
+        if (typeof parsed !== "object" || parsed === null) return undefined;
+        const c = parsed as Partial<T>;
         if (typeof c.access !== "string" || typeof c.refresh !== "string" || typeof c.expiresAt !== "number") {
           return undefined;
         }
         if (extraValid && !extraValid(c)) return undefined;
+        if (!(typeof wrapped.enc === "string" && isEncryptedSecret(wrapped.enc))) {
+          writeSensitiveFileSync(path(), `${JSON.stringify({ enc: encryptSecretSync(JSON.stringify(c)) })}\n`);
+        }
         return c as T;
       } catch {
         return undefined;

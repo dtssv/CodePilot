@@ -3,23 +3,18 @@
 // placement algorithm that the wire path executes.
 
 import type { ProviderMessage, StreamChatOptions } from "@codepilot/contracts/chatProvider.js";
-import {
-  mergeConsecutiveRoles,
-  markConversationCache,
-  peelRuntimeContextMessages,
-  toAnthropicMessage,
-} from "./anthropicWire.js";
+import { mergeConsecutiveRoles, markConversationCache, peelRuntimeContextMessages, toAnthropicMessage } from "./anthropicWire.js";
 
 export const ANTHROPIC_CACHE_BREAKPOINT_CAP = 4;
 
 export interface AnthropicCachePlacementConfig {
-  enableCaching?: boolean;
-  cacheControlOnTools?: boolean;
-  cacheTtl?: "5m" | "1h";
+  enableCaching?: boolean | undefined;
+  cacheControlOnTools?: boolean | undefined;
+  cacheTtl?: "5m" | "1h" | undefined;
 }
 
 export interface AnthropicCachePlan {
-  cacheControl: { type: "ephemeral"; ttl?: "1h" };
+  cacheControl: { type: "ephemeral"; ttl?: "1h" | undefined };
   systemParts: string[];
   systemMarks: ReadonlySet<number>;
   systemBreakpointCount: number;
@@ -35,19 +30,13 @@ export function planAnthropicCacheBreakpoints(
 ): AnthropicCachePlan {
   const enableCaching = config.enableCaching ?? true;
   const cacheControlOnTools = config.cacheControlOnTools ?? true;
-  const cacheControl = config.cacheTtl === "1h"
-    ? { type: "ephemeral" as const, ttl: "1h" as const }
-    : { type: "ephemeral" as const };
-  const systemParts = opts.systemPromptBlocks?.filter((p) => p.trim().length > 0)
-    ?? (opts.systemPrompt ? [opts.systemPrompt] : []);
+  const cacheControl = config.cacheTtl === "1h" ? { type: "ephemeral" as const, ttl: "1h" as const } : { type: "ephemeral" as const };
+  const systemParts = opts.systemPromptBlocks?.filter((p) => p.trim().length > 0) ?? (opts.systemPrompt ? [opts.systemPrompt] : []);
   const { history: historyMessages } = peelRuntimeContextMessages(opts.messages);
   const systemCached = systemParts.length > 0 && enableCaching;
   const toolCached = !!opts.tools && opts.tools.length > 0 && enableCaching && cacheControlOnTools;
   const historyReserve = historyMessages.length > 0 ? 1 : 0;
-  const systemBudget = Math.max(
-    0,
-    ANTHROPIC_CACHE_BREAKPOINT_CAP - (toolCached ? 1 : 0) - historyReserve,
-  );
+  const systemBudget = Math.max(0, ANTHROPIC_CACHE_BREAKPOINT_CAP - (toolCached ? 1 : 0) - historyReserve);
   const systemBreakpointCount = systemCached ? Math.min(systemParts.length, systemBudget) : 0;
   const systemMarks = new Set<number>();
   if (systemBreakpointCount > 0) {
@@ -73,27 +62,28 @@ export function planAnthropicCacheBreakpoints(
  * artifact. Unknown/missing values keep planner defaults; fallback chains use
  * the first Anthropic-capable entry because pre-content failover is rare and
  * the exported chain remains available for manual inspection. */
-export function anthropicCachePlacementConfigFromProviderConfig(
-  snapshot: unknown,
-): AnthropicCachePlacementConfig {
-  const root = snapshot !== null && typeof snapshot === "object" && !Array.isArray(snapshot)
-    ? snapshot as Record<string, unknown>
-    : {};
-  const adapter = root.adapterConfiguration !== null && typeof root.adapterConfiguration === "object" && !Array.isArray(root.adapterConfiguration)
-    ? root.adapterConfiguration as Record<string, unknown>
-    : root;
-  const candidates = adapter.provider === "fallback" && Array.isArray(adapter.chain)
-    ? adapter.chain.filter((v): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v))
-    : [adapter];
+export function anthropicCachePlacementConfigFromProviderConfig(snapshot: unknown): AnthropicCachePlacementConfig {
+  const root = snapshot !== null && typeof snapshot === "object" && !Array.isArray(snapshot) ? (snapshot as Record<string, unknown>) : {};
+  const adapter =
+    root.adapterConfiguration !== null && typeof root.adapterConfiguration === "object" && !Array.isArray(root.adapterConfiguration)
+      ? (root.adapterConfiguration as Record<string, unknown>)
+      : root;
+  const candidates =
+    adapter.provider === "fallback" && Array.isArray(adapter.chain)
+      ? adapter.chain.filter((v): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v))
+      : [adapter];
   const anthropic = candidates.find((v) => v.provider === "anthropic") ?? candidates[0];
-  const cache = anthropic?.cache !== null && typeof anthropic?.cache === "object" && !Array.isArray(anthropic.cache)
-    ? anthropic.cache as Record<string, unknown>
-    : undefined;
-  return cache ? {
-    ...(typeof cache.enabled === "boolean" ? { enableCaching: cache.enabled } : {}),
-    ...(typeof cache.controlOnTools === "boolean" ? { cacheControlOnTools: cache.controlOnTools } : {}),
-    ...(cache.ttl === "1h" || cache.ttl === "5m" ? { cacheTtl: cache.ttl } : {}),
-  } : {};
+  const cache =
+    anthropic?.cache !== null && typeof anthropic?.cache === "object" && !Array.isArray(anthropic.cache)
+      ? (anthropic.cache as Record<string, unknown>)
+      : undefined;
+  return cache
+    ? {
+        ...(typeof cache.enabled === "boolean" ? { enableCaching: cache.enabled } : {}),
+        ...(typeof cache.controlOnTools === "boolean" ? { cacheControlOnTools: cache.controlOnTools } : {}),
+        ...(cache.ttl === "1h" || cache.ttl === "5m" ? { cacheTtl: cache.ttl } : {}),
+      }
+    : {};
 }
 
 export interface AnthropicHistoryBreakpoint {
@@ -106,7 +96,7 @@ export interface AnthropicCacheBreakpointReconstruction {
   cap: number;
   count: number;
   systemIndexes: number[];
-  toolIndex?: number;
+  toolIndex?: number | undefined;
   history: AnthropicHistoryBreakpoint[];
   runtimeNoteCount: number;
   historyMessageCount: number;
@@ -123,6 +113,12 @@ export function reconstructAnthropicCacheBreakpoints(
   const enableCaching = config.enableCaching ?? true;
   const { history, runtimeNotes } = peelRuntimeContextMessages(call.messages as ProviderMessage[]);
   const anthropicMessages = mergeConsecutiveRoles(history.map(toAnthropicMessage));
+  if (runtimeNotes.length > 0) {
+    anthropicMessages.push({
+      role: "user",
+      content: [{ type: "text", text: runtimeNotes.join("\n\n") }],
+    });
+  }
   markConversationCache(anthropicMessages, enableCaching, plan.cacheControl, plan.historyBudget);
   const historyMarks: AnthropicHistoryBreakpoint[] = [];
   for (let messageIndex = 0; messageIndex < anthropicMessages.length; messageIndex++) {

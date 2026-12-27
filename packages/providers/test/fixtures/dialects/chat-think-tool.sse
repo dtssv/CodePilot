@@ -1,0 +1,7 @@
+data: {"id":"chatcmpl_t","choices":[{"delta":{"reasoning_content":"need a listing"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl_t","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"bash","arguments":"{\"command\":\"ls\"}"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl_t","choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":18,"completion_tokens":6}}
+
+data: [DONE]

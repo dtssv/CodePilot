@@ -11,19 +11,12 @@ import {
 import { assertInitialized, gitCwd, type ServerContext } from "../context.js";
 import { loadConfigSafe } from "../loadConfigSafe.js";
 import { liveSessions } from "../liveSessions.js";
-import type {
-  CompletionCancelParams,
-  InlineCompletionParams,
-  InlineCompletionResult,
-} from "../wireTypes.js";
+import type { CompletionCancelParams, InlineCompletionParams, InlineCompletionResult } from "../wireTypes.js";
 
 // Inline (Tab) code completion: never runs on the main chat model, and uses
 // FAST-FAIL retry (one attempt, short timeout) — a late completion is worse
 // than none. Stateless: editor plugins own debounce / cancel / cache.
-export async function handleInlineCompletion(
-  ctx: ServerContext,
-  params: InlineCompletionParams,
-): Promise<InlineCompletionResult> {
+export async function handleInlineCompletion(ctx: ServerContext, params: InlineCompletionParams): Promise<InlineCompletionResult> {
   assertInitialized(ctx);
   const requestId = params.requestId;
   const empty = (disabledReason?: string): InlineCompletionResult =>
@@ -108,7 +101,11 @@ export async function handleInlineCompletion(
     }
   }
 
-  const prompt = buildCompletionPrompt({ prefix: params.prefix, suffix: params.suffix, path: params.path });
+  const prompt = buildCompletionPrompt({
+    prefix: params.prefix,
+    suffix: params.suffix,
+    path: params.path,
+  });
   let raw = "";
   try {
     for await (const ev of provider.stream({

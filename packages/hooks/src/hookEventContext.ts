@@ -2,16 +2,10 @@
 // failure classification, and fail-open/fail-closed policy.
 
 import type { HooksConfig, HookEntryConfig } from "@codepilot/contracts/hooks.js";
-import { extractJson, matchDiscriminator, type HookRawResult } from "./hooks-handlers.js";
+import { extractJson, matchDiscriminator, type HookRawResult } from "./hooksHandlers.js";
 import { isInsideAgentHook } from "./hookRecursionGuard.js";
 import type { HookRunner } from "./hookRunner.js";
-import {
-  DEFAULT_MATCH_FIELD,
-  hookLabel,
-  type HookEntry,
-  type HookEvent,
-  type SimpleHookResult,
-} from "./hookEvents.js";
+import { DEFAULT_MATCH_FIELD, hookLabel, type HookEntry, type HookEvent, type SimpleHookResult } from "./hookEvents.js";
 
 export class HookEventContext {
   constructor(
@@ -21,10 +15,10 @@ export class HookEventContext {
     readonly failPolicy: HooksConfig["failPolicy"],
   ) {}
 
- /** Notification-grade events share one shape: match, run, collect warnings.
-  * Their hooks cannot affect outcomes — exit codes and timeouts surface as
-  * warnings only. Decision-grade events (PreToolUse/Stop/compact/prompt)
-  * interpret outcomes individually below. */
+  /** Notification-grade events share one shape: match, run, collect warnings.
+   * Their hooks cannot affect outcomes — exit codes and timeouts surface as
+   * warnings only. Decision-grade events (PreToolUse/Stop/compact/prompt)
+   * interpret outcomes individually below. */
   async runNotificationEvent(
     event: HookEvent,
     matchValue: string,
@@ -52,14 +46,14 @@ export class HookEventContext {
   }
 
   /** Fail-open/fail-closed resolution for one hook on a decision-gate event:
-  * the hook's own `failClosed` flag wins; otherwise the event-type value
-  * from `hooks.failPolicy`; otherwise FAIL-CLOSED. Decision gates are
-  * security boundaries: a hook that cannot run must never silently allow
-  * what it exists to gate. Operators needing the legacy lenient behavior
-  * declare it explicitly — `failClosed: false` on the entry or
-  * `failPolicy: { <event>: "open" }` — so the leniency is a decision on
-  * record, not an accident of omission (observational events never reach
-  * this helper at all). */
+   * the hook's own `failClosed` flag wins; otherwise the event-type value
+   * from `hooks.failPolicy`; otherwise FAIL-CLOSED. Decision gates are
+   * security boundaries: a hook that cannot run must never silently allow
+   * what it exists to gate. Operators needing the legacy lenient behavior
+   * declare it explicitly — `failClosed: false` on the entry or
+   * `failPolicy: { <event>: "open" }` — so the leniency is a decision on
+   * record, not an accident of omission (observational events never reach
+   * this helper at all). */
   failClosedFor(h: HookEntryConfig, event: HookEvent): boolean {
     // Observer-mode entries can never gate anything: their misbehavior is a
     // warning by design, so failure-policy never applies to them.
@@ -76,12 +70,7 @@ export class HookEventContext {
     return true;
   }
 
-
-   matching(
-    event: HookEvent,
-    discriminator: string,
-    payload: Record<string, unknown>,
-  ): HookEntry[] {
+  matching(event: HookEvent, discriminator: string, payload: Record<string, unknown>): HookEntry[] {
     // Inside an agent-hook execution the sub-agent's tool calls flow back
     // through this funnel. Agent-type entries are filtered out there: they
     // are the only handler type that can spawn agents, so they are the only
@@ -90,15 +79,15 @@ export class HookEventContext {
     const suppressAgent = isInsideAgentHook();
     return this.hooks[event].filter((h) => {
       if (suppressAgent && h.agent) return false;
- // SessionStart / PreCompact / PostCompact / SubagentStop: matcher
- // is matched against the event's discriminator field.
+      // SessionStart / PreCompact / PostCompact / SubagentStop: matcher
+      // is matched against the event's discriminator field.
       if (DEFAULT_MATCH_FIELD[event] || h.matchField) {
         const field = h.matchField ?? DEFAULT_MATCH_FIELD[event];
         const value = field ? payload[field] : discriminator;
         return matchDiscriminator(h.matcher, String(value ?? ""));
       }
- // PreToolUse / PostToolUse: matcher is a regex against the tool name.
- // UserPromptSubmit / Notification / Stop: "*" matches all.
+      // PreToolUse / PostToolUse: matcher is a regex against the tool name.
+      // UserPromptSubmit / Notification / Stop: "*" matches all.
       if (h.matcher === "*" || h.matcher === "") return true;
       try {
         return new RegExp(h.matcher).test(discriminator);

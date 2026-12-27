@@ -11,6 +11,7 @@ export * from "./forkChain.js";
 export * from "./format.js";
 export * from "./hostTypes.js";
 export * from "./migrate.js";
+export * from "./migrateFile.js";
 export * from "./paths.js";
 export * from "./read.js";
 export * from "./readEvents.js";

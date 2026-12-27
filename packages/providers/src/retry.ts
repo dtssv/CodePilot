@@ -2,7 +2,7 @@
 // Retries transient failures (429 rate-limit, 5xx, network errors) with
 // exponential backoff, honoring Retry-After when present.
 
-import { classifyTransportFailure } from "./failure.js";
+import { classifyTransportFailure, isCertificateFailure } from "./failure.js";
 
 export const DEFAULT_FETCH_MAX_RETRIES = 5;
 /** Same segmented budgets as the stream-body layer: unreachable-network
@@ -13,14 +13,14 @@ const UNREACHABLE_MAX_DELAY_MS = 30_000;
 const TIMEOUT_MAX_RETRIES = 3;
 
 interface RetryOptions {
-  maxRetries?: number;
-  baseDelayMs?: number;
-  maxDelayMs?: number;
-  abortOnDelayMs?: number;
-  signal?: AbortSignal;
-  onRetry?: (attempt: number, delayMs: number, reason: string, maxAttempts: number) => void;
+  maxRetries?: number | undefined;
+  baseDelayMs?: number | undefined;
+  maxDelayMs?: number | undefined;
+  abortOnDelayMs?: number | undefined;
+  signal?: AbortSignal | undefined;
+  onRetry?: ((attempt: number, delayMs: number, reason: string, maxAttempts: number) => void) | undefined;
   /** Override the global fetch (e.g. an AWS SigV4-signing wrapper). */
-  fetch?: typeof fetch;
+  fetch?: typeof fetch | undefined;
 }
 
 const RETRYABLE_STATUS = new Set([408, 409, 425, 429, 500, 502, 503, 504, 529]);
@@ -40,9 +40,9 @@ export function shouldRetryHeader(res: Response): boolean | null {
 
 /** A best-effort provider rate-limit snapshot parsed from response headers. */
 interface ProviderRateLimit {
-  requestsRemaining?: number;
-  tokensRemaining?: number;
-  resetsInSeconds?: number;
+  requestsRemaining?: number | undefined;
+  tokensRemaining?: number | undefined;
+  resetsInSeconds?: number | undefined;
 }
 
 function numHeader(res: Response, ...names: string[]): number | undefined {
@@ -62,17 +62,8 @@ function numHeader(res: Response, ...names: string[]): number | undefined {
  * fields.
  */
 export function parseRateLimitHeaders(res: Response): ProviderRateLimit | null {
-  const requestsRemaining = numHeader(
-    res,
-    "anthropic-ratelimit-requests-remaining",
-    "x-ratelimit-remaining-requests",
-    "x-ratelimit-remaining",
-  );
-  const tokensRemaining = numHeader(
-    res,
-    "anthropic-ratelimit-tokens-remaining",
-    "x-ratelimit-remaining-tokens",
-  );
+  const requestsRemaining = numHeader(res, "anthropic-ratelimit-requests-remaining", "x-ratelimit-remaining-requests", "x-ratelimit-remaining");
+  const tokensRemaining = numHeader(res, "anthropic-ratelimit-tokens-remaining", "x-ratelimit-remaining-tokens");
   let resetsInSeconds: number | undefined;
   const retryAfter = retryAfterMs(res);
   if (retryAfter != null) resetsInSeconds = Math.round(retryAfter / 1000);
@@ -111,11 +102,7 @@ export function retryAfterMs(res: Response): number | null {
  * fetch with retry on transient errors. Returns the (ok or permanently
  * failed) Response. Throws only on abort or non-retryable network failure.
  */
-export async function fetchWithRetry(
-  url: string,
-  init: RequestInit,
-  opts: RetryOptions = {},
-): Promise<Response> {
+export async function fetchWithRetry(url: string, init: RequestInit, opts: RetryOptions = {}): Promise<Response> {
   const maxRetries = opts.maxRetries ?? DEFAULT_FETCH_MAX_RETRIES;
   const base = opts.baseDelayMs ?? 1000;
   const maxDelay = opts.maxDelayMs ?? 60_000;
@@ -129,11 +116,12 @@ export async function fetchWithRetry(
       res = await (opts.fetch ?? fetch)(url, init);
     } catch (err) {
       if (opts.signal?.aborted) throw err;
+      if (isCertificateFailure(err)) throw err;
       const message = err instanceof Error ? err.message : String(err);
       // Segmented budgets: unreachable failures do not consume the general
       // retry count (a dropped VPN/router restart outlasts it); timeouts cap
       // low since each attempt already waited long.
-      const pool = classifyTransportFailure(message);
+      const pool = classifyTransportFailure(message, err);
       if (pool === "unreachable") {
         if (unreachableRetries >= UNREACHABLE_MAX_RETRIES) throw err;
         unreachableRetries += 1;

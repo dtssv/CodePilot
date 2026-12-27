@@ -2,12 +2,7 @@
 // text assembly plus the structured extraction of leader assignments and votes
 // from model conclusions. Pure functions — no orchestration state.
 
-import type {
-  TeamConflict,
-  TeamMemberResult,
-  TeamRunResult,
-  TeamSpec,
-} from "./teams.js";
+import type { TeamConflict, TeamMemberResult, TeamRunResult, TeamSpec } from "./teams.js";
 
 export function firstObjective(spec: TeamSpec): string | undefined {
   for (const m of spec.members) {
@@ -27,10 +22,7 @@ export function conflictFooter(conflicts: TeamConflict[]): string {
 }
 
 /** The no-model merge: every conclusion, verbatim, under its member. */
-export function concatSummary(
-  members: TeamMemberResult[],
-  conflicts: TeamConflict[],
-): string {
+export function concatSummary(members: TeamMemberResult[], conflicts: TeamConflict[]): string {
   const body = members
     .map(
       (m) =>
@@ -51,14 +43,12 @@ export function concatSummary(
 /** Pull a JSON value out of a sub-agent conclusion (possibly fenced). */
 export function extractJson(text: string): unknown {
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidates = [fenced?.[1]?.trim(), text.trim()].filter(
-    (s): s is string => typeof s === "string" && s.length > 0,
-  );
+  const candidates = [fenced?.[1]?.trim(), text.trim()].filter((s): s is string => typeof s === "string" && s.length > 0);
   for (const c of candidates) {
     try {
       return JSON.parse(c);
     } catch {
- /* try the next candidate */
+      /* try the next candidate */
     }
   }
   const start = text.indexOf("{");
@@ -67,7 +57,7 @@ export function extractJson(text: string): unknown {
     try {
       return JSON.parse(text.slice(start, end + 1));
     } catch {
- /* give up */
+      /* give up */
     }
   }
   return null;
@@ -78,7 +68,7 @@ export function parseAssignments(conclusion: string): Map<string, string> {
   const out = new Map<string, string>();
   const parsed = extractJson(conclusion);
   if (typeof parsed !== "object" || parsed === null) return out;
-  const list = (parsed as { assignments?: unknown }).assignments;
+  const list = (parsed as { assignments?: unknown | undefined }).assignments;
   if (!Array.isArray(list)) return out;
   for (const entry of list) {
     if (typeof entry !== "object" || entry === null) continue;
@@ -93,7 +83,7 @@ export function parseAssignments(conclusion: string): Map<string, string> {
 export interface TeamVote {
   winner: string;
   rationale: string;
-  agreedWith?: string[];
+  agreedWith?: string[] | undefined;
 }
 
 export function parseVote(conclusion: string): TeamVote | null {
@@ -101,15 +91,10 @@ export function parseVote(conclusion: string): TeamVote | null {
   if (typeof parsed !== "object" || parsed === null) return null;
   const o = parsed as Record<string, unknown>;
   if (typeof o.winner !== "string" || o.winner.trim().length === 0) return null;
-  const agreed = Array.isArray(o.agreed_with_winner)
-    ? o.agreed_with_winner.filter((x): x is string => typeof x === "string")
-    : undefined;
+  const agreed = Array.isArray(o.agreed_with_winner) ? o.agreed_with_winner.filter((x): x is string => typeof x === "string") : undefined;
   return {
     winner: o.winner.trim(),
-    rationale:
-      typeof o.rationale === "string" && o.rationale.trim().length > 0
-        ? o.rationale.trim()
-        : "(no rationale given)",
+    rationale: typeof o.rationale === "string" && o.rationale.trim().length > 0 ? o.rationale.trim() : "(no rationale given)",
     agreedWith: agreed,
   };
 }
@@ -126,13 +111,13 @@ interface MergeFileAttribution {
 }
 
 interface TeamMergeReport {
-  objective?: string;
+  objective?: string | undefined;
   /** Per-member outcome lines: role, terminal status, step count, write set. */
   members: Array<{
     name: string;
     role: string;
     ok: boolean;
-    failureKind?: string;
+    failureKind?: string | undefined;
     steps: number;
     filesTouched: string[];
   }>;
@@ -172,7 +157,11 @@ export function buildTeamMergeReport(result: TeamRunResult): TeamMergeReport {
   const contested = new Set(result.conflicts.map((c) => c.file));
   const files: MergeFileAttribution[] = [...attribution.entries()]
     .sort(([a], [b]) => (a < b ? -1 : 1))
-    .map(([file, members]) => ({ file, members, contested: contested.has(file) }));
+    .map(([file, members]) => ({
+      file,
+      members,
+      contested: contested.has(file),
+    }));
   const residualRisks: string[] = [];
   const failed = result.members.filter((m) => !m.ok);
   if (failed.length > 0) {
@@ -212,20 +201,12 @@ export function renderMergeReport(report: TeamMergeReport): string {
   const parts: string[] = ["### Merge report"];
   const wroteAny = report.files.length > 0;
   if (wroteAny) {
-    parts.push(
-      "Write surface:",
-      ...report.files.map(
-        (f) => `- \`${f.file}\` — ${f.members.join(", ")}${f.contested ? " ⚠ contested" : ""}`,
-      ),
-    );
+    parts.push("Write surface:", ...report.files.map((f) => `- \`${f.file}\` — ${f.members.join(", ")}${f.contested ? " ⚠ contested" : ""}`));
   } else {
     parts.push("Write surface: (no member wrote files)");
   }
   if (report.conflictReasons.length > 0) {
-    parts.push(
-      "Conflict reasons:",
-      ...report.conflictReasons.map((c) => `- \`${c.file}\` (${c.members.join(", ")}): ${c.reason}`),
-    );
+    parts.push("Conflict reasons:", ...report.conflictReasons.map((c) => `- \`${c.file}\` (${c.members.join(", ")}): ${c.reason}`));
   }
   if (report.residualRisks.length > 0) {
     parts.push("Residual risks:", ...report.residualRisks.map((r) => `- ${r}`));
@@ -243,9 +224,7 @@ export function renderTeamResult(result: TeamRunResult): string {
   const head =
     `Team finished: ${okCount}/${result.members.length} members succeeded, ` +
     `merge strategy "${result.mergeStrategy}"` +
-    (result.conflicts.length > 0
-      ? `, ${result.conflicts.length} file conflict(s)`
-      : "") +
+    (result.conflicts.length > 0 ? `, ${result.conflicts.length} file conflict(s)` : "") +
     ".";
   const parts = [head, "", result.summary];
   const report = renderMergeReport(buildTeamMergeReport(result));
@@ -261,11 +240,7 @@ export function renderTeamResult(result: TeamRunResult): string {
         `Snapshotting the worktree failed, so the checkout was left at ${wt.path} rather than deleting the only copy.`,
       );
     } else if (wt.branchKept === false) {
-      parts.push(
-        "",
-        `[shared worktree — no changes]`,
-        "The temporary worktree and empty branch were removed.",
-      );
+      parts.push("", `[shared worktree — no changes]`, "The temporary worktree and empty branch were removed.");
     } else {
       parts.push(
         "",
@@ -282,11 +257,7 @@ export function renderTeamResult(result: TeamRunResult): string {
     for (const o of result.fileMerge.outcomes) {
       groups.set(o.resolution, (groups.get(o.resolution) ?? 0) + 1);
     }
-    parts.push(
-      "",
-      "[file merge]",
-      ...[...groups.entries()].map(([res, n]) => `- ${n} file(s): ${res}`),
-    );
+    parts.push("", "[file merge]", ...[...groups.entries()].map(([res, n]) => `- ${n} file(s): ${res}`));
   }
   if (result.notes.length > 0) {
     parts.push("", `[notes]`, ...result.notes.map((n) => `- ${n}`));
@@ -297,7 +268,7 @@ export function renderTeamResult(result: TeamRunResult): string {
 interface TriageDecision {
   member: string;
   respawn: boolean;
-  note?: string;
+  note?: string | undefined;
 }
 
 /** Parse the leader's triage verdicts. Unknown members and malformed rows are
@@ -306,15 +277,18 @@ export function parseTriage(conclusion: string, validMembers: Set<string>): Tria
   const out: TriageDecision[] = [];
   const parsed = extractJson(conclusion);
   if (typeof parsed !== "object" || parsed === null) return out;
-  const list = (parsed as { decisions?: unknown }).decisions;
+  const list = (parsed as { decisions?: unknown | undefined }).decisions;
   if (!Array.isArray(list)) return out;
   for (const entry of list) {
     if (typeof entry !== "object" || entry === null) continue;
     const { member, respawn, note } = entry as Record<string, unknown>;
     if (typeof member !== "string" || typeof respawn !== "boolean") continue;
     if (!validMembers.has(member)) continue;
-    out.push({ member, respawn, ...(typeof note === "string" ? { note } : {}) });
+    out.push({
+      member,
+      respawn,
+      ...(typeof note === "string" ? { note } : {}),
+    });
   }
   return out;
 }
-

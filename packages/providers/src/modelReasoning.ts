@@ -53,15 +53,61 @@ export const BUNDLED_MODEL_REASONING: ModelReasoningDoc = {
     toggle: { kind: "toggle", field: "thinking" },
   },
   models: [
-    { match: "gpt-5*-chat-latest", wire: "openai", levels: [], description: "Chat-latest exposes no reasoning knob" },
-    { match: "gpt-5*pro*", wire: "openai", levels: ["medium", "high", "xhigh"], default: "high", description: "Pro models reason at medium or above" },
-    { match: "gpt-5*codex*", wire: "openai-responses", levels: ["low", "medium", "high", "xhigh"], default: "medium" },
-    { match: "gpt-5*mini", wire: "openai", levels: ["low", "medium", "high"], default: "medium" },
-    { match: "gpt-5*", wire: "openai", levels: ["minimal", "low", "medium", "high", "xhigh"], default: "medium" },
-    { match: "gpt-6*", wire: "openai", levels: ["low", "medium", "high", "xhigh"], default: "medium" },
-    { match: "o1*", wire: "openai", levels: ["low", "medium", "high"], default: "medium" },
-    { match: "o3*", wire: "openai", levels: ["low", "medium", "high"], default: "medium" },
-    { match: "o4*", wire: "openai", levels: ["low", "medium", "high"], default: "medium" },
+    {
+      match: "gpt-5*-chat-latest",
+      wire: "openai",
+      levels: [],
+      description: "Chat-latest exposes no reasoning knob",
+    },
+    {
+      match: "gpt-5*pro*",
+      wire: "openai",
+      levels: ["medium", "high", "xhigh"],
+      default: "high",
+      description: "Pro models reason at medium or above",
+    },
+    {
+      match: "gpt-5*codex*",
+      wire: "openai-responses",
+      levels: ["low", "medium", "high", "xhigh"],
+      default: "medium",
+    },
+    {
+      match: "gpt-5*mini",
+      wire: "openai",
+      levels: ["low", "medium", "high"],
+      default: "medium",
+    },
+    {
+      match: "gpt-5*",
+      wire: "openai",
+      levels: ["minimal", "low", "medium", "high", "xhigh"],
+      default: "medium",
+    },
+    {
+      match: "gpt-6*",
+      wire: "openai",
+      levels: ["low", "medium", "high", "xhigh"],
+      default: "medium",
+    },
+    {
+      match: "o1*",
+      wire: "openai",
+      levels: ["low", "medium", "high"],
+      default: "medium",
+    },
+    {
+      match: "o3*",
+      wire: "openai",
+      levels: ["low", "medium", "high"],
+      default: "medium",
+    },
+    {
+      match: "o4*",
+      wire: "openai",
+      levels: ["low", "medium", "high"],
+      default: "medium",
+    },
     { match: "claude-*haiku*", wire: "anthropic", levels: [] },
     {
       match: "claude-opus-4*",
@@ -98,20 +144,69 @@ export const BUNDLED_MODEL_REASONING: ModelReasoningDoc = {
       default: "medium",
       budgets: { low: 1024, medium: 8192, high: 24576 },
     },
-    { match: "deepseek-v*", wire: "openai", levels: ["high", "max"], default: "high" },
-    { match: "deepseek-reasoner", wire: "openai", levels: ["low", "medium", "high"], default: "medium" },
-    { match: "glm-5*", wire: "openai", levels: ["high", "max"], default: "high" },
-    { match: "glm-4*", wire: "openai", levels: ["low", "medium", "high"], default: "medium" },
-    { match: "kimi-k2*", wire: "toggle", levels: ["high"], default: "high", description: "Kimi K2 exposes a thinking toggle, not tiered effort" },
-    { match: "kimi-k3*", wire: "openai", levels: ["low", "medium", "high"], default: "medium" },
-    { match: "minimax-m*", wire: "openai", levels: ["low", "medium", "high"], default: "medium" },
-    { match: "grok-[3-9]*", wire: "openai", levels: ["low", "medium", "high"], default: "medium" },
-    { match: "qwen[3-9]*", wire: "openai", levels: ["low", "medium", "high"], default: "medium" },
+    {
+      match: "deepseek-v*",
+      wire: "openai",
+      levels: ["high", "max"],
+      default: "high",
+    },
+    {
+      match: "deepseek-reasoner",
+      wire: "openai",
+      levels: ["low", "medium", "high"],
+      default: "medium",
+    },
+    {
+      match: "glm-5*",
+      wire: "openai",
+      levels: ["high", "max"],
+      default: "high",
+    },
+    {
+      match: "glm-4*",
+      wire: "openai",
+      levels: ["low", "medium", "high"],
+      default: "medium",
+    },
+    {
+      match: "kimi-k2*",
+      wire: "toggle",
+      levels: ["high"],
+      default: "high",
+      description: "Kimi K2 exposes a thinking toggle, not tiered effort",
+    },
+    {
+      match: "kimi-k3*",
+      wire: "openai",
+      levels: ["low", "medium", "high"],
+      default: "medium",
+    },
+    {
+      match: "minimax-m*",
+      wire: "openai",
+      levels: ["low", "medium", "high"],
+      default: "medium",
+    },
+    {
+      match: "grok-[3-9]*",
+      wire: "openai",
+      levels: ["low", "medium", "high"],
+      default: "medium",
+    },
+    {
+      match: "qwen[3-9]*",
+      wire: "openai",
+      levels: ["low", "medium", "high"],
+      default: "medium",
+    },
   ],
 };
 
 let active: ModelReasoningDoc = BUNDLED_MODEL_REASONING;
-let localOverrides: { wires: Record<string, ReasoningWire>; models: ModelReasoningEntry[] } = {
+let localOverrides: {
+  wires: Record<string, ReasoningWire>;
+  models: ModelReasoningEntry[];
+} = {
   wires: {},
   models: [],
 };
@@ -176,10 +271,7 @@ export function resetModelReasoningCatalogForTests(): void {
 export function lookupModelReasoning(model: string): ModelReasoningEntry | undefined {
   const m = model.trim();
   if (!m) return undefined;
-  return (
-    localOverrides.models.find((entry) => modelGlobMatch(entry.match, m)) ??
-    active.models.find((entry) => modelGlobMatch(entry.match, m))
-  );
+  return localOverrides.models.find((entry) => modelGlobMatch(entry.match, m)) ?? active.models.find((entry) => modelGlobMatch(entry.match, m));
 }
 
 /** Wire descriptor for a resolved entry (undefined when the key is unknown). */
@@ -197,7 +289,12 @@ const KNOWN_LEVELS = new Set<string>(["minimal", "low", "medium", "high", "xhigh
 
 function parseModelReasoningDoc(doc: unknown): ModelReasoningDoc | null {
   if (!doc || typeof doc !== "object") return null;
-  const raw = doc as { wires?: unknown; models?: unknown; version?: unknown; updatedAt?: unknown };
+  const raw = doc as {
+    wires?: unknown | undefined;
+    models?: unknown | undefined;
+    version?: unknown | undefined;
+    updatedAt?: unknown | undefined;
+  };
   if (!Array.isArray(raw.models) || typeof raw.wires !== "object" || raw.wires === null) {
     return null;
   }
@@ -226,9 +323,7 @@ function parseWire(value: unknown): ReasoningWire | null {
   const field = typeof v.field === "string" && v.field ? v.field : undefined;
   if (!field) return null;
   if (v.kind === "effort") {
-    return typeof v.summary === "string"
-      ? { kind: "effort", field, summary: v.summary }
-      : { kind: "effort", field };
+    return typeof v.summary === "string" ? { kind: "effort", field, summary: v.summary } : { kind: "effort", field };
   }
   if (v.kind === "budget") {
     return {
@@ -250,10 +345,7 @@ function parseEntry(value: unknown, wires: Record<string, ReasoningWire>): Model
   if (!Array.isArray(v.levels)) return null;
   const levels = v.levels.filter((l): l is ReasoningEffort => typeof l === "string" && KNOWN_LEVELS.has(l));
   const fallback = levels[levels.length - 1];
-  const preferred =
-    typeof v.default === "string" && levels.includes(v.default as ReasoningEffort)
-      ? (v.default as ReasoningEffort)
-      : fallback;
+  const preferred = typeof v.default === "string" && levels.includes(v.default as ReasoningEffort) ? (v.default as ReasoningEffort) : fallback;
   const budgets = parseBudgets(v.budgets);
   return {
     match: v.match,

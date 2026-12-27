@@ -1,12 +1,14 @@
 /**
  * Interactive `/model` picker — ↑/↓ to move, Enter to switch, Esc to cancel.
  */
-import React from "react";
-import { Box, useInput } from "ink";
-import { Text } from "./safeText.js";
+
 import type { SelectableModel } from "@codepilot/core";
-import { color as palette } from "./theme.js";
+import { Box, useInput } from "ink";
+import React from "react";
+import { t } from "../i18n.js";
 import { isCancel } from "./keys.js";
+import { Text } from "./safeText.js";
+import { color as palette } from "./theme.js";
 
 export interface ModelPickerProps {
   models: readonly SelectableModel[];
@@ -24,15 +26,11 @@ export function ModelPicker(props: ModelPickerProps): React.ReactElement {
 
   const initial = Math.max(
     0,
-    models.findIndex(
-      (m) =>
-        m.model === currentModel &&
-        (currentProviderId === undefined || m.providerId === currentProviderId),
-    ),
+    models.findIndex((m) => m.model === currentModel && (currentProviderId === undefined || m.providerId === currentProviderId)),
   );
   const [cursor, setCursor] = React.useState(initial < 0 ? 0 : initial);
 
- // Group for display labels.
+  // Group for display labels.
   const rows = models;
 
   useInput((input, key) => {
@@ -65,13 +63,13 @@ export function ModelPicker(props: ModelPickerProps): React.ReactElement {
         <Text bold color={palette.accent}>
           /model
         </Text>
-        <Text dimColor>No selectable models — run /connect first.</Text>
-        <Text dimColor>Esc to close</Text>
+        <Text dimColor>{t("No selectable models — run /connect first.")}</Text>
+        <Text dimColor>{t("Esc to close")}</Text>
       </Box>
     );
   }
 
- // Show a window around the cursor so long lists stay usable.
+  // Show a window around the cursor so long lists stay usable.
   const window = 12;
   const start = Math.max(0, Math.min(cursor - Math.floor(window / 2), rows.length - window));
   const end = Math.min(rows.length, start + window);
@@ -85,7 +83,7 @@ export function ModelPicker(props: ModelPickerProps): React.ReactElement {
         <Text bold color={palette.accent}>
           /model{" "}
         </Text>
-        <Text bold>Select model</Text>
+        <Text bold>{t("Select model")}</Text>
         <Box flexGrow={1} />
         <Text dimColor>↑↓ · ↵ · Esc</Text>
       </Box>
@@ -93,9 +91,7 @@ export function ModelPicker(props: ModelPickerProps): React.ReactElement {
         {visible.map((m, vi) => {
           const i = start + vi;
           const selected = i === cursor;
-          const active =
-            m.model === currentModel &&
-            (currentProviderId === undefined || m.providerId === currentProviderId);
+          const active = m.model === currentModel && (currentProviderId === undefined || m.providerId === currentProviderId);
           const showGroup = m.providerLabel !== lastLabel;
           lastLabel = m.providerLabel;
           return (
@@ -110,9 +106,7 @@ export function ModelPicker(props: ModelPickerProps): React.ReactElement {
                 {selected ? "▶ " : "  "}
                 {active ? "* " : "  "}
                 {m.model}
-                {effortByKey?.[`${m.providerId}::${m.model}`]
-                  ? ` · ${effortByKey[`${m.providerId}::${m.model}`]}`
-                  : ""}
+                {effortByKey?.[`${m.providerId}::${m.model}`] ? ` · ${effortByKey[`${m.providerId}::${m.model}`]}` : ""}
               </Text>
             </Box>
           );

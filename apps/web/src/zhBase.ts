@@ -21,7 +21,7 @@ export const ZH_BASE: Record<string, string> = {
   reconnecting: "连接中断,正在重新连接…",
   "The previous task was interrupted (service restarted).": "上次任务因服务重启而中断。",
   "Continue task": "继续任务",
-  "Continue": "继续",
+  Continue: "继续",
   Server: "服务地址",
   Token: "令牌",
   "Working directory": "工作目录",
@@ -59,13 +59,11 @@ export const ZH_BASE: Record<string, string> = {
   "Google Gemini": "Google Gemini",
   "GitHub Copilot": "GitHub Copilot",
   "GitHub token": "GitHub 令牌",
-  "ghp_… or a fine-grained token with Copilot access":
-    "ghp_… 或具 Copilot 权限的细粒度令牌",
+  "ghp_… or a fine-grained token with Copilot access": "ghp_… 或具 Copilot 权限的细粒度令牌",
   "GitHub account": "GitHub 账号",
   "Enter this code on GitHub to authorize:": "在 GitHub 上输入此代码完成授权：",
   "Waiting for approval…": "等待授权中…",
-  "Not connected — sign in with your GitHub account.":
-    "尚未连接 — 使用 GitHub 账号登录。",
+  "Not connected — sign in with your GitHub account.": "尚未连接 — 使用 GitHub 账号登录。",
   "Authorize with GitHub": "使用 GitHub 授权",
   "Re-authorize GitHub": "重新授权 GitHub",
   "Or paste a token manually below.": "或在下方手动粘贴令牌。",
@@ -82,8 +80,7 @@ export const ZH_BASE: Record<string, string> = {
   "Fetching…": "获取中…",
   "Enter an API key before fetching models": "获取模型需要 API Key",
   "Enter an API key, then fetch the real model list.": "获取模型列表需要 API Key。",
-  "No models yet — click Fetch models, then tick what you want.":
-    "暂无模型 — 使用「获取模型列表」选择要用的模型。",
+  "No models yet — click Fetch models, then tick what you want.": "暂无模型 — 使用「获取模型列表」选择要用的模型。",
   "Context window": "上下文窗口",
   "Context window usage": "上下文窗口占用",
   "auto-compact at": "自动压缩阈值",
@@ -103,24 +100,25 @@ export const ZH_BASE: Record<string, string> = {
   "The server is busy; try again in a moment.": "服务正忙，请稍后再试。",
   "Background sub-agents": "后台子智能体",
   "background sub-agents": "个后台子智能体",
-  "running": "运行中",
+  running: "运行中",
   "No background sub-agents in this session.": "此会话没有后台子智能体。",
   "Select a background sub-agent.": "选择一个后台子智能体。",
-  "objective": "目标",
-  "run": "运行序号",
-  "started": "开始时间",
-  "updated": "更新时间",
-  "duration": "耗时",
-  "owner": "所有者",
+  objective: "目标",
+  run: "运行序号",
+  started: "开始时间",
+  updated: "更新时间",
+  duration: "耗时",
+  owner: "所有者",
   "this process": "当前进程",
   "not live here": "不在此进程运行",
-  "finished": "已结束",
-  "summary": "摘要",
-  "Wait": "等待",
+  finished: "已结束",
+  summary: "摘要",
+  Wait: "等待",
   "Waiting…": "等待中…",
-  "Interrupt": "中断",
+  Interrupt: "中断",
   "Interrupting…": "中断中…",
-  "This job is not owned by the connected process. A writer reload reconciles dead running jobs as interrupted.": "该任务不属于当前连接进程。写入方重新加载后会把已死亡的 running 任务 reconciled 为已中断。",
+  "This job is not owned by the connected process. A writer reload reconciles dead running jobs as interrupted.":
+    "该任务不属于当前连接进程。写入方重新加载后会把已死亡的 running 任务 reconciled 为已中断。",
   "max (provider)": "上限（服务商）",
   "Max output tokens": "最大输出 token",
   Expand: "展开",
@@ -149,8 +147,7 @@ export const ZH_BASE: Record<string, string> = {
   "No subfolders": "没有子文件夹",
   "System folder picker is not available on this host": "当前主机不支持系统文件夹选择器",
   Trajectory: "轨迹",
-  "No steps yet — send a message to start this session’s trajectory.":
-    "还没有步骤 — 发送消息后即可查看本次会话轨迹。",
+  "No steps yet — send a message to start this session’s trajectory.": "还没有步骤 — 发送消息后即可查看本次会话轨迹。",
   "Changed files": "变更文件",
   "No files changed yet this session.": "本次会话还没有文件变更。",
   "Session totals": "会话合计",
@@ -182,22 +179,18 @@ export const ZH_BASE: Record<string, string> = {
   "Close workspace": "关闭工作区",
   "Open a workspace": "打开工作区",
   "Waiting for workspace": "等待工作区",
-  "This remote session uses the host workspace. Ask the host to open a folder first.":
-    "远程会话使用主机上的工作区，请先让主机打开文件夹。",
+  "This remote session uses the host workspace. Ask the host to open a folder first.": "远程会话使用主机上的工作区，请先让主机打开文件夹。",
   "Remote control": "远程控制",
   "Open a workspace to start chatting.": "打开工作区后开始对话。",
   "Open a workspace folder to start chatting.": "打开工作区后开始对话。",
   "Open a workspace folder first.": "请先打开工作区文件夹。",
   "Switch workspace folder": "切换工作区目录",
   "Workspace folders": "工作区目录",
-  "Sessions are tied to a workspace. Open one or more from the sidebar.":
-    "会话与工作区绑定。可在侧栏打开一个或多个工作区。",
-  "Sessions are tied to a folder. Open one or more workspaces from the sidebar.":
-    "会话与工作区绑定。可在侧栏打开一个或多个工作区。",
+  "Sessions are tied to a workspace. Open one or more from the sidebar.": "会话与工作区绑定。可在侧栏打开一个或多个工作区。",
+  "Sessions are tied to a folder. Open one or more workspaces from the sidebar.": "会话与工作区绑定。可在侧栏打开一个或多个工作区。",
   "Connect to CodePilot": "连接 CodePilot",
   "Run the command below in your project, then paste the URL it prints.": "在项目目录运行下面的命令并粘贴输出的地址。",
-  "Run the command below, then paste the URL it prints. Open a workspace folder after connecting.":
-    "运行下面的命令并粘贴输出的地址。连接后打开工作区。",
+  "Run the command below, then paste the URL it prints. Open a workspace folder after connecting.": "运行下面的命令并粘贴输出的地址。连接后打开工作区。",
   New: "新建",
   "New chat": "新对话",
   "New task": "新建任务",
@@ -240,25 +233,21 @@ export const ZH_BASE: Record<string, string> = {
   Inject: "注入",
   Stop: "停止",
   "Enter to send · Shift+Enter for newline": "Enter 发送 · Shift+Enter 换行",
-  "Enter=steer · ⌘↵/Ctrl↵=queue…":
-    "Enter=引导当前任务 · ⌘↵/Ctrl↵=排队…",
+  "Enter=steer · ⌘↵/Ctrl↵=queue…": "Enter=引导当前任务 · ⌘↵/Ctrl↵=排队…",
   "Steer the current run (Enter)": "引导当前任务（Enter）",
   Steer: "引导",
   "Queue for after this run finishes (⌘↵/Ctrl↵)": "当前任务结束后执行（⌘↵/Ctrl↵）",
   "Queue for after this run": "排队等待当前任务结束",
   "Input was rejected; nothing was queued": "输入已被拒绝，未加入队列",
-  "Enter=queue · ⌘↵/Inject=apply after current step…":
-    "Enter=排队（任务结束后跑）· ⌘↵/注入=当前步骤结束后注入…",
-  "Insert into current run (⌘↵) — applies after the current step finishes":
-    "注入（⌘↵）：等当前步骤跑完再注入，不中断、不跳过工具",
+  "Enter=queue · ⌘↵/Inject=apply after current step…": "Enter=排队（任务结束后跑）· ⌘↵/注入=当前步骤结束后注入…",
+  "Insert into current run (⌘↵) — applies after the current step finishes": "注入（⌘↵）：等当前步骤跑完再注入，不中断、不跳过工具",
   "Insert into current run": "当前步骤后注入",
   "Will apply after the current step": "将在当前步骤结束后注入",
   Injected: "注入",
   "Pending injections": "待注入",
   "Queue for after this run finishes (Enter)": "排队：当前任务全部结束后再执行（Enter）",
   // legacy keys kept for any leftover callers
-  "Queued on Enter · ⌘↵ inject into current run…":
-    "Enter=排队（任务结束后跑）· ⌘↵/注入=插入当前任务（不中断）…",
+  "Queued on Enter · ⌘↵ inject into current run…": "Enter=排队（任务结束后跑）· ⌘↵/注入=插入当前任务（不中断）…",
   "Inject into current run (⌘↵)": "插入当前任务（⌘↵，下一轮生效，不中断工具）",
   "Inject into current run": "插入当前任务",
   "Queue for after this run (Enter)": "排队：当前任务全部结束后再执行（Enter）",
@@ -302,7 +291,7 @@ export const ZH_BASE: Record<string, string> = {
   "Running tools": "正在执行",
   Step: "步骤",
   "Back to main task": "返回主任务",
-  "Subtask": "子任务",
+  Subtask: "子任务",
   "View subtask": "查看子任务执行情况",
   Working: "执行中",
   "Waiting for approval": "等待批准",
@@ -311,44 +300,34 @@ export const ZH_BASE: Record<string, string> = {
   Ready: "就绪",
   steps: "个步骤",
   step: "个步骤",
-  "Ran": "已执行",
-  "Running": "执行中",
+  Ran: "已执行",
+  Running: "执行中",
   input: "输入",
   result: "结果",
   error: "错误",
   interrupted: "已中断",
-  "Interrupted: outcome unknown — verify state before retrying.":
-    "已中断：结果未知（可能已执行也可能未执行），请先确认状态再重试。",
-  "Interrupted: this tool never started — safe to retry.":
-    "已中断：该工具尚未开始执行，可安全重试。",
-  "Interrupted: a new message arrived before this tool started — safe to retry.":
-    "已中断：收到新消息时该工具尚未开始，可安全重试。",
+  "Interrupted: outcome unknown — verify state before retrying.": "已中断：结果未知（可能已执行也可能未执行），请先确认状态再重试。",
+  "Interrupted: this tool never started — safe to retry.": "已中断：该工具尚未开始执行，可安全重试。",
+  "Interrupted: a new message arrived before this tool started — safe to retry.": "已中断：收到新消息时该工具尚未开始，可安全重试。",
   "Invalid arguments for tool $TOOL:": "工具 $TOOL 参数无效：",
   "Fix the arguments and call the tool again.": "请修正参数后重新调用。",
   "Permission denied for tool $TOOL": "工具 $TOOL 权限被拒绝",
   "Unknown tool: $TOOL": "未知工具：$TOOL",
   "Blocked by PreToolUse hook: $REASON": "被 PreToolUse 钩子拦截：$REASON",
-  "Tool call truncated by output limit — not executed. Re-issue with smaller arguments.":
-    "工具调用因输出长度上限被截断，未执行。请缩小参数后重试。",
-  "Tool call arguments were not valid JSON — not executed. Re-issue with valid JSON.":
-    "工具参数不是合法 JSON，未执行。请用合法 JSON 重试。",
+  "Tool call truncated by output limit — not executed. Re-issue with smaller arguments.": "工具调用因输出长度上限被截断，未执行。请缩小参数后重试。",
+  "Tool call arguments were not valid JSON — not executed. Re-issue with valid JSON.": "工具参数不是合法 JSON，未执行。请用合法 JSON 重试。",
   "User declined $TOOL: $REASON": "用户拒绝了 $TOOL：$REASON",
-  "edit_file failed ($STRATEGY): $DETAIL. No changes were written.":
-    "edit_file 失败（$STRATEGY）：$DETAIL。未写入任何更改。",
+  "edit_file failed ($STRATEGY): $DETAIL. No changes were written.": "edit_file 失败（$STRATEGY）：$DETAIL。未写入任何更改。",
   "edit #$N $STRATEGY: $DETAIL": "编辑 #$N $STRATEGY：$DETAIL",
-  "search and replace are identical — no changes to apply":
-    "search 与 replace 相同 — 没有可应用的更改",
+  "search and replace are identical — no changes to apply": "search 与 replace 相同 — 没有可应用的更改",
   "search must not be empty": "search 不能为空",
   "no match": "未匹配到内容",
   "no edits": "没有编辑项",
   "invalid regex: $DETAIL": "无效正则：$DETAIL",
-  "ambiguous: $N occurrences (pass global_replace=true to replace all)":
-    "匹配不唯一：共 $N 处（可传 global_replace=true 全部替换）",
+  "ambiguous: $N occurrences (pass global_replace=true to replace all)": "匹配不唯一：共 $N 处（可传 global_replace=true 全部替换）",
   "ambiguous: $N identical lines": "匹配不唯一：有 $N 行相同",
-  "ambiguous after typography normalization ($N blocks)":
-    "标点规范化后仍不唯一（$N 处）",
-  "edit_file: no changes to apply on $PATH (content already matched).":
-    "edit_file：对 $PATH 没有可应用的更改（内容已一致）。",
+  "ambiguous after typography normalization ($N blocks)": "标点规范化后仍不唯一（$N 处）",
+  "edit_file: no changes to apply on $PATH (content already matched).": "edit_file：对 $PATH 没有可应用的更改（内容已一致）。",
   "edit_file failed: $PATH was modified on disk while applying the edit. Re-read and retry.":
     "edit_file 失败：$PATH 在应用编辑时被磁盘上的其他更改修改。请重新读取后再试。",
   // High-frequency tool result stubs (display-only; model still sees English).
@@ -360,16 +339,14 @@ export const ZH_BASE: Record<string, string> = {
   "failed to read $1: $2": "读取失败 $1：$2",
   "cannot read $1: $2": "无法读取 $1：$2",
   "sandbox: path not allowed": "沙箱：不允许访问该路径",
-  "EISDIR: $1 is a directory. Use ls for one directory or glob to find files.":
-    "EISDIR：$1 是目录。请用 ls 列目录，或用 glob 查找文件。",
+  "EISDIR: $1 is a directory. Use ls for one directory or glob to find files.": "EISDIR：$1 是目录。请用 ls 列目录，或用 glob 查找文件。",
   "ENOENT: $1 ($2)": "ENOENT：$1（$2）",
   "binary file: $1 ($2 bytes). Not displayed. Use read_image for images, or bash to inspect.":
     "二进制文件：$1（$2 字节），未显示。图片请用 read_image，否则用 bash 检查。",
   "file too large: $1 is $2 bytes (over read limit). Use a tighter window or raise maxReadBytes.":
     "文件过大：$1 为 $2 字节（超过读取上限）。请缩小窗口或提高 maxReadBytes。",
   "Refused: $1": "拒绝：$1",
-  "UTF-16 encoded file: $1. Convert to UTF-8 before reading with read_file.":
-    "UTF-16 编码文件：$1。请先转为 UTF-8 再用 read_file 读取。",
+  "UTF-16 encoded file: $1. Convert to UTF-8 before reading with read_file.": "UTF-16 编码文件：$1。请先转为 UTF-8 再用 read_file 读取。",
   "startLine $1 is past end of file ($2).": "startLine $1 超出文件末尾（$2）。",
   "startLine $1 produced an empty window": "startLine $1 得到空窗口",
   "read_artifact failed: $1": "read_artifact 失败：$1",
@@ -378,14 +355,12 @@ export const ZH_BASE: Record<string, string> = {
   "apply failed (no files written): $1": "应用失败（未写入文件）：$1",
   "$PATH hunk #$N: $DETAIL": "$PATH hunk #$N：$DETAIL",
   "hunk did not apply: @@ context not found: $1": "hunk 未应用：找不到 @@ 上下文：$1",
-  "hunk did not apply: context/removed lines not found. Expected: $1":
-    "hunk 未应用：找不到上下文/删除行。期望：$1",
+  "hunk did not apply: context/removed lines not found. Expected: $1": "hunk 未应用：找不到上下文/删除行。期望：$1",
   "Closest in file:": "文件中最接近的内容：",
   "hunk did not apply: ambiguous match ($N occurrences). Add more context lines or an @@ anchor so the hunk matches exactly once.":
     "hunk 未应用：匹配不唯一（$N 处）。请增加上下文行或 @@ 锚点，使 hunk 只匹配一次。",
   "hunk did not apply: $1": "hunk 未应用：$1",
-  'apply_patch: "Add File $1" targets a file that already exists.':
-    "apply_patch：Add File $1 目标文件已存在。",
+  'apply_patch: "Add File $1" targets a file that already exists.': "apply_patch：Add File $1 目标文件已存在。",
   "apply_patch: Move to $1 already exists.": "apply_patch：Move 目标 $1 已存在。",
   "partial failure: $1": "部分失败：$1",
   "web_fetch refused: $1": "web_fetch 拒绝：$1",
@@ -395,10 +370,8 @@ export const ZH_BASE: Record<string, string> = {
   "No MCP prompts are available.": "没有可用的 MCP prompts。",
   "No MCP resources are available.": "没有可用的 MCP resources。",
   "No MCP tools are available.$1": "没有可用的 MCP 工具。$1",
-  'Unknown MCP tool: $1. Run action:"list" to see valid names.':
-    "未知 MCP 工具：$1。请先 action:\"list\" 查看可用名称。",
-  'Unknown tool: $1. Run action:"list" to see valid names.':
-    "未知工具：$1。请先 action:\"list\" 查看可用名称。",
+  'Unknown MCP tool: $1. Run action:"list" to see valid names.': '未知 MCP 工具：$1。请先 action:"list" 查看可用名称。',
+  'Unknown tool: $1. Run action:"list" to see valid names.': '未知工具：$1。请先 action:"list" 查看可用名称。',
   "`batch` requires a non-empty `calls` array.": "`batch` 需要非空的 `calls` 数组。",
   "get_prompt failed: $1": "get_prompt 失败：$1",
   "read_resource failed: $1": "read_resource 失败：$1",
@@ -407,12 +380,9 @@ export const ZH_BASE: Record<string, string> = {
   "sub-agent $1 is already $2 — nothing to interrupt.": "子代理 $1 已是 $2 — 无需中断。",
   "No background sub-agent with session_id $1.": "没有 session_id 为 $1 的后台子代理。",
   "Failed to read notebook: $1": "读取 notebook 失败：$1",
-  "cell_index $1 out of range (notebook has $2 cells)":
-    "cell_index $1 越界（notebook 共 $2 个 cell）",
-  "Cell edited in memory but failed to write notebook: $1":
-    "cell 已在内存中修改，但写入 notebook 失败：$1",
-  "Current model ($1) does not advertise image/vision input":
-    "当前模型（$1）不支持图像/视觉输入",
+  "cell_index $1 out of range (notebook has $2 cells)": "cell_index $1 越界（notebook 共 $2 个 cell）",
+  "Cell edited in memory but failed to write notebook: $1": "cell 已在内存中修改，但写入 notebook 失败：$1",
+  "Current model ($1) does not advertise image/vision input": "当前模型（$1）不支持图像/视觉输入",
   'unsupported image format "$1". Accepted:$2': "不支持的图像格式 “$1”。支持：$2",
   "image generation is not configured. Set $1": "未配置图像生成。请设置 $1",
   "image generation failed: $1": "图像生成失败：$1",
@@ -439,22 +409,14 @@ export const ZH_BASE: Record<string, string> = {
   "failed to expand sandbox writable path": "扩展沙箱可写路径失败",
   "Already in $1 mode; no switch needed.": "已在 $1 模式，无需切换。",
   "delivery_root: refusing write to $1.": "delivery_root：拒绝写入 $1。",
-  "Could not write $PATH: it is outside this task's allowed folders.":
-    "未能写入 $PATH：它不在本次任务允许的目录内。",
-  "Could not change $PATH: this session has not read the file yet.":
-    "未能修改 $PATH：当前会话还没有读取过这个文件。",
-  "Could not change $PATH: the file changed on disk after it was last read.":
-    "未能修改 $PATH：上次读取后，磁盘上的内容已经变了。",
-  "Could not change $PATH: the file changed on disk while the edit was being prepared.":
-    "未能修改 $PATH：准备编辑时，磁盘上的文件已经变了。",
-  "Could not change $PATH: the file could not be re-read before writing ($DETAIL).":
-    "未能修改 $PATH：写入前无法重新读取（$DETAIL）。",
-  "Could not save the file: its contents could not be verified before writing.":
-    "未能保存文件：写入前无法核对当前内容。",
-  "Could not add $PATH: that file appeared on disk after the patch was planned.":
-    "未能添加 $PATH：补丁规划之后，磁盘上已经出现了这个文件。",
-  "Could not move to $PATH: that path appeared on disk after the patch was planned.":
-    "未能移动到 $PATH：补丁规划之后，磁盘上已经出现了这个路径。",
+  "Could not write $PATH: it is outside this task's allowed folders.": "未能写入 $PATH：它不在本次任务允许的目录内。",
+  "Could not change $PATH: this session has not read the file yet.": "未能修改 $PATH：当前会话还没有读取过这个文件。",
+  "Could not change $PATH: the file changed on disk after it was last read.": "未能修改 $PATH：上次读取后，磁盘上的内容已经变了。",
+  "Could not change $PATH: the file changed on disk while the edit was being prepared.": "未能修改 $PATH：准备编辑时，磁盘上的文件已经变了。",
+  "Could not change $PATH: the file could not be re-read before writing ($DETAIL).": "未能修改 $PATH：写入前无法重新读取（$DETAIL）。",
+  "Could not save the file: its contents could not be verified before writing.": "未能保存文件：写入前无法核对当前内容。",
+  "Could not add $PATH: that file appeared on disk after the patch was planned.": "未能添加 $PATH：补丁规划之后，磁盘上已经出现了这个文件。",
+  "Could not move to $PATH: that path appeared on disk after the patch was planned.": "未能移动到 $PATH：补丁规划之后，磁盘上已经出现了这个路径。",
   "$PATH was reformatted by $TOOL.": "$PATH 已被 $TOOL 重新格式化。",
   "File unchanged since last read ($1).": "自上次读取后文件未变化（$1）。",
   "Could not read $1: this path is blocked as sensitive.": "无法读取 $1：该路径属于敏感路径，已被阻止。",
@@ -463,14 +425,10 @@ export const ZH_BASE: Record<string, string> = {
   "The sandbox blocked a write outside the allowed folders.": "沙箱阻止了一次超出允许目录的写入。",
   "The sandbox blocked network access for this command.": "沙箱阻止了这条命令的网络访问。",
   "(empty MCP response)": "（空的 MCP 响应）",
-  "Background dispatch is not available in this context; run the task":
-    "当前上下文不可用后台派发；请直接运行该任务",
-  "No tasks to run (CSV had no data rows or tasks array was empty).":
-    "没有可运行的任务（CSV 无数据行或 tasks 为空）。",
-  '`get_prompt` requires `server` and `name`. Run action:"list_prompts" first.':
-    "`get_prompt` 需要 `server` 和 `name`。请先 action:\"list_prompts\"。",
-  '`read_resource` requires `server` and `uri`. Run action:"list_resources" first.':
-    "`read_resource` 需要 `server` 和 `uri`。请先 action:\"list_resources\"。",
+  "Background dispatch is not available in this context; run the task": "当前上下文不可用后台派发；请直接运行该任务",
+  "No tasks to run (CSV had no data rows or tasks array was empty).": "没有可运行的任务（CSV 无数据行或 tasks 为空）。",
+  '`get_prompt` requires `server` and `name`. Run action:"list_prompts" first.': '`get_prompt` 需要 `server` 和 `name`。请先 action:"list_prompts"。',
+  '`read_resource` requires `server` and `uri`. Run action:"list_resources" first.': '`read_resource` 需要 `server` 和 `uri`。请先 action:"list_resources"。',
   "subagent runner not configured for this session": "当前会话未配置子代理 runner",
   "team run failed: $1": "team 运行失败：$1",
   "image is still $1 bytes after downscale": "缩小后图像仍有 $1 字节",
@@ -485,21 +443,20 @@ export const ZH_BASE: Record<string, string> = {
   "hard-trim fallback": "硬截断降级",
   "Context budget reset": "上下文预算已重置",
   "fresh window": "新上下文窗口",
-  "A zero-cost budget boundary was installed, so older context is outside this fresh window.":
-    "已安装零成本预算边界，因此较早上下文不在新的上下文窗口中。",
-  "The summary step failed, so older context was cut without a model-written handoff.":
-    "摘要步骤失败，因此较早上下文在没有模型交接摘要的情况下被截断。",
+  "A zero-cost budget boundary was installed, so older context is outside this fresh window.": "已安装零成本预算边界，因此较早上下文不在新的上下文窗口中。",
+  "The summary step failed, so older context was cut without a model-written handoff.": "摘要步骤失败，因此较早上下文在没有模型交接摘要的情况下被截断。",
   "Archived large results": "已归档大结果（可取回）",
   "Mode switched to": "已切换到",
   Recommended: "推荐",
   Toggle: "切换",
   Select: "选择",
   Retry: "重试",
-  "Retrying": "正在重试",
+  Retrying: "正在重试",
   "Connection hiccup, retrying": "网络波动，正在重试",
   "Switched provider": "已切换服务商",
   "Something went wrong": "出错了",
   "Permission required": "需要你的批准",
+  "Approval waiting until you finish typing.": "请先完成输入，再处理审批。",
   "$COUNT approvals are pending; approve each one independently — approved work can start immediately":
     "有 $COUNT 个审批待处理；可分别批准，已批准的工作会立即开始执行",
   "Tool $TOOL will execute a shell command.": "工具 $TOOL 将执行 shell 命令。",
@@ -510,15 +467,22 @@ export const ZH_BASE: Record<string, string> = {
   "Apply patch to $N file(s):": "对 $N 个文件应用补丁：",
   " SANDBOX ESCALATION: this command will run WITHOUT the OS sandbox (full host access for this one command).":
     " 沙箱提权：此命令将在无 OS 沙箱的情况下运行（本次命令拥有完整主机访问权限）。",
+  " SANDBOX ESCALATION: this command will retry with network access widened$HOSTS; filesystem writes stay confined to the sandbox.":
+    " 沙箱提权：此命令将在放行网络访问后重试$HOSTS；文件系统写入仍受沙箱限制。",
+  " for $HOSTS": "（主机：$HOSTS）",
+  " SANDBOX ESCALATION: this command will retry with write access opened for $PATHS; other writes stay confined to the sandbox.":
+    " 沙箱提权：此命令将在开放以下路径的写入权限后重试：$PATHS；其他写入仍受沙箱限制。",
+  " SANDBOX ESCALATION: this command will retry with host reads reopened; filesystem writes stay confined to the sandbox.":
+    " 沙箱提权：此命令将在重新开放主机读取后重试；文件系统写入仍受沙箱限制。",
+  " SANDBOX ESCALATION: this command will retry with the failed sandbox fence widened for this one command.":
+    " 沙箱提权：此命令将在放宽失败的沙箱限制后重试（仅本次命令）。",
   " Reason: ": " 原因：",
   " DANGEROUS: ": " 危险：",
   " SENSITIVE PATH: writing under ": " 敏感路径：写入 ",
   " (system/credential location).": "（系统/凭据位置）。",
   " GIT METADATA: writing under ": " Git 元数据：写入 ",
-  " can corrupt history or plant a hook; use `git` subcommands instead.":
-    " 可能损坏历史或植入 hook；请改用 `git` 子命令。",
-  "Write path is outside the sandbox writable roots. Allow once adds “":
-    "写入路径不在沙箱可写根目录内。允许一次会将会话内加入「",
+  " can corrupt history or plant a hook; use `git` subcommands instead.": " 可能损坏历史或植入 hook；请改用 `git` 子命令。",
+  "Write path is outside the sandbox writable roots. Allow once adds “": "写入路径不在沙箱可写根目录内。允许一次会将会话内加入「",
   "” for this session; Always allow (project) or (global) also saves it to sandbox.writablePaths. ":
     "」；始终允许（项目或全局）还会写入 sandbox.writablePaths。",
   "Stop a background shell job (SIGTERM).": "停止后台 shell 任务（SIGTERM）。",
@@ -531,10 +495,8 @@ export const ZH_BASE: Record<string, string> = {
     "切换协作模式到 $MODE。允许一次 = 仅本次切换；始终允许 = 自动接受后续模式建议。",
   "Approve plan and switch to agent mode.": "批准计划并切换到 agent 模式。",
   "Approve plan and switch to agent mode:": "批准计划并切换到 agent 模式：",
-  "memory_write (scope=user, cross-repo): durable note will apply in other projects too.":
-    "memory_write（scope=user，跨仓库）：持久笔记也会作用于其他项目。",
-  "memory_write (scope=project): durable note for this project only.":
-    "memory_write（scope=project）：仅作用于本项目的持久笔记。",
+  "memory_write (scope=user, cross-repo): durable note will apply in other projects too.": "memory_write（scope=user，跨仓库）：持久笔记也会作用于其他项目。",
+  "memory_write (scope=project): durable note for this project only.": "memory_write（scope=project）：仅作用于本项目的持久笔记。",
   "CodePilot wants to run": "CodePilot 想要执行",
   "CodePilot wants to switch mode": "CodePilot 想要切换模式",
   "Allow once": "允许一次",
@@ -545,10 +507,16 @@ export const ZH_BASE: Record<string, string> = {
   "Allow folder once": "允许此目录一次",
   "Always allow folder": "始终允许此目录",
   "Always allow unsandboxed": "始终允许提权",
-  "Remember this unsandboxed pattern for this session":
-    "记住此无沙箱命令模式（仅本会话）；其他命令仍会询问",
-  "Save this folder to sandbox.writablePaths for future sessions":
-    "将此目录写入 sandbox.writablePaths，之后会话也生效",
+  "Always allow network widening": "始终允许网络放行",
+  "Always allow host reads": "始终允许主机读取",
+  "Always allow these writes": "始终允许这些写入",
+  "Always allow this widening": "始终允许此范围放宽",
+  "Remember this unsandboxed pattern for this session": "记住此无沙箱命令模式（仅本会话）；其他命令仍会询问",
+  "Remember this network widening for this session": "记住此网络放行（仅本会话）",
+  "Remember this host-read widening for this session": "记住此主机读取放宽（仅本会话）",
+  "Remember this write widening for this session": "记住此写入放宽（仅本会话）",
+  "Remember this widening for this session": "记住此范围放宽（仅本会话）",
+  "Save this folder to sandbox.writablePaths for future sessions": "将此目录写入 sandbox.writablePaths，之后会话也生效",
   "$COUNT listed hosts": "$COUNT 个列出的主机",
   "Network fallback group: $HOSTS. Always covers every listed host; a future unlisted host still asks.":
     "网络 fallback 主机组：$HOSTS。“始终允许”覆盖每个列出的主机；未来未列出的主机仍会询问。",
@@ -561,7 +529,8 @@ export const ZH_BASE: Record<string, string> = {
   "triggered by": "触发命令",
   "always grants": "始终允许将生效于",
   "exact line only": "仅限完全相同的命令行",
-  " NETWORK: the search query goes to one of these providers — a fallback is contacted only when the earlier provider fails: ": " 网络：搜索词将发往以下服务商之一——仅当靠前的服务商失败时才会联系备选：",
+  " NETWORK: the search query goes to one of these providers — a fallback is contacted only when the earlier provider fails: ":
+    " 网络：搜索词将发往以下服务商之一——仅当靠前的服务商失败时才会联系备选：",
   " NETWORK DOMAIN: ": " 网络域名：",
   Deny: "拒绝",
   "The agent is asking": "CodePilot 想确认",
@@ -588,8 +557,7 @@ export const ZH_BASE: Record<string, string> = {
   "Base URL": "接口地址",
   "API key": "API 密钥",
   saved: "已保存",
-  "Image generation settings saved — applies on next session.":
-    "图片生成设置已保存 — 下次会话生效。",
+  "Image generation settings saved — applies on next session.": "图片生成设置已保存 — 下次会话生效。",
   "Web search": "网络搜索",
   "Search engine": "搜索引擎",
   "Automatic keyless pool (default)": "自动免密钥搜索池（默认）",
@@ -602,14 +570,11 @@ export const ZH_BASE: Record<string, string> = {
   Endpoint: "接口地址",
   "Search settings saved — applies on next session.": "搜索设置已保存 — 下次会话生效。",
   "Welcome to CodePilot": "欢迎使用 CodePilot",
-  "Let's get you set up. These are optional and can be changed anytime in Settings:":
-    "来做个简单配置。以下都是可选项，随时可在「设置」里修改：",
+  "Let's get you set up. These are optional and can be changed anytime in Settings:": "来做个简单配置。以下都是可选项，随时可在「设置」里修改：",
   "Provider — connect a model (needed to chat)": "服务商 — 连接一个模型（对话必需）",
-  "Web search — automatic keyless pool, or pick a stronger engine":
-    "网络搜索 — 默认使用自动免密钥搜索池，也可选更强的引擎",
+  "Web search — automatic keyless pool, or pick a stronger engine": "网络搜索 — 默认使用自动免密钥搜索池，也可选更强的引擎",
   "Image generation — off by default, opt in here": "图片生成 — 默认关闭，可在此开启",
-  "Settings are shared across all CodePilot clients on this machine.":
-    "设置在本机所有 CodePilot 客户端之间共享。",
+  "Settings are shared across all CodePilot clients on this machine.": "设置在本机所有 CodePilot 客户端之间共享。",
   "Skip for now": "暂时跳过",
   "Open Settings": "打开设置",
   "Agent bash": "Agent bash",

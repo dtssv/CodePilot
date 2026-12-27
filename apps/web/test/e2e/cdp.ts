@@ -9,7 +9,7 @@
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync, realpathSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
@@ -19,7 +19,13 @@ const WS = createRequire(join(protocolReal, "dist", "index.js"))("ws") as {
   new (url: string): CdpSocket;
 };
 
-const CHROME = process.env.CP_CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const CHROME =
+  process.env.CP_CHROME ??
+  (existsSync("/usr/bin/google-chrome")
+    ? "/usr/bin/google-chrome"
+    : existsSync("/usr/bin/chromium-browser")
+      ? "/usr/bin/chromium-browser"
+      : "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
 
 interface CdpSocket {
   send(data: string): void;
@@ -30,14 +36,22 @@ interface CdpSocket {
 class CdpConnection {
   private nextId = 1;
   private readonly pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
- /** Uncaught page exceptions, collected for E2E failure triage. */
+  /** Uncaught page exceptions, collected for E2E failure triage. */
   readonly pageErrors: string[] = [];
 
   private constructor(private readonly socket: CdpSocket) {
     socket.on("message", (data: unknown) => {
       const msg = JSON.parse(String(data)) as {
-        id?: number; result?: unknown; error?: { message: string };
-        method?: string; params?: { exceptionDetails?: { exception?: { description?: string }; text?: string } };
+        id?: number;
+        result?: unknown;
+        error?: { message: string };
+        method?: string;
+        params?: {
+          exceptionDetails?: {
+            exception?: { description?: string };
+            text?: string;
+          };
+        };
       };
       if (msg.method === "Runtime.exceptionThrown") {
         const d = msg.params?.exceptionDetails;
@@ -66,25 +80,32 @@ class CdpConnection {
   call<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
+      this.pending.set(id, {
+        resolve: resolve as (v: unknown) => void,
+        reject,
+      });
       this.socket.send(JSON.stringify({ id, method, params }));
     });
   }
 
   close(): void {
-    try { this.socket.close(); } catch { /* gone */ }
+    try {
+      this.socket.close();
+    } catch {
+      /* gone */
+    }
   }
 }
 
 export interface ChromePage {
- /** Evaluate JS in the page; returns the JSON value, throws on page exceptions. */
+  /** Evaluate JS in the page; returns the JSON value, throws on page exceptions. */
   eval<T = unknown>(expression: string): Promise<T>;
- /** Poll an expression until it returns truthy. */
+  /** Poll an expression until it returns truthy. */
   waitFor(expression: string, timeoutMs?: number): Promise<void>;
- /** Screenshot as a PNG buffer (for failure triage). */
+  /** Screenshot as a PNG buffer (for failure triage). */
   screenshot(): Promise<Buffer>;
   setViewport(width: number, height: number): Promise<void>;
- /** Uncaught page exceptions observed since launch. */
+  /** Uncaught page exceptions observed since launch. */
   pageErrors(): string[];
   close(): Promise<void>;
 }
@@ -99,28 +120,39 @@ async function httpJson(url: string, method = "GET"): Promise<unknown> {
 export async function launchChromePage(url: string): Promise<ChromePage> {
   const port = 9400 + Math.floor(Math.random() * 500);
   const profile = mkdtempSync(join(tmpdir(), "cp-chrome-e2e-"));
-  const proc: ChildProcess = spawn(CHROME, [
-    "--headless=new", "--no-sandbox", "--disable-crashpad", "--disable-gpu",
-    "--no-first-run", "--disable-extensions", "--mute-audio", "--window-size=1400,900",
-    `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
-  ], { stdio: "ignore" });
+  const proc: ChildProcess = spawn(
+    CHROME,
+    [
+      "--headless=new",
+      "--no-sandbox",
+      "--disable-crashpad",
+      "--disable-gpu",
+      "--no-first-run",
+      "--disable-extensions",
+      "--mute-audio",
+      "--window-size=1400,900",
+      `--remote-debugging-port=${port}`,
+      `--user-data-dir=${profile}`,
+    ],
+    { stdio: "ignore" },
+  );
 
   const cleanup = async (): Promise<void> => {
     proc.kill("SIGKILL");
-    await new Promise(r => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 300));
     rmSync(profile, { recursive: true, force: true });
   };
 
- // Wait for the CDP HTTP endpoint, then create the page target.
+  // Wait for the CDP HTTP endpoint, then create the page target.
   const deadline = Date.now() + 10000;
   let target: { webSocketDebuggerUrl: string } | undefined;
   while (Date.now() < deadline && !target) {
     try {
       await httpJson(`http://127.0.0.1:${port}/json/version`);
-      target = await httpJson(
-        `http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`, "PUT",
-      ) as { webSocketDebuggerUrl: string };
-    } catch { await new Promise(r => setTimeout(r, 150)); }
+      target = (await httpJson(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`, "PUT")) as { webSocketDebuggerUrl: string };
+    } catch {
+      await new Promise((r) => setTimeout(r, 150));
+    }
   }
   if (!target) {
     await cleanup();
@@ -130,14 +162,21 @@ export async function launchChromePage(url: string): Promise<ChromePage> {
   const conn = await CdpConnection.connect(target.webSocketDebuggerUrl);
   await conn.call("Page.enable");
   await conn.call("Runtime.enable");
- // Newer Chrome builds can leave a /json/new target on about:blank.
+  // Newer Chrome builds can leave a /json/new target on about:blank.
   await conn.call("Page.navigate", { url });
 
   const evalJs = async <T>(expression: string): Promise<T> => {
     const result = await conn.call<{
       result?: { value?: T };
-      exceptionDetails?: { exception?: { description?: string }; text?: string };
-    }>("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+      exceptionDetails?: {
+        exception?: { description?: string };
+        text?: string;
+      };
+    }>("Runtime.evaluate", {
+      expression,
+      returnByValue: true,
+      awaitPromise: true,
+    });
     if (result.exceptionDetails) {
       throw new Error(`page exception: ${result.exceptionDetails.exception?.description ?? result.exceptionDetails.text ?? "unknown"}`);
     }
@@ -149,18 +188,25 @@ export async function launchChromePage(url: string): Promise<ChromePage> {
     async waitFor(expression: string, timeoutMs = 8000): Promise<void> {
       const until = Date.now() + timeoutMs;
       for (;;) {
- // `!!` coerces DOM nodes / numbers to boolean so returnByValue works.
+        // `!!` coerces DOM nodes / numbers to boolean so returnByValue works.
         const value = await evalJs<boolean>(`!!(${expression})`).catch(() => false);
         if (value) return;
         if (Date.now() > until) throw new Error(`waitFor timed out: ${expression}`);
-        await new Promise(r => setTimeout(r, 100));
+        await new Promise((r) => setTimeout(r, 100));
       }
     },
     async setViewport(width: number, height: number): Promise<void> {
-      await conn.call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      await conn.call("Emulation.setDeviceMetricsOverride", {
+        width,
+        height,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
     },
     async screenshot(): Promise<Buffer> {
-      const shot = await conn.call<{ data: string }>("Page.captureScreenshot", { format: "png" });
+      const shot = await conn.call<{ data: string }>("Page.captureScreenshot", {
+        format: "png",
+      });
       return Buffer.from(shot.data, "base64");
     },
     pageErrors(): string[] {

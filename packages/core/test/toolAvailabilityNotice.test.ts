@@ -11,7 +11,7 @@ import { z } from "zod";
 
 import { runAgent } from "@codepilot/agentloop/agent.js";
 import type { AgentDeps } from "@codepilot/agentloop/agent.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
@@ -90,7 +90,11 @@ describe("tool availability notices", () => {
     const advertised = new Set<string>();
     await runAgent(
       { history: [], userText: "go" },
-      { ...deps(dir, provider), advertisedToolNames: advertised, agentMode: "agent" },
+      {
+        ...deps(dir, provider),
+        advertisedToolNames: advertised,
+        agentMode: "agent",
+      },
     );
     expect(sentText(provider)).not.toContain("NOT callable");
     expect(advertised.has("write_file")).toBe(true);
@@ -103,14 +107,23 @@ describe("tool availability notices", () => {
     const first = new MockProvider();
     await runAgent(
       { history: [], userText: "go" },
-      { ...deps(dir, first), advertisedToolNames: advertised, agentMode: "agent" },
+      {
+        ...deps(dir, first),
+        advertisedToolNames: advertised,
+        agentMode: "agent",
+      },
     );
 
     const second = new MockProvider();
     const emitted: Event[] = [];
     await runAgent(
       { history: [], userText: "now just plan" },
-      { ...deps(dir, second), advertisedToolNames: advertised, agentMode: "plan", onEvent: (e) => void emitted.push(e) },
+      {
+        ...deps(dir, second),
+        advertisedToolNames: advertised,
+        agentMode: "plan",
+        onEvent: (e) => void emitted.push(e),
+      },
     );
 
     const text = sentText(second);
@@ -118,11 +131,7 @@ describe("tool availability notices", () => {
     expect(text).toContain("write_file");
     expect(text).toContain("<system_notice>");
     // The notice rides the volatile context only — never a transcript event.
-    const inTranscript = emitted.some(
-      (e) => e.type === "message" && e.content.some(
-        (c) => c.type === "text" && c.text.includes("NOT callable"),
-      ),
-    );
+    const inTranscript = emitted.some((e) => e.type === "message" && e.content.some((c) => c.type === "text" && c.text.includes("NOT callable")));
     expect(inTranscript).toBe(false);
     rmSync(dir, { recursive: true, force: true });
   });
@@ -134,14 +143,22 @@ describe("tool availability notices", () => {
     // First run in plan mode: write_file neither callable nor advertised.
     await runAgent(
       { history: [], userText: "plan first" },
-      { ...deps(dir, first), advertisedToolNames: advertised, agentMode: "plan" },
+      {
+        ...deps(dir, first),
+        advertisedToolNames: advertised,
+        agentMode: "plan",
+      },
     );
     expect(advertised.has("write_file")).toBe(false);
 
     const second = new MockProvider();
     await runAgent(
       { history: [], userText: "now implement" },
-      { ...deps(dir, second), advertisedToolNames: advertised, agentMode: "agent" },
+      {
+        ...deps(dir, second),
+        advertisedToolNames: advertised,
+        agentMode: "agent",
+      },
     );
     expect(sentText(second)).toContain("Newly available");
     expect(sentText(second)).toContain("write_file");

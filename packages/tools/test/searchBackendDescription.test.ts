@@ -10,7 +10,11 @@ import { describeSearchBackend } from "../src/web_search/backend.js";
 describe("describeSearchBackend", () => {
   it("keyless duckduckgo explicit provider is unkeyed and explicit", () => {
     const d = describeSearchBackend({ provider: "duckduckgo" }, {});
-    expect(d).toEqual({ backend: "duckduckgo", mode: "explicit", keyed: false });
+    expect(d).toEqual({
+      backend: "duckduckgo",
+      mode: "explicit",
+      keyed: false,
+    });
   });
 
   it("brave with a conventional env key is keyed without leaking the key", () => {
@@ -34,7 +38,11 @@ describe("describeSearchBackend", () => {
 
   it("custom engine carries engineId for display", () => {
     const d = describeSearchBackend(
-      { provider: "custom", engineId: "searxng", endpoint: "https://searx.example" },
+      {
+        provider: "custom",
+        engineId: "searxng",
+        endpoint: "https://searx.example",
+      },
       {},
     );
     expect(d.backend).toBe("custom");

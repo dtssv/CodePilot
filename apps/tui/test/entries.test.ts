@@ -2,14 +2,7 @@ import React from "react";
 import { Text } from "ink";
 import { describe, expect, it } from "vitest";
 
-import {
-  buildTranscriptEntries,
-  entryTop,
-  lastFocusable,
-  nextFocusable,
-  runsForKey,
-  scrollToShow,
-} from "../src/ui/app/entries.js";
+import { buildTranscriptEntries, entryTop, lastFocusable, nextFocusable, runsForKey, scrollToShow } from "../src/ui/app/entries.js";
 import { initialInteraction, interactionReducer, type InteractionState } from "../src/ui/interaction.js";
 import type { Row, ToolRow } from "../src/ui/state.js";
 import { totalHeight } from "../src/ui/viewport.js";
@@ -18,7 +11,15 @@ const welcome = React.createElement(Text, null, "welcome");
 
 const tool = (over: Partial<ToolRow> = {}): Row => ({
   kind: "tool",
-  tool: { id: "t1", name: "read_file", inputSummary: "README.md", category: "read", target: "README.md", status: "ok", ...over },
+  tool: {
+    id: "t1",
+    name: "read_file",
+    inputSummary: "README.md",
+    category: "read",
+    target: "README.md",
+    status: "ok",
+    ...over,
+  },
 });
 
 const user = (id: string, text = "hi"): Row => ({ kind: "user", id, text });
@@ -74,7 +75,14 @@ describe("buildTranscriptEntries", () => {
     // Collapsing the parent folds its own body but must not hide the runs: a
     // finished task card folds by default, so gating on it made every sub-agent
     // unreachable the moment it completed.
-    const collapsed = build(rows, interactionReducer(initialInteraction, { type: "toggle", key: "tool:0", open: true }));
+    const collapsed = build(
+      rows,
+      interactionReducer(initialInteraction, {
+        type: "toggle",
+        key: "tool:0",
+        open: true,
+      }),
+    );
     expect(collapsed.map((e) => e.key)).toEqual(["welcome", "tool:0", "tool:0#sa0", "tool:0#sa1"]);
   });
 
@@ -94,11 +102,7 @@ describe("buildTranscriptEntries", () => {
 });
 
 describe("focus", () => {
-  const rows = [
-    tool({ id: "t1", resultText: "a\nb\nc\nd\ne" }),
-    user("u1"),
-    tool({ id: "t2", category: "edit", resultText: "x" }),
-  ];
+  const rows = [tool({ id: "t1", resultText: "a\nb\nc\nd\ne" }), user("u1"), tool({ id: "t2", category: "edit", resultText: "x" })];
 
   it("lands on the newest focusable entry first", () => {
     expect(lastFocusable(build(rows))).toBe(3);
@@ -167,7 +171,11 @@ describe("scrollToShow", () => {
 
 describe("runsForKey", () => {
   const rows = [
-    tool({ id: "t1", category: "task", subagents: [{ index: 0, objective: "a", state: "ok", steps: [], text: "" }] }),
+    tool({
+      id: "t1",
+      category: "task",
+      subagents: [{ index: 0, objective: "a", state: "ok", steps: [], text: "" }],
+    }),
     user("u1"),
   ];
 

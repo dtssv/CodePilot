@@ -45,18 +45,47 @@ describe("startPluginWatcher", () => {
     const { root, pluginDir } = makeTree();
     dirs.push(root);
     const events: string[][] = [];
-    const h = watch({ roots: [root], debounceMs: 40, onChange: (names) => events.push(names) });
+    const h = watch({
+      roots: [root],
+      debounceMs: 40,
+      onChange: (names) => events.push(names),
+    });
     await h.ready;
     writeFileSync(join(pluginDir, "runtime.mjs"), "export default { changed: true }\n", "utf-8");
     await waitFor(() => events.length > 0);
     expect(events[0]).toEqual(["demo"]);
   });
 
+  it("reports a change whose event the OS never delivered", async () => {
+    const { root, pluginDir } = makeTree();
+    dirs.push(root);
+    const silent = {
+      once: (_: string, cb: () => void) => cb(),
+      on: () => undefined,
+      close: () => undefined,
+    };
+    const events: string[][] = [];
+    const h = watch({
+      roots: [root],
+      debounceMs: 40,
+      onChange: (names) => events.push(names),
+      watcherFactory: (() => silent) as never,
+    });
+    await h.ready;
+    writeFileSync(join(pluginDir, "runtime.mjs"), "export default { changed: true }\n", "utf-8");
+    await waitFor(() => events.length > 0);
+    expect(events).toEqual([["demo"]]);
+  });
+
   it("does not fire when rewritten bytes are identical — mtime noise is not change", async () => {
     const { root, pluginDir } = makeTree();
     dirs.push(root);
     const events: string[][] = [];
-    const h = watch({ roots: [root], debounceMs: 40, onChange: (names) => events.push(names) });
+    const h = watch({
+      roots: [root],
+      debounceMs: 40,
+      onChange: (names) => events.push(names),
+    });
     await h.ready;
     writeFileSync(join(pluginDir, "runtime.mjs"), "export default {}\n", "utf-8");
     await new Promise((r) => setTimeout(r, 300));
@@ -67,7 +96,11 @@ describe("startPluginWatcher", () => {
     const { root } = makeTree();
     dirs.push(root);
     const events: string[][] = [];
-    const h = watch({ roots: [root], debounceMs: 40, onChange: (names) => events.push(names) });
+    const h = watch({
+      roots: [root],
+      debounceMs: 40,
+      onChange: (names) => events.push(names),
+    });
     await h.ready;
     writeFileSync(join(root, ".trust.json"), JSON.stringify({ plugins: {} }), "utf-8");
     await new Promise((r) => setTimeout(r, 300));
@@ -78,7 +111,11 @@ describe("startPluginWatcher", () => {
     const { root, pluginDir } = makeTree();
     dirs.push(root);
     const events: string[][] = [];
-    const h = watch({ roots: [root], debounceMs: 100, onChange: (names) => events.push(names) });
+    const h = watch({
+      roots: [root],
+      debounceMs: 100,
+      onChange: (names) => events.push(names),
+    });
     await h.ready;
     for (let i = 0; i < 5; i++) {
       writeFileSync(join(pluginDir, "runtime.mjs"), `export default { n: ${i} }\n`, "utf-8");
@@ -93,7 +130,11 @@ describe("startPluginWatcher", () => {
     const { root } = makeTree();
     dirs.push(root);
     const events: string[][] = [];
-    const h = watch({ roots: [root], debounceMs: 40, onChange: (names) => events.push(names) });
+    const h = watch({
+      roots: [root],
+      debounceMs: 40,
+      onChange: (names) => events.push(names),
+    });
     await h.ready;
     const late = join(root, "late");
     mkdirSync(late, { recursive: true });
@@ -106,7 +147,11 @@ describe("startPluginWatcher", () => {
     const { root, pluginDir } = makeTree();
     dirs.push(root);
     const events: string[][] = [];
-    const h = watch({ roots: [root], debounceMs: 40, onChange: (names) => events.push(names) });
+    const h = watch({
+      roots: [root],
+      debounceMs: 40,
+      onChange: (names) => events.push(names),
+    });
     await h.ready;
     rmSync(pluginDir, { recursive: true, force: true });
     await waitFor(() => events.length > 0);

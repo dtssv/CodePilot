@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  rowsInWindow,
-  rowAtLine,
-  rowAtScreenY,
-  totalHeight,
-  viewportWindow,
-} from "../src/ui/viewport.js";
+import { rowsInWindow, rowAtLine, rowAtScreenY, totalHeight, viewportWindow } from "../src/ui/viewport.js";
 import { mergeMeasurements } from "../src/ui/TranscriptViewport.js";
 
 const heights = [3, 5, 2, 10];
@@ -45,11 +39,19 @@ describe("viewportWindow", () => {
 describe("rowsInWindow", () => {
   it("returns the rows intersecting the window", () => {
     // lines: [0..3) [3..8) [8..10) [10..20)
-    expect(rowsInWindow(heights, 3, 9)).toMatchObject({ start: 1, end: 3, offset: 0 });
+    expect(rowsInWindow(heights, 3, 9)).toMatchObject({
+      start: 1,
+      end: 3,
+      offset: 0,
+    });
   });
 
   it("reports how many lines of the first row are scrolled off", () => {
-    expect(rowsInWindow(heights, 5, 12)).toMatchObject({ start: 1, end: 4, offset: 2 });
+    expect(rowsInWindow(heights, 5, 12)).toMatchObject({
+      start: 1,
+      end: 4,
+      offset: 2,
+    });
   });
 
   it("returns an empty window past the end", () => {

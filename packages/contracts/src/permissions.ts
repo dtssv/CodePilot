@@ -1,5 +1,5 @@
 import type { PermissionMode } from "./modes.js";
-import type { SandboxBackend, SandboxMissingCapability, SandboxMode } from "./sandbox.js";
+import type { SandboxBackend, SandboxDenialKind, SandboxMissingCapability, SandboxMode } from "./sandbox.js";
 
 /** Cross-client explanation view of the effective local execution posture.
  * Derived from the live permission mode and already-resolved sandbox policy;
@@ -13,8 +13,8 @@ export interface PermissionProfile {
   network: {
     mode: "off" | "full" | "proxy";
     allowCount: number;
-    enforcement?: "enforced" | "best-effort" | "unavailable";
-    defaulted?: boolean;
+    enforcement?: "enforced" | "best-effort" | "unavailable" | undefined;
+    defaulted?: boolean | undefined;
   };
   filesystem: {
     strictReadModel: boolean;
@@ -35,7 +35,7 @@ export interface PermissionProfile {
  * writable roots), `read-only` (no writes). Two-layer enforcement: process + tool.
  */
 export interface SandboxConfig {
-  mode?: "off" | "workspace-write" | "read-only";
+  mode?: "off" | "workspace-write" | "read-only" | undefined;
   /**
    * Network policy. Boolean legacy form (`true`=full, `false`=none), a mode
    * shorthand (`"off"` / `"full"` / `"proxy"`), or the object form that
@@ -53,74 +53,76 @@ export interface SandboxConfig {
     | {
         mode: "off" | "full" | "proxy";
         /** Host globs reachable in "proxy" mode (e.g. "*.npmjs.org"). */
-        allow?: string[];
+        allow?: string[] | undefined;
         /** Allowed destination ports in "proxy" mode. Default [80, 443]. */
-        allowPorts?: number[];
+        allowPorts?: number[] | undefined;
         /** Log refused hosts to the bash output tail. Default true. */
-        denyLog?: boolean;
+        denyLog?: boolean | undefined;
         /** Permit destinations resolving into loopback/private/link-local
          * space. Default false: an allowlisted domain whose DNS points inward
          * is refused at connect time, so the proxy cannot be used as a deputy
          * against internal services. `localhost` and IP literals in `allow`
          * are explicit local intent regardless. */
-        allowLocal?: boolean;
+        allowLocal?: boolean | undefined;
         /** Credential injection rules for the egress proxy. Matching hosts
          * get TLS-terminated relaying: the header is owned by the rule and
          * filled from the named host-process env var, so sandboxed commands
          * wield the credential's authority without ever seeing its value.
          * Requires openssl on the host for the local CA; without it the
          * rules are inert and traffic tunnels uninspected. */
-        inject?: {
-          /** Host glob (same single-label `*` syntax as `allow`). */
-          host: string;
-          /** Env var in the host process holding the secret. Exactly one of
-           * `env`/`command`. */
-          env?: string;
-          /** Shell command run in the host process whose stdout is the secret
-           * (trimmed): `gh auth token`, `security find-generic-password -w …`,
-           * `op read …`. Answers are cached briefly per command. Exactly one of
-           * `env`/`command`. */
-          command?: string;
-          /** Header owned by this rule. Default "authorization". */
-          header?: string;
-          /** Value prefix, e.g. "Bearer ". */
-          prefix?: string;
-        }[];
-      };
- /** Extra absolute paths that are writable in workspace-write mode. */
-  writablePaths?: string[];
+        inject?:
+          | {
+              /** Host glob (same single-label `*` syntax as `allow`). */
+              host: string;
+              /** Env var in the host process holding the secret. Exactly one of
+               * `env`/`command`. */
+              env?: string | undefined;
+              /** Shell command run in the host process whose stdout is the secret
+               * (trimmed): `gh auth token`, `security find-generic-password -w …`,
+               * `op read …`. Answers are cached briefly per command. Exactly one of
+               * `env`/`command`. */
+              command?: string | undefined;
+              /** Header owned by this rule. Default "authorization". */
+              header?: string | undefined;
+              /** Value prefix, e.g. "Bearer ". */
+              prefix?: string | undefined;
+            }[]
+          | undefined;
+      }
+    | undefined;
+  /** Extra absolute paths that are writable in workspace-write mode. */
+  writablePaths?: string[] | undefined;
   /**
    * Temp-write posture for workspace-write mode. "private" (default) gives
    * shell commands a project-private temp directory and keeps the host OS temp
    * root outside the writable set; "host" restores the legacy host temp grants;
    * "off" does not redirect temp variables or grant the host temp root.
    */
-  tmpWrite?: "private" | "host" | "off";
+  tmpWrite?: "private" | "host" | "off" | undefined;
   /** Deny-default read hardening at the OS sandbox layer: the jail sees the
-   * workspace, a system/toolchain allowlist, and `readablePaths` — reading
-   * another source tree or the rest of the home directory requires listing it
-   * in `readablePaths` or an unsandboxed escalation. Defaults to true; set
-   * `false` for the legacy host-readable posture when a toolchain lives
-   * outside the allowlist. */
-  strictReadModel?: boolean;
- /** Extra absolute paths the strict read model mounts read-only. The escape
-  * hatch for toolchains outside the built-in allowlist — read-only always,
-  * never widened to write (that stays with writablePaths). */
-  readablePaths?: string[];
-  fallback?: "deny" | "allow-unsandboxed";
- /**
-  * Legacy hardening switch: carve the resolved `.git` directory (incl. a linked
-  * worktree's gitdir) out of the writable roots as OS-level read-only.
-  */
-  protectGit?: boolean;
- /**
-  * How `.git` is treated at the OS sandbox layer; wins over `protectGit`.
-  * "protect-metadata" (default) protects hooks and config while keeping object,
-  * index and ref writes available to git. "protect" carves all of `.git`
-  * read-only. "allow-git-cli" leaves `.git` writable. "ask" uses the metadata
-  * posture while direct `.git` file writes still require confirmation.
-  */
-  gitWrite?: "protect" | "protect-metadata" | "allow-git-cli" | "ask";
+   * workspace, a system/toolchain allowlist, and `readablePaths`. Defaults to
+   * false so workspace-write matches the usual coding-agent posture: reads
+   * may leave the workspace, writes stay confined, and credential paths stay
+   * denied. Set `true` to restore deny-default reads. */
+  strictReadModel?: boolean | undefined;
+  /** Extra absolute paths the strict read model mounts read-only. The escape
+   * hatch for toolchains outside the built-in allowlist — read-only always,
+   * never widened to write (that stays with writablePaths). */
+  readablePaths?: string[] | undefined;
+  fallback?: "deny" | "allow-unsandboxed" | undefined;
+  /**
+   * Legacy hardening switch: carve the resolved `.git` directory (incl. a linked
+   * worktree's gitdir) out of the writable roots as OS-level read-only.
+   */
+  protectGit?: boolean | undefined;
+  /**
+   * How `.git` is treated at the OS sandbox layer; wins over `protectGit`.
+   * "protect-metadata" (default) protects hooks and config while keeping object,
+   * index and ref writes available to git. "protect" carves all of `.git`
+   * read-only. "allow-git-cli" leaves `.git` writable. "ask" uses the metadata
+   * posture while direct `.git` file writes still require confirmation.
+   */
+  gitWrite?: "protect" | "protect-metadata" | "allow-git-cli" | "ask" | undefined;
 }
 
 /**
@@ -130,51 +132,51 @@ export interface SandboxConfig {
  */
 export interface PermissionApprovalCategories {
   /** Sandbox escalation and writable-root expansion prompts. False rejects them without asking. */
-  sandbox?: boolean;
+  sandbox?: boolean | undefined;
   /** Prompts caused by explicit ask rules. False rejects them without asking. */
-  rules?: boolean;
+  rules?: boolean | undefined;
   /** Network-domain approval prompts. False rejects them without asking. */
-  network?: boolean;
+  network?: boolean | undefined;
   /** Permission prompts from plugin-contributed tools. False rejects them without asking. */
-  plugin?: boolean;
+  plugin?: boolean | undefined;
   /** Permission prompts from MCP-contributed tools. False rejects them without asking. */
-  mcp?: boolean;
+  mcp?: boolean | undefined;
 }
 
 export interface PermissionRules {
   /** Category-level approval posture for unattended/remote hosts. Every
    * category defaults to true; false only converts an ask into a denial and
    * never weakens an existing allow/deny/rule decision. */
-  approval?: PermissionApprovalCategories;
+  approval?: PermissionApprovalCategories | undefined;
   /** Additional binaries classified as read-only alongside the built-in
    * table (org tooling that only reads). Bare program names, not paths. */
-  readOnlyPrograms?: string[];
-  allow?: string[];
-  ask?: string[];
-  deny?: string[];
+  readOnlyPrograms?: string[] | undefined;
+  allow?: string[] | undefined;
+  ask?: string[] | undefined;
+  deny?: string[] | undefined;
   /** Extra allow rules injected ONLY into non-interactive detached sub-agents
    * at spawn time — never into interactive sessions. Grants background agents
    * deterministic approvals (e.g. `bash(argv:ping)`) without widening the
    * interactive surface, where a human can approve case by case. */
-  unattendedAllow?: string[];
+  unattendedAllow?: string[] | undefined;
   /**
    * Policy for reads/writes outside the working set (cwd + extra dirs + sandbox
    * writable roots + delivery roots). `ask` (default) prompts + grants;
    * `deny-write`/`deny-read-write` hard-deny writes/both.
    */
-  workspaceBoundary?: "ask" | "deny-write" | "deny-read-write";
+  workspaceBoundary?: "ask" | "deny-write" | "deny-read-write" | undefined;
   /**
    * Policy for *reads* outside the working set on file read tools
    * (`read_file` / `grep` / `glob` / `ls` / `read_image`). Default `"ask"`
    * prompts; set `"allow"` to restore the previous silent-read behaviour.
    * `workspaceBoundary: "deny-read-write"` still hard-denies regardless.
    */
-  workspaceBoundaryRead?: "allow" | "ask";
+  workspaceBoundaryRead?: "allow" | "ask" | undefined;
   /**
    * Extra directories that count as in-boundary alongside cwd. "Allow this
    * directory" grants persist here.
    */
-  additionalWorkingDirectories?: string[];
+  additionalWorkingDirectories?: string[] | undefined;
   /**
    * Approval of network-tier tools (`web_fetch`, `web_search`).
    * `"ask"` (default): a GET `web_fetch` of a pre-approved documentation /
@@ -183,7 +185,7 @@ export interface PermissionRules {
    * `"full"`: legacy behaviour — every call is auto-allowed. Unset falls back
    * to `"full"` only when `sandbox.network` is explicitly full.
    */
-  network?: "ask" | "full";
+  network?: "ask" | "full" | undefined;
 }
 
 /** Stable identifiers for the ordered generic preflight matrix stages. The
@@ -232,13 +234,35 @@ export interface PolicyProvenance {
     | "sandbox-confined"
     | "read-only"
     | "default";
-  detail?: string;
-  subject?: string;
+  detail?: string | undefined;
+  subject?: string | undefined;
   /** Present only on rule-caused provenance (deny-rule / ask-rule /
    * allow-rule) when the evaluation was given layer attribution data: which
    * config layer the matched rule lives in. Absent means "no attribution
    * data" — it never guesses. */
-  ruleScope?: PermissionRuleScope;
+  ruleScope?: PermissionRuleScope | undefined;
+}
+
+/** Actual widening an escalation approval would grant, derived from the
+ * denied fence. Present on `PermissionRequest.sandboxEscalationScope` so cards
+ * render the real scope instead of assuming the whole jail is dropped. */
+export interface SandboxEscalationScope {
+  denialKind: SandboxDenialKind;
+  /** Primary target named by the denial (host or path), when known. */
+  target?: string | undefined;
+  /** Network access is widened for the retry. */
+  network?: boolean | undefined;
+  /** Hosts the retry may contact when a proxy-allowlist widening is used.
+   * Absent on a network scope means host network egress is opened for this
+   * one command (raw sockets / ICMP / DNS bypass the proxy) while filesystem
+   * confinement stays in force. */
+  hosts?: string[] | undefined;
+  /** Host reads are reopened (strict read fence lifted) while writes stay jailed. */
+  read?: boolean | undefined;
+  /** Write targets opened for the retry (write denial scope). */
+  paths?: string[] | undefined;
+  /** True only when the entire OS jail drops (read/write dimensions not narrowed). */
+  fullHostAccess?: boolean | undefined;
 }
 
 export interface PermissionRequest {
@@ -246,23 +270,29 @@ export interface PermissionRequest {
   toolName: string;
   input: unknown;
   reason: string;
- /**
- * When set, this ask is because the write target sits outside the sandbox
- * writable roots. Allow once → add `path` for this session only; Always →
- * also persist it under `sandbox.writablePaths`.
- */
-  sandboxExpand?: { path: string };
- /**
-  * When set, this ask is a per-command sandbox jail drop (`escalate_sandbox`).
-  * Always allow grants a session-scoped escalation rule (not a normal bash
-  * allow); project-persist is disabled for this path.
-  */
-  sandboxEscalation?: true;
+  /**
+   * When set, this ask is because the write target sits outside the sandbox
+   * writable roots. Allow once → add `path` for this session only; Always →
+   * also persist it under `sandbox.writablePaths`.
+   */
+  sandboxExpand?: { path: string } | undefined;
+  /**
+   * When set, this ask is a per-command sandbox jail drop (`escalate_sandbox`).
+   * Always allow grants a session-scoped escalation rule (not a normal bash
+   * allow); project-persist is disabled for this path.
+   */
+  sandboxEscalation?: true | undefined;
+  /**
+   * When present with `sandboxEscalation`, the actual scope the retry widens
+   * (network hosts / host reads / write paths), never full host access unless
+   * the denial actually drops the whole jail.
+   */
+  sandboxEscalationScope?: SandboxEscalationScope | undefined;
   /**
    * Precomputed human preview for the approval card (e.g. live-disk edit
    * diff). UI-only — does not affect rule matching on `input`.
    */
-  preview?: string;
+  preview?: string | undefined;
   /**
    * Set when this ask is a network-tier call gated by domain (`web_fetch`
    * URL host / `web_search` provider). Approval choices map onto the
@@ -272,15 +302,22 @@ export interface PermissionRequest {
    * user config. `hosts` lists every host the call may contact (a search
    * may fall back to further providers).
    */
-  networkDomain?: { host: string; hosts: string[]; kind: "fetch" | "search"; rule: string }
- /**
-  * Origin attribution when the asking tool is plugin-contributed (plugin-scoped
-  * origin surfacing: the approval card can say WHO is asking, not just what).
-  * Plugin tool names are arbitrary — unlike MCP tools they are not
-  * self-namespacing — so without this the user cannot tell a plugin action
-  * from a built-in one.
-  */
-  pluginName?: string;
+  networkDomain?:
+    | {
+        host: string;
+        hosts: string[];
+        kind: "fetch" | "search" | "bash";
+        rule: string;
+      }
+    | undefined;
+  /**
+   * Origin attribution when the asking tool is plugin-contributed (plugin-scoped
+   * origin surfacing: the approval card can say WHO is asking, not just what).
+   * Plugin tool names are arbitrary — unlike MCP tools they are not
+   * self-namespacing — so without this the user cannot tell a plugin action
+   * from a built-in one.
+   */
+  pluginName?: string | undefined;
   /**
    * What an "always" grant on this request would record — server-computed,
    * so the client never offers a button that cannot work. ABSENT means
@@ -298,24 +335,26 @@ export interface PermissionRequest {
    *   prompt — the "which command triggered this" display.
    * - `why`: optional human-readable reason the grant narrowed to exact.
    */
-  alwaysProposal?: {
-    rules: string[];
-    exact?: boolean;
-    triggers?: string[];
-    why?: string;
-  };
+  alwaysProposal?:
+    | {
+        rules: string[];
+        exact?: boolean | undefined;
+        triggers?: string[] | undefined;
+        why?: string | undefined;
+      }
+    | undefined;
   /** Decision-time explanation of the active execution posture. Snapshotted
    * with the request so every client renders the same permission/sandbox
    * context even if the mode changes while the prompt is pending. Descriptive
    * only — approval still uses the normal policy path. */
-  profile?: PermissionProfile;
+  profile?: PermissionProfile | undefined;
   /** Machine-readable "why this ask triggered": the deciding rule/floor/
    * boundary/mode, with the matched rule text in `detail` and — when the
    * engine was given layer attribution — which config layer the rule lives
    * in (`ruleScope`: policy / user / project / session). Server-computed so
    * every client renders the same explanation; clients must not re-derive
    * it from the English `reason`. Absent only on legacy construction paths. */
-  provenance?: PolicyProvenance;
+  provenance?: PolicyProvenance | undefined;
 }
 
 /**
@@ -331,29 +370,34 @@ export type PermissionDecision = "allow" | "deny" | "always" | "always-project" 
  * {@link PermissionDecision}; a deny with `feedback` (→ steering); or
  * `{ decision: "abort" }` — cancel the whole turn; session NOT cleared.
  */
-export type PermissionResolution =
-  | PermissionDecision
-  | { decision: "deny"; feedback: string }
-  | { decision: "abort" };
+export type PermissionResolution = PermissionDecision | { decision: "deny"; feedback: string } | { decision: "abort" };
 
 /** A structured question posed to the user via the host UI. */
 export interface QuestionSpec {
- /** Stable id echoed back in the answers map. */
+  /** Stable id echoed back in the answers map. */
   id: string;
- /** Optional short heading (e.g. "Confirm", "Scope"). */
-  header?: string;
+  /** Optional short heading (e.g. "Confirm", "Scope"). */
+  header?: string | undefined;
   question: string;
- /** Optional risk detail rendered with warning emphasis by approval UIs. */
-  warning?: string;
- /** Optional choices; omitting them yields a free-text answer. */
-  options?: Array<{ label: string; description?: string }>;
- /** Allow selecting more than one option (default false). */
-  multiSelect?: boolean;
+  /** Optional risk detail rendered with warning emphasis by approval UIs. */
+  warning?: string | undefined;
+  /** Optional choices; omitting them yields a free-text answer. */
+  options?: Array<{ label: string; description?: string | undefined }> | undefined;
+  /** Allow selecting more than one option (default false). */
+  multiSelect?: boolean | undefined;
+}
+
+export interface QuestionSource {
+  kind: "mcp";
+  server: string;
 }
 
 export interface QuestionRequest {
   requestId: string;
   questions: QuestionSpec[];
+  /** Who posed the question. Absent means CodePilot itself. MCP elicitation
+   * sets this so clients can show the asking server. */
+  source?: QuestionSource | undefined;
 }
 
 /** Answers keyed by question id: option label(s) or free text. */
@@ -373,13 +417,13 @@ export interface NetworkTarget {
   kind: "fetch" | "search";
   method: "GET" | "POST";
   /** URL path, for path-scoped pre-approved entries. */
-  pathname?: string;
+  pathname?: string | undefined;
   /** True only when every host is a built-in provider endpoint shipped with
    * the binary — the closed curated inventory, never a user- or
    * project-configured custom endpoint / endpoint override. A builtin-only
    * search is pre-approved as a product capability: the egress destinations
    * are fixed and bounded, so approval is keyed on the tool, not the host. */
-  builtinOnly?: boolean;
+  builtinOnly?: boolean | undefined;
 }
 
 /** Detailed permission-policy decision: the verdict plus its provenance and
@@ -391,8 +435,8 @@ export interface PolicyDecisionDetailed {
   /** Generic matrix stage reached before session-fallback settlement and
    * restrictive tool-semantic composition. This diagnoses where the base
    * policy evaluation stopped; `provenance` remains the final deciding cause. */
-  matrixStep?: PreflightPolicyMatrixStep;
-  dangerousCommand?: boolean;
+  matrixStep?: PreflightPolicyMatrixStep | undefined;
+  dangerousCommand?: boolean | undefined;
   /** Auto-mode adjudication severity, present on `"ask"` outcomes. */
-  severity?: "hard" | "soft";
+  severity?: "hard" | "soft" | undefined;
 }

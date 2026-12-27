@@ -5,35 +5,17 @@
 // dangerous-command scan → ask.
 
 import { resolve } from "node:path";
-import {
-  assertPathAllowed,
-  checkDangerousCommand,
-  detectSandboxBackend,
-  isWriteOutsideSandbox,
-  type ResolvedSandbox,
-  writableRootForTarget,
-} from "@codepilot/sandbox/sandbox.js";
+import { assertPathAllowed, detectSandboxBackend, isWriteOutsideSandbox, type ResolvedSandbox, writableRootForTarget } from "@codepilot/sandbox/sandbox.js";
 import type { ToolPermissionDescriptor } from "@codepilot/contracts/toolDescriptor.js";
 import type { CodepilotConfig, WebSearchConfig } from "@codepilot/contracts/config.js";
 import type { PermissionMode } from "@codepilot/contracts/modes.js";
 import type { PermissionDecision, PermissionRequest, PermissionApprovalCategories } from "@codepilot/contracts/permissions.js";
-import {
-  extractPrimaryArg,
-  isSandboxEscalation,
-} from "./bashRules.js";
+import { extractPrimaryArg, isSandboxEscalation } from "./bashRules.js";
 import { RuleStore, type RuleBuckets, type RuleEffect } from "./ruleStore.js";
 import { suggestPermissionRule } from "./suggestRule.js";
 import { enrichPermissionRequestForDisplay } from "./enrichForDisplay.js";
-import {
-  extractBashWriteTargets,
-  gitConfigMutationHit,
-  parseCommand,
-} from "./commandSafety.js";
-import {
-  type NetworkApproval,
-  type NetworkTarget,
-  resolveNetworkApproval,
-} from "./networkDomains.js";
+import { parseCommand } from "./commandSafety.js";
+import { type NetworkApproval, type NetworkTarget, resolveNetworkApproval } from "./networkDomains.js";
 import { evaluatePermissionPolicyDetailed, type PolicyDecisionDetailed, scanAskSeverity } from "./policyDecision.js";
 import { buildPermissionRequest } from "./permissionRequestBuilder.js";
 
@@ -52,6 +34,15 @@ function nextPolicyVersion(): number {
   return ++policyVersionCounter;
 }
 
+type PermissionEngineConfig = Pick<CodepilotConfig, "permissionMode" | "autoApprove" | "permissions" | "permissionAuto" | "memory" | "sandbox" | "webSearch">;
+
+/** Which config layer each rule came from, highest precedence first. The merged
+ * config erases it. Used to explain decisions, never to make them. */
+type RuleScopes = Array<{
+  scope: import("@codepilot/contracts/permissions.js").PermissionRuleScope;
+  rules: { [K in keyof RuleBuckets]?: RuleBuckets[K] | undefined };
+}>;
+
 export class PermissionEngine {
   private mode: PermissionMode;
   /** The rule book: config/session buckets + escalation grants + mutation
@@ -59,92 +50,81 @@ export class PermissionEngine {
    * while CRUD/hot-edit writes funnel through one audited state machine. */
   private readonly ruleStore: RuleStore;
   /** Extra read-only programs from config — classified like the built-in table. */
-  private readonly extraReadOnlyPrograms: ReadonlySet<string>;
- /** Active sandbox policy + cwd. Used for in-root write auto-allow and for
- * detecting out-of-root writes that need a sandbox-expand prompt.
- * `osEnforced` is true only when an OS backend actually jails bash. */
-  private sandbox?: { policy: ResolvedSandbox; cwd: string; osEnforced: boolean };
+  private extraReadOnlyPrograms!: ReadonlySet<string>;
+  /** Active sandbox policy + cwd. Used for in-root write auto-allow and for
+   * detecting out-of-root writes that need a sandbox-expand prompt.
+   * `osEnforced` is true only when an OS backend actually jails bash. */
+  private sandbox?: { policy: ResolvedSandbox; cwd: string; osEnforced: boolean } | undefined;
   /** Session working directory. `setSandbox` carries it even when sandboxing
    * is off; path semantics must not fall back to the daemon process cwd. */
   private cwd = process.cwd();
- /** `auto`-mode classifier denial tracking. A misfiring classifier must be able
-  * to hand control back to the human: once the consecutive or total denial cap
-  * is crossed, {@link classifierShouldDefer} returns true and the caller prompts
-  * instead of trusting the classifier. */
+  /** `auto`-mode classifier denial tracking. A misfiring classifier must be able
+   * to hand control back to the human: once the consecutive or total denial cap
+   * is crossed, {@link classifierShouldDefer} returns true and the caller prompts
+   * instead of trusting the classifier. */
   private classifierConsecutiveDenials = 0;
   private classifierTotalDenials = 0;
-  private readonly autoMaxConsecutiveDenials: number;
-  private readonly autoMaxTotalDenials: number;
- /** When true, persisted (config / project) allow rules are IGNORED during
-  * matching — only deny / ask rules and the hard floors apply. Set for a
-  * high-risk model so a broad allow a human saved for everyday work cannot
-  * silently vouch for a destructive call the risky model issues. Session
-  * "always" allows are additionally dropped when `alsoDropSessionAllows`. */
+  private autoMaxConsecutiveDenials!: number;
+  private autoMaxTotalDenials!: number;
+  /** When true, persisted (config / project) allow rules are IGNORED during
+   * matching — only deny / ask rules and the hard floors apply. Set for a
+   * high-risk model so a broad allow a human saved for everyday work cannot
+   * silently vouch for a destructive call the risky model issues. Session
+   * "always" allows are additionally dropped when `alsoDropSessionAllows`. */
   private ignorePersistedAllows = false;
   private alsoDropSessionAllows = false;
- /** Boundary policy for paths outside the working set + the extra working
-  * directories configured for it. The working set the policy tests is cwd ∪
-  * these dirs ∪ sandbox writable roots ∪ delivery roots. */
+  /** Boundary policy for paths outside the working set + the extra working
+   * directories configured for it. The working set the policy tests is cwd ∪
+   * these dirs ∪ sandbox writable roots ∪ delivery roots. */
   private workspaceBoundary: "ask" | "deny-write" | "deny-read-write" = "ask";
   /** Outside-workspace reads on file read tools. Default allow — the
    * sensitive-path list (credentials, browser profiles, cloud tokens) is the
    * real read defense; a blanket ask on every stray log/temp file read is
    * friction without protection. Writes outside the workspace still ask. */
   private workspaceBoundaryRead: "allow" | "ask" = "allow";
-  private additionalWorkingDirs: string[] = [];
- /** Delivery roots the session has granted (session.ts owns the list). The
-  * engine keeps a copy so the boundary check counts them as in-set. */
+  private configWorkingDirs: string[] = [];
+  private grantedWorkingDirs: string[] = [];
+  /** Delivery roots the session has granted (session.ts owns the list). The
+   * engine keeps a copy so the boundary check counts them as in-set. */
   private deliveryRoots: string[] = [];
   /** Interactive memory write policy. Default `"explicit"`. */
-  private memoryAgentWrite: "explicit" | "free";
+  private memoryAgentWrite!: "explicit" | "free";
   /** Process-unique cache/policy epoch backing {@link policyVersion}. */
   private policyEpoch = nextPolicyVersion();
   /** Per-engine revision of the rule/mode inputs permission decisions read. */
   private policyRevision = 0;
   /** Network-tier approval: `permissions.network`, else `"full"` only when the
    * user explicitly configured full sandbox egress, else `"ask"` (by domain). */
-  private networkApproval: NetworkApproval;
+  private networkApproval!: NetworkApproval;
   /** Search config, so a `web_search` target is the provider this session uses. */
-  private webSearchConfig?: WebSearchConfig;
-  private readonly approvalCategories: Required<PermissionApprovalCategories>;
-  private readonly configRuleScopes?: Array<{
-    scope: import("@codepilot/contracts/permissions.js").PermissionRuleScope;
-    rules: Partial<RuleBuckets>;
-  }>;
+  private webSearchConfig?: WebSearchConfig | undefined;
+  private approvalCategories!: Required<PermissionApprovalCategories>;
+  private configRuleScopes?: RuleScopes | undefined;
 
-  constructor(
-    config: Pick<
-      CodepilotConfig,
-      | "permissionMode"
-      | "autoApprove"
-      | "permissions"
-      | "permissionAuto"
-      | "memory"
-      | "sandbox"
-      | "webSearch"
-    > = {},
-    opts?: {
-      /** Which config layer each permission rule came from (composition-root
-       * knowledge — the merged config erases it). Highest-precedence layer
-       * first; pure attribution metadata, never changes any verdict. */
-      ruleScopes?: Array<{
-        scope: import("@codepilot/contracts/permissions.js").PermissionRuleScope;
-        rules: Partial<RuleBuckets>;
-      }>;
-    },
-  ) {
-    this.configRuleScopes = opts?.ruleScopes;
+  constructor(config: PermissionEngineConfig = {}, opts?: { ruleScopes?: RuleScopes | undefined }) {
     this.mode = config.permissionMode ?? "ask";
+    this.ruleStore = new RuleStore(config, () => this.bumpPolicyVersion());
+    this.readSettings(config, opts?.ruleScopes);
+  }
+
+  /** Apply a re-read config. Mode, sandbox and everything granted during the
+   * session stay as they are. */
+  applyConfig(config: PermissionEngineConfig, ruleScopes?: RuleScopes): void {
+    this.readSettings(config, ruleScopes);
+    this.ruleStore.replaceConfigRules(config);
+  }
+
+  private readSettings(config: PermissionEngineConfig, ruleScopes: RuleScopes | undefined): void {
+    this.configRuleScopes = ruleScopes;
     this.networkApproval = resolveNetworkApproval(config);
     this.webSearchConfig = config.webSearch;
     this.memoryAgentWrite = config.memory?.agentWrite === "free" ? "free" : "explicit";
-    this.ruleStore = new RuleStore(config, () => this.bumpPolicyVersion());
     this.extraReadOnlyPrograms = new Set(config.permissions?.readOnlyPrograms);
     this.autoMaxConsecutiveDenials = config.permissionAuto?.maxConsecutiveDenials ?? 3;
     this.autoMaxTotalDenials = config.permissionAuto?.maxTotalDenials ?? 10;
     this.workspaceBoundary = config.permissions?.workspaceBoundary ?? "ask";
     this.workspaceBoundaryRead = config.permissions?.workspaceBoundaryRead ?? "allow";
-    this.additionalWorkingDirs = [...(config.permissions?.additionalWorkingDirectories ?? [])];
+    this.configWorkingDirs = [...(config.permissions?.additionalWorkingDirectories ?? [])];
     this.approvalCategories = {
       sandbox: config.permissions?.approval?.sandbox !== false,
       rules: config.permissions?.approval?.rules !== false,
@@ -208,16 +188,12 @@ export class PermissionEngine {
     };
   }
 
- /**
- * Wire the active sandbox policy. Always kept when mode ≠ off so file tools
- * can offer to expand `writablePaths`. Bash auto-allow requires `osEnforced`
- * (an OS backend is actually jailing the shell).
- */
-  setSandbox(
-    policy: ResolvedSandbox | undefined,
-    cwd: string,
-    opts?: { osEnforced?: boolean },
-  ): void {
+  /**
+   * Wire the active sandbox policy. Always kept when mode ≠ off so file tools
+   * can offer to expand `writablePaths`. Bash auto-allow requires `osEnforced`
+   * (an OS backend is actually jailing the shell).
+   */
+  setSandbox(policy: ResolvedSandbox | undefined, cwd: string, opts?: { osEnforced?: boolean | undefined }): void {
     this.bumpPolicyVersion();
     this.cwd = cwd;
     if (!policy || policy.mode === "off") {
@@ -239,8 +215,8 @@ export class PermissionEngine {
    * this directory" grant). Idempotent. */
   addWorkingDirectory(dir: string): void {
     const d = resolve(dir);
-    if (!this.additionalWorkingDirs.some((x) => resolve(x) === d)) {
-      this.additionalWorkingDirs.push(d);
+    if (!this.grantedWorkingDirs.some((x) => resolve(x) === d)) {
+      this.grantedWorkingDirs.push(d);
       this.bumpPolicyVersion();
     }
   }
@@ -248,7 +224,7 @@ export class PermissionEngine {
   /** The in-boundary roots the `workspaceBoundary` policy tests against (besides
    * cwd): extra working dirs + sandbox writable roots + delivery roots. */
   private workingSetRoots(): string[] {
-    const roots: string[] = [...this.additionalWorkingDirs, ...this.deliveryRoots];
+    const roots: string[] = [...this.configWorkingDirs, ...this.grantedWorkingDirs, ...this.deliveryRoots];
     if (this.sandbox?.policy.writableRoots) roots.push(...this.sandbox.policy.writableRoots);
     return roots;
   }
@@ -286,7 +262,7 @@ export class PermissionEngine {
     return this.networkApproval;
   }
 
-  private unreadWriteProbe?: (path: string) => boolean | "unobserved" | "evicted";
+  private unreadWriteProbe?: ((path: string) => boolean | "unobserved" | "evicted") | undefined;
 
   /** Wire the session's read-before-write probe (exists-on-disk but never
    * read, or evicted by compaction). Optional: hosts without file observation
@@ -302,7 +278,9 @@ export class PermissionEngine {
   networkTargetFor(tool: ToolPermissionDescriptor, input: unknown): NetworkTarget | undefined {
     if (tool.permission !== "network" || tool.mcpMeta || !tool.networkTarget) return undefined;
     try {
-      return tool.networkTarget(input as never, { webSearch: this.webSearchConfig });
+      return tool.networkTarget(input as never, {
+        ...(this.webSearchConfig !== undefined ? { webSearch: this.webSearchConfig } : {}),
+      });
     } catch {
       return undefined;
     }
@@ -324,11 +302,11 @@ export class PermissionEngine {
     return this.autoAcceptModeSuggestions;
   }
 
- /** Snapshot of all active rules (config + session), for UI display. Always
-  * shows the full set regardless of high-risk stripping — the display tells the
-  * user what is configured. Preflight does not evaluate this merged view:
-  * config allows keep override strength while session allows are fallback
-  * grants (see {@link policyInput}). */
+  /** Snapshot of all active rules (config + session), for UI display. Always
+   * shows the full set regardless of high-risk stripping — the display tells the
+   * user what is configured. Preflight does not evaluate this merged view:
+   * config allows keep override strength while session allows are fallback
+   * grants (see {@link policyInput}). */
   rules(): RuleBuckets {
     return this.ruleStore.rules();
   }
@@ -350,7 +328,7 @@ export class PermissionEngine {
    * during matching (deny/ask + floors still apply). `dropSessionAllows` also
    * ignores this-session "always allow" grants. Idempotent; call when the model
    * changes. */
-  setIgnorePersistedAllows(ignore: boolean, opts?: { dropSessionAllows?: boolean }): void {
+  setIgnorePersistedAllows(ignore: boolean, opts?: { dropSessionAllows?: boolean | undefined }): void {
     this.ignorePersistedAllows = ignore;
     this.alsoDropSessionAllows = ignore && !!opts?.dropSessionAllows;
     // Called on every model switch: treat it as a policy change even when the
@@ -364,10 +342,10 @@ export class PermissionEngine {
   }
 
   /** Record an "always"-style decision as a narrowed session rule (an exact
-  * bash command line via {@link suggestRule}, not a bare tool name), so only
-  * matching calls are auto-allowed this session. Never persisted; lives only as
-  * long as this PermissionEngine/Session. deny rules still override (checked
-  * first, absolute). */
+   * bash command line via {@link suggestRule}, not a bare tool name), so only
+   * matching calls are auto-allowed this session. Never persisted; lives only as
+   * long as this PermissionEngine/Session. deny rules still override (checked
+   * first, absolute). */
   addSessionRule(rule: string, effect: RuleEffect = "allow"): void {
     this.ruleStore.addSessionRule(rule, effect);
   }
@@ -390,20 +368,19 @@ export class PermissionEngine {
     return this.escalationSessionAllowed(command, parseCommand(command));
   }
 
-
   setOnRuleAdded(fn: ((rule: string, effect: RuleEffect) => void) | undefined): void {
     this.ruleStore.setOnRuleAdded(fn);
   }
 
- /** Add a config-scoped rule to the LIVE engine (hot-apply a CRUD edit). Fires
-  * the rule-added listener so pending prompts a new allow covers unlock. The
-  * caller persists it to disk separately; this only updates the in-memory set. */
+  /** Add a config-scoped rule to the LIVE engine (hot-apply a CRUD edit). Fires
+   * the rule-added listener so pending prompts a new allow covers unlock. The
+   * caller persists it to disk separately; this only updates the in-memory set. */
   addConfigRule(rule: string, effect: RuleEffect): void {
     this.ruleStore.addConfigRule(rule, effect);
   }
 
- /** Remove a config-scoped rule from the LIVE engine (hot-apply a CRUD delete).
-  * No-op when absent. */
+  /** Remove a config-scoped rule from the LIVE engine (hot-apply a CRUD delete).
+   * No-op when absent. */
   removeConfigRule(rule: string, effect: RuleEffect): void {
     this.ruleStore.removeConfigRule(rule, effect);
   }
@@ -416,17 +393,17 @@ export class PermissionEngine {
   }
 
   /**
-  * Derive the "always allow" grant rule, narrowed to the invocation: bash →
-  * exact command-line rule; file tools →
-  * the exact path; else → bare tool name. Session-scoped; deny overrides.
-  */
+   * Derive the "always allow" grant rule, narrowed to the invocation: bash →
+   * exact command-line rule; file tools →
+   * the exact path; else → bare tool name. Session-scoped; deny overrides.
+   */
   static suggestRule(tool: ToolPermissionDescriptor, input?: unknown): string {
     return suggestPermissionRule(tool, input);
   }
 
- /** Assemble the pure-policy input from live engine state. Shared by
-  * {@link preflight} and {@link preflightDetailed} so both evaluate the exact
-  * same request. */
+  /** Assemble the pure-policy input from live engine state. Shared by
+   * {@link preflight} and {@link preflightDetailed} so both evaluate the exact
+   * same request. */
   private policyInput(tool: ToolPermissionDescriptor, input: unknown): Parameters<typeof evaluatePermissionPolicyDetailed>[0] {
     const primary = extractPrimaryArg(tool.name, input);
     const bash = tool.name === "bash" && primary !== undefined ? parseCommand(primary) : undefined;
@@ -437,8 +414,7 @@ export class PermissionEngine {
     // as before — persisted allows drop from the base layer, session grants
     // from the fallback layer when `alsoDropSessionAllows`.
     const overrideAllow = this.ignorePersistedAllows ? [] : this.ruleStore.configAllowSnapshot();
-    const fallbackAllow =
-      this.ignorePersistedAllows && this.alsoDropSessionAllows ? [] : this.ruleStore.sessionAllowSnapshot();
+    const fallbackAllow = this.ignorePersistedAllows && this.alsoDropSessionAllows ? [] : this.ruleStore.sessionAllowSnapshot();
     const cwd = this.sandbox?.cwd ?? this.cwd;
     const activeSandbox = this.sandbox && this.sandbox.policy.mode !== "off" ? this.sandbox : undefined;
 
@@ -453,12 +429,15 @@ export class PermissionEngine {
         allow: overrideAllow,
       },
       // Scope attribution: session grants first (nearest editable layer —
-       // the interactive "always" the user just gave), then the config
-       // layers in the precedence order the composition root supplied.
-       // Attribution is metadata only; evaluation reads the flat buckets
-       // exactly as before.
+      // the interactive "always" the user just gave), then the config
+      // layers in the precedence order the composition root supplied.
+      // Attribution is metadata only; evaluation reads the flat buckets
+      // exactly as before.
       ruleScopes: [
-        { scope: "session" as const, rules: this.ruleStore.sessionRuleSnapshot() },
+        {
+          scope: "session" as const,
+          rules: this.ruleStore.sessionRuleSnapshot(),
+        },
         ...(this.configRuleScopes ?? []),
       ],
       fallbackAllow,
@@ -466,16 +445,11 @@ export class PermissionEngine {
       extraReadOnlyPrograms: this.extraReadOnlyPrograms,
       workspaceBoundary: this.workspaceBoundary,
       workspaceBoundaryRead: this.workspaceBoundaryRead,
-      escalationGranted:
-        bash && isSandboxEscalation(input)
-          ? this.escalationSessionAllowed(primary!, bash)
-          : false,
+      escalationGranted: bash && isSandboxEscalation(input) ? this.escalationSessionAllowed(primary!, bash) : false,
       sandboxExpandFor: (p) => Boolean(this.sandboxExpandFor(tool, p)),
       autoAcceptModeSuggestions: this.autoAcceptModeSuggestions,
       memoryAgentWrite: this.memoryAgentWrite,
-      sandboxWriteAllowed: activeSandbox
-        ? (p) => assertPathAllowed(p, "write", activeSandbox.policy, activeSandbox.cwd).ok
-        : undefined,
+      sandboxWriteAllowed: activeSandbox ? (p) => assertPathAllowed(p, "write", activeSandbox.policy, activeSandbox.cwd).ok : undefined,
       sandboxOsEnforced: Boolean(activeSandbox?.osEnforced),
       // Egress counts as restricted only when it is actually enforced: "off",
       // or a "proxy" the OS jail forces traffic through. A cooperative proxy
@@ -484,18 +458,19 @@ export class PermissionEngine {
       // here, so the curl/wget upload ask keeps applying.
       sandboxNetworkRestricted: activeSandbox
         ? (activeSandbox.policy.networkPolicy?.mode ?? "full") === "off" ||
-          (activeSandbox.policy.networkPolicy?.mode === "proxy" &&
-            activeSandbox.policy.proxyEnforcement === "enforced")
+          (activeSandbox.policy.networkPolicy?.mode === "proxy" && activeSandbox.policy.proxyEnforcement === "enforced")
         : false,
       networkTarget: this.networkTargetFor(tool, input) ?? null,
       networkApproval: this.networkApproval,
       permissionCheckContext: {
         cwd,
         permissionMode: this.mode,
-        ...(activeSandbox ? {
-          sandbox: activeSandbox.policy,
-          sandboxOsEnforced: activeSandbox.osEnforced,
-        } : {}),
+        ...(activeSandbox
+          ? {
+              sandbox: activeSandbox.policy,
+              sandboxOsEnforced: activeSandbox.osEnforced,
+            }
+          : {}),
         ...(this.webSearchConfig ? { webSearch: this.webSearchConfig } : {}),
       },
       ...(this.unreadWriteProbe ? { unreadWriteTarget: this.unreadWriteProbe } : {}),
@@ -516,10 +491,7 @@ export class PermissionEngine {
     };
   }
 
-  private disabledApprovalCategory(
-    detailed: PolicyDecisionDetailed,
-    tool: ToolPermissionDescriptor,
-  ): keyof PermissionApprovalCategories | null {
+  private disabledApprovalCategory(detailed: PolicyDecisionDetailed, tool: ToolPermissionDescriptor): keyof PermissionApprovalCategories | null {
     if ((detailed.provenance.kind === "escalation" || detailed.provenance.kind === "sandbox-expand") && !this.approvalCategories.sandbox) {
       return "sandbox";
     }
@@ -530,10 +502,10 @@ export class PermissionEngine {
     return null;
   }
 
- /** Fast check used by the agent loop. Delegates pure policy evaluation to
-  * {@link evaluatePermissionPolicyDetailed} so engine checks and table-driven
-  * policy tests execute the same single implementation; the structured
-  * provenance is stripped here — consumers that want it use preflightDetailed. */
+  /** Fast check used by the agent loop. Delegates pure policy evaluation to
+   * {@link evaluatePermissionPolicyDetailed} so engine checks and table-driven
+   * policy tests execute the same single implementation; the structured
+   * provenance is stripped here — consumers that want it use preflightDetailed. */
   preflight(tool: ToolPermissionDescriptor, input: unknown): PermissionCheckResult | "ask" {
     const detailed = this.preflightDetailed(tool, input);
     if (detailed.decision === "ask") return "ask";
@@ -557,12 +529,7 @@ export class PermissionEngine {
    * details travel with it so the request can state exactly what an "always"
    * grant would record — or omit the proposal when no grant can settle the
    * ask (hard floor, invisible payload, user-authored ask rule). */
-  buildRequest(
-    requestId: string,
-    tool: ToolPermissionDescriptor,
-    input: unknown,
-    details?: PolicyDecisionDetailed,
-  ): PermissionRequest {
+  buildRequest(requestId: string, tool: ToolPermissionDescriptor, input: unknown, details?: PolicyDecisionDetailed): PermissionRequest {
     const decisionDetails = details ?? evaluatePermissionPolicyDetailed(this.policyInput(tool, input));
     return buildPermissionRequest(
       {
@@ -570,10 +537,7 @@ export class PermissionEngine {
         networkTargetFor: (t, i) => this.networkTargetFor(t, i),
         sandboxExpandFor: (t, primary) => this.sandboxExpandFor(t, primary),
         sandbox: this.sandbox,
-        coverageAllowRules: () => [
-          ...this.ruleStore.configAllowSnapshot(),
-          ...this.ruleStore.sessionAllowSnapshot(),
-        ],
+        coverageAllowRules: () => [...this.ruleStore.configAllowSnapshot(), ...this.ruleStore.sessionAllowSnapshot()],
       },
       requestId,
       tool,
@@ -587,15 +551,12 @@ export class PermissionEngine {
     await enrichPermissionRequestForDisplay(req, cwd);
   }
 
- /**
+  /**
    * Directory to grant when a file write tool targets a path outside the
    * sandbox. Bash is not scanned (the OS jail enforces); expand happens on a
    * write-tool allow or delivery-root approval.
    */
-  sandboxExpandFor(
-    tool: ToolPermissionDescriptor,
-    primary: string | undefined,
-  ): { path: string } | undefined {
+  sandboxExpandFor(tool: ToolPermissionDescriptor, primary: string | undefined): { path: string } | undefined {
     if (
       !this.sandbox ||
       this.sandbox.policy.mode === "off" ||

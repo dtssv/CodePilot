@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { buildProviderMessages } from "@codepilot/agentloop/agentMessages.js";
 import { compact } from "@codepilot/context/compaction.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
+import { describe, expect, it } from "vitest";
 import type { Event } from "../src/types.js";
-import { buildProviderMessages } from "@codepilot/agentloop/agent-messages.js";
 
 // Cache-economics measurement: the summariser request must reuse the main
 // conversation's rendered messages verbatim so the provider's prompt cache
@@ -41,7 +41,11 @@ function captureProvider(): ChatProvider & { captured: StreamChatOptions[] } {
     captured,
     async *stream(opts: StreamChatOptions) {
       captured.push(opts);
-      yield { kind: "text_delta", messageId: "s", text: SUMMARY_TEXT } as StreamEvent;
+      yield {
+        kind: "text_delta",
+        messageId: "s",
+        text: SUMMARY_TEXT,
+      } as StreamEvent;
       yield { kind: "done", finishReason: "stop" } as StreamEvent;
     },
   } as ChatProvider & { captured: StreamChatOptions[] };
@@ -88,6 +92,7 @@ describe("compaction cache economics measurement", () => {
       summaryModel: "m",
       cacheFriendlyPrefix: {
         messages: mainWire,
+        systemPrompt: "static-system\n\nstable-context",
         systemPromptBlocks: ["static-system", "stable-context"],
         promptCacheKey: "sess-measure",
         cacheControl: true,
@@ -104,16 +109,16 @@ describe("compaction cache economics measurement", () => {
     // of the summariser request — every warm byte is reused, only the trailing
     // instruction turn is new full-price content.
     console.log(
-      `[measurement] cache-friendly: overlap=${overlap}B of request=${reqFlat.length}B ` +
-        `(main=${mainFlat.length}B) ratio=${(ratio * 100).toFixed(1)}%`,
+      `[measurement] cache-friendly: overlap=${overlap}B of request=${reqFlat.length}B ` + `(main=${mainFlat.length}B) ratio=${(ratio * 100).toFixed(1)}%`,
     );
     expect(overlap).toBe(mainFlat.length);
     expect(ratio).toBeGreaterThan(0.8);
+    expect(req.systemPrompt).toBe("static-system\n\nstable-context");
     expect(req.systemPromptBlocks).toEqual(["static-system", "stable-context"]);
     expect(req.promptCacheKey).toBe("sess-measure");
   });
 
-  it("serialized fallback shares no meaningful prefix with the main conversation (counterfactual baseline)", async () => {
+  it("without a supplied prefix the summariser still replays the conversation rather than a fresh envelope", async () => {
     const events = makeEvents();
     const mainWire = buildProviderMessages(events, [], "", undefined, {});
     const mainFlat = flatten(mainWire as unknown as WireMessage[]);
@@ -124,18 +129,15 @@ describe("compaction cache economics measurement", () => {
       force: true,
       summariser: provider,
       summaryModel: "m",
-      // Without cacheFriendlyPrefix — transcript serialized into
-      // a fresh envelope the main conversation cache knows nothing about.
     });
 
     expect(provider.captured.length).toBe(1);
-    const reqFlat = flatten(provider.captured[0]!.messages as unknown as WireMessage[]);
+    const req = provider.captured[0]!;
+    const reqFlat = flatten(req.messages as unknown as WireMessage[]);
     const overlap = sharedPrefixBytes(mainFlat, reqFlat);
-    const ratio = overlap / reqFlat.length;
-    console.log(
-      `[measurement] serialized: overlap=${overlap}B of request=${reqFlat.length}B ratio=${(ratio * 100).toFixed(1)}%`,
-    );
-    expect(ratio).toBeLessThan(0.2);
+    expect(req.messages.length).toBeGreaterThan(1);
+    expect(overlap).toBeGreaterThan(0);
+    expect(reqFlat).not.toContain("conversation-to-summarize");
   });
 
   it("consecutive summariser calls share the verbatim prefix as the tail grows", async () => {
@@ -154,8 +156,18 @@ describe("compaction cache economics measurement", () => {
     // A turn later: two more events appended — the prefix is append-only.
     const grown: Event[] = [
       ...events,
-      { type: "message", id: "u8", role: "user", content: [{ type: "text", text: "one more question" }] },
-      { type: "message", id: "a8", role: "assistant", content: [{ type: "text", text: "one more answer" }] },
+      {
+        type: "message",
+        id: "u8",
+        role: "user",
+        content: [{ type: "text", text: "one more question" }],
+      },
+      {
+        type: "message",
+        id: "a8",
+        role: "assistant",
+        content: [{ type: "text", text: "one more answer" }],
+      },
     ];
     const prefix2 = buildProviderMessages(grown, [], "", undefined, {});
     await compact(grown, {
@@ -171,9 +183,7 @@ describe("compaction cache economics measurement", () => {
     const flat2 = flatten(provider.captured[1]!.messages as unknown as WireMessage[]);
     const overlap = sharedPrefixBytes(flat1, flat2);
     const ratio = overlap / flat1.length;
-    console.log(
-      `[measurement] consecutive: call1=${flat1.length}B shared-prefix=${overlap}B ratio=${(ratio * 100).toFixed(1)}%`,
-    );
+    console.log(`[measurement] consecutive: call1=${flat1.length}B shared-prefix=${overlap}B ratio=${(ratio * 100).toFixed(1)}%`);
     // Everything of the first call except its trailing instruction turn is a
     // verbatim prefix of the second — implicit caching re-runs none of it.
     const conversationOnly1 = flatten(prefix1 as unknown as WireMessage[]);

@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noControlCharactersInRegex: matching ANSI/control bytes is intentional
 // Branch-matrix tests for terminal input parsing (mouse) and caret parking —
 // the pure logic layer of the TUI input surface.
 
@@ -11,7 +12,14 @@ describe("parseMouseSequences branch matrix", () => {
     const { events, text } = parseMouseSequences("[<0;10;5M");
     expect(text).toBe("");
     expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({ x: 9, y: 4, button: "left", action: "press", shift: false, ctrl: false });
+    expect(events[0]).toMatchObject({
+      x: 9,
+      y: 4,
+      button: "left",
+      action: "press",
+      shift: false,
+      ctrl: false,
+    });
   });
 
   it("SGR release (m) maps to release action; middle/right buttons dispatch", () => {
@@ -33,11 +41,16 @@ describe("parseMouseSequences branch matrix", () => {
   });
 
   it("X10 reports parse with byte offsets; none-button non-motion yields no event", () => {
-    const bytes = "[M" + String.fromCharCode(32, 32 + 4, 32 + 2);
+    const bytes = `[M${String.fromCharCode(32, 32 + 4, 32 + 2)}`;
     const { events } = parseMouseSequences(bytes);
     expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({ x: 3, y: 1, button: "left", action: "press" });
-    const none = parseMouseSequences("[M" + String.fromCharCode(32 + 3, 33, 33)).events;
+    expect(events[0]).toMatchObject({
+      x: 3,
+      y: 1,
+      button: "left",
+      action: "press",
+    });
+    const none = parseMouseSequences(`[M${String.fromCharCode(32 + 3, 33, 33)}`).events;
     expect(none).toEqual([]);
   });
 
@@ -77,7 +90,6 @@ describe("caret parking stdout matrix", () => {
     const tail = writes.join("");
     expect(tail).toContain("frame line\n");
     expect(tail).toContain("7");
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI CUP is a control sequence
     expect(tail).toMatch(/\[\d+;\d+H/);
     caret.stdout.write("next\n");
     expect(writes.join("")).toContain("8");

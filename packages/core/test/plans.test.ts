@@ -6,15 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  writePlanFile,
-  readPlanFile,
-  listPlanFiles,
-  setPlanFileStatus,
-  deletePlanFile,
-  planSlug,
-  plansDir,
-} from "@codepilot/subagent/plans.js";
+import { writePlanFile, readPlanFile, listPlanFiles, setPlanFileStatus, deletePlanFile, planSlug, plansDir } from "@codepilot/subagent/plans.js";
 import type { PlanStep } from "../src/types.js";
 
 let cwd: string;
@@ -86,7 +78,7 @@ describe("setPlanFileStatus (in-place rewrite)", () => {
 
     const back = await readPlanFile(cwd, written.slug, opts());
     expect(back!.status).toBe("approved");
-    // The session id must NOT have been clobbered by the old regex bug.
+    // The session id must not be clobbered by a capture-group substitution.
     expect(raw).not.toContain("_Session: pending");
   });
 
@@ -99,9 +91,7 @@ describe("setPlanFileStatus (in-place rewrite)", () => {
   });
 
   it("is a no-op (no throw) for a missing file", async () => {
-    await expect(
-      setPlanFileStatus(cwd, "ghost-000000", "approved", opts()),
-    ).resolves.toBeUndefined();
+    await expect(setPlanFileStatus(cwd, "ghost-000000", "approved", opts())).resolves.toBeUndefined();
   });
 });
 

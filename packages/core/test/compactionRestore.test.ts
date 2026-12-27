@@ -5,8 +5,7 @@ import { join, resolve } from "node:path";
 import { droppedFileArtifacts, droppedFilePaths, renderRestoredFiles } from "@codepilot/context/compactionRestore.js";
 import type { Event } from "../src/types.js";
 
-const call = (name: string, path: string, id = path): Event =>
-  ({ type: "tool_call", id: `${name}:${id}`, name, input: { path } }) as Event;
+const call = (name: string, path: string, id = path): Event => ({ type: "tool_call", id: `${name}:${id}`, name, input: { path } }) as Event;
 
 describe("compactionRestore", () => {
   it("picks dropped file paths most-recent-first, skipping ones still visible", () => {
@@ -57,10 +56,32 @@ describe("compactionRestore", () => {
     const file = join(dir, "doc.md");
     writeFileSync(file, "content\n");
     const dropped: Event[] = [
-      { type: "tool_call", id: "c1", name: "read_file", input: { path: "doc.md" } },
-      { type: "tool_result", toolCallId: "c1", name: "read_file", content: "old", artifactRef: "art_old" },
-      { type: "tool_call", id: "c2", name: "read_file", input: { path: "doc.md" } },
-      { type: "tool_result", toolCallId: "c2", name: "read_file", content: "new", artifactRef: "art_new" },
+      {
+        type: "tool_call",
+        id: "c1",
+        name: "read_file",
+        input: { path: "doc.md" },
+      },
+      {
+        type: "tool_result",
+        toolCallId: "c1",
+        name: "read_file",
+        content: "old",
+        artifactRef: "art_old",
+      },
+      {
+        type: "tool_call",
+        id: "c2",
+        name: "read_file",
+        input: { path: "doc.md" },
+      },
+      {
+        type: "tool_result",
+        toolCallId: "c2",
+        name: "read_file",
+        content: "new",
+        artifactRef: "art_new",
+      },
     ];
     const refs = droppedFileArtifacts(dropped, dir);
     expect(refs.get(file)).toBe("art_new");

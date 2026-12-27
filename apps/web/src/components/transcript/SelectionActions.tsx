@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { t } from "../../i18n.js";
 import { CopyIcon } from "../Icons.js";
 import { ContextMenu, openContextMenu, type ContextMenuState } from "../ContextMenu.js";
+import { selectedTextInRoot } from "./selection.js";
 
 /**
  * Selection actions inside the transcript:
@@ -20,14 +21,7 @@ export function SelectionActions({
   const [ctx, setCtx] = useState<ContextMenuState | null>(null);
   const closeCtx = useCallback(() => setCtx(null), []);
 
-  const selectedInRoot = useCallback((): string => {
-    const root = rootRef.current;
-    const sel = window.getSelection();
-    if (!root || !sel || sel.isCollapsed || sel.rangeCount === 0) return "";
-    const range = sel.getRangeAt(0);
-    if (!root.contains(range.commonAncestorContainer)) return "";
-    return sel.toString().trim();
-  }, [rootRef]);
+  const selectedInRoot = useCallback((): string => selectedTextInRoot(rootRef.current, window.getSelection()), [rootRef]);
 
   useEffect(() => {
     const root = rootRef.current;

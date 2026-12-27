@@ -1,10 +1,10 @@
+// biome-ignore-all lint/suspicious/noControlCharactersInRegex: matching ANSI/control bytes is intentional
 /**
  * Terminal cell width helpers. The live region and the detail viewer must stay
  * shorter than the terminal (Ink clears and reprints everything otherwise), so
  * line counts are computed here instead of guessed.
  */
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: strip ANSI
 const ANSI = /\u001b\[[0-9;?]*[A-Za-z]|\u001b\][^\u0007]*\u0007/g;
 
 export function stripAnsi(s: string): string {

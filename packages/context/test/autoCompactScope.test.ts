@@ -6,20 +6,29 @@ describe("compactionGeometry per-model trigger scope", () => {
   it("an absolute triggerTokens declaration replaces the fraction-derived trigger", () => {
     // Window 100k, default fraction 0.92 → fraction trigger 92k. A model
     // declaring 50k compacts earlier.
-    const geometry = compactionGeometry({ window: 100_000, triggerTokens: 50_000 });
+    const geometry = compactionGeometry({
+      window: 100_000,
+      triggerTokens: 50_000,
+    });
     expect(geometry.hardTrigger).toBe(50_000);
   });
 
   it("triggerTokens is clamped to the usable window so a declaration can never push compaction past what fits", () => {
     // Window 100k, maxOutputTokens default 8192 reserve → hardUsable 91_808.
     // A 200k declaration must clamp down, never up.
-    const geometry = compactionGeometry({ window: 100_000, triggerTokens: 200_000 });
+    const geometry = compactionGeometry({
+      window: 100_000,
+      triggerTokens: 200_000,
+    });
     expect(geometry.hardTrigger).toBeLessThanOrEqual(geometry.hardUsable);
     expect(geometry.hardTrigger).toBe(geometry.hardUsable);
   });
 
   it("the soft trigger still derives from the resolved hard trigger", () => {
-    const geometry = compactionGeometry({ window: 100_000, triggerTokens: 50_000 });
+    const geometry = compactionGeometry({
+      window: 100_000,
+      triggerTokens: 50_000,
+    });
     expect(geometry.softTrigger).toBeLessThanOrEqual(geometry.hardTrigger);
     expect(geometry.softTrigger).toBeGreaterThan(0);
   });

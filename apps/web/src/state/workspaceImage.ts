@@ -8,11 +8,7 @@
 
 import type { CodepilotClient } from "../protocol/client.js";
 
-export async function fetchWorkspaceImageData(
-  client: CodepilotClient,
-  path: string,
-  cwd?: string,
-): Promise<{ mediaType: string; base64: string } | null> {
+export async function fetchWorkspaceImageData(client: CodepilotClient, path: string, cwd?: string): Promise<{ mediaType: string; base64: string } | null> {
   const result = await client.readWorkspace(path, cwd);
   if (result.encoding !== "base64" || result.truncated) return null;
   if (!result.mediaType?.startsWith("image/")) return null;

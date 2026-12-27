@@ -11,42 +11,43 @@ import { existsSync } from "node:fs";
 import { join, basename, dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
-import { openTrustStore, resolveProjectTrust } from "@codepilot/trust/projectTrust.js";
+import { projectTrust } from "@codepilot/trust/projectTrust.js";
 import type { SlashCommand, SlashCommandSource } from "@codepilot/contracts/slashCommand.js";
 
-export type { SlashCommand, SlashCommandSource } from "@codepilot/contracts/slashCommand.js";
+export type {
+  SlashCommand,
+  SlashCommandSource,
+} from "@codepilot/contracts/slashCommand.js";
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-
-
 interface DiscoverSlashCommandsOptions {
- /** Trust override for project-local commands. Their bodies become user-turn
- * instructions and `allowed-tools` pre-approves tools, so project commands
- * load only for trusted projects. User/plugin commands are gated by their
- * owning trust surfaces, not this one. */
+  /** Trust override for project-local commands. Their bodies become user-turn
+   * instructions and `allowed-tools` pre-approves tools, so project commands
+   * load only for trusted projects. User/plugin commands are gated by their
+   * owning trust surfaces, not this one. */
   trusted?: boolean;
- /** Override the project-local commands directory
- * (defaults to `<cwd>/.codepilot/commands`). */
+  /** Override the project-local commands directory
+   * (defaults to `<cwd>/.codepilot/commands`). */
   projectDir?: string;
- /** Override the user-global commands directory
- * (defaults to `~/.codepilot/commands`). */
+  /** Override the user-global commands directory
+   * (defaults to `~/.codepilot/commands`). */
   userDir?: string;
- /** Override the built-in commands directory (shipped with `@codepilot/core`). */
+  /** Override the built-in commands directory (shipped with `@codepilot/core`). */
   builtinDir?: string;
- /** When false, skip built-in commands. Default true. */
+  /** When false, skip built-in commands. Default true. */
   includeBuiltins?: boolean;
- /** Extra directories to scan (e.g. plugin `commands/` dirs). Commands found
-  * here use the `"plugin"` source and are LOWEST priority — a project/user
-  * command with the same name wins (first-definition-wins). Each dir is
-  * scanned fail-soft, so one unreadable plugin dir never aborts discovery. */
+  /** Extra directories to scan (e.g. plugin `commands/` dirs). Commands found
+   * here use the `"plugin"` source and are LOWEST priority — a project/user
+   * command with the same name wins (first-definition-wins). Each dir is
+   * scanned fail-soft, so one unreadable plugin dir never aborts discovery. */
   extraDirs?: string[];
- /** Names that are reserved by built-in TUI commands and cannot be
- * overridden by custom files. Files matching a reserved name are
- * skipped (with a warning surfaced via `loadWarnings`). Defaults to
- * the empty set — the TUI populates this. */
+  /** Names that are reserved by built-in TUI commands and cannot be
+   * overridden by custom files. Files matching a reserved name are
+   * skipped (with a warning surfaced via `loadWarnings`). Defaults to
+   * the empty set — the TUI populates this. */
   reservedNames?: ReadonlySet<string>;
 }
 
@@ -59,8 +60,8 @@ function defaultBuiltinCommandsDir(): string {
 
 interface DiscoverSlashCommandsResult {
   commands: SlashCommand[];
- /** Non-fatal issues encountered during discovery (bad name, reserved
- * collision, unreadable file). Hosts may surface these once. */
+  /** Non-fatal issues encountered during discovery (bad name, reserved
+   * collision, unreadable file). Hosts may surface these once. */
   warnings: string[];
 }
 
@@ -88,7 +89,7 @@ export function parseSlashCommandMd(text: string): SlashCommandFrontmatter {
   for (const raw of fmLines) {
     const line = raw.replace(/\s+$/, "");
     if (line.length === 0) continue;
- // Continuation lines (indented) — list items under the current key.
+    // Continuation lines (indented) — list items under the current key.
     if (/^\s/.test(line) && currentKey) {
       const trimmed = line.trim();
       if (currentKey === "allowed-tools") {
@@ -109,7 +110,7 @@ export function parseSlashCommandMd(text: string): SlashCommandFrontmatter {
     else if (key === "argument-hint") out.argumentHint = stripQuotes(value);
     else if (key === "model") out.model = stripQuotes(value);
     else if (key === "allowed-tools") {
- // Flow list `[a, b, c]`, comma/space-separated bare string, or single value.
+      // Flow list `[a, b, c]`, comma/space-separated bare string, or single value.
       const flow = value.match(/^\[(.*)\]$/);
       if (flow) {
         out.allowedTools = flow[1]!
@@ -117,7 +118,7 @@ export function parseSlashCommandMd(text: string): SlashCommandFrontmatter {
           .map((s) => stripQuotes(s.trim()))
           .filter((s) => s.length > 0);
       } else if (/[,\s]/.test(value)) {
- // comma- or space-separated string
+        // comma- or space-separated string
         out.allowedTools = value
           .split(/[,\s]+/)
           .map((s) => stripQuotes(s))
@@ -150,7 +151,7 @@ export function isValidCommandName(name: string): boolean {
 async function scanDirForCommands(
   dir: string,
   source: SlashCommandSource,
-  reserved: ReadonlySet<string>
+  reserved: ReadonlySet<string>,
 ): Promise<{ commands: SlashCommand[]; warnings: string[] }> {
   const commands: SlashCommand[] = [];
   const warnings: string[] = [];
@@ -165,28 +166,24 @@ async function scanDirForCommands(
     if (entry.startsWith(".")) continue;
     if (!entry.endsWith(".md")) continue;
     const filePath = join(dir, entry);
-    let st;
+    let st: Awaited<ReturnType<typeof stat>>;
     try {
       st = await stat(filePath);
     } catch {
       continue;
     }
     if (!st.isFile()) continue;
- // Validate the RAW filename (before lowercasing). filenames must
- // lowercase command names; a file named `Review.md` would otherwise
- // silently become `/review`, which is surprising. Reject mixed case.
+    // Validate the RAW filename (before lowercasing). filenames must
+    // lowercase command names; a file named `Review.md` would otherwise
+    // silently become `/review`, which is surprising. Reject mixed case.
     const rawName = basename(entry, ".md");
     if (!isValidCommandName(rawName)) {
-      warnings.push(
-        `Skipping "${entry}": command name must be lowercase and match /^[a-z0-9][a-z0-9_-]{0,63}$/`
-      );
+      warnings.push(`Skipping "${entry}": command name must be lowercase and match /^[a-z0-9][a-z0-9_-]{0,63}$/`);
       continue;
     }
     const name = rawName.toLowerCase();
     if (reserved.has(name)) {
-      warnings.push(
-        `Skipping "${entry}": name "${name}" is reserved by a built-in command.`
-      );
+      warnings.push(`Skipping "${entry}": name "${name}" is reserved by a built-in command.`);
       continue;
     }
     let text: string;
@@ -216,10 +213,7 @@ async function scanDirForCommands(
  * Project commands win on name collisions (first-definition-wins, same as
  * skills). The `reservedNames` set blocks custom files from shadowing
  * built-in TUI commands. */
-export async function discoverSlashCommands(
-  cwd: string,
-  opts: DiscoverSlashCommandsOptions = {}
-): Promise<DiscoverSlashCommandsResult> {
+export async function discoverSlashCommands(cwd: string, opts: DiscoverSlashCommandsOptions = {}): Promise<DiscoverSlashCommandsResult> {
   const projectDir = opts.projectDir ?? join(cwd, ".codepilot", "commands");
   const userDir = opts.userDir ?? join(homedir(), ".codepilot", "commands");
   const reserved = opts.reservedNames ?? new Set<string>();
@@ -233,7 +227,7 @@ export async function discoverSlashCommands(
     collected.push(c);
   };
 
-  const projectTrusted = opts.trusted ?? (await resolveProjectTrust({ cwd, store: openTrustStore() }));
+  const projectTrusted = opts.trusted ?? projectTrust(cwd).trusted;
   if (projectTrusted) {
     const project = await scanDirForCommands(projectDir, "project", reserved);
     for (const c of project.commands) add(c);
@@ -243,9 +237,9 @@ export async function discoverSlashCommands(
   for (const c of user.commands) add(c);
   warnings.push(...user.warnings);
 
- // Plugin command dirs: lowest priority (project/user already claimed their
- // names via first-definition-wins). Each dir is scanned fail-soft inside
- // scanDirForCommands, so one unreadable plugin dir never aborts discovery.
+  // Plugin command dirs: lowest priority (project/user already claimed their
+  // names via first-definition-wins). Each dir is scanned fail-soft inside
+  // scanDirForCommands, so one unreadable plugin dir never aborts discovery.
   for (const dir of opts.extraDirs ?? []) {
     const plugin = await scanDirForCommands(dir, "plugin", reserved);
     for (const c of plugin.commands) add(c);
@@ -259,7 +253,7 @@ export async function discoverSlashCommands(
     warnings.push(...builtin.warnings);
   }
 
- // Stable order: by source priority (project first), then alphabetically.
+  // Stable order: by source priority (project first), then alphabetically.
   const priority: Record<SlashCommandSource, number> = {
     project: 0,
     user: 1,
@@ -275,7 +269,6 @@ export async function discoverSlashCommands(
   return { commands: collected, warnings };
 }
 
-
 interface SlashCommandToolGrant {
   name: string;
   path: string;
@@ -285,14 +278,15 @@ interface SlashCommandToolGrant {
 /** Read project commands' declared turn-scoped tool grants without loading
  * them into the command surface. The trust approval UI uses this to show the
  * exact privilege a grant would enable. */
-export async function projectCommandToolGrants(
-  cwd: string,
-  projectDir = join(cwd, ".codepilot", "commands"),
-): Promise<SlashCommandToolGrant[]> {
+export async function projectCommandToolGrants(cwd: string, projectDir = join(cwd, ".codepilot", "commands")): Promise<SlashCommandToolGrant[]> {
   const { commands } = await scanDirForCommands(projectDir, "project", new Set());
   return commands
     .filter((c) => c.allowedTools !== undefined && c.allowedTools.length > 0)
-    .map((c) => ({ name: c.name, path: c.path, allowedTools: c.allowedTools! }));
+    .map((c) => ({
+      name: c.name,
+      path: c.path,
+      allowedTools: c.allowedTools!,
+    }));
 }
 
 // ---------------------------------------------------------------------------
@@ -300,10 +294,7 @@ export async function projectCommandToolGrants(
 // ---------------------------------------------------------------------------
 
 /** Find a command by exact name (case-insensitive). */
-export function findSlashCommand(
-  commands: readonly SlashCommand[],
-  name: string
-): SlashCommand | null {
+export function findSlashCommand(commands: readonly SlashCommand[], name: string): SlashCommand | null {
   const lower = name.toLowerCase();
   for (const c of commands) {
     if (c.name === lower) return c;
@@ -330,10 +321,7 @@ export function commandHelpLine(c: SlashCommand): string {
  * `$1`, `$2`, … and `$$`. Unknown `$<word>` is left untouched. Positional args
  * split on whitespace (1-indexed); `$ARGUMENTS` is the raw trimmed string.
  */
-export function renderCommandPrompt(
-  command: SlashCommand,
-  args: string
-): string {
+export function renderCommandPrompt(command: SlashCommand, args: string): string {
   const trimmed = args.trim();
   return interpolateTemplate(command.body, trimmed, splitShellWords(trimmed));
 }
@@ -402,19 +390,19 @@ export function splitShellWords(input: string): string[] {
  * \`{1:-default}\` positional-or-default, \`{@:-default}\` all-args-or-default,
  * \`{@:N}\` arguments from position N, \`{@:N:L}\` L arguments from position N. */
 function renderBraceExpr(expr: string, args: string, words: string[]): string | null {
- // {N:-default} — one positional argument, or the default when absent
+  // {N:-default} — one positional argument, or the default when absent
   let m = /^(\d+):-(.*)$/.exec(expr);
   if (m) {
     const idx = parseInt(m[1]!, 10);
     const w = idx === 0 ? args : words[idx - 1];
     return w !== undefined && w !== "" ? (idx === 0 ? args : w) : m[2]!;
   }
- // {@:-default} — all arguments, or the default when none
+  // {@:-default} — all arguments, or the default when none
   m = /^@:-(.*)$/.exec(expr);
   if (m) {
     return args.length > 0 ? args : m[1]!;
   }
- // {@:N} / {@:N:L} — slice of the positional words, 1-based
+  // {@:N} / {@:N:L} — slice of the positional words, 1-based
   m = /^@:(\d+)(?::(\d+))?$/.exec(expr);
   if (m) {
     const start = Math.max(0, parseInt(m[1]!, 10) - 1);
@@ -422,7 +410,7 @@ function renderBraceExpr(expr: string, args: string, words: string[]): string | 
     const slice = len !== undefined ? words.slice(start, start + len) : words.slice(start);
     return slice.join(" ");
   }
- // plain {N} — same as $N, convenience symmetry
+  // plain {N} — same as $N, convenience symmetry
   m = /^(\d+)$/.exec(expr);
   if (m) {
     const idx = parseInt(m[1]!, 10);
@@ -433,12 +421,8 @@ function renderBraceExpr(expr: string, args: string, words: string[]): string | 
 }
 
 /** Lower-level interpolator exposed for testing. */
-export function interpolateTemplate(
-  template: string,
-  args: string,
-  words: string[]
-): string {
- // Single pass. We scan for `$` and decide based on the following char.
+export function interpolateTemplate(template: string, args: string, words: string[]): string {
+  // Single pass. We scan for `$` and decide based on the following char.
   let out = "";
   for (let i = 0; i < template.length; i++) {
     const ch = template[i]!;
@@ -447,26 +431,26 @@ export function interpolateTemplate(
       continue;
     }
     const next = template[i + 1];
- // $$ → literal $
+    // $$ → literal $
     if (next === "$") {
       out += "$";
       i++;
       continue;
     }
- // $ARGUMENTS (case-insensitive, word boundary)
+    // $ARGUMENTS (case-insensitive, word boundary)
     if (next && /[Aa]/.test(next) && template.slice(i + 1).match(/^ARGUMENTS\b/i)) {
       out += args;
       i += "ARGUMENTS".length;
       continue;
     }
- // $@ — all arguments joined with spaces (same as $ARGUMENTS for the
- // whitespace-split word model: joining reproduces the trimmed string).
+    // $@ — all arguments joined with spaces (same as $ARGUMENTS for the
+    // whitespace-split word model: joining reproduces the trimmed string).
     if (next === "@") {
       out += args;
       i++;
       continue;
     }
- // ${…} forms: positional/default/slice substitution.
+    // ${…} forms: positional/default/slice substitution.
     if (next === "{") {
       const close = template.indexOf("}", i + 2);
       if (close !== -1) {
@@ -482,7 +466,7 @@ export function interpolateTemplate(
       out += "$";
       continue;
     }
- // $<digits> → positional word (1-indexed). `$0` is the whole arg string.
+    // $<digits> → positional word (1-indexed). `$0` is the whole arg string.
     if (next && /[0-9]/.test(next)) {
       let j = i + 1;
       let numStr = "";
@@ -500,7 +484,7 @@ export function interpolateTemplate(
       i = j - 1;
       continue;
     }
- // Unknown $ sequence — leave as-is.
+    // Unknown $ sequence — leave as-is.
     out += "$";
   }
   return out;
@@ -514,9 +498,9 @@ export function interpolateTemplate(
 function firstParagraph(body: string): string {
   const trimmed = body.trim();
   if (trimmed.length === 0) return "";
- // First paragraph = up to the first blank line.
+  // First paragraph = up to the first blank line.
   const para = trimmed.split(/\n\s*\n/)[0] ?? trimmed;
- // Collapse internal newlines + whitespace for a single-line summary.
+  // Collapse internal newlines + whitespace for a single-line summary.
   return para.replace(/\s+/g, " ").trim().slice(0, 120);
 }
 
@@ -566,10 +550,7 @@ type ResolveResult =
  * unknown `/name` → not-found; found → render the prompt; expects-args-but-none
  * → `no-args` with a usage hint. Custom commands only (built-ins handled by caller).
  */
-export function resolveSlashCommand(
-  input: string,
-  commands: readonly SlashCommand[]
-): ResolveResult {
+export function resolveSlashCommand(input: string, commands: readonly SlashCommand[]): ResolveResult {
   const trimmed = input.trim();
   if (!trimmed.startsWith("/")) return { ok: false, reason: "not-a-command" };
   const parts = trimmed.slice(1).split(/\s+/);
@@ -577,7 +558,7 @@ export function resolveSlashCommand(
   const args = parts.slice(1).join(" ").trim();
   const command = findSlashCommand(commands, name);
   if (!command) return { ok: false, reason: "not-found", name };
- // If the command advertises an argument hint and no args were given, hint.
+  // If the command advertises an argument hint and no args were given, hint.
   if (command.argumentHint && args.length === 0) {
     return {
       ok: false,

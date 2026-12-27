@@ -5,7 +5,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { assertPathAllowed } from "@codepilot/sandbox/pathEnforcement.js";
+import { assertPathAllowed } from "../src/pathEnforcement.js";
 import type { ResolvedSandbox } from "@codepilot/contracts/sandbox.js";
 
 function policy(mode: "read-only" | "workspace-write", writableRoots: string[] = []): ResolvedSandbox {
@@ -22,9 +22,7 @@ describe("sandbox refusal message contract", () => {
     const npmrc = join(homedir(), ".npmrc");
     const r = assertPathAllowed(npmrc, "read", policy("workspace-write", ["/home/x/proj"]), "/home/x/proj");
     expect(r.ok).toBe(false);
-    expect(r.reason).toBe(
-      `sandbox: reading ${npmrc} is blocked (sensitive path). Ask the user to provide the needed information directly.`,
-    );
+    expect(r.reason).toBe(`sandbox: reading ${npmrc} is blocked (sensitive path). Ask the user to provide the needed information directly.`);
   });
 
   it("read-only write refusal is verbatim UI-matchable", () => {

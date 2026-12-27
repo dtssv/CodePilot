@@ -7,14 +7,9 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  compact,
-  composeSummaryPrompt,
-  mergeCompactInstructions,
-  SUMMARY_SYSTEM_PROMPT,
-} from "@codepilot/context/compaction.js";
+import { compact, composeSummaryPrompt, mergeCompactInstructions, SUMMARY_SYSTEM_PROMPT } from "@codepilot/context/compaction.js";
 import { extractCompactInstructions } from "@codepilot/memory/memory.js";
-import { interpretDecision } from "@codepilot/hooks/hooks-handlers.js";
+import { interpretDecision } from "@codepilot/hooks/hooksHandlers.js";
 import { HookEngine } from "@codepilot/hooks/hooks.js";
 import { writeHookScript } from "./helpers/hookScript.js";
 import type { Event, ToolResultBlock } from "../src/types.js";
@@ -27,20 +22,34 @@ function makeEvents(): Event[] {
       type: "message",
       id: `m${i}`,
       role: "user",
-      content: [{ type: "text", text: "user prompt " + i + " ".repeat(200) }],
+      content: [{ type: "text", text: `user prompt ${i}${" ".repeat(200)}` }],
     });
     events.push({
       type: "message",
       id: `a${i}`,
       role: "assistant",
       content: [
-        { type: "text", text: "thinking " + "x".repeat(150) },
-        { type: "tool_use", id: `tc${i}`, name: "bash", input: { command: "ls" } },
+        { type: "text", text: `thinking ${"x".repeat(150)}` },
+        {
+          type: "tool_use",
+          id: `tc${i}`,
+          name: "bash",
+          input: { command: "ls" },
+        },
       ],
     });
     const big = "result line\n".repeat(800);
-    const r: ToolResultBlock = { type: "tool_result", toolCallId: `tc${i}`, content: big };
-    events.push({ type: "tool_result", toolCallId: `tc${i}`, name: "bash", content: big });
+    const r: ToolResultBlock = {
+      type: "tool_result",
+      toolCallId: `tc${i}`,
+      content: big,
+    };
+    events.push({
+      type: "tool_result",
+      toolCallId: `tc${i}`,
+      name: "bash",
+      content: big,
+    });
     void r;
   }
   return events;
@@ -68,7 +77,11 @@ describe("mergeCompactInstructions", () => {
   });
 
   it("orders project → focus → hook", () => {
-    const out = mergeCompactInstructions({ project: "P", focus: "F", hook: "H" });
+    const out = mergeCompactInstructions({
+      project: "P",
+      focus: "F",
+      hook: "H",
+    });
     expect(out).toBe("P\n\nF\n\nH");
   });
 
@@ -85,18 +98,8 @@ describe("mergeCompactInstructions", () => {
 
 describe("extractCompactInstructions (project memory section)", () => {
   it("pulls a ## Compact Instructions section body", () => {
-    const raw = [
-      "# Project",
-      "",
-      "## Rules",
-      "- be nice",
-      "",
-      "## Compact Instructions",
-      "Always keep the failing test names and the repro steps.",
-    ].join("\n");
-    expect(extractCompactInstructions(raw)).toBe(
-      "Always keep the failing test names and the repro steps.",
-    );
+    const raw = ["# Project", "", "## Rules", "- be nice", "", "## Compact Instructions", "Always keep the failing test names and the repro steps."].join("\n");
+    expect(extractCompactInstructions(raw)).toBe("Always keep the failing test names and the repro steps.");
   });
 
   it("matches case-insensitively and alternate titles", () => {
@@ -130,7 +133,9 @@ describe("interpretDecision (PreCompact additionalInstructions)", () => {
   it("parses additionalInstructions from hook stdout JSON", () => {
     const d = interpretDecision({
       code: 0,
-      stdout: JSON.stringify({ additionalInstructions: "preserve the deploy steps" }),
+      stdout: JSON.stringify({
+        additionalInstructions: "preserve the deploy steps",
+      }),
       stderr: "",
       timedOut: false,
     });
@@ -148,7 +153,12 @@ describe("interpretDecision (PreCompact additionalInstructions)", () => {
   });
 
   it("is undefined when the hook returns none", () => {
-    const d = interpretDecision({ code: 0, stdout: "{}", stderr: "", timedOut: false });
+    const d = interpretDecision({
+      code: 0,
+      stdout: "{}",
+      stderr: "",
+      timedOut: false,
+    });
     expect(d.additionalInstructions).toBeUndefined();
   });
 });
@@ -158,11 +168,7 @@ describe("runPreCompact collects a hook's additionalInstructions", () => {
     const dir = mkdtempSync(join(tmpdir(), "precompact-"));
     try {
       // Echo back the custom_instructions it received AND emit its own extra.
-      const script = writeHookScript(
-        dir,
-        "pre.sh",
-        '#!/bin/sh\ncat >/dev/null\necho \'{"additionalInstructions":"keep the deploy runbook"}\'\n',
-      ).command;
+      const script = writeHookScript(dir, "pre.sh", '#!/bin/sh\ncat >/dev/null\necho \'{"additionalInstructions":"keep the deploy runbook"}\'\n').command;
       const h = new HookEngine({ PreCompact: [{ matcher: "*", command: script }] }, dir);
       h.setTrustFile(join(dir, "hook_trust.json"));
       await h.approveHook(script);
@@ -190,24 +196,28 @@ describe("runPreCompact collects a hook's additionalInstructions", () => {
 
 describe("compact() threads extraInstructions into the summariser prompt", () => {
   /** A fake summariser that records the request shape it was called with. */
-  function capturingSummariser(capture: {
-    systemPrompt?: string;
-    userText?: string;
-  }): ChatProvider {
+  function capturingSummariser(capture: { systemPrompt?: string; userText?: string }): ChatProvider {
     return {
       name: "fake",
       defaultModel: "m",
       smallModel: "s",
       async *stream(req: {
         systemPrompt?: string;
-        messages?: Array<{ role: string; content: Array<{ type: string; text?: string }> | string }>;
+        messages?: Array<{
+          role: string;
+          content: Array<{ type: string; text?: string }> | string;
+        }>;
       }) {
         capture.systemPrompt = req.systemPrompt;
         const last = req.messages?.[req.messages.length - 1];
         if (last && typeof last.content !== "string") {
           capture.userText = last.content.map((b) => b.text ?? "").join("\n");
         }
-        yield { kind: "text_delta", messageId: "m", text: "tiny handoff summary" };
+        yield {
+          kind: "text_delta",
+          messageId: "m",
+          text: "tiny handoff summary",
+        };
         yield { kind: "done", finishReason: "stop" };
       },
     } as unknown as ChatProvider;

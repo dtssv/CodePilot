@@ -18,7 +18,12 @@ import {
 
 describe("parseChord grammar", () => {
   it("parses modifiers and named keys", () => {
-    expect(parseChord("ctrl+c")).toEqual({ ctrl: true, shift: false, alt: false, key: "c" });
+    expect(parseChord("ctrl+c")).toEqual({
+      ctrl: true,
+      shift: false,
+      alt: false,
+      key: "c",
+    });
     expect(parseChord("shift+enter")?.key).toBe("enter");
     expect(parseChord("ctrl+shift+tab")?.shift).toBe(true);
     expect(parseChord("escape")).not.toBeNull();

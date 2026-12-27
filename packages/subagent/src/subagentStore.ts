@@ -47,7 +47,13 @@ export class SubagentStore {
   private async enqueue<T>(sessionId: string, write: () => Promise<T>): Promise<T> {
     const prior = this.queues.get(sessionId) ?? Promise.resolve();
     const next = prior.then(write);
-    this.queues.set(sessionId, next.then(() => undefined, () => undefined));
+    this.queues.set(
+      sessionId,
+      next.then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
     return await next;
   }
 
@@ -56,7 +62,7 @@ export class SubagentStore {
     await mkdir(dirname(file), { recursive: true });
     const fh = await open(file, mode, 0o600);
     try {
-      const body = lines.length === 0 ? "" : lines.join("\n") + "\n";
+      const body = lines.length === 0 ? "" : `${lines.join("\n")}\n`;
       if (mode === "a") await fh.appendFile(body, "utf-8");
       else await fh.writeFile(body, "utf-8");
       await fh.sync();
@@ -74,9 +80,7 @@ export class SubagentStore {
    * the execution gate instead of continuing without recovery evidence. */
   async append(sessionId: string, event: Event): Promise<void> {
     if (!isReplayable(event)) return;
-    await this.enqueue(sessionId, () =>
-      this.writeLines(sessionId, [JSON.stringify(event)], "a"),
-    );
+    await this.enqueue(sessionId, () => this.writeLines(sessionId, [JSON.stringify(event)], "a"));
   }
 
   /** Append many events in order as one serialized write. */
@@ -89,7 +93,6 @@ export class SubagentStore {
   /** Replace the file with exactly these events (used when an adopted attempt
    * supersedes earlier discarded attempts). */
   async replace(sessionId: string, events: Event[]): Promise<void> {
-    const file = this.pathFor(sessionId);
     const lines = events.filter(isReplayable).map((e) => JSON.stringify(e));
     await this.enqueue(sessionId, () => this.writeLines(sessionId, lines, "w"));
   }
@@ -156,11 +159,13 @@ interface SubagentMeta {
   /** The git worktree this sub-agent ran in, so a continue can re-attach to the
    * same checkout (or re-create from the same branch) instead of branching from
    * a fresh HEAD. */
-  worktree?: {
-    path: string;
-    branch: string;
-    baseRef: string;
-    baseSha?: string;
-    repoRoot: string;
-  };
+  worktree?:
+    | {
+        path: string;
+        branch: string;
+        baseRef: string;
+        baseSha?: string | undefined;
+        repoRoot: string;
+      }
+    | undefined;
 }

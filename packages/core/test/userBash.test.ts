@@ -1,7 +1,7 @@
 // userBash: execution capture, output capping, event persistence semantics.
 
 import { describe, expect, it } from "vitest";
-import { abortUserBash, execUserBash, flushUserBashDeferral, sessionRunUserBash } from "../src/session/userBash.js";
+import { abortUserBash, execUserBash, flushUserBashDeferral, sessionRunUserBash } from "@codepilot/session/userBash.js";
 import type { Event } from "../src/types.js";
 
 describe("execUserBash", () => {
@@ -23,10 +23,7 @@ describe("execUserBash", () => {
   });
 
   it("truncates oversized output keeping the newest bytes", async () => {
-    const r = await execUserBash(
-      "node -e \"console.log('x'.repeat(120*1024)); console.log('TAIL-MARKER')\"",
-      process.cwd(),
-    );
+    const r = await execUserBash("node -e \"console.log('x'.repeat(120*1024)); console.log('TAIL-MARKER')\"", process.cwd());
     expect(r.truncated).toBe(true);
     expect(r.output).toContain("TAIL-MARKER");
     expect(r.output.length).toBeLessThan(120 * 1024);
@@ -41,9 +38,16 @@ describe("sessionRunUserBash", () => {
       cwd: process.cwd(),
       config: {},
       events: [] as Event[],
+      appendEvent: (e: Event) => {
+        host.events.push(e);
+      },
       turns: { isBusy: () => false },
-      persistEvent: async (e: Event) => { persisted.push(e); },
-      notify: (e: Event) => { notified.push(e); },
+      persistEvent: async (e: Event) => {
+        persisted.push(e);
+      },
+      notify: (e: Event) => {
+        notified.push(e);
+      },
     };
     const ev = await sessionRunUserBash(host, "echo roundtrip");
     expect(persisted).toHaveLength(1);
@@ -64,11 +68,16 @@ describe("sessionRunUserBash", () => {
       cwd: process.cwd(),
       config: {},
       events: [] as Event[],
+      appendEvent: (e: Event) => {
+        host.events.push(e);
+      },
       turns: { isBusy: () => false },
       persistEvent: async () => {},
       notify: () => {},
     };
-    const ev = await sessionRunUserBash(host, "true", { excludeFromContext: true });
+    const ev = await sessionRunUserBash(host, "true", {
+      excludeFromContext: true,
+    });
     if (ev.type === "user_bash") expect(ev.excludeFromContext).toBe(true);
   });
 });
@@ -81,9 +90,16 @@ describe("sessionRunUserBash deferral", () => {
       cwd: process.cwd(),
       config: {},
       events: [] as Event[],
+      appendEvent: (e: Event) => {
+        host.events.push(e);
+      },
       turns: { isBusy: () => true },
-      persistEvent: async (e: Event) => { persisted.push(e); },
-      notify: (e: Event) => { notified.push(e); },
+      persistEvent: async (e: Event) => {
+        persisted.push(e);
+      },
+      notify: (e: Event) => {
+        notified.push(e);
+      },
     };
     return { host, persisted, notified };
   }
@@ -134,6 +150,9 @@ describe("abortUserBash", () => {
       cwd: process.cwd(),
       config: {},
       events: [] as Event[],
+      appendEvent: (e: Event) => {
+        host.events.push(e);
+      },
       turns: { isBusy: () => false },
       persistEvent: async () => {},
       notify: () => {},
@@ -160,8 +179,13 @@ describe("deferral self-flush", () => {
       cwd: process.cwd(),
       config: {},
       events: [] as Event[],
+      appendEvent: (e: Event) => {
+        host.events.push(e);
+      },
       turns: { isBusy: () => true },
-      persistEvent: async (e: Event) => { persisted.push(e); },
+      persistEvent: async (e: Event) => {
+        persisted.push(e);
+      },
       notify: () => {},
       subscribe: (listener: (e: Event) => void) => {
         listeners.push(listener);

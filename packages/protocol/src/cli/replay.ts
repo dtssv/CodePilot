@@ -25,7 +25,7 @@ function parseJsonlEvents(text: string): Event[] {
   const events: Event[] = [];
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
-    const parsed = JSON.parse(line) as Event | { type?: string };
+    const parsed = JSON.parse(line) as Event | { type?: string | undefined };
     if (parsed.type === "format") continue;
     events.push(parsed as Event);
   }
@@ -64,19 +64,19 @@ interface ReplayRunSummary {
   scriptExhausted: boolean;
   events: number;
   finalText: string;
-  requestInspections?: ProviderRequestInspection[];
-  requestExport?: ProviderRequestExport;
+  requestInspections?: ProviderRequestInspection[] | undefined;
+  requestExport?: ProviderRequestExport | undefined;
 }
 
 export async function runKeylessReplay(args: {
   events: readonly Event[];
   cwd: string;
-  sidecar?: ReplaySidecar;
-  model?: string;
-  toolMode?: "live" | "fixture";
-  inspectRequests?: boolean;
-  includeRequestWire?: boolean;
-  reconstructAnthropicCache?: boolean;
+  sidecar?: ReplaySidecar | undefined;
+  model?: string | undefined;
+  toolMode?: "live" | "fixture" | undefined;
+  inspectRequests?: boolean | undefined;
+  includeRequestWire?: boolean | undefined;
+  reconstructAnthropicCache?: boolean | undefined;
 }): Promise<ReplayRunSummary> {
   const script = applyReplayOverrides(deriveReplayScript(args.events), args.sidecar);
   const provider = new ScriptedReplayProvider(script, { model: args.model });
@@ -85,9 +85,7 @@ export async function runKeylessReplay(args: {
     config: { permissionMode: "yolo" },
     provider,
     pluginRuntimes: false,
-    ...(args.toolMode !== "live"
-      ? { toolResultReplay: deriveToolResultReplayFixture(args.events) }
-      : {}),
+    ...(args.toolMode !== "live" ? { toolResultReplay: deriveToolResultReplayFixture(args.events) } : {}),
   });
   try {
     await session.turns.prompt(firstUserPrompt(args.events));
@@ -106,10 +104,14 @@ export async function runKeylessReplay(args: {
       events: events.length,
       finalText: extractFinalAssistantText(events),
       ...(args.inspectRequests === true
-        ? { requestInspections: inspectProviderRequests(provider.calls, requestInspectionArgs) }
+        ? {
+            requestInspections: inspectProviderRequests(provider.calls, requestInspectionArgs),
+          }
         : {}),
       ...(args.includeRequestWire === true
-        ? { requestExport: buildProviderRequestExport(provider.calls, requestInspectionArgs) }
+        ? {
+            requestExport: buildProviderRequestExport(provider.calls, requestInspectionArgs),
+          }
         : {}),
     };
   } finally {
@@ -128,16 +130,16 @@ interface OfflineRequestInspectionSummary {
 
 async function runOfflineRequestInspection(args: {
   events: readonly Event[];
-  cwd?: string;
-  artifactStoreDir?: string;
-  inspectRequests?: boolean;
-  includeRequestWire?: boolean;
-  reconstructAnthropicCache?: boolean;
+  cwd?: string | undefined;
+  artifactStoreDir?: string | undefined;
+  inspectRequests?: boolean | undefined;
+  includeRequestWire?: boolean | undefined;
+  reconstructAnthropicCache?: boolean | undefined;
 }): Promise<{
   reconstruction: Awaited<ReturnType<typeof reconstructProviderRequestsOffline>>;
   summary: OfflineRequestInspectionSummary;
-  inspections?: ProviderRequestInspection[];
-  export?: unknown;
+  inspections?: ProviderRequestInspection[] | undefined;
+  export?: unknown | undefined;
 }> {
   const reconstruction = await reconstructProviderRequestsOffline(args.events, {
     ...(args.cwd ? { cwd: args.cwd } : {}),
@@ -154,7 +156,9 @@ async function runOfflineRequestInspection(args: {
           originalFingerprints: [fingerprints[request.callIndex]],
           originalInputManifests: manifests[request.callIndex] ? [manifests[request.callIndex]!] : [],
           ...(args.reconstructAnthropicCache === true
-            ? { anthropicCache: anthropicCachePlacementConfigFromProviderConfig(request.providerConfig) }
+            ? {
+                anthropicCache: anthropicCachePlacementConfigFromProviderConfig(request.providerConfig),
+              }
             : {}),
         })[0]
       : undefined;
@@ -200,7 +204,9 @@ async function runOfflineRequestInspection(args: {
 export async function cmdReplay(positional: string[], flags: Record<string, string | boolean>): Promise<number> {
   const input = positional[0];
   if (!input) {
-    process.stderr.write("usage: codepilot replay <session-id|file.jsonl> [--out script.json] [--execute --cwd DIR] [--tool-mode fixture|live] [--sidecar file] [--inspect-requests] [--requests-out file] [--anthropic-cache] [--artifact-store dir]\n");
+    process.stderr.write(
+      "usage: codepilot replay <session-id|file.jsonl> [--out script.json] [--execute --cwd DIR] [--tool-mode fixture|live] [--sidecar file] [--inspect-requests] [--requests-out file] [--anthropic-cache] [--artifact-store dir]\n",
+    );
     return 2;
   }
   const wantsRequestInspection = flags["inspect-requests"] === true || typeof flags["requests-out"] === "string";
@@ -210,9 +216,7 @@ export async function cmdReplay(positional: string[], flags: Record<string, stri
 
   if (wantsRequestInspection && flags.execute !== true) {
     const cwd = typeof flags.cwd === "string" && flags.cwd ? resolve(flags.cwd) : undefined;
-    const artifactStoreDir = typeof flags["artifact-store"] === "string" && flags["artifact-store"]
-      ? resolve(flags["artifact-store"] as string)
-      : undefined;
+    const artifactStoreDir = typeof flags["artifact-store"] === "string" && flags["artifact-store"] ? resolve(flags["artifact-store"] as string) : undefined;
     const offline = await runOfflineRequestInspection({
       events,
       ...(cwd ? { cwd } : {}),
@@ -222,13 +226,19 @@ export async function cmdReplay(positional: string[], flags: Record<string, stri
       reconstructAnthropicCache: flags["anthropic-cache"] === true,
     });
     if (typeof flags["requests-out"] === "string") {
-      await writeFile(resolve(flags["requests-out"]), JSON.stringify(offline.export, null, 2) + "\n", "utf8");
+      await writeFile(resolve(flags["requests-out"]), `${JSON.stringify(offline.export, null, 2)}\n`, "utf8");
     }
-    process.stdout.write(JSON.stringify({
-      mode: "offline-request-reconstruction",
-      ...offline.summary,
-      ...(offline.inspections ? { requestInspections: offline.inspections } : {}),
-    }, null, 2) + "\n");
+    process.stdout.write(
+      `${JSON.stringify(
+        {
+          mode: "offline-request-reconstruction",
+          ...offline.summary,
+          ...(offline.inspections ? { requestInspections: offline.inspections } : {}),
+        },
+        null,
+        2,
+      )}\n`,
+    );
     return 0;
   }
 
@@ -252,14 +262,14 @@ export async function cmdReplay(positional: string[], flags: Record<string, stri
     });
     if (typeof flags["requests-out"] === "string") {
       if (!summary.requestExport) throw new Error("request wire export was not captured");
-      await writeFile(resolve(flags["requests-out"]), JSON.stringify(summary.requestExport, null, 2) + "\n", "utf8");
+      await writeFile(resolve(flags["requests-out"]), `${JSON.stringify(summary.requestExport, null, 2)}\n`, "utf8");
     }
     const { requestExport: _requestExport, ...stdoutSummary } = summary;
-    process.stdout.write(JSON.stringify(stdoutSummary, null, 2) + "\n");
+    process.stdout.write(`${JSON.stringify(stdoutSummary, null, 2)}\n`);
     return 0;
   }
 
-  const text = JSON.stringify(script, null, 2) + "\n";
+  const text = `${JSON.stringify(script, null, 2)}\n`;
   if (typeof flags.out === "string") {
     await writeFile(resolve(flags.out), text, "utf8");
   } else {

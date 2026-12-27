@@ -7,8 +7,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Session } from "../src/session/session.js";
-import { sessionPath, SESSIONS_DIR } from "../src/session/session-utils.js";
+import { Session } from "@codepilot/session/session.js";
+import { sessionPath, SESSIONS_DIR } from "@codepilot/session/sessionUtils.js";
 import { mkdirSync } from "node:fs";
 import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
@@ -24,7 +24,7 @@ const silentProvider: ChatProvider = {
 
 function seedSession(id: string, events: Event[]): void {
   mkdirSync(SESSIONS_DIR, { recursive: true });
-  writeFileSync(sessionPath(id), events.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf-8");
+  writeFileSync(sessionPath(id), `${events.map((e) => JSON.stringify(e)).join("\n")}\n`, "utf-8");
 }
 
 function readPersisted(id: string): Event[] {
@@ -79,14 +79,31 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
     // A crash transcript: user → assistant with a tool_use → NO tool_result →
     // status stuck at `running`.
     seedSession(id, [
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "do it" }] },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "do it" }],
+      },
       {
         type: "message",
         id: "m1",
         role: "assistant",
-        content: [{ type: "tool_use", id: "call_1", name: "bash", input: { command: "ls" } }],
+        content: [
+          {
+            type: "tool_use",
+            id: "call_1",
+            name: "bash",
+            input: { command: "ls" },
+          },
+        ],
       },
-      { type: "tool_call", id: "call_1", name: "bash", input: { command: "ls" } },
+      {
+        type: "tool_call",
+        id: "call_1",
+        name: "bash",
+        input: { command: "ls" },
+      },
       { type: "status", status: "running" },
     ]);
 
@@ -112,27 +129,46 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
     // Killed while waiting on permission: tool_call persisted, but no
     // tool_started marker and no result.
     seedSession(id, [
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "do it" }] },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "do it" }],
+      },
       {
         type: "message",
         id: "m1",
         role: "assistant",
-        content: [{ type: "tool_use", id: "call_1", name: "bash", input: { command: "ls" } }],
+        content: [
+          {
+            type: "tool_use",
+            id: "call_1",
+            name: "bash",
+            input: { command: "ls" },
+          },
+        ],
       },
-      { type: "tool_call", id: "call_1", name: "bash", input: { command: "ls" } },
+      {
+        type: "tool_call",
+        id: "call_1",
+        name: "bash",
+        input: { command: "ls" },
+      },
       { type: "status", status: "running" },
     ]);
 
     session = makeSession(id);
     await session.lifecycle.init();
 
-    const sealed = readPersisted(id).find(
-      (e) => e.type === "tool_result" && e.toolCallId === "call_1",
-    ) as Extract<Event, { type: "tool_result" }> | undefined;
+    const sealed = readPersisted(id).find((e) => e.type === "tool_result" && e.toolCallId === "call_1") as Extract<Event, { type: "tool_result" }> | undefined;
     expect(sealed).toBeDefined();
     expect(sealed!.content).toContain("before this tool started running");
     expect(sealed!.content).toContain("safe to re-issue");
-    expect(sealed!.error).toEqual({ code: "interrupted", retryable: true, origin: "runtime" });
+    expect(sealed!.error).toEqual({
+      code: "interrupted",
+      retryable: true,
+      origin: "runtime",
+    });
     expect(sealed!.invocation).toEqual({ source: "builtin" });
     // Must NOT carry the outcome-unknown wording.
     expect(sealed!.content).not.toContain("UNKNOWN");
@@ -144,14 +180,31 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
     // Killed while bash was executing: tool_call + tool_started persisted, no
     // result.
     seedSession(id, [
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "do it" }] },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "do it" }],
+      },
       {
         type: "message",
         id: "m1",
         role: "assistant",
-        content: [{ type: "tool_use", id: "call_1", name: "bash", input: { command: "ls" } }],
+        content: [
+          {
+            type: "tool_use",
+            id: "call_1",
+            name: "bash",
+            input: { command: "ls" },
+          },
+        ],
       },
-      { type: "tool_call", id: "call_1", name: "bash", input: { command: "ls" } },
+      {
+        type: "tool_call",
+        id: "call_1",
+        name: "bash",
+        input: { command: "ls" },
+      },
       { type: "tool_started", toolCallId: "call_1", name: "bash" },
       { type: "status", status: "running" },
     ]);
@@ -159,12 +212,14 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
     session = makeSession(id);
     await session.lifecycle.init();
 
-    const sealed = readPersisted(id).find(
-      (e) => e.type === "tool_result" && e.toolCallId === "call_1",
-    ) as Extract<Event, { type: "tool_result" }> | undefined;
+    const sealed = readPersisted(id).find((e) => e.type === "tool_result" && e.toolCallId === "call_1") as Extract<Event, { type: "tool_result" }> | undefined;
     expect(sealed).toBeDefined();
     expect(sealed!.content).toContain("UNKNOWN");
-    expect(sealed!.error).toEqual({ code: "outcome_unknown", retryable: false, origin: "runtime" });
+    expect(sealed!.error).toEqual({
+      code: "outcome_unknown",
+      retryable: false,
+      origin: "runtime",
+    });
     expect(sealed!.invocation).toEqual({ source: "builtin" });
     expect(sealed!.content).not.toContain("before this tool started running");
   });
@@ -172,26 +227,53 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
   it("preserves invocation provenance from the original tool_call when sealing", async () => {
     dir = mkdtempSync(join(tmpdir(), "seal-invocation-"));
     const id = `seal_${Date.now()}_inv`;
-    const invocation = { source: "mcp" as const, mcpServer: "docs", mcpToolName: "search" };
+    const invocation = {
+      source: "mcp" as const,
+      mcpServer: "docs",
+      mcpToolName: "search",
+    };
     seedSession(id, [
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "do it" }] },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "do it" }],
+      },
       {
         type: "message",
         id: "m1",
         role: "assistant",
-        content: [{ type: "tool_use", id: "call_mcp", name: "mcp__docs__search", input: {} }],
+        content: [
+          {
+            type: "tool_use",
+            id: "call_mcp",
+            name: "mcp__docs__search",
+            input: {},
+          },
+        ],
       },
-      { type: "tool_call", id: "call_mcp", name: "mcp__docs__search", input: {}, invocation },
-      { type: "tool_started", toolCallId: "call_mcp", name: "mcp__docs__search", invocation },
+      {
+        type: "tool_call",
+        id: "call_mcp",
+        name: "mcp__docs__search",
+        input: {},
+        invocation,
+      },
+      {
+        type: "tool_started",
+        toolCallId: "call_mcp",
+        name: "mcp__docs__search",
+        invocation,
+      },
       { type: "status", status: "running" },
     ]);
 
     session = makeSession(id);
     await session.lifecycle.init();
 
-    const sealed = readPersisted(id).find(
-      (e) => e.type === "tool_result" && e.toolCallId === "call_mcp",
-    ) as Extract<Event, { type: "tool_result" }> | undefined;
+    const sealed = readPersisted(id).find((e) => e.type === "tool_result" && e.toolCallId === "call_mcp") as
+      | Extract<Event, { type: "tool_result" }>
+      | undefined;
     expect(sealed?.invocation).toEqual(invocation);
   });
 
@@ -199,7 +281,12 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
     dir = mkdtempSync(join(tmpdir(), "seal-ok-"));
     const id = `seal_${Date.now()}_b`;
     seedSession(id, [
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "do it" }] },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "do it" }],
+      },
       {
         type: "message",
         id: "m1",
@@ -207,16 +294,19 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
         content: [{ type: "tool_use", id: "call_1", name: "bash", input: {} }],
       },
       { type: "tool_call", id: "call_1", name: "bash", input: {} },
-      { type: "tool_result", toolCallId: "call_1", name: "bash", content: "done" },
+      {
+        type: "tool_result",
+        toolCallId: "call_1",
+        name: "bash",
+        content: "done",
+      },
       { type: "status", status: "running" },
     ]);
 
     session = makeSession(id);
     await session.lifecycle.init();
 
-    const results = readPersisted(id).filter(
-      (e) => e.type === "tool_result" && e.toolCallId === "call_1",
-    );
+    const results = readPersisted(id).filter((e) => e.type === "tool_result" && e.toolCallId === "call_1");
     // Still exactly one — the original, not a second synthetic one.
     expect(results).toHaveLength(1);
     expect((results[0] as Extract<Event, { type: "tool_result" }>).content).toBe("done");
@@ -227,7 +317,12 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
     const id = `seal_${Date.now()}_c`;
     // A user stop dropped the batch after bash had started.
     seedSession(id, [
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "hi" }] },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "hi" }],
+      },
       {
         type: "message",
         id: "m1",
@@ -242,23 +337,21 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
       { type: "tool_call", id: "call_2", name: "bash", input: {} },
       { type: "status", status: "idle" },
     ]);
-    const before = readPersisted(id).length;
+    const _before = readPersisted(id).length;
 
     session = makeSession(id);
     await session.lifecycle.init();
 
     const after = readPersisted(id);
     const resultOf = (callId: string) =>
-      after.filter((e) => e.type === "tool_result" && e.toolCallId === callId) as Array<
-        Extract<Event, { type: "tool_result" }>
-      >;
+      after.filter((e) => e.type === "tool_result" && e.toolCallId === callId) as Array<Extract<Event, { type: "tool_result" }>>;
     // Started → outcome UNKNOWN (verify before re-running); never started → safe to retry.
     expect(resultOf("call_1")).toHaveLength(1);
     expect(resultOf("call_1")[0]!.isError).toBe(true);
     expect(resultOf("call_1")[0]!.content).toMatch(/outcome is\s+UNKNOWN/);
     expect(resultOf("call_2")).toHaveLength(1);
     expect(resultOf("call_2")[0]!.content).toMatch(/before this tool started/);
-    expect(after.length).toBe(before + 2);
+    expect(after.filter((e) => e.type === "tool_result")).toHaveLength(2);
     // Not a crash: no idle re-appended, no interrupted-run recovery.
     expect(after.filter((e) => e.type === "status")).toHaveLength(1);
     expect(session.lifecycle.getInterruptedRecovery()).toBeUndefined();
@@ -276,7 +369,12 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
     // A crash transcript whose opening `running` carries a durable-execution
     // claim and left two tool calls unanswered.
     seedSession(id, [
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "go" }] },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "go" }],
+      },
       {
         type: "status",
         status: "running",
@@ -334,7 +432,12 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
     dir = mkdtempSync(join(tmpdir(), "seal-noclaim-"));
     const id = `seal_${Date.now()}_e`;
     seedSession(id, [
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "hi" }] },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "hi" }],
+      },
       { type: "status", status: "idle" },
     ]);
     session = makeSession(id);

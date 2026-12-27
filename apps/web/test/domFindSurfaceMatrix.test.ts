@@ -2,7 +2,7 @@
 
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { escapeRegExp, findInText } from "../src/state/domFind.js";
-import { detectSystemTheme, initialThemePreference } from "../src/surface.js";
+import { detectSystemTheme } from "../src/surface.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -60,7 +60,9 @@ describe("detectSystemTheme branch matrix", () => {
   });
 
   it("host preset theme applies for embedded hosts", () => {
-    vi.stubGlobal("document", { body: { classList: { contains: () => false } } });
+    vi.stubGlobal("document", {
+      body: { classList: { contains: () => false } },
+    });
     vi.stubGlobal("window", {
       __codepilotHost: { theme: "light" },
       matchMedia: () => ({ matches: false }),
@@ -69,7 +71,9 @@ describe("detectSystemTheme branch matrix", () => {
   });
 
   it("falls back to the OS media query, and to dark when even that throws", () => {
-    vi.stubGlobal("document", { body: { classList: { contains: () => false } } });
+    vi.stubGlobal("document", {
+      body: { classList: { contains: () => false } },
+    });
     vi.stubGlobal("window", { matchMedia: () => ({ matches: true }) });
     expect(detectSystemTheme(null)).toBe("light");
     vi.stubGlobal("window", {

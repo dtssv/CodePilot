@@ -21,7 +21,12 @@ class FakeSession {
 
   static counter = 0;
 
-  constructor(opts: { cwd: string; id?: string; history?: unknown[]; agentMode?: string }) {
+  constructor(opts: {
+    cwd: string;
+    id?: string;
+    history?: unknown[];
+    agentMode?: string;
+  }) {
     this.id = opts.id ?? `s${++FakeSession.counter}`;
     this.cwd = opts.cwd;
     this.events = opts.history ? [...opts.history] : [];
@@ -44,7 +49,7 @@ class FakeSession {
     for (const l of this.listeners) l(e);
   }
   async prompt(): Promise<void> {
- /* no-op */
+    /* no-op */
   }
   cancel() {
     this.cancelled = true;
@@ -79,16 +84,25 @@ const sessionsById = new Map<string, FakeSession>();
 
 vi.mock("@codepilot/core", () => ({
   GoalLoopDriver: class {
-    record(): boolean { return true; }
-    queue(): { accepted: true; running: boolean } { return { accepted: true, running: false }; }
+    record(): boolean {
+      return true;
+    }
+    queue(): { accepted: true; running: boolean } {
+      return { accepted: true, running: false };
+    }
     maybeStart(): void {}
     discard(): void {}
-    isActive(): boolean { return false; }
-    hasPending(): boolean { return false; }
+    isActive(): boolean {
+      return false;
+    }
+    hasPending(): boolean {
+      return false;
+    }
   },
   // The real core exports this runtime constant; defaultCapabilities() spreads
   // it for the advertised providers list, so the mock must provide it too.
   PROVIDER_NAMES: ["anthropic", "openai", "copilot", "gemini", "azure"],
+  defaultBuiltinToolNames: () => ["bash", "read_file"],
   SESSION_ID_PATTERN: /^[A-Za-z0-9._-]{1,128}$/,
   // Full-replacement mock cannot reach the real schema; preset validation is
   // not under test here, so a permissive stand-in keeps the wire layer happy.
@@ -127,7 +141,12 @@ vi.mock("@codepilot/core", () => ({
   updateConnector: vi.fn(),
   setConnectorEnabled: vi.fn(),
   listManagedSkills: vi.fn(async () => []),
-  queryManagedSkills: vi.fn(async () => ({ skills: [], total: 0, offset: 0, limit: 0 })),
+  queryManagedSkills: vi.fn(async () => ({
+    skills: [],
+    total: 0,
+    offset: 0,
+    limit: 0,
+  })),
   installSkillFromConnector: vi.fn(),
   installSkillFromArchive: vi.fn(),
   setSkillEnabled: vi.fn(),
@@ -149,13 +168,7 @@ vi.mock("@codepilot/core", () => ({
   listLanIPv4: vi.fn(() => []),
 }));
 
-import {
-  PROTOCOL_VERSION,
-  registerServer,
-  type InitializeParams,
-  type SessionNewParams,
-  type SessionSetModeParams,
-} from "../src/server.js";
+import { PROTOCOL_VERSION, registerServer, type InitializeParams, type SessionNewParams, type SessionSetModeParams } from "../src/server.js";
 import { Peer, RpcError, type RpcTransport } from "../src/rpc.js";
 
 function transportPair() {
@@ -247,7 +260,10 @@ describe("server — collaboration modes (AgentMode)", () => {
     registerServer(server, { defaultCwd: "/tmp" });
     const res = await client.request<
       InitializeParams,
-      { protocolVersion: number; capabilities: { tools: string[]; providers: string[]; modes: string[] } }
+      {
+        protocolVersion: number;
+        capabilities: { tools: string[]; providers: string[]; modes: string[] };
+      }
     >("initialize", {
       protocolVersion: PROTOCOL_VERSION,
       cwd: "/work",
@@ -265,10 +281,7 @@ describe("server — collaboration modes (AgentMode)", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
-    const { sessionId } = await client.request<SessionNewParams, { sessionId: string }>(
-      "session/new",
-      { agentMode: "plan" },
-    );
+    const { sessionId } = await client.request<SessionNewParams, { sessionId: string }>("session/new", { agentMode: "plan" });
     const s = sessionsById.get(sessionId)!;
     expect(s.getAgentMode()).toBe("plan");
   });
@@ -281,10 +294,7 @@ describe("server — collaboration modes (AgentMode)", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
-    const { sessionId } = await client.request<SessionNewParams, { sessionId: string }>(
-      "session/new",
-      {},
-    );
+    const { sessionId } = await client.request<SessionNewParams, { sessionId: string }>("session/new", {});
     const s = sessionsById.get(sessionId)!;
     expect(s.getAgentMode()).toBe("agent");
   });
@@ -297,21 +307,15 @@ describe("server — collaboration modes (AgentMode)", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
-    const { sessionId } = await client.request<SessionNewParams, { sessionId: string }>(
-      "session/new",
-      {},
-    );
+    const { sessionId } = await client.request<SessionNewParams, { sessionId: string }>("session/new", {});
 
- // Subscribe to the event stream so we can observe the mode event.
+    // Subscribe to the event stream so we can observe the mode event.
     const modeEvents: unknown[] = [];
     client.onNotification("event", (params: any) => {
       if (params?.event?.type === "mode") modeEvents.push(params.event);
     });
 
-    await client.request<SessionSetModeParams, Record<string, never>>(
-      "session/modes/set",
-      { sessionId, mode: "chat" },
-    );
+    await client.request<SessionSetModeParams, Record<string, never>>("session/modes/set", { sessionId, mode: "chat" });
     await settled();
 
     const s = sessionsById.get(sessionId)!;
@@ -330,10 +334,7 @@ describe("server — collaboration modes (AgentMode)", () => {
       clientInfo: { name: "t", version: "0" },
     });
     try {
-      await client.request<SessionSetModeParams, Record<string, never>>(
-        "session/modes/set",
-        { sessionId: "missing", mode: "plan" },
-      );
+      await client.request<SessionSetModeParams, Record<string, never>>("session/modes/set", { sessionId: "missing", mode: "plan" });
       throw new Error("should reject");
     } catch (err) {
       expect(err).toBeInstanceOf(RpcError);
@@ -349,15 +350,9 @@ describe("server — collaboration modes (AgentMode)", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
-    const { sessionId } = await client.request<SessionNewParams, { sessionId: string }>(
-      "session/new",
-      {},
-    );
+    const { sessionId } = await client.request<SessionNewParams, { sessionId: string }>("session/new", {});
     try {
-      await client.request<SessionSetModeParams, Record<string, never>>(
-        "session/modes/set",
-        { sessionId, mode: "totale" as unknown as "agent" },
-      );
+      await client.request<SessionSetModeParams, Record<string, never>>("session/modes/set", { sessionId, mode: "totale" as unknown as "agent" });
       throw new Error("should reject");
     } catch (err) {
       expect(err).toBeInstanceOf(RpcError);

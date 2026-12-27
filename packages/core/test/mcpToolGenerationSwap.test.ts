@@ -7,19 +7,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { McpToolDescriptor } from "@codepilot/mcp/mcp-types.js";
+import type { McpToolDescriptor } from "@codepilot/mcp/mcpTypes.js";
 
 const { acquireMock } = vi.hoisted(() => ({
   acquireMock: vi.fn(),
 }));
 
-vi.mock("@codepilot/mcp/mcp-pool.js", () => ({
+vi.mock("@codepilot/mcp/mcpPool.js", () => ({
   acquireSharedMcp: acquireMock,
   releaseSharedMcp: async () => {},
 }));
 
-import { startMcp, type SessionMcpHost } from "../src/mcp/sessionBind.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { startMcp, type SessionMcpHost } from "@codepilot/session/mcp/sessionBind.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
 
 function tool(server: string, name: string): McpToolDescriptor {
@@ -71,7 +71,7 @@ describe("MCP registration generation swap", () => {
       config,
       cwd: "/w",
       mcpTrustFile: trustFile,
-      withToolRegistry: <T,>(fn: (r: ToolRegistry) => T) => fn(registry),
+      withToolRegistry: <T>(fn: (r: ToolRegistry) => T) => fn(registry),
     } as SessionMcpHost;
     await startMcp(host);
   }

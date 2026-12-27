@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, rmdirSync } from "node:fs";
-import { dirname, join } from "node:path";
 import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { SESSION_ID_PATTERN } from "@codepilot/contracts/session.js";
 
 /** Home override honoured across the codebase (projectTrust, publishables):
  * tests and embedded hosts redirect every per-user artifact with one variable
@@ -11,9 +12,7 @@ function codepilotHome(): string {
 
 export const SESSIONS_DIR = join(codepilotHome(), ".codepilot", "sessions");
 
-/** Session ids become file names under SESSIONS_DIR — keep them free of path
- * separators and traversal. Matches generateSessionId (`<iso>_<8hex>`). */
-export const SESSION_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+export { SESSION_ID_PATTERN };
 
 export function assertValidSessionId(id: string): void {
   // "." / ".." pass the character pattern but are never legitimate ids.
@@ -211,7 +210,7 @@ export function leafSidecarPath(id: string): string {
   return join(resolveSessionDir(id), `${id}.leaf`);
 }
 
-/** Pending steers + follow-ups (`session-inbox.ts`). */
+/** Pending steers + follow-ups (`sessionInbox.ts`). */
 export function inboxSidecarPath(id: string): string {
   return join(resolveSessionDir(id), `${id}.inbox.json`);
 }

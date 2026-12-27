@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  TOOL_INPUT_SPILL_CHARS,
-  measureToolInputChars,
-  truncateToolCallInput,
-  spillToolCallInputForContext,
-} from "@codepilot/context/compaction.js";
-import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agent-messages.js";
+import { TOOL_INPUT_SPILL_CHARS, measureToolInputChars, truncateToolCallInput, spillToolCallInputForContext } from "@codepilot/context/compaction.js";
+import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agentMessages.js";
 import type { Event } from "../src/types.js";
 
 describe("truncateToolCallInput", () => {
@@ -15,9 +10,12 @@ describe("truncateToolCallInput", () => {
   });
 
   it("clips oversized content fields and keeps path", () => {
-    const content = "HEAD" + "x".repeat(TOOL_INPUT_SPILL_CHARS) + "TAIL";
+    const content = `HEAD${"x".repeat(TOOL_INPUT_SPILL_CHARS)}TAIL`;
     const input = { path: "/tmp/big.py", content };
-    const out = truncateToolCallInput(input) as { path: string; content: string };
+    const out = truncateToolCallInput(input) as {
+      path: string;
+      content: string;
+    };
     expect(out.path).toBe("/tmp/big.py");
     expect(out.content.startsWith("HEAD")).toBe(true);
     expect(out.content.endsWith("TAIL")).toBe(true);
@@ -35,10 +33,7 @@ describe("truncateToolCallInput", () => {
 
   it("mentions artifact ref when provided", () => {
     const content = "b".repeat(TOOL_INPUT_SPILL_CHARS + 1_000);
-    const out = truncateToolCallInput(
-      { content },
-      { artifactRef: "art_abc" },
-    ) as { content: string };
+    const out = truncateToolCallInput({ content }, { artifactRef: "art_abc" }) as { content: string };
     expect(out.content).toContain("artifact art_abc");
     expect(out.content).toContain("read_artifact");
     expect(out.content).toContain("do not re-read the target file");
@@ -77,7 +72,7 @@ describe("spillToolCallInputForContext", () => {
 
 describe("compactTranscriptToProviderMessages tool input bound", () => {
   it("sends sealed tool_use input verbatim (no mid-history rewrite)", () => {
-    const content = "body-" + "z".repeat(TOOL_INPUT_SPILL_CHARS + 1_000);
+    const content = `body-${"z".repeat(TOOL_INPUT_SPILL_CHARS + 1_000)}`;
     const sealed = { path: "/tmp/big.py", content };
     const events: Event[] = [
       {
@@ -132,9 +127,7 @@ describe("compactTranscriptToProviderMessages tool input bound", () => {
         type: "message",
         id: "a1",
         role: "assistant",
-        content: [
-          { type: "tool_use", id: "tc1", name: "write_file", input: stubbed },
-        ],
+        content: [{ type: "tool_use", id: "tc1", name: "write_file", input: stubbed }],
       },
       {
         type: "tool_result",
@@ -144,9 +137,7 @@ describe("compactTranscriptToProviderMessages tool input bound", () => {
       },
     ];
     const msgs = compactTranscriptToProviderMessages(events, "write it");
-    const use = msgs
-      .find((m) => m.role === "assistant")!
-      .content.find((b) => b.type === "tool_use");
+    const use = msgs.find((m) => m.role === "assistant")!.content.find((b) => b.type === "tool_use");
     expect(use?.type).toBe("tool_use");
     if (use?.type !== "tool_use") throw new Error("expected tool_use");
     expect(use.input).toEqual(stubbed);

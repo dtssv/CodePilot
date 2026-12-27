@@ -5,14 +5,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import {
-  specsDir,
-  listSpecFeatures,
-  readSpecFeature,
-  parseAcceptanceCriteria,
-  parseTasks,
-  specCoverage,
-} from "@codepilot/workspace/specs.js";
+import { specsDir, listSpecFeatures, readSpecFeature, parseAcceptanceCriteria, parseTasks, specCoverage } from "@codepilot/workspace/specs.js";
 
 describe("specsDir", () => {
   it("defaults to <cwd>/.codepilot/specs", () => {
@@ -77,7 +70,13 @@ describe("specCoverage", () => {
         { id: "AC-2.1", text: "c" },
       ],
       tasks: [
-        { id: "T1", title: "x", done: true, verifyCommand: "pnpm test", closesAcceptanceCriteria: ["AC-1.1"] },
+        {
+          id: "T1",
+          title: "x",
+          done: true,
+          verifyCommand: "pnpm test",
+          closesAcceptanceCriteria: ["AC-1.1"],
+        },
         { id: "T2", title: "y", done: false, closesAcceptanceCriteria: [] },
       ],
       updatedAt: 0,
@@ -101,16 +100,8 @@ describe("discovery on disk", () => {
   it("reads a feature folder and lists features newest-first", async () => {
     const root = join(dir, ".codepilot", "specs");
     mkdirSync(join(root, "alpha"), { recursive: true });
-    writeFileSync(
-      join(root, "alpha", "requirements.md"),
-      "# Requirements: alpha\n- AC-1.1: THE SYSTEM SHALL work.\n",
-      "utf-8",
-    );
-    writeFileSync(
-      join(root, "alpha", "tasks.md"),
-      "- [ ] T1 — do it\n  - verify: pnpm test → AC-1.1\n",
-      "utf-8",
-    );
+    writeFileSync(join(root, "alpha", "requirements.md"), "# Requirements: alpha\n- AC-1.1: THE SYSTEM SHALL work.\n", "utf-8");
+    writeFileSync(join(root, "alpha", "tasks.md"), "- [ ] T1 — do it\n  - verify: pnpm test → AC-1.1\n", "utf-8");
 
     const one = await readSpecFeature(dir, "alpha");
     expect(one?.hasRequirements).toBe(true);

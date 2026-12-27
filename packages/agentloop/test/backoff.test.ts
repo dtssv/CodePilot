@@ -2,7 +2,7 @@
 // bounds — pinned with deterministic randomness.
 
 import { describe, expect, it } from "vitest";
-import { backoffDelayMs } from "@codepilot/agentloop/agent-run/backoff.js";
+import { backoffDelayMs } from "../src/agent-run/backoff.js";
 
 describe("backoffDelayMs", () => {
   it("exponent 0 centers on 1.5s", () => {

@@ -39,11 +39,7 @@ describe("fileChangeFromToolCall", () => {
     expect(change.added).toBe(2);
     expect(change.hunks).toHaveLength(1);
     expect(change.hunks[0]?.label).toBeUndefined();
-    expect(change.hunks[0]?.lines.map((l) => l.kind)).toEqual([
-      "remove",
-      "add",
-      "add",
-    ]);
+    expect(change.hunks[0]?.lines.map((l) => l.kind)).toEqual(["remove", "add", "add"]);
   });
 
   it("labels each hunk in multi-edit mode", () => {
@@ -73,7 +69,10 @@ describe("fileChangeFromToolCall", () => {
 
   it("truncates a huge payload instead of rendering thousands of rows", () => {
     const content = Array.from({ length: 900 }, (_, i) => `line ${i}`).join("\n");
-    const change = fileChangeFromToolCall("write_file", { path: "big.txt", content })!;
+    const change = fileChangeFromToolCall("write_file", {
+      path: "big.txt",
+      content,
+    })!;
     expect(change.truncated).toBe(true);
     expect(change.added).toBe(900);
     const lines = change.hunks[0]!.lines;
@@ -83,23 +82,16 @@ describe("fileChangeFromToolCall", () => {
   });
 
   it("lists files and +/- lines from an apply_patch body", () => {
-    const patch = [
-      "*** Begin Patch",
-      "*** Update File: src/e.ts",
-      "@@",
-      "-old",
-      "+new",
-      "*** Add File: src/f.ts",
-      "+hello",
-      "*** End Patch",
-    ].join("\n");
+    const patch = ["*** Begin Patch", "*** Update File: src/e.ts", "@@", "-old", "+new", "*** Add File: src/f.ts", "+hello", "*** End Patch"].join("\n");
     const change = fileChangeFromToolCall("apply_patch", { patch })!;
     expect(change.path).toBe("src/e.ts, +src/f.ts");
     expect(change.operation).toBe("patch");
     expect(change.added).toBe(2);
     expect(change.removed).toBe(1);
     expect(change.hunks[0]?.lines.some((l) => l.kind === "meta" && l.text.includes("Update File"))).toBe(true);
-    const nb = fileChangeFromToolCall("notebook_edit", { notebook_path: "n.ipynb" })!;
+    const nb = fileChangeFromToolCall("notebook_edit", {
+      notebook_path: "n.ipynb",
+    })!;
     expect(nb.path).toBe("n.ipynb");
   });
 
@@ -107,16 +99,14 @@ describe("fileChangeFromToolCall", () => {
     expect(fileChangeFromToolCall("bash", { command: "ls" })).toBeNull();
     expect(fileChangeFromToolCall("write_file", null)).toBeNull();
     expect(fileChangeFromToolCall("write_file", { content: "x" })).toBeNull();
- // edit_file with neither `search` nor `edits` cannot be rendered.
+    // edit_file with neither `search` nor `edits` cannot be rendered.
     expect(fileChangeFromToolCall("edit_file", { path: "a.ts" })).toBeNull();
   });
 });
 
 describe("fileChangeFromManifest", () => {
   it("renders a single entry exactly like the direct tool call", () => {
-    const change = fileChangeFromManifest([
-      { tool: "write_file", input: { path: "src/a.ts", content: "one\ntwo" } },
-    ])!;
+    const change = fileChangeFromManifest([{ tool: "write_file", input: { path: "src/a.ts", content: "one\ntwo" } }])!;
     expect(change.path).toBe("src/a.ts");
     expect(change.operation).toBe("write");
     expect(change.added).toBe(2);
@@ -125,7 +115,10 @@ describe("fileChangeFromManifest", () => {
   it("merges several files into one composite change with per-file hunks", () => {
     const change = fileChangeFromManifest([
       { tool: "write_file", input: { path: "docs/a.md", content: "aaa" } },
-      { tool: "edit_file", input: { path: "src/b.ts", search: "x", replace: "y\nz" } },
+      {
+        tool: "edit_file",
+        input: { path: "src/b.ts", search: "x", replace: "y\nz" },
+      },
     ])!;
     expect(change.path).toBe("docs/a.md, src/b.ts");
     expect(change.operation).toBe("patch");
@@ -164,8 +157,6 @@ describe("fileChangeFromManifest", () => {
 
   it("returns null when nothing is renderable", () => {
     expect(fileChangeFromManifest([])).toBeNull();
-    expect(
-      fileChangeFromManifest([{ tool: "write_file", input: null }]),
-    ).toBeNull();
+    expect(fileChangeFromManifest([{ tool: "write_file", input: null }])).toBeNull();
   });
 });

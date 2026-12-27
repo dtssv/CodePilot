@@ -6,7 +6,7 @@
 
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { commandOnPath, lspPath } from "./lsp.js";
 
 interface BuiltinProbe {
@@ -85,10 +85,32 @@ function executable(name: string, extensions: readonly string[], args: string[])
 }
 
 const WEB_EXTENSIONS = [
-  ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts",
-  ".html", ".htm", ".css", ".scss", ".sass", ".less", ".vue", ".svelte",
-  ".json", ".jsonc", ".yaml", ".yml", ".toml", ".xml", ".md", ".mdx",
-  ".graphql", ".gql",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".html",
+  ".htm",
+  ".css",
+  ".scss",
+  ".sass",
+  ".less",
+  ".vue",
+  ".svelte",
+  ".json",
+  ".jsonc",
+  ".yaml",
+  ".yml",
+  ".toml",
+  ".xml",
+  ".md",
+  ".mdx",
+  ".graphql",
+  ".gql",
 ] as const;
 
 const prettier: BuiltinFormatter = {

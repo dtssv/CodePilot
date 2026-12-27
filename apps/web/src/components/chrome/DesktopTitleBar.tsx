@@ -17,8 +17,7 @@ export function DesktopTitleBar(): React.ReactElement | null {
     <div
       className="flex h-10 shrink-0 items-stretch border-b border-[var(--color-edge-subtle)] bg-[var(--color-bg)] [-webkit-app-region:drag]"
       style={{
-        paddingRight:
-          "max(138px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)))",
+        paddingRight: "max(138px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)))",
       }}
     >
       <nav className="flex items-center gap-0.5 px-2 [-webkit-app-region:no-drag]" aria-label={t("Application menu")}>

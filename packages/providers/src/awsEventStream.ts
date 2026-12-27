@@ -22,7 +22,7 @@ class ByteQueue {
 
   private async fill(): Promise<boolean> {
     if (this.signal?.aborted) throw new DOMException("aborted", "AbortError");
-    let result: { done: boolean; value?: Uint8Array };
+    let result: { done: boolean; value?: Uint8Array | undefined };
     // Same stall watchdog as parseSse: a silent Bedrock stream (half-open TCP,
     // hung gateway) must fail transiently instead of parking forever. Each
     // read window gets its own timer; chunk arrival resets it.
@@ -37,9 +37,7 @@ class ByteQueue {
         : null;
     stallPromise?.catch(() => {});
     try {
-      result = await (stallPromise
-        ? Promise.race([this.reader.read(), stallPromise])
-        : this.reader.read());
+      result = await (stallPromise ? Promise.race([this.reader.read(), stallPromise]) : this.reader.read());
     } catch (err) {
       if (err instanceof StreamStallError) throw err;
       throw new StreamReadError("event-stream read failed", { cause: err });
@@ -162,8 +160,7 @@ export async function* parseAwsEventStream(
       continue;
     }
     if (headers[":message-type"] === "exception") {
-      const message =
-        typeof parsed.message === "string" ? parsed.message : "Bedrock event-stream exception";
+      const message = typeof parsed.message === "string" ? parsed.message : "Bedrock event-stream exception";
       throw new Error(message);
     }
     if (typeof parsed.bytes === "string") {

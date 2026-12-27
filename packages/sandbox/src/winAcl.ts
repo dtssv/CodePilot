@@ -45,7 +45,7 @@ export interface WinAclGrantResult {
   ok: boolean;
   sid: string;
   /** Populated when ok=false — stderr or the exception message. */
-  error?: string;
+  error?: string | undefined;
 }
 
 // In-process cache: the first wrap for a given helper+path spawns the helper
@@ -62,10 +62,17 @@ export type WinAclHelperRunner = (helper: string, args: string[]) => HelperRunRe
 
 function execFileRunner(helper: string, args: string[]): HelperRunResult {
   try {
-    execFileSync(helper, args, { encoding: "utf8", stdio: ["ignore", "ignore", "pipe"] });
+    execFileSync(helper, args, {
+      encoding: "utf8",
+      stdio: ["ignore", "ignore", "pipe"],
+    });
     return { code: 0, stderr: "" };
   } catch (err) {
-    const e = err as { status?: number; stderr?: string | Buffer; message?: string };
+    const e = err as {
+      status?: number | undefined;
+      stderr?: string | Buffer | undefined;
+      message?: string | undefined;
+    };
     const stderr = typeof e.stderr === "string" ? e.stderr : (e.stderr?.toString() ?? e.message ?? "unknown");
     return { code: typeof e.status === "number" ? e.status : 1, stderr };
   }
@@ -103,9 +110,14 @@ export function ensureWinAclGrant(helper: string, path: string): WinAclGrantResu
     result = { ok: false, sid, error: `path does not exist: ${path}` };
   } else {
     const run = runHelper(helper, ["acl", "grant", path, sid]);
-    result = run.code === 0
-      ? { ok: true, sid }
-      : { ok: false, sid, error: run.stderr.trim() || `acl grant exited ${run.code}` };
+    result =
+      run.code === 0
+        ? { ok: true, sid }
+        : {
+            ok: false,
+            sid,
+            error: run.stderr.trim() || `acl grant exited ${run.code}`,
+          };
   }
   // Negative results are cached too — a failing grant retried per command
   // would multiply process spawns without changing the host state. The cache
@@ -132,9 +144,14 @@ export function ensureWinAclCarve(helper: string, path: string, sid: string): Wi
     result = { ok: false, sid, error: `path does not exist: ${path}` };
   } else {
     const run = runHelper(helper, ["acl", "carve", path, sid]);
-    result = run.code === 0
-      ? { ok: true, sid }
-      : { ok: false, sid, error: run.stderr.trim() || `acl carve exited ${run.code}` };
+    result =
+      run.code === 0
+        ? { ok: true, sid }
+        : {
+            ok: false,
+            sid,
+            error: run.stderr.trim() || `acl carve exited ${run.code}`,
+          };
   }
   grantCache.set(key, result);
   return result;
@@ -149,7 +166,11 @@ export function revokeWinAclGrant(helper: string, path: string): WinAclGrantResu
   const run = runHelper(helper, ["acl", "revoke", path, sid]);
   return run.code === 0
     ? { ok: true, sid }
-    : { ok: false, sid, error: run.stderr.trim() || `acl revoke exited ${run.code}` };
+    : {
+        ok: false,
+        sid,
+        error: run.stderr.trim() || `acl revoke exited ${run.code}`,
+      };
 }
 
 /** Verify the write-grant ACE for `path` is present. Test seam. */

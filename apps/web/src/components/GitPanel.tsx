@@ -7,10 +7,14 @@ import { useCallback, useEffect, useState } from "react";
 import type { CodepilotClient } from "../protocol/client.js";
 import { describeError } from "../protocol/client.js";
 import { t } from "../i18n.js";
-import { GitIcon, PlusIcon, RefreshIcon, SpinnerIcon, XIcon } from "./Icons.js";
+import { GitBranchMenu, GitCommitBox, GitPanelHeader, type GitBranch } from "./GitPanelParts.js";
 
-type Branch = { name: string; current: boolean; upstream?: string; ahead?: number; behind?: number };
-type GitFile = { path: string; index: string; worktree: string; status: string };
+type GitFile = {
+  path: string;
+  index: string;
+  worktree: string;
+  status: string;
+};
 
 export function GitPanel({
   client,
@@ -27,7 +31,7 @@ export function GitPanel({
   /** Called after any mutating action so the file tree / status can refresh. */
   onChanged?(): void;
 }): React.ReactElement {
-  const [branches, setBranches] = useState<Branch[]>([]);
+  const [branches, setBranches] = useState<GitBranch[]>([]);
   const [tags, setTags] = useState<string[]>([]);
   const [current, setCurrent] = useState("");
   const [files, setFiles] = useState<GitFile[]>([]);
@@ -105,29 +109,33 @@ export function GitPanel({
     }
   };
 
+  const createBranch = (name: string): void => {
+    void run("checkout", async () => {
+      await client.gitCheckout(name, true, cwd);
+      setNewBranch("");
+      setCreatingBranch(false);
+      setShowBranches(false);
+    });
+  };
+
+  const checkout = (name: string): void => {
+    void run("checkout", async () => {
+      await client.gitCheckout(name, false, cwd);
+      setShowBranches(false);
+      setBranchQuery("");
+    });
+  };
+
   return (
     <aside className="flex w-[26rem] min-w-[20rem] shrink-0 flex-col border-l border-[var(--color-edge-subtle)] bg-[var(--color-surface)]">
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--color-edge-subtle)] px-3">
-        <GitIcon className="h-4 w-4 text-[var(--color-ink-dim)]" />
-        <span className="text-[13px] font-semibold text-[var(--color-ink)]">{t("Git")}</span>
-        <button
-          type="button"
-          className="ml-1 flex items-center gap-1 rounded-sm px-1.5 py-0.5 font-mono text-[11px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
-          onClick={() => setShowBranches((v) => !v)}
-          disabled={notRepo}
-          title={t("Switch branch")}
-        >
-          {current || "—"}
-        </button>
-        <div className="ml-auto flex items-center gap-1">
-          <button type="button" className="cp-icon-btn" title={t("Fetch")} disabled={!!busy || notRepo} onClick={() => void run("fetch", () => client.gitFetch(cwd))}>
-            {busy === "fetch" ? <SpinnerIcon className="h-4 w-4" /> : <RefreshIcon className="h-4 w-4" />}
-          </button>
-          <button type="button" className="cp-icon-btn" title={t("Close")} onClick={onClose}>
-            <XIcon className="h-4 w-4" />
-          </button>
-        </div>
-      </div>
+      <GitPanelHeader
+        current={current}
+        busy={busy}
+        notRepo={notRepo}
+        onToggleBranches={() => setShowBranches((v) => !v)}
+        onFetch={() => void run("fetch", () => client.gitFetch(cwd))}
+        onClose={onClose}
+      />
 
       {error && <div className="mx-3 mt-2 shrink-0 rounded-sm bg-[var(--color-remove-dim)] px-2 py-1 text-[11px] text-[var(--color-remove)]">{error}</div>}
       {notice && <div className="mx-3 mt-2 shrink-0 rounded-sm bg-[var(--color-add-dim)] px-2 py-1 text-[11px] text-[var(--color-add)]">{notice}</div>}
@@ -142,134 +150,19 @@ export function GitPanel({
       ) : (
         <div className="min-h-0 flex-1 overflow-auto">
           {showBranches && (
-            <div className="border-b border-[var(--color-edge-subtle)] p-2">
-              {/* New-branch action at the top: a button that reveals the input
-                  on click, instead of an always-present input box. */}
-              {creatingBranch ? (
-                <div className="mb-2 flex items-center gap-1.5">
-                  <input
-                    autoFocus
-                    className="cp-input min-w-0 flex-1 py-1 text-[12px]"
-                    placeholder={t("New branch name")}
-                    value={newBranch}
-                    onChange={(e) => setNewBranch(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape") { setCreatingBranch(false); setNewBranch(""); }
-                      if (e.key === "Enter" && newBranch.trim()) {
-                        void run("checkout", async () => {
-                          await client.gitCheckout(newBranch.trim(), true, cwd);
-                          setNewBranch("");
-                          setCreatingBranch(false);
-                          setShowBranches(false);
-                        });
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="cp-btn py-1 text-[11px]"
-                    disabled={!newBranch.trim() || !!busy}
-                    onClick={() => void run("checkout", async () => {
-                      await client.gitCheckout(newBranch.trim(), true, cwd);
-                      setNewBranch("");
-                      setCreatingBranch(false);
-                      setShowBranches(false);
-                    })}
-                  >
-                    {t("Create")}
-                  </button>
-                  <button
-                    type="button"
-                    className="cp-btn-ghost py-1 text-[11px]"
-                    disabled={!!busy}
-                    onClick={() => { setCreatingBranch(false); setNewBranch(""); }}
-                  >
-                    {t("Cancel")}
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="mb-2 flex w-full items-center gap-1.5 rounded-sm px-2 py-1 text-left text-[12px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
-                  disabled={!!busy}
-                  onClick={() => setCreatingBranch(true)}
-                >
-                  <PlusIcon className="h-3.5 w-3.5" />
-                  {t("New branch")}
-                </button>
-              )}
-              <input
-                className="cp-input mb-1.5 w-full py-1 text-[12px]"
-                placeholder={t("Search branches…")}
-                value={branchQuery}
-                onChange={(e) => setBranchQuery(e.target.value)}
-              />
-              <ul className="space-y-0.5">
-                {(() => {
-                  const q = branchQuery.trim().toLowerCase();
-                  const filtered = q ? branches.filter((b) => b.name.toLowerCase().includes(q)) : branches;
-                  // Default view shows the 5 most-recent branches (server sorts
-                  // by committerdate); searching widens to all matches.
-                  const shown = q ? filtered : filtered.slice(0, 5);
-                  if (shown.length === 0) {
-                    return <li className="px-2 py-1 text-[11px] text-[var(--color-ink-faint)]">{t("No matching branches")}</li>;
-                  }
-                  return shown.map((b) => (
-                    <li key={b.name}>
-                      <button
-                        type="button"
-                        className={`flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left font-mono text-[12px] ${
-                          b.current ? "bg-[var(--color-surface-hover)] text-[var(--color-ink)]" : "text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
-                        }`}
-                        disabled={b.current || !!busy}
-                        onClick={() => void run("checkout", async () => {
-                          await client.gitCheckout(b.name, false, cwd);
-                          setShowBranches(false);
-                          setBranchQuery("");
-                        })}
-                      >
-                        {b.current && <span className="shrink-0 text-[var(--color-ink-dim)]">✓</span>}
-                        <span className="min-w-0 flex-1 truncate">{b.name}</span>
-                        {b.current && <span className="shrink-0 rounded-sm bg-[var(--color-ink)] px-1 text-[11px] text-[var(--color-bg)]">{t("current")}</span>}
-                        {b.ahead ? <span className="shrink-0 text-[11px] text-[var(--color-add)]">↑{b.ahead}</span> : null}
-                        {b.behind ? <span className="shrink-0 text-[11px] text-[var(--color-warn)]">↓{b.behind}</span> : null}
-                      </button>
-                    </li>
-                  ));
-                })()}
-              </ul>
-              {/* Recent tags (newest first, top 5 unless searching). */}
-              {(() => {
-                const q = branchQuery.trim().toLowerCase();
-                const matched = q ? tags.filter((tg) => tg.toLowerCase().includes(q)) : tags;
-                const shown = q ? matched : matched.slice(0, 5);
-                if (shown.length === 0) return null;
-                return (
-                  <>
-                    <div className="cp-eyebrow mt-2 px-2 pb-1">{t("Tags")}</div>
-                    <ul className="space-y-0.5">
-                      {shown.map((tg) => (
-                        <li key={tg}>
-                          <button
-                            type="button"
-                            className="flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left font-mono text-[12px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
-                            disabled={!!busy}
-                            onClick={() => void run("checkout", async () => {
-                              await client.gitCheckout(tg, false, cwd);
-                              setShowBranches(false);
-                              setBranchQuery("");
-                            })}
-                          >
-                            <span className="shrink-0 text-[var(--color-ink-faint)]">⌖</span>
-                            <span className="min-w-0 flex-1 truncate">{tg}</span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  </>
-                );
-              })()}
-            </div>
+            <GitBranchMenu
+              branches={branches}
+              tags={tags}
+              busy={!!busy}
+              creatingBranch={creatingBranch}
+              newBranch={newBranch}
+              branchQuery={branchQuery}
+              onCreatingBranchChange={setCreatingBranch}
+              onNewBranchChange={setNewBranch}
+              onBranchQueryChange={setBranchQuery}
+              onCreateBranch={createBranch}
+              onCheckout={checkout}
+            />
           )}
 
           <GitFileGroup
@@ -290,50 +183,22 @@ export function GitPanel({
             onStageAll={unstaged.length > 0 ? () => void run("stage", () => client.gitStage(undefined, cwd)) : undefined}
           />
 
-          <div className="border-t border-[var(--color-edge-subtle)] p-2">
-            <div className="mb-1.5 flex items-center justify-between">
-              <span className="cp-eyebrow">{t("Commit message")}</span>
-              <button
-                type="button"
-                className="flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
-                disabled={busy === "genmsg"}
-                onClick={() => void genMessage()}
-                title={t("Generate from staged diff")}
-              >
-                {busy === "genmsg" ? <SpinnerIcon className="h-3 w-3" /> : <GitIcon className="h-3 w-3" />}
-                {t("Generate")}
-              </button>
-            </div>
-            <textarea
-              className="cp-input min-h-16 w-full text-[13px]"
-              placeholder={t("Describe your changes…")}
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-            />
-            <div className="mt-1.5 flex items-center gap-1.5">
-              <button
-                type="button"
-                className="cp-btn flex-1 py-1.5 text-[12px]"
-                disabled={!message.trim() || staged.length === 0 || !!busy}
-                onClick={() => void run("commit", async () => {
-                  await client.gitCommit(message.trim(), false, cwd);
-                  setMessage("");
-                  setNotice(t("Committed."));
-                })}
-                title={staged.length === 0 ? t("Stage changes before committing") : undefined}
-              >
-                {busy === "commit" ? `${t("Committing")}…` : t("Commit")}
-              </button>
-            </div>
-            <div className="mt-1.5 flex items-center gap-1.5">
-              <button type="button" className="cp-btn-ghost flex-1 py-1.5 text-[12px]" disabled={!!busy} onClick={() => void run("pull", () => client.gitPull({ cwd }))}>
-                {busy === "pull" ? `${t("Pulling")}…` : t("Pull")}
-              </button>
-              <button type="button" className="cp-btn-ghost flex-1 py-1.5 text-[12px]" disabled={!!busy} onClick={() => void run("push", () => client.gitPush({ cwd }))}>
-                {busy === "push" ? `${t("Pushing")}…` : t("Push")}
-              </button>
-            </div>
-          </div>
+          <GitCommitBox
+            message={message}
+            busy={busy}
+            stagedCount={staged.length}
+            onMessageChange={setMessage}
+            onGenerate={() => void genMessage()}
+            onCommit={() =>
+              void run("commit", async () => {
+                await client.gitCommit(message.trim(), false, cwd);
+                setMessage("");
+                setNotice(t("Committed."));
+              })
+            }
+            onPull={() => void run("pull", () => client.gitPull({ cwd }))}
+            onPush={() => void run("push", () => client.gitPush({ cwd }))}
+          />
         </div>
       )}
     </aside>
@@ -363,7 +228,12 @@ function GitFileGroup({
         <span className="cp-eyebrow">{title}</span>
         <span className="ml-1.5 font-mono text-[11px] text-[var(--color-ink-faint)]">{files.length}</span>
         {onStageAll && (
-          <button type="button" className="ml-auto text-[11px] text-[var(--color-ink-dim)] hover:underline disabled:opacity-50" disabled={busy} onClick={onStageAll}>
+          <button
+            type="button"
+            className="ml-auto text-[11px] text-[var(--color-ink-dim)] hover:underline disabled:opacity-50"
+            disabled={busy}
+            onClick={onStageAll}
+          >
             {actionLabel} {t("all")}
           </button>
         )}
@@ -375,7 +245,9 @@ function GitFileGroup({
           {files.map((f) => (
             <li key={f.path} className="group flex items-center gap-1.5">
               <span className={`shrink-0 rounded-sm px-1 font-mono text-[11px] ${gitTone(f.status)}`}>{gitLabel(f)}</span>
-              <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--color-ink-dim)]" title={f.path}>{f.path}</span>
+              <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--color-ink-dim)]" title={f.path}>
+                {f.path}
+              </span>
               <button
                 type="button"
                 className="shrink-0 text-[11px] text-[var(--color-ink-dim)] opacity-0 hover:underline group-hover:opacity-100 disabled:opacity-50"
@@ -406,11 +278,17 @@ function gitLabel(f: GitFile): string {
   if (s === "??") return "N"; // untracked / new
   const code = (f.index !== " " && f.index !== "?" ? f.index : f.worktree).trim();
   switch (code) {
-    case "A": return "A"; // added
-    case "M": return "M"; // modified
-    case "D": return "D"; // deleted
-    case "R": return "R"; // renamed
-    case "C": return "C"; // copied
-    default: return code || "M";
+    case "A":
+      return "A"; // added
+    case "M":
+      return "M"; // modified
+    case "D":
+      return "D"; // deleted
+    case "R":
+      return "R"; // renamed
+    case "C":
+      return "C"; // copied
+    default:
+      return code || "M";
   }
 }

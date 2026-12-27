@@ -10,9 +10,9 @@ import { join } from "node:path";
 interface AwsCredentials {
   accessKeyId: string;
   secretAccessKey: string;
-  sessionToken?: string;
+  sessionToken?: string | undefined;
   /** Epoch ms; credentials are refreshed shortly before this. */
-  expiration?: number;
+  expiration?: number | undefined;
 }
 
 interface CachedCredentials {
@@ -70,10 +70,10 @@ async function fileCredentials(): Promise<AwsCredentials | undefined> {
 }
 
 interface JsonCredentials {
-  AccessKeyId?: string;
-  SecretAccessKey?: string;
-  Token?: string;
-  Expiration?: string;
+  AccessKeyId?: string | undefined;
+  SecretAccessKey?: string | undefined;
+  Token?: string | undefined;
+  Expiration?: string | undefined;
 }
 
 function fromJson(json: JsonCredentials): AwsCredentials | undefined {
@@ -94,9 +94,13 @@ async function containerCredentials(fetchImpl: typeof fetch): Promise<AwsCredent
   if (!url) return undefined;
   try {
     const res = await fetchImpl(url, {
-      headers: process.env.AWS_CONTAINER_AUTHORIZATION_TOKEN
-        ? { authorization: process.env.AWS_CONTAINER_AUTHORIZATION_TOKEN }
-        : undefined,
+      ...(process.env.AWS_CONTAINER_AUTHORIZATION_TOKEN
+        ? {
+            headers: {
+              authorization: process.env.AWS_CONTAINER_AUTHORIZATION_TOKEN,
+            },
+          }
+        : {}),
       signal: AbortSignal.timeout(1000),
     });
     if (!res.ok) return undefined;
@@ -136,21 +140,14 @@ async function imdsCredentials(fetchImpl: typeof fetch): Promise<AwsCredentials 
 }
 
 /** Standard AWS credential chain, cached until shortly before expiry. */
-async function resolveAwsCredentials(
-  fetchImpl: typeof fetch = fetch,
-): Promise<AwsCredentials> {
+async function resolveAwsCredentials(fetchImpl: typeof fetch = fetch): Promise<AwsCredentials> {
   if (cached && cached.expiresAt - 60_000 > Date.now()) {
     return cached.value;
   }
-  const value =
-    envCredentials() ??
-    (await fileCredentials()) ??
-    (await containerCredentials(fetchImpl)) ??
-    (await imdsCredentials(fetchImpl));
+  const value = envCredentials() ?? (await fileCredentials()) ?? (await containerCredentials(fetchImpl)) ?? (await imdsCredentials(fetchImpl));
   if (!value) {
     throw new Error(
-      "AWS credentials not found. Set AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY " +
-        "(+ AWS_SESSION_TOKEN), configure ~/.aws/credentials, or attach an IAM role.",
+      "AWS credentials not found. Set AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY " + "(+ AWS_SESSION_TOKEN), configure ~/.aws/credentials, or attach an IAM role.",
     );
   }
   cached = {
@@ -185,7 +182,10 @@ function canonicalQuery(url: URL): string {
   return pairs.sort().join("&");
 }
 
-function canonicalHeaders(headers: Headers): { canonical: string; signed: string } {
+function canonicalHeaders(headers: Headers): {
+  canonical: string;
+  signed: string;
+} {
   const entries: Array<[string, string]> = [];
   headers.forEach((value, key) => {
     const lower = key.toLowerCase();
@@ -208,7 +208,7 @@ export function signAwsRequest(opts: {
   region: string;
   service: string;
   credentials: AwsCredentials;
-  now?: Date;
+  now?: Date | undefined;
 }): Headers {
   const url = new URL(opts.url);
   const now = opts.now ?? new Date();
@@ -225,40 +225,20 @@ export function signAwsRequest(opts: {
     headers.set("x-amz-security-token", opts.credentials.sessionToken);
   }
   const { canonical, signed } = canonicalHeaders(headers);
-  const canonicalRequest = [
-    opts.method,
-    url.pathname || "/",
-    canonicalQuery(url),
-    canonical,
-    signed,
-    payloadHash,
-  ].join("\n");
+  const canonicalRequest = [opts.method, url.pathname || "/", canonicalQuery(url), canonical, signed, payloadHash].join("\n");
   const scope = `${date}/${opts.region}/${opts.service}/aws4_request`;
-  const stringToSign = [
-    "AWS4-HMAC-SHA256",
-    stamp,
-    scope,
-    sha256Hex(canonicalRequest),
-  ].join("\n");
+  const stringToSign = ["AWS4-HMAC-SHA256", stamp, scope, sha256Hex(canonicalRequest)].join("\n");
   let key: Buffer = hmac(`AWS4${opts.credentials.secretAccessKey}`, date);
   key = hmac(key, opts.region);
   key = hmac(key, opts.service);
   key = hmac(key, "aws4_request");
   const signature = createHmac("sha256", key).update(stringToSign).digest("hex");
-  headers.set(
-    "authorization",
-    `AWS4-HMAC-SHA256 Credential=${opts.credentials.accessKeyId}/${scope}, ` +
-      `SignedHeaders=${signed}, Signature=${signature}`,
-  );
+  headers.set("authorization", `AWS4-HMAC-SHA256 Credential=${opts.credentials.accessKeyId}/${scope}, ` + `SignedHeaders=${signed}, Signature=${signature}`);
   return headers;
 }
 
 /** A fetch-compatible implementation that signs each request with SigV4. */
-export function createAwsSigV4Fetch(opts: {
-  region: string;
-  service?: string;
-  fetchImpl?: typeof fetch;
-}): typeof fetch {
+export function createAwsSigV4Fetch(opts: { region: string; service?: string | undefined; fetchImpl?: typeof fetch | undefined }): typeof fetch {
   const baseFetch = opts.fetchImpl ?? fetch;
   return (async (input: string | URL | Request, init?: RequestInit) => {
     const request = new Request(input, init);
@@ -276,7 +256,7 @@ export function createAwsSigV4Fetch(opts: {
     return baseFetch(request.url, {
       method: request.method,
       headers,
-      body: request.body ? body : undefined,
+      ...(request.body ? { body } : {}),
       signal: request.signal,
     });
   }) as typeof fetch;

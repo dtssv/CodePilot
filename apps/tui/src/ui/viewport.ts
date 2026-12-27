@@ -87,11 +87,7 @@ export function rowAtLine(heights: readonly number[], line: number): number {
  * Map a screen row inside the viewport to a transcript row index.
  * `screenY` is 0-based and relative to the viewport's first line.
  */
-export function rowAtScreenY(
-  heights: readonly number[],
-  window: ViewportWindow,
-  screenY: number,
-): number {
+export function rowAtScreenY(heights: readonly number[], window: ViewportWindow, screenY: number): number {
   if (screenY < 0) return -1;
   return rowAtLine(heights, window.startLine + screenY);
 }

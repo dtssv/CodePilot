@@ -50,10 +50,8 @@ export function interruptedResultKey(kind: InterruptedKind): string {
   }
 }
 
-const TRUNCATED_CALL_PREFIX =
-  "This tool call was cut off by the output-token limit before its arguments were complete";
-const MALFORMED_CALL_PREFIX =
-  "This tool call's arguments were not valid JSON, so it was NOT executed";
+const TRUNCATED_CALL_PREFIX = "This tool call was cut off by the output-token limit before its arguments were complete";
+const MALFORMED_CALL_PREFIX = "This tool call's arguments were not valid JSON, so it was NOT executed";
 
 /** Known edit_file / applyEdit detail phrases → i18n keys. */
 const EDIT_DETAIL_KEYS: Array<{ match: RegExp; key: string }> = [
@@ -96,10 +94,7 @@ function localizeApplyPatchDetail(detail: string, t: (key: string) => string): s
   // "<path> hunk #N: <inner>"
   const withHunk = /^(.+?) hunk #(\d+): ([\s\S]+)$/.exec(detail);
   if (withHunk) {
-    return t("$PATH hunk #$N: $DETAIL")
-      .replace("$PATH", withHunk[1]!)
-      .replace("$N", withHunk[2]!)
-      .replace("$DETAIL", localizeHunkFailure(withHunk[3]!, t));
+    return t("$PATH hunk #$N: $DETAIL").replace("$PATH", withHunk[1]!).replace("$N", withHunk[2]!).replace("$DETAIL", localizeHunkFailure(withHunk[3]!, t));
   }
   return localizeHunkFailure(detail, t);
 }
@@ -110,15 +105,9 @@ function localizeHunkFailure(inner: string, t: (key: string) => string): string 
     return t("hunk did not apply: @@ context not found: $1").replace("$1", ctxMissing[1]!);
   }
 
-  const notFound =
-    /^hunk did not apply: context\/removed lines not found\. Expected: ([\s\S]*?)(?:\nClosest in file:\n([\s\S]*))?$/.exec(
-      inner,
-    );
+  const notFound = /^hunk did not apply: context\/removed lines not found\. Expected: ([\s\S]*?)(?:\nClosest in file:\n([\s\S]*))?$/.exec(inner);
   if (notFound) {
-    let out = t("hunk did not apply: context/removed lines not found. Expected: $1").replace(
-      "$1",
-      notFound[1]!.trimEnd(),
-    );
+    let out = t("hunk did not apply: context/removed lines not found. Expected: $1").replace("$1", notFound[1]!.trimEnd());
     if (notFound[2] !== undefined && notFound[2].length > 0) {
       out += `\n${t("Closest in file:")}\n${notFound[2]}`;
     }
@@ -126,13 +115,12 @@ function localizeHunkFailure(inner: string, t: (key: string) => string): string 
   }
 
   const ambiguous =
-    /^hunk did not apply: ambiguous match \((\d+) occurrences\)\. Add more context lines or an @@ anchor so the hunk matches exactly once\.$/.exec(
-      inner,
-    );
+    /^hunk did not apply: ambiguous match \((\d+) occurrences\)\. Add more context lines or an @@ anchor so the hunk matches exactly once\.$/.exec(inner);
   if (ambiguous) {
-    return t(
-      "hunk did not apply: ambiguous match ($N occurrences). Add more context lines or an @@ anchor so the hunk matches exactly once.",
-    ).replace("$N", ambiguous[1]!);
+    return t("hunk did not apply: ambiguous match ($N occurrences). Add more context lines or an @@ anchor so the hunk matches exactly once.").replace(
+      "$N",
+      ambiguous[1]!,
+    );
   }
 
   if (inner.startsWith("hunk did not apply:")) {
@@ -146,43 +134,25 @@ function localizeHunkFailure(inner: string, t: (key: string) => string): string 
  * this only rewrites what the transcript shows.
  */
 export function localizeWriteGuard(raw: string, t: (key: string) => string): string | null {
-  const wrapped =
-    /^edit_file failed: ([\s\S]+)$/.exec(raw) ??
-    /^apply_patch failed \(no files written\): ([\s\S]+)$/.exec(raw);
+  const wrapped = /^edit_file failed: ([\s\S]+)$/.exec(raw) ?? /^apply_patch failed \(no files written\): ([\s\S]+)$/.exec(raw);
   const body = wrapped?.[1] ?? raw;
 
-  const unread =
-    /^fs_guard: refusing to modify (.+?) — you have not read it in this session\./.exec(body);
+  const unread = /^fs_guard: refusing to modify (.+?) — you have not read it in this session\./.exec(body);
   if (unread) {
-    return t("Could not change $PATH: this session has not read the file yet.").replace(
-      "$PATH",
-      unread[1]!,
-    );
+    return t("Could not change $PATH: this session has not read the file yet.").replace("$PATH", unread[1]!);
   }
 
   const stale = /^fs_guard: (.+?) changed on disk since you last read it /.exec(body);
   if (stale) {
-    return t("Could not change $PATH: the file changed on disk after it was last read.").replace(
-      "$PATH",
-      stale[1]!,
-    );
+    return t("Could not change $PATH: the file changed on disk after it was last read.").replace("$PATH", stale[1]!);
   }
 
-  const raced =
-    /^(.+?) was modified on disk while the edit was being prepared \(FILE_UNEXPECTEDLY_MODIFIED; was \d+ bytes, now \d+\)\./.exec(
-      body,
-    );
+  const raced = /^(.+?) was modified on disk while the edit was being prepared \(FILE_UNEXPECTEDLY_MODIFIED; was \d+ bytes, now \d+\)\./.exec(body);
   if (raced) {
-    return t("Could not change $PATH: the file changed on disk while the edit was being prepared.").replace(
-      "$PATH",
-      raced[1]!,
-    );
+    return t("Could not change $PATH: the file changed on disk while the edit was being prepared.").replace("$PATH", raced[1]!);
   }
 
-  const unverifiable =
-    /^failed to re-(?:read|stat) (.+?) before write: ([\s\S]+)\. Refusing to commit \(FILE_BASELINE_UNVERIFIABLE\)\.\s*$/.exec(
-      body,
-    );
+  const unverifiable = /^failed to re-(?:read|stat) (.+?) before write: ([\s\S]+)\. Refusing to commit \(FILE_BASELINE_UNVERIFIABLE\)\.\s*$/.exec(body);
   if (unverifiable) {
     return t("Could not change $PATH: the file could not be re-read before writing ($DETAIL).")
       .replace("$PATH", unverifiable[1]!)
@@ -192,46 +162,29 @@ export function localizeWriteGuard(raw: string, t: (key: string) => string): str
     return t("Could not save the file: its contents could not be verified before writing.");
   }
 
-  const appeared =
-    /^"Add File (.+?)" appeared on disk after planning \(FILE_UNEXPECTEDLY_MODIFIED\)\./.exec(body);
+  const appeared = /^"Add File (.+?)" appeared on disk after planning \(FILE_UNEXPECTEDLY_MODIFIED\)\./.exec(body);
   if (appeared) {
-    return t("Could not add $PATH: that file appeared on disk after the patch was planned.").replace(
-      "$PATH",
-      appeared[1]!,
-    );
+    return t("Could not add $PATH: that file appeared on disk after the patch was planned.").replace("$PATH", appeared[1]!);
   }
-  const moved =
-    /^Move destination (.+?) appeared on disk after planning \(FILE_UNEXPECTEDLY_MODIFIED\)\./.exec(body);
+  const moved = /^Move destination (.+?) appeared on disk after planning \(FILE_UNEXPECTEDLY_MODIFIED\)\./.exec(body);
   if (moved) {
-    return t("Could not move to $PATH: that path appeared on disk after the patch was planned.").replace(
-      "$PATH",
-      moved[1]!,
-    );
+    return t("Could not move to $PATH: that path appeared on disk after the patch was planned.").replace("$PATH", moved[1]!);
   }
 
   return null;
 }
 
 /** Localize apply_patch failure bodies; returns null when not a match. */
-export function localizeApplyPatchResult(
-  raw: string,
-  t: (key: string) => string,
-): string | null {
+export function localizeApplyPatchResult(raw: string, t: (key: string) => string): string | null {
   const failed = /^apply failed \(no files written\): ([\s\S]+)$/.exec(raw);
   if (failed) {
-    return t("apply failed (no files written): $1").replace(
-      "$1",
-      localizeApplyPatchDetail(failed[1]!, t),
-    );
+    return t("apply failed (no files written): $1").replace("$1", localizeApplyPatchDetail(failed[1]!, t));
   }
   return null;
 }
 
 /** Localize edit_file failure bodies; returns null when not an edit_file stub. */
-export function localizeEditFileResult(
-  raw: string,
-  t: (key: string) => string,
-): string | null {
+export function localizeEditFileResult(raw: string, t: (key: string) => string): string | null {
   const failed =
     /^edit_file failed \(([^)]+)\): (.+)\. No changes were written\.(?: This file's earlier content was dropped during context compaction — call read_file on .+ before retrying\.)?\s*$/.exec(
       raw,
@@ -242,34 +195,21 @@ export function localizeEditFileResult(
     const numbered = /^edit #(\d+) ([^:]+): (.+)$/.exec(body);
     if (numbered) {
       const detail = localizeEditDetail(numbered[3]!, t);
-      body = t("edit #$N $STRATEGY: $DETAIL")
-        .replace("$N", numbered[1]!)
-        .replace("$STRATEGY", numbered[2]!)
-        .replace("$DETAIL", detail);
+      body = t("edit #$N $STRATEGY: $DETAIL").replace("$N", numbered[1]!).replace("$STRATEGY", numbered[2]!).replace("$DETAIL", detail);
     } else {
       body = localizeEditDetail(body, t);
     }
-    return t("edit_file failed ($STRATEGY): $DETAIL. No changes were written.")
-      .replace("$STRATEGY", strategy)
-      .replace("$DETAIL", body);
+    return t("edit_file failed ($STRATEGY): $DETAIL. No changes were written.").replace("$STRATEGY", strategy).replace("$DETAIL", body);
   }
 
   const already = /^edit_file: no changes to apply on (.+) \(content already matched\)\.\s*$/.exec(raw);
   if (already) {
-    return t("edit_file: no changes to apply on $PATH (content already matched).").replace(
-      "$PATH",
-      already[1]!,
-    );
+    return t("edit_file: no changes to apply on $PATH (content already matched).").replace("$PATH", already[1]!);
   }
 
-  const concurrent =
-    /^edit_file failed: (.+) was modified on disk while applying the edit \(FILE_UNEXPECTEDLY_MODIFIED\)\. Re-read and retry\.\s*$/.exec(
-      raw,
-    );
+  const concurrent = /^edit_file failed: (.+) was modified on disk while applying the edit \(FILE_UNEXPECTEDLY_MODIFIED\)\. Re-read and retry\.\s*$/.exec(raw);
   if (concurrent) {
-    return t(
-      "edit_file failed: $PATH was modified on disk while applying the edit. Re-read and retry.",
-    ).replace("$PATH", concurrent[1]!);
+    return t("edit_file failed: $PATH was modified on disk while applying the edit. Re-read and retry.").replace("$PATH", concurrent[1]!);
   }
 
   return null;
@@ -289,25 +229,51 @@ type Rule = {
  */
 const RESULT_RULES: Rule[] = [
   // --- common short stubs (ok or error) ---
-  { match: /^\(no matches\)$/, key: "(no matches)", kind: "raw", labelKey: "result" },
-  { match: /^\(no output\)$/, key: "(no output)", kind: "raw", labelKey: "result" },
+  {
+    match: /^\(no matches\)$/,
+    key: "(no matches)",
+    kind: "raw",
+    labelKey: "result",
+  },
+  {
+    match: /^\(no output\)$/,
+    key: "(no output)",
+    kind: "raw",
+    labelKey: "result",
+  },
   {
     match: /^File unchanged since last read; reuse the earlier tool_result\. \((.+)\)$/,
     key: "File unchanged since last read ($1).",
     kind: "raw",
     labelKey: "result",
   },
-  { match: /^\(empty file: (.+)\)$/, key: "(empty file: $1)", kind: "raw", labelKey: "result" },
-  { match: /^no results for "(.+)"\.$/, key: 'no results for "$1".', kind: "raw", labelKey: "result" },
+  {
+    match: /^\(empty file: (.+)\)$/,
+    key: "(empty file: $1)",
+    kind: "raw",
+    labelKey: "result",
+  },
+  {
+    match: /^no results for "(.+)"\.$/,
+    key: 'no results for "$1".',
+    kind: "raw",
+    labelKey: "result",
+  },
 
   // --- mode / permission / unknown ---
   {
     match: /^tool (\S+) is not allowed in (.+) mode$/,
     key: "tool $1 is not allowed in $2 mode",
   },
-  { match: /^permission denied for tool (\S+)$/, key: "Permission denied for tool $TOOL" },
+  {
+    match: /^permission denied for tool (\S+)$/,
+    key: "Permission denied for tool $TOOL",
+  },
   { match: /^unknown tool: (.+)$/, key: "Unknown tool: $TOOL" },
-  { match: /^blocked by PreToolUse hook: (.*)$/s, key: "Blocked by PreToolUse hook: $REASON" },
+  {
+    match: /^blocked by PreToolUse hook: (.*)$/s,
+    key: "Blocked by PreToolUse hook: $REASON",
+  },
 
   // --- read / write / path ---
   { match: /^path not found: (.+)$/, key: "path not found: $1" },
@@ -315,8 +281,7 @@ const RESULT_RULES: Rule[] = [
   { match: /^cannot read (.+): (.+)$/, key: "cannot read $1: $2" },
   { match: /^sandbox: path not allowed$/, key: "sandbox: path not allowed" },
   {
-    match:
-      /^sandbox: reading (.+) is blocked \(sensitive path\)\. Ask the user to provide the needed information directly\.$/,
+    match: /^sandbox: reading (.+) is blocked \(sensitive path\)\. Ask the user to provide the needed information directly\.$/,
     key: "Could not read $1: this path is blocked as sensitive.",
   },
   {
@@ -324,8 +289,7 @@ const RESULT_RULES: Rule[] = [
     key: "Could not write $1: the sandbox is read-only.",
   },
   {
-    match:
-      /^sandbox: writing (.+?) is outside the writable roots \((.+)\)\. Add it to sandbox\.writablePaths or sandbox\.mode="off" to allow\.$/,
+    match: /^sandbox: writing (.+?) is outside the writable roots \((.+)\)\. Add it to sandbox\.writablePaths or sandbox\.mode="off" to allow\.$/,
     key: "Could not write $1: it is outside the writable folders ($2).",
   },
   {
@@ -341,30 +305,60 @@ const RESULT_RULES: Rule[] = [
     match: /^UTF-16 encoded file: (.+)\. Convert to UTF-8 before reading with read_file\.$/,
     key: "UTF-16 encoded file: $1. Convert to UTF-8 before reading with read_file.",
   },
-  { match: /^startLine (\d+) is past end of file \((.+)\)\.$/, key: "startLine $1 is past end of file ($2)." },
-  { match: /^startLine (\d+) produced an empty window$/, key: "startLine $1 produced an empty window" },
+  {
+    match: /^startLine (\d+) is past end of file \((.+)\)\.$/,
+    key: "startLine $1 is past end of file ($2).",
+  },
+  {
+    match: /^startLine (\d+) produced an empty window$/,
+    key: "startLine $1 produced an empty window",
+  },
   { match: /^read_artifact failed: (.+)$/, key: "read_artifact failed: $1" },
 
   // --- apply_patch (simple one-liners; multiline "apply failed" handled below) ---
   { match: /^parse error: (.+)$/s, key: "parse error: $1" },
-  { match: /^patch contained no file operations$/, key: "patch contained no file operations" },
+  {
+    match: /^patch contained no file operations$/,
+    key: "patch contained no file operations",
+  },
   {
     match: /^apply_patch: "Add File (.+)" targets a file that already exists\./s,
     key: 'apply_patch: "Add File $1" targets a file that already exists.',
   },
-  { match: /^apply_patch: Move to (.+) already exists\./s, key: "apply_patch: Move to $1 already exists." },
+  {
+    match: /^apply_patch: Move to (.+) already exists\./s,
+    key: "apply_patch: Move to $1 already exists.",
+  },
   { match: /^partial failure: ([\s\S]+)$/, key: "partial failure: $1" },
 
   // --- web ---
   { match: /^web_fetch refused: (.+)$/, key: "web_fetch refused: $1" },
-  { match: /^web_fetch failed for (.+): (.+)$/, key: "web_fetch failed for $1: $2" },
-  { match: /^web_search \((.+)\) failed: (.+)$/, key: "web_search ($1) failed: $2" },
+  {
+    match: /^web_fetch failed for (.+): (.+)$/,
+    key: "web_fetch failed for $1: $2",
+  },
+  {
+    match: /^web_search \((.+)\) failed: (.+)$/,
+    key: "web_search ($1) failed: $2",
+  },
 
   // --- MCP / tools registry ---
-  { match: /^No MCP servers are available\.$/, key: "No MCP servers are available." },
-  { match: /^No MCP prompts are available\.$/, key: "No MCP prompts are available." },
-  { match: /^No MCP resources are available\.$/, key: "No MCP resources are available." },
-  { match: /^No MCP tools are available\.(.*)$/s, key: "No MCP tools are available.$1" },
+  {
+    match: /^No MCP servers are available\.$/,
+    key: "No MCP servers are available.",
+  },
+  {
+    match: /^No MCP prompts are available\.$/,
+    key: "No MCP prompts are available.",
+  },
+  {
+    match: /^No MCP resources are available\.$/,
+    key: "No MCP resources are available.",
+  },
+  {
+    match: /^No MCP tools are available\.(.*)$/s,
+    key: "No MCP tools are available.$1",
+  },
   {
     match: /^Unknown MCP tool: (.+)\. Run action:"list" to see valid names\.$/,
     key: 'Unknown MCP tool: $1. Run action:"list" to see valid names.',
@@ -381,16 +375,28 @@ const RESULT_RULES: Rule[] = [
   { match: /^read_resource failed: (.+)$/, key: "read_resource failed: $1" },
 
   // --- jobs / subagents ---
-  { match: /^job (.+) is not running \(status: (.+)\)$/, key: "job $1 is not running (status: $2)" },
-  { match: /^job (.+) is already (.+) — nothing to kill$/, key: "job $1 is already $2 — nothing to kill" },
+  {
+    match: /^job (.+) is not running \(status: (.+)\)$/,
+    key: "job $1 is not running (status: $2)",
+  },
+  {
+    match: /^job (.+) is already (.+) — nothing to kill$/,
+    key: "job $1 is already $2 — nothing to kill",
+  },
   {
     match: /^sub-agent (.+) is already (.+) — nothing to interrupt\.$/,
     key: "sub-agent $1 is already $2 — nothing to interrupt.",
   },
-  { match: /^No background sub-agent with session_id (.+)\.$/, key: "No background sub-agent with session_id $1." },
+  {
+    match: /^No background sub-agent with session_id (.+)\.$/,
+    key: "No background sub-agent with session_id $1.",
+  },
 
   // --- notebook / image / misc tools ---
-  { match: /^Failed to read notebook: (.+)$/, key: "Failed to read notebook: $1" },
+  {
+    match: /^Failed to read notebook: (.+)$/,
+    key: "Failed to read notebook: $1",
+  },
   {
     match: /^cell_index (\d+) out of range \(notebook has (.+) cells\)$/,
     key: "cell_index $1 out of range (notebook has $2 cells)",
@@ -403,18 +409,48 @@ const RESULT_RULES: Rule[] = [
     match: /^Current model \((.+)\) does not advertise image\/vision input$/,
     key: "Current model ($1) does not advertise image/vision input",
   },
-  { match: /^unsupported image format "(.+)"\. Accepted:(.*)$/s, key: 'unsupported image format "$1". Accepted:$2' },
-  { match: /^image generation is not configured\. Set (.+)$/, key: "image generation is not configured. Set $1" },
-  { match: /^image generation failed: (.+)$/, key: "image generation failed: $1" },
-  { match: /^failed to save generated image: (.+)$/, key: "failed to save generated image: $1" },
+  {
+    match: /^unsupported image format "(.+)"\. Accepted:(.*)$/s,
+    key: 'unsupported image format "$1". Accepted:$2',
+  },
+  {
+    match: /^image generation is not configured\. Set (.+)$/,
+    key: "image generation is not configured. Set $1",
+  },
+  {
+    match: /^image generation failed: (.+)$/,
+    key: "image generation failed: $1",
+  },
+  {
+    match: /^failed to save generated image: (.+)$/,
+    key: "failed to save generated image: $1",
+  },
   { match: /^prompt is required$/, key: "prompt is required" },
-  { match: /^LSP navigation is not available in this session\.$/, key: "LSP navigation is not available in this session." },
-  { match: /^lsp_navigate \((.+)\) unavailable: (.+)\.$/, key: "lsp_navigate ($1) unavailable: $2." },
-  { match: /^failed to fetch diagnostics: (.+)$/, key: "failed to fetch diagnostics: $1" },
-  { match: /^memory sink not configured for this session$/, key: "memory sink not configured for this session" },
+  {
+    match: /^LSP navigation is not available in this session\.$/,
+    key: "LSP navigation is not available in this session.",
+  },
+  {
+    match: /^lsp_navigate \((.+)\) unavailable: (.+)\.$/,
+    key: "lsp_navigate ($1) unavailable: $2.",
+  },
+  {
+    match: /^failed to fetch diagnostics: (.+)$/,
+    key: "failed to fetch diagnostics: $1",
+  },
+  {
+    match: /^memory sink not configured for this session$/,
+    key: "memory sink not configured for this session",
+  },
   { match: /^memory_write failed: (.+)$/, key: "memory_write failed: $1" },
-  { match: /^Unknown skill: "(.+)"\. Available skills: (.+)$/, key: 'Unknown skill: "$1". Available skills: $2' },
-  { match: /^task board unavailable: no project state dir$/, key: "task board unavailable: no project state dir" },
+  {
+    match: /^Unknown skill: "(.+)"\. Available skills: (.+)$/,
+    key: 'Unknown skill: "$1". Available skills: $2',
+  },
+  {
+    match: /^task board unavailable: no project state dir$/,
+    key: "task board unavailable: no project state dir",
+  },
   { match: /^task_board failed: (.+)$/, key: "task_board failed: $1" },
   { match: /^unknown action (.+)$/, key: "unknown action $1" },
   { match: /^unknown task (.+)$/, key: "unknown task $1" },
@@ -422,11 +458,23 @@ const RESULT_RULES: Rule[] = [
   { match: /^claim requires `id`$/, key: "claim requires `id`" },
   { match: /^complete requires `id`$/, key: "complete requires `id`" },
   { match: /^get requires `id`$/, key: "get requires `id`" },
-  { match: /^update requires `id` and `note`$/, key: "update requires `id` and `note`" },
-  { match: /^plugin tool "(.+)" failed: (.+)$/, key: 'plugin tool "$1" failed: $2' },
+  {
+    match: /^update requires `id` and `note`$/,
+    key: "update requires `id` and `note`",
+  },
+  {
+    match: /^plugin tool "(.+)" failed: (.+)$/,
+    key: 'plugin tool "$1" failed: $2',
+  },
   { match: /^tool (\S+) threw: (.+)$/s, key: "tool $1 threw: $2" },
-  { match: /^harness_bridge: (.+) timed out after (.+)ms\.?$/, key: "harness_bridge: $1 timed out after $2ms." },
-  { match: /^failed to expand sandbox writable path$/, key: "failed to expand sandbox writable path" },
+  {
+    match: /^harness_bridge: (.+) timed out after (.+)ms\.?$/,
+    key: "harness_bridge: $1 timed out after $2ms.",
+  },
+  {
+    match: /^failed to expand sandbox writable path$/,
+    key: "failed to expand sandbox writable path",
+  },
   {
     match: /^Already in (.+) mode; no switch needed\.$/,
     key: "Already in $1 mode; no switch needed.",
@@ -450,24 +498,26 @@ const RESULT_RULES: Rule[] = [
     match: /^`read_resource` requires `server` and `uri`\. Run action:"list_resources" first\.$/,
     key: '`read_resource` requires `server` and `uri`. Run action:"list_resources" first.',
   },
-  { match: /^subagent runner not configured for this session$/, key: "subagent runner not configured for this session" },
+  {
+    match: /^subagent runner not configured for this session$/,
+    key: "subagent runner not configured for this session",
+  },
   { match: /^team run failed: (.+)$/, key: "team run failed: $1" },
-  { match: /^image is still (.+) bytes after downscale$/, key: "image is still $1 bytes after downscale" },
+  {
+    match: /^image is still (.+) bytes after downscale$/,
+    key: "image is still $1 bytes after downscale",
+  },
 ];
 
 /** First-line / prefix templates where a stable English head is followed by hints. */
-function localizeByPrefix(
-  raw: string,
-  t: (key: string) => string,
-): ToolResultDisplay | null {
+function localizeByPrefix(raw: string, t: (key: string) => string): ToolResultDisplay | null {
   const first = raw.split("\n")[0] ?? raw;
   const rest = raw.slice(first.length); // keep leading \n + hint lines
 
   const enoent = /^ENOENT: (.+) \((.+)\)$/.exec(first);
   if (enoent) {
     return {
-      text:
-        t("ENOENT: $1 ($2)").replace("$1", enoent[1]!).replace("$2", enoent[2]!) + rest,
+      text: t("ENOENT: $1 ($2)").replace("$1", enoent[1]!).replace("$2", enoent[2]!) + rest,
       kind: "harness_error",
       labelKey: "error",
     };
@@ -490,16 +540,10 @@ function localizeByPrefix(
     };
   }
 
-  const reformatted =
-    /^(.+?) was reformatted by (.+?); re-read it before editing text you have not seen since\.\s*$/.exec(
-      first,
-    );
+  const reformatted = /^(.+?) was reformatted by (.+?); re-read it before editing text you have not seen since\.\s*$/.exec(first);
   if (reformatted) {
     return {
-      text:
-        t("$PATH was reformatted by $TOOL.")
-          .replace("$PATH", reformatted[1]!)
-          .replace("$TOOL", reformatted[2]!) + rest,
+      text: t("$PATH was reformatted by $TOOL.").replace("$PATH", reformatted[1]!).replace("$TOOL", reformatted[2]!) + rest,
       kind: "raw",
       labelKey: "result",
     };
@@ -519,13 +563,8 @@ function localizeByPrefix(
   if (raw.startsWith("delivery_root: refusing write to ")) {
     const m = /^delivery_root: refusing write to (.+)\.?$/.exec(first.trim());
     if (m) {
-      const roots = /^This task's delivery roots are:\n([\s\S]*?)(?:\nPut intentional|\n*$)/.exec(
-        rest.replace(/^\n/, ""),
-      );
-      const header = t("Could not write $PATH: it is outside this task's allowed folders.").replace(
-        "$PATH",
-        m[1]!,
-      );
+      const roots = /^This task's delivery roots are:\n([\s\S]*?)(?:\nPut intentional|\n*$)/.exec(rest.replace(/^\n/, ""));
+      const header = t("Could not write $PATH: it is outside this task's allowed folders.").replace("$PATH", m[1]!);
       return {
         text: roots ? `${header}\n${roots[1]!.trimEnd()}` : header,
         kind: "harness_error",
@@ -546,11 +585,7 @@ function localizeByPrefix(
   return null;
 }
 
-function applyRule(
-  raw: string,
-  rule: Rule,
-  t: (key: string) => string,
-): ToolResultDisplay | null {
+function applyRule(raw: string, rule: Rule, t: (key: string) => string): ToolResultDisplay | null {
   const m = rule.match.exec(raw);
   if (!m) return null;
   let out = t(rule.key);
@@ -627,12 +662,7 @@ function flattenJson(value: unknown, prefix: string, out: string[], depth: numbe
 }
 
 function unquoteJson(s: string): string {
-  return s
-    .replace(/\\"/g, '"')
-    .replace(/\\\\/g, "\\")
-    .replace(/\\n/g, " ")
-    .replace(/\\t/g, " ")
-    .trim();
+  return s.replace(/\\"/g, '"').replace(/\\\\/g, "\\").replace(/\\n/g, " ").replace(/\\t/g, " ").trim();
 }
 
 /** Drop the wrapping quotes of a JSON string value; a cut value keeps its text. */
@@ -761,7 +791,9 @@ export function formatToolResultForDisplay(
   }
   if (raw.startsWith("This tool call never started: an earlier write/execute call")) {
     return {
-      text: t("This call never ran: an earlier write in the same batch failed, so the remaining calls were cancelled for safety. The agent has been told to re-issue what still matters."),
+      text: t(
+        "This call never ran: an earlier write in the same batch failed, so the remaining calls were cancelled for safety. The agent has been told to re-issue what still matters.",
+      ),
       kind: "harness_error",
       labelKey: "error",
     };
@@ -783,10 +815,7 @@ export function formatToolResultForDisplay(
   }
 
   // agent-tools form (with Fix footer) and executeLeaf form (issues only)
-  const invalidFull =
-    /^invalid arguments for tool (\S+):\n([\s\S]*?)\nFix the arguments and call the tool again\.?\s*$/.exec(
-      raw,
-    );
+  const invalidFull = /^invalid arguments for tool (\S+):\n([\s\S]*?)\nFix the arguments and call the tool again\.?\s*$/.exec(raw);
   if (invalidFull) {
     const header = t("Invalid arguments for tool $TOOL:").replace("$TOOL", invalidFull[1]!);
     const footer = t("Fix the arguments and call the tool again.");
@@ -808,9 +837,7 @@ export function formatToolResultForDisplay(
 
   if (raw.startsWith(TRUNCATED_CALL_PREFIX)) {
     return {
-      text: t(
-        "Tool call truncated by output limit — not executed. Re-issue with smaller arguments.",
-      ),
+      text: t("Tool call truncated by output limit — not executed. Re-issue with smaller arguments."),
       kind: "harness_error",
       labelKey: "error",
     };
@@ -828,9 +855,7 @@ export function formatToolResultForDisplay(
   if (declined) {
     const body = declined[2]!.replace(/\nFollow it instead of re-issuing the same call\.\s*$/, "").trim();
     return {
-      text: t("User declined $TOOL: $REASON")
-        .replace("$TOOL", declined[1]!)
-        .replace("$REASON", body),
+      text: t("User declined $TOOL: $REASON").replace("$TOOL", declined[1]!).replace("$REASON", body),
       kind: "harness_error",
       labelKey: "error",
     };
@@ -855,10 +880,7 @@ export function formatToolResultForDisplay(
 
   // A `task`/`team` report embeds each sub-agent's findings, which are often a
   // JSON object rather than prose. Flatten it before the <pre> sees it.
-  const collapsed =
-    opts.toolName !== undefined && SUBAGENT_REPORT_TOOLS.has(opts.toolName)
-      ? collapseStructuredReport(raw)
-      : raw;
+  const collapsed = opts.toolName !== undefined && SUBAGENT_REPORT_TOOLS.has(opts.toolName) ? collapseStructuredReport(raw) : raw;
 
   return {
     text: collapsed,

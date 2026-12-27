@@ -9,36 +9,35 @@
 // redaction marker that names the kind of secret without revealing it.
 //
 // False positives are acceptable (a redacted non-secret is a nuisance; a
-// leaked real secret is an incident). Redaction is idempotent.
+// leaked real secret is a failure). Redaction is idempotent.
 
 export type RedactionPattern =
   | {
       name: string;
       re: RegExp;
-   /** Replacement; `$1` may reference a capture group to keep context. */
+      /** Replacement; `$1` may reference a capture group to keep context. */
       replace: string;
-   /** Optional predicate for vetoing a redaction; when true, the match passes
- * through untouched. Receives the full replacer context: capture groups, the
- * match offset, and the whole input text (patterns whose validity depends on
- * what precedes the match scan backward from `offset`). */
-      skip?: (match: string, groups: string[], offset: number, text: string) => boolean;
-      apply?: never;
+      /** Optional predicate for vetoing a redaction; when true, the match passes
+       * through untouched. Receives the full replacer context: capture groups, the
+       * match offset, and the whole input text (patterns whose validity depends on
+       * what precedes the match scan backward from `offset`). */
+      skip?: ((match: string, groups: string[], offset: number, text: string) => boolean) | undefined;
+      apply?: never | undefined;
     }
   | {
       name: string;
-   /** Fully manual scanner for shapes a single forward regex pass cannot
- * express. A regex match consumed by the engine is gone even when a veto
- * leaves the text unchanged — so a shape whose validity depends on backward
- * context must scan manually, or a rejected candidate would swallow any
- * valid match overlapping its span. */
+      /** Fully manual scanner for shapes a single forward regex pass cannot
+       * express. A regex match consumed by the engine is gone even when a veto
+       * leaves the text unchanged — so a shape whose validity depends on backward
+       * context must scan manually, or a rejected candidate would swallow any
+       * valid match overlapping its span. */
       apply: (text: string) => string;
-      re?: never;
-      replace?: never;
-      skip?: never;
+      re?: never | undefined;
+      replace?: never | undefined;
+      skip?: never | undefined;
     };
 
-const NON_SECRET_LITERAL_RE =
-  /^(?:-?(?:0x[0-9a-fA-F_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?)|true|false|null|undefined|\[REDACTED(?::[^\]]+)?\])$/i;
+const NON_SECRET_LITERAL_RE = /^(?:-?(?:0x[0-9a-fA-F_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?)|true|false|null|undefined|\[REDACTED(?::[^\]]+)?\])$/i;
 
 /**
  * True when the characters immediately before `offset` form a URL scheme
@@ -56,8 +55,7 @@ function hasUrlSchemeBefore(text: string, offset: number): boolean {
   while (i >= 0) {
     const c = text.charCodeAt(i);
     const isAlpha = (c >= 0x61 && c <= 0x7a) || (c >= 0x41 && c <= 0x5a);
-    const isSchemeChar =
-      isAlpha || (c >= 0x30 && c <= 0x39) || c === 0x2b || c === 0x2e || c === 0x2d;
+    const isSchemeChar = isAlpha || (c >= 0x30 && c <= 0x39) || c === 0x2b || c === 0x2e || c === 0x2d;
     if (!isSchemeChar) break;
     sawChar = true;
     if (isAlpha) alpha = true;
@@ -121,7 +119,7 @@ function redactUrlPasswords(text: string): string {
       j++;
     }
     if (j === passStart || text.charCodeAt(j) !== 0x40) continue;
-    result += text.slice(copied, passStart) + "[REDACTED:password]";
+    result += `${text.slice(copied, passStart)}[REDACTED:password]`;
     copied = j;
     pos = j + 1;
   }
@@ -129,58 +127,86 @@ function redactUrlPasswords(text: string): string {
 }
 
 const PATTERNS: RedactionPattern[] = [
- // PEM private key blocks (any flavour).
+  // PEM private key blocks (any flavour).
   {
     name: "private-key",
     re: /-----BEGIN (?:RSA |EC |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END (?:RSA |EC |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----/g,
     replace: "[REDACTED:private-key]",
   },
- // AWS access key id.
-  { name: "aws-access-key", re: /\bAKIA[0-9A-Z]{16}\b/g, replace: "[REDACTED:aws-access-key]" },
- // Provider tokens. Order matters: the specific shapes first, the catch-all
- // `api-key` pattern last — otherwise "sk-ant-..." would be tagged as a
- // generic api-key.
-  { name: "anthropic-key", re: /\bsk-ant-[A-Za-z0-9_-]{20,}\b/g, replace: "[REDACTED:anthropic-key]" },
-  { name: "openai-key", re: /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b/g, replace: "[REDACTED:openai-key]" },
- // GitHub tokens (classic + fine-grained + OAuth + server-to-server).
-  { name: "github-token", re: /\b(ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}\b/g, replace: "[REDACTED:github-token]" },
- // Slack tokens.
-  { name: "slack-token", re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, replace: "[REDACTED:slack-token]" },
- // CodePilot's own encrypted-at-rest secret blobs (`cpenc:v1:<base64>`) —
- // the ciphertext is useless without the broker key, but it is still secret
- // material and must not ride into transcripts (a truncation-safe shape:
- // the leading fragment alone matches even when the value is cut off).
+  // AWS access key id.
+  {
+    name: "aws-access-key",
+    re: /\bAKIA[0-9A-Z]{16}\b/g,
+    replace: "[REDACTED:aws-access-key]",
+  },
+  // Provider tokens. Order matters: the specific shapes first, the catch-all
+  // `api-key` pattern last — otherwise "sk-ant-..." would be tagged as a
+  // generic api-key.
+  {
+    name: "anthropic-key",
+    re: /\bsk-ant-[A-Za-z0-9_-]{20,}\b/g,
+    replace: "[REDACTED:anthropic-key]",
+  },
+  {
+    name: "openai-key",
+    re: /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b/g,
+    replace: "[REDACTED:openai-key]",
+  },
+  // GitHub tokens (classic + fine-grained + OAuth + server-to-server).
+  {
+    name: "github-token",
+    re: /\b(ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}\b/g,
+    replace: "[REDACTED:github-token]",
+  },
+  // Slack tokens.
+  {
+    name: "slack-token",
+    re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
+    replace: "[REDACTED:slack-token]",
+  },
+  // CodePilot's own encrypted-at-rest secret blobs (`cpenc:v1:<base64>`) —
+  // the ciphertext is useless without the broker key, but it is still secret
+  // material and must not ride into transcripts (a truncation-safe shape:
+  // the leading fragment alone matches even when the value is cut off).
   {
     name: "cpenc-blob",
     re: /\bcpenc:v\d+:[A-Za-z0-9+/=]{16,}/g,
     replace: "[REDACTED:cpenc]",
   },
- // Catch-all key-shaped token.
-  { name: "api-key", re: /\b(sk|pk|key|api|token)-[A-Za-z0-9_-]{20,}\b/g, replace: "[REDACTED:api-key]" },
- // Bearer tokens in headers.
-  { name: "bearer", re: /(authorization\s*[:=]\s*["']?bearer\s+)[A-Za-z0-9._~+/=-]+/gi, replace: "$1[REDACTED:bearer]" },
- // Password inside a connection-string URL: scheme://user:password@host.
- // Manual scan — see redactUrlPasswords for why the regex shape cannot work.
+  // Catch-all key-shaped token.
+  {
+    name: "api-key",
+    re: /\b(sk|pk|key|api|token)-[A-Za-z0-9_-]{20,}\b/g,
+    replace: "[REDACTED:api-key]",
+  },
+  // Bearer tokens in headers.
+  {
+    name: "bearer",
+    re: /(authorization\s*[:=]\s*["']?bearer\s+)[A-Za-z0-9._~+/=-]+/gi,
+    replace: "$1[REDACTED:bearer]",
+  },
+  // Password inside a connection-string URL: scheme://user:password@host.
+  // Manual scan — see redactUrlPasswords for why the regex shape cannot work.
   { name: "url-password", apply: redactUrlPasswords },
- // key=value secrets in env-style output.
- // Excludes plural `*_TOKENS` counters (e.g. MAX_TOKENS, TARGET_TOKENS),
- // numeric/boolean/null literals, and code/markdown delimiters (`;`, `,`, `` ` ``, `)`, `]`, `}`)
- // so source code constants like `STATIC_PREFIX_TARGET_TOKENS = 3500;` are never corrupted.
+  // key=value secrets in env-style output.
+  // Excludes plural `*_TOKENS` counters (e.g. MAX_TOKENS, TARGET_TOKENS),
+  // numeric/boolean/null literals, and code/markdown delimiters (`;`, `,`, `` ` ``, `)`, `]`, `}`)
+  // so source code constants like `STATIC_PREFIX_TARGET_TOKENS = 3500;` are never corrupted.
   {
     name: "env-secret",
     re: /\b([A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN(?!S\b)|API_KEY|APIKEY|PRIVATE_KEY|ACCESS_KEY)[A-Z0-9_]*)\s*=\s*(["']?)([^\s"'`;,)\]}]{4,})\2/g,
     replace: "$1=[REDACTED]",
     skip: (_m, groups) => NON_SECRET_LITERAL_RE.test(groups[2]!),
   },
- // JSON-style "password": "value".
+  // JSON-style "password": "value".
   {
     name: "json-secret",
     re: /("(?:password|passwd|secret|token|api_key|apikey|private_key|access_key)"\s*:\s*")[^"]{4,}(")/gi,
     replace: "$1[REDACTED]$2",
   },
- // Python repr style {'password': 'value'} — a model probing config with
- // python prints dicts single-quoted, which the double-quoted shape above
- // deliberately cannot reach.
+  // Python repr style {'password': 'value'} — a model probing config with
+  // python prints dicts single-quoted, which the double-quoted shape above
+  // deliberately cannot reach.
   {
     name: "pyrepr-secret",
     re: /('(?:password|passwd|secret|token|api_key|apikey|private_key|access_key)'\s*:\s*')[^']{4,}(')/gi,
@@ -241,7 +267,14 @@ export function containsSecretShape(text: string, extra?: readonly RedactionPatt
  * the built-in floor or crash the loop.
  */
 export function compileRedactionPatterns(
-  specs: ReadonlyArray<{ name: string; regex: string; flags?: string; replace?: string }> | undefined,
+  specs:
+    | ReadonlyArray<{
+        name: string;
+        regex: string;
+        flags?: string | undefined;
+        replace?: string | undefined;
+      }>
+    | undefined,
 ): RedactionPattern[] {
   if (!specs || specs.length === 0) return [];
   const out: RedactionPattern[] = [];
@@ -255,7 +288,11 @@ export function compileRedactionPatterns(
     } catch {
       continue; // a malformed user pattern must not break redaction
     }
-    out.push({ name: s.name, re, replace: s.replace ?? `[REDACTED:${s.name}]` });
+    out.push({
+      name: s.name,
+      re,
+      replace: s.replace ?? `[REDACTED:${s.name}]`,
+    });
   }
   return out;
 }

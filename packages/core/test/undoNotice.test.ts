@@ -1,4 +1,4 @@
-// Regression: /undo rolls the working tree back to the turn baseline while
+// Contract: /undo rolls the working tree back to the turn baseline while
 // the transcript stays append-only; undo()/redo() append a model-visible
 // notice so the next turn sees that stale tool_results refer to files that
 // no longer exist.
@@ -9,7 +9,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { createSession, getSessionsDir } from "../src/session/session.js";
+import { createSession } from "@codepilot/session/session.js";
 import { sessionPath } from "@codepilot/session-store/paths.js";
 import type { Event } from "../src/types.js";
 
@@ -37,13 +37,19 @@ function fakeModel(filePath: string): Promise<{ server: Server; url: string }> {
               index: 0,
               id: "call_write1",
               type: "function",
-              function: { name: "write_file", arguments: JSON.stringify({ path: filePath, content: "hello from the agent\n" }) },
+              function: {
+                name: "write_file",
+                arguments: JSON.stringify({
+                  path: filePath,
+                  content: "hello from the agent\n",
+                }),
+              },
             },
           ],
         };
-        res.end(chunk(toolCall, null) + chunk({}, "tool_calls") + "data: [DONE]\n\n");
+        res.end(`${chunk(toolCall, null) + chunk({}, "tool_calls")}data: [DONE]\n\n`);
       } else {
-        res.end(chunk({ role: "assistant", content: "done" }, null) + chunk({}, "stop") + "data: [DONE]\n\n");
+        res.end(`${chunk({ role: "assistant", content: "done" }, null) + chunk({}, "stop")}data: [DONE]\n\n`);
       }
     });
   });
@@ -76,7 +82,15 @@ describe("undo/redo append a model-visible reconciliation notice", () => {
       config: {
         sandbox: { mode: "off" },
         permissionMode: "yolo",
-        providers: { fake: { provider: "openai", baseURL: url, apiKey: "x", model: "fake", models: ["fake"] } },
+        providers: {
+          fake: {
+            provider: "openai",
+            baseURL: url,
+            apiKey: "x",
+            model: "fake",
+            models: ["fake"],
+          },
+        },
       } as never,
     });
 
@@ -92,11 +106,8 @@ describe("undo/redo append a model-visible reconciliation notice", () => {
     expect(existsSync(target)).toBe(false);
 
     const afterUndo = session.history.getEvents();
-    const undoNotice = [...afterUndo]
-      .reverse()
-      .find((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user");
-    const undoText =
-      undoNotice?.content.map((b) => (b.type === "text" ? b.text : "")).join("") ?? "";
+    const undoNotice = [...afterUndo].reverse().find((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user");
+    const undoText = undoNotice?.content.map((b) => (b.type === "text" ? b.text : "")).join("") ?? "";
     expect(undoText).toContain("<undo_notice>");
     expect(undoText).toContain("note.txt");
     expect(undoText.toLowerCase()).toContain("stale");
@@ -113,11 +124,8 @@ describe("undo/redo append a model-visible reconciliation notice", () => {
     expect(existsSync(target)).toBe(true);
 
     const afterRedo = session.history.getEvents();
-    const redoNotice = [...afterRedo]
-      .reverse()
-      .find((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user");
-    const redoText =
-      redoNotice?.content.map((b) => (b.type === "text" ? b.text : "")).join("") ?? "";
+    const redoNotice = [...afterRedo].reverse().find((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user");
+    const redoText = redoNotice?.content.map((b) => (b.type === "text" ? b.text : "")).join("") ?? "";
     expect(redoText).toContain("<redo_notice>");
     expect(redoText).toContain("note.txt");
     expect(redoText.toLowerCase()).toMatch(/not replayed|shell\/mcp\/network/);
@@ -134,7 +142,15 @@ describe("undo/redo append a model-visible reconciliation notice", () => {
         ({
           sandbox: { mode: "off" },
           permissionMode: "yolo",
-          providers: { fake: { provider: "openai", baseURL: ownUrl, apiKey: "x", model: "fake", models: ["fake"] } },
+          providers: {
+            fake: {
+              provider: "openai",
+              baseURL: ownUrl,
+              apiKey: "x",
+              model: "fake",
+              models: ["fake"],
+            },
+          },
         }) as never;
       const session = await createSession({
         cwd: ownDir,

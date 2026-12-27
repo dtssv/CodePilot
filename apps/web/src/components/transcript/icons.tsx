@@ -3,11 +3,9 @@ import type { PlanStep } from "@codepilot/core";
 import type { SubagentRun } from "../../state/reducer.js";
 import { toolCategory, type ToolCategory } from "../../state/selectors.js";
 import {
-  AlertIcon,
   BookIcon,
   BrainIcon,
   CheckIcon,
-  FileIcon,
   FilePlusIcon,
   FolderIcon,
   GlobeIcon,

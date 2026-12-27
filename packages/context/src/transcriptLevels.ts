@@ -40,10 +40,10 @@ interface PressureInput {
   /** Background pre-compaction trigger (soft). */
   softTrigger: number;
   /** Consecutive-failure streak driving forced-shrink depth. */
-  forcedRung?: number;
+  forcedRung?: number | undefined;
   /** Overflow/payload rejection counts when a provider already rejected. */
-  overflowAttempt?: number;
-  payloadAttempt?: number;
+  overflowAttempt?: number | undefined;
+  payloadAttempt?: number | undefined;
 }
 
 /**
@@ -59,8 +59,7 @@ export function levelForPressure(input: PressureInput): LevelDecision {
       level: "summarize",
       rung,
       trigger: "reactive-overflow",
-      reason: `provider context-overflow rejection #${input.overflowAttempt}; ` +
-        `transcript does not fit at verbatim level`,
+      reason: `provider context-overflow rejection #${input.overflowAttempt}; transcript does not fit at verbatim level`,
     };
   }
   if ((input.payloadAttempt ?? 0) > 0) {
@@ -102,8 +101,8 @@ export function levelForPressure(input: PressureInput): LevelDecision {
 export function levelOfCompactionOutcome(outcome: {
   foldedCount: number;
   summary: string;
-  summaryFailure?: { outcome: "aborted" | "hard-trim-fallback" };
-  hardTrimmed?: boolean;
+  summaryFailure?: { outcome: "aborted" | "hard-trim-fallback" } | undefined;
+  hardTrimmed?: boolean | undefined;
 }): TranscriptLevel {
   if (outcome.summaryFailure?.outcome === "hard-trim-fallback" || outcome.hardTrimmed) {
     return "hard-trim";

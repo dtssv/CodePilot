@@ -11,6 +11,25 @@
 
 import type { Node, Tree } from "web-tree-sitter";
 import { parseBash } from "./shellAstRuntime.js";
+import { SHELLS, shellReadsStdin, unwrap, unquote } from "./shellAstWrappers.js";
+
+export { unquote };
+
+/** One program run by the command line, after wrappers are peeled off. */
+export interface ShellInvocation {
+  /** Program and arguments with shell quoting removed. */
+  argv: string[];
+  /** Directory changes in effect, oldest first, as written. */
+  chdir: string[];
+  /** An unquoted expansion stands as a whole argument and may add any words. */
+  open: boolean;
+}
+
+export interface ShellWrite {
+  /** Redirection target with shell quoting removed. */
+  target: string;
+  chdir: string[];
+}
 
 export interface ShellParse {
   /** Top-level simple commands, normalised text (single-spaced words). */
@@ -19,32 +38,92 @@ export interface ShellParse {
    * program a wrapper (`sudo rm …`, `bash -c "rm …"`) would exec. Normalised
    * (quotes removed). Deny/ask rules match against these. */
   commands: string[];
+  invocations: ShellInvocation[];
+  /** Files written through redirection. */
+  writes: ShellWrite[];
+  /** Variables assigned for later commands (`X=1; …`, `export X=1`, `for X in …`). */
+  assigned: string[];
   /** A substitution, a file-writing redirection, unbalanced input or any
    * structure outside the walked whitelist. */
   opaque: boolean;
+  /** `commands` may be missing something that will run: a program chosen at
+   * runtime, a script read from stdin, or source the grammar cannot parse.
+   * Implies `opaque`. */
+  unresolved: boolean;
 }
 
 interface Ctx {
   segments: string[];
   commands: Set<string>;
+  invocations: ShellInvocation[];
+  writes: ShellWrite[];
+  assigned: Set<string>;
+  chdir: string[];
   opaque: boolean;
+  unresolved: boolean;
   /** UTF-8 bytes of the source currently being walked — continuation-gap
    * inspection needs byte-accurate positions, which is how tree-sitter
    * reports them. */
-  srcBytes?: Uint8Array;
+  srcBytes?: Uint8Array | undefined;
 }
 
 const MAX_DEPTH = 8;
 
+function markUnresolved(ctx: Ctx): void {
+  ctx.opaque = true;
+  ctx.unresolved = true;
+}
+
+const PARSE_CACHE_MAX = 64;
+const parseCache = new Map<string, ShellParse>();
+
+/** Analyse a command line. One permission decision asks about the same text
+ * many times, so results are cached and shared: treat them as immutable. */
 export function parseShell(src: string): ShellParse {
-  const ctx: Ctx = { segments: [], commands: new Set(), opaque: false };
+  const cached = parseCache.get(src);
+  if (cached) return cached;
+  const parsed = analyse(src);
+  // An unready runtime yields a degraded result that must not stick.
+  if (parsed.invocations.length > 0) {
+    if (parseCache.size >= PARSE_CACHE_MAX) parseCache.delete(parseCache.keys().next().value!);
+    parseCache.set(src, parsed);
+  }
+  return parsed;
+}
+
+function analyse(src: string): ShellParse {
+  const ctx: Ctx = {
+    segments: [],
+    commands: new Set(),
+    invocations: [],
+    writes: [],
+    assigned: new Set(),
+    chdir: [],
+    opaque: false,
+    unresolved: false,
+  };
   parseIntoAst(src, ctx, 0, true);
-  return { segments: ctx.segments, commands: [...ctx.commands], opaque: ctx.opaque };
+  return {
+    segments: ctx.segments,
+    commands: [...ctx.commands],
+    invocations: ctx.invocations,
+    writes: ctx.writes,
+    assigned: [...ctx.assigned],
+    opaque: ctx.opaque,
+    unresolved: ctx.unresolved,
+  };
+}
+
+/** Run `body` in a child shell: its directory changes do not outlive it. */
+function inChildShell(ctx: Ctx, body: () => void): void {
+  const saved = ctx.chdir;
+  body();
+  ctx.chdir = saved;
 }
 
 function parseIntoAst(src: string, ctx: Ctx, depth: number, top: boolean): void {
   if (depth > MAX_DEPTH) {
-    ctx.opaque = true;
+    markUnresolved(ctx);
     return;
   }
   let tree: Tree;
@@ -53,11 +132,11 @@ function parseIntoAst(src: string, ctx: Ctx, depth: number, top: boolean): void 
   } catch {
     // Runtime not initialised or parser failure: no commands can be proven,
     // so the scan degrades to raw-text matching over the source itself.
-    ctx.opaque = true;
+    markUnresolved(ctx);
     ctx.commands.add(src);
     return;
   }
-  if (tree.rootNode.hasError) ctx.opaque = true;
+  if (tree.rootNode.hasError) markUnresolved(ctx);
   const savedBytes = ctx.srcBytes;
   ctx.srcBytes = new TextEncoder().encode(src);
   walk(tree.rootNode, ctx, depth, top, { pipeFed: false, stdinRedir: false });
@@ -74,26 +153,73 @@ function parseIntoAst(src: string, ctx: Ctx, depth: number, top: boolean): void 
  * never silently pass uninspected. */
 const KNOWN_NODES = new Set([
   // structure
-  "program", "list", "pipeline", "redirected_statement", "subshell",
-  "compound_statement", "brace_group", "function_definition",
-  "if_statement", "elif_clause", "else_clause", "while_statement", "until_statement",
-  "do_group", "for_statement", "select_statement", "case_statement", "case_item",
-  "negated_command", "declaration_command", "test_command",
+  "program",
+  "list",
+  "pipeline",
+  "redirected_statement",
+  "subshell",
+  "compound_statement",
+  "brace_group",
+  "function_definition",
+  "if_statement",
+  "elif_clause",
+  "else_clause",
+  "while_statement",
+  "until_statement",
+  "do_group",
+  "for_statement",
+  "select_statement",
+  "case_statement",
+  "case_item",
+  "negated_command",
+  "declaration_command",
+  "test_command",
+  "unset_command",
+  "c_style_for_statement",
   // command parts
-  "command", "command_name", "variable_assignment", "variable_name",
-  "word", "number", "string", "string_content", "raw_string", "concatenation",
-  "simple_expansion", "expansion", "arithmetic_expansion", "ansi_c_string",
-  "command_substitution", "process_substitution",
+  "command",
+  "command_name",
+  "variable_assignment",
+  "variable_name",
+  "word",
+  "number",
+  "string",
+  "string_content",
+  "raw_string",
+  "concatenation",
+  "special_variable_name",
+  "subscript",
+  "brace_expression",
+  "simple_expansion",
+  "expansion",
+  "arithmetic_expansion",
+  "ansi_c_string",
+  "command_substitution",
+  "process_substitution",
   // redirects
-  "file_redirect", "heredoc_redirect", "heredoc_start", "heredoc_body",
-  "heredoc_content", "heredoc_end", "file_descriptor", "herestring_redirect",
+  "file_redirect",
+  "heredoc_redirect",
+  "heredoc_start",
+  "heredoc_body",
+  "heredoc_content",
+  "heredoc_end",
+  "file_descriptor",
+  "herestring_redirect",
   "variable_assignments",
   // expressions inside tests/arithmetic (no executable content of their own,
   // but recursed for embedded substitutions)
-  "unary_expression", "binary_expression", "ternary_expression", "test_operator",
-  "parenthesized_expression", "postfix_expression", "unary_expression_bash",
+  "unary_expression",
+  "binary_expression",
+  "ternary_expression",
+  "test_operator",
+  "parenthesized_expression",
+  "postfix_expression",
+  "unary_expression_bash",
   // literals & trivia
-  "comment", "array", "regex", "extglob_pattern",
+  "comment",
+  "array",
+  "regex",
+  "extglob_pattern",
 ]);
 
 interface FlowFacts {
@@ -101,16 +227,16 @@ interface FlowFacts {
   stdinRedir: boolean;
   /** Compact redirect raws attached by an enclosing redirected_statement
    * whose body is this single command — joined into the command text. */
-  redirSuffix?: string[];
+  redirSuffix?: string[] | undefined;
 }
 
 function walk(node: Node, ctx: Ctx, depth: number, top: boolean, flow: FlowFacts): void {
   if (depth > MAX_DEPTH) {
-    ctx.opaque = true;
+    markUnresolved(ctx);
     return;
   }
   if (node.isNamed && !KNOWN_NODES.has(node.type)) {
-    ctx.opaque = true;
+    markUnresolved(ctx);
   }
   switch (node.type) {
     case "command": {
@@ -125,10 +251,36 @@ function walk(node: Node, ctx: Ctx, depth: number, top: boolean, flow: FlowFacts
       // extracted (they run!) but the outer command line cannot be fully seen
       // through — the exact contract the hand-written lexer implemented.
       ctx.opaque = true;
-      for (const child of node.children) {
-        walk(child, ctx, depth + 1, false, { pipeFed: false, stdinRedir: false });
-      }
+      inChildShell(ctx, () => {
+        for (const child of node.children) {
+          walk(child, ctx, depth + 1, false, {
+            pipeFed: false,
+            stdinRedir: false,
+          });
+        }
+      });
       return;
+    }
+    case "subshell": {
+      inChildShell(ctx, () => {
+        for (const child of node.children) walk(child, ctx, depth, top, flow);
+      });
+      return;
+    }
+    case "variable_assignment": {
+      const name = node.children.find((c) => c.type === "variable_name" || c.type === "subscript");
+      ctx.assigned.add((name?.text ?? node.text.split("=", 1)[0]!).replace(/[[+].*$/, ""));
+      break;
+    }
+    case "unset_command": {
+      for (const c of node.children) if (c.type === "variable_name" || c.type === "word") ctx.assigned.add(c.text);
+      break;
+    }
+    case "for_statement":
+    case "select_statement": {
+      const name = node.children.find((c) => c.type === "variable_name");
+      if (name) ctx.assigned.add(name.text);
+      break;
     }
     case "test_command": {
       // `[[ … ]]`/`[ … ]` are data-evaluating builtins, not executable
@@ -139,6 +291,11 @@ function walk(node: Node, ctx: Ctx, depth: number, top: boolean, flow: FlowFacts
       const text = node.text.replace(/\s+/g, " ").trim();
       if (top) ctx.segments.push(text);
       ctx.commands.add(text);
+      ctx.invocations.push({
+        argv: text.split(" ").map(unquote),
+        chdir: ctx.chdir,
+        open: false,
+      });
       break;
     }
     case "pipeline": {
@@ -146,8 +303,14 @@ function walk(node: Node, ctx: Ctx, depth: number, top: boolean, flow: FlowFacts
       // program is a shell reading commands from stdin.
       let first = true;
       for (const child of node.children) {
-        if (child.type === "command" || child.type === "redirected_statement" || child.type === "subshell" || child.type === "negated_command") {
-          walk(child, ctx, depth, top, { pipeFed: !first || flow.pipeFed, stdinRedir: flow.stdinRedir });
+        if (child.isNamed) {
+          const pipeFed = !first || flow.pipeFed;
+          inChildShell(ctx, () =>
+            walk(child, ctx, depth, top, {
+              pipeFed,
+              stdinRedir: flow.stdinRedir,
+            }),
+          );
           first = false;
         } else {
           walk(child, ctx, depth, top, flow);
@@ -160,13 +323,19 @@ function walk(node: Node, ctx: Ctx, depth: number, top: boolean, flow: FlowFacts
       return;
     }
     default: {
-      for (const child of node.children) {
-        walk(child, ctx, depth, top, flow);
-      }
+      node.children.forEach((child, i) => {
+        const visit = () => walk(child, ctx, depth, top, flow);
+        if (node.children[i + 1]?.type === "&") inChildShell(ctx, visit);
+        else visit();
+      });
       return;
     }
   }
   for (const child of node.children) {
+    if (node.type === "command" && child.type === "variable_assignment") {
+      for (const part of child.children) walk(part, ctx, depth, top, flow);
+      continue;
+    }
     walk(child, ctx, depth, top, flow);
   }
 }
@@ -177,6 +346,7 @@ function walk(node: Node, ctx: Ctx, depth: number, top: boolean, flow: FlowFacts
 function analyzeRedirects(node: Node, ctx: Ctx, depth: number, top: boolean, flow: FlowFacts): void {
   let stdinRedir = flow.stdinRedir;
   const suffixRaws: string[] = [];
+  const written: string[] = [];
   // Redirects nest: with both a heredoc and file redirects present, the
   // grammar puts the file_redirect inside the heredoc_redirect node.
   const redirectNodes: Node[] = [];
@@ -198,14 +368,23 @@ function analyzeRedirects(node: Node, ctx: Ctx, depth: number, top: boolean, flo
     const op = redirectOperator(child);
     const target = redirectTarget(child);
     if (op !== null && STDIN_REDIR_OPS.has(op)) stdinRedir = true;
-    if (op !== null && target !== null && writesFile(op, target)) ctx.opaque = true;
+    if (op !== null && target !== null && writesFile(op, target)) {
+      ctx.opaque = true;
+      written.push(target);
+    }
   }
   // The wrapping redirects belong to the body's simple command when there is
-  // exactly one — their compact raws join its text the way the flat token
-  // stream used to. Compound bodies get the stdin fact (conservative) but no
-  // text suffix, matching the historical stream semantics.
+  // exactly one — their compact raws join its text. Compound bodies get the
+  // stdin fact (conservative) but no text suffix.
   const bodyCommands = node.children.filter((c) => !REDIRECT_NODES.has(c.type));
   const singleCommand = bodyCommands.length === 1 && bodyCommands[0]!.type === "command";
+  // The grammar hangs `a && b > f` on the whole list, but the shell opens `f`
+  // for `b` alone, after `a` has run.
+  const afterBody = bodyCommands.some((c) => c.type === "list");
+  const recordWrites = () => {
+    for (const target of written) ctx.writes.push({ target, chdir: ctx.chdir });
+  };
+  if (!afterBody) recordWrites();
   for (const child of node.children) {
     if (REDIRECT_NODES.has(child.type)) {
       // Heredoc bodies are walked generically — the grammar has already parsed
@@ -219,6 +398,7 @@ function analyzeRedirects(node: Node, ctx: Ctx, depth: number, top: boolean, flo
       });
     }
   }
+  if (afterBody) recordWrites();
 }
 
 /** The redirection operator token of a file_redirect (`>`, `>>`, `>&`, …). */
@@ -243,9 +423,7 @@ function redirectTarget(node: Node): string | null {
 /** Redirection operators that connect the command's stdin to something. */
 const STDIN_REDIR_OPS = new Set(["<", "<<", "<<-", "<<<", "<&", "<>"]);
 
-const REDIR_OPS_SET = new Set([
-  ">", ">>", "<", "<<", "<<-", "<<<", ">&", "<&", "&>", "&>>", ">|", "<>",
-]);
+const REDIR_OPS_SET = new Set([">", ">>", "<", "<<", "<<-", "<<<", ">&", "<&", "&>", "&>>", ">|", "<>"]);
 
 /** Output-redirect targets that do not write a file. */
 const HARMLESS_TARGET = /^(?:\/dev\/(?:null|stdout|stderr|tty|fd\/\d+)|-|\d+)$/;
@@ -264,9 +442,17 @@ function writesFile(op: string, target: string): boolean {
  * order. Their `text` is the raw source slice — quoting included — matching
  * what the hand-written lexer produced; unquote runs later, in expansion. */
 const WORDISH = new Set([
-  "word", "number", "string", "raw_string", "concatenation", "ansi_c_string",
-  "simple_expansion", "expansion", "arithmetic_expansion",
-  "command_substitution", "process_substitution",
+  "word",
+  "number",
+  "string",
+  "raw_string",
+  "concatenation",
+  "ansi_c_string",
+  "simple_expansion",
+  "expansion",
+  "arithmetic_expansion",
+  "command_substitution",
+  "process_substitution",
 ]);
 
 /** Reconstruct the compact redirect token (`2>/dev/null` as `2>/dev/null`,
@@ -287,7 +473,7 @@ function redirectRaw(node: Node): string {
     for (const child of node.children) {
       if (child.isNamed && child.type !== "<<<") target = child.text;
     }
-    return "<<<" + target;
+    return `<<<${target}`;
   }
   let fd = "";
   let op = "";
@@ -318,7 +504,10 @@ function redirectFacts(nodes: Node[], ctx: Ctx): RedirectFacts {
     const op = redirectOperator(node);
     const target = redirectTarget(node);
     if (op !== null && STDIN_REDIR_OPS.has(op)) stdinRedir = true;
-    if (op !== null && target !== null && writesFile(op, target)) ctx.opaque = true;
+    if (op !== null && target !== null && writesFile(op, target)) {
+      ctx.opaque = true;
+      ctx.writes.push({ target, chdir: ctx.chdir });
+    }
   }
   return { raws, stdinRedir };
 }
@@ -377,214 +566,181 @@ function extractCommand(node: Node, ctx: Ctx, depth: number, top: boolean, flow:
 }
 
 /** Add the normalised command and whatever program it execs to `ctx.commands`. */
-function expandCommand(rawArgv: string[], ctx: Ctx, depth: number, pipeFed: boolean, stdinRedir: boolean): void {
+function expandCommand(rawArgv: string[], ctx: Ctx, depth: number, pipeFed: boolean, stdinRedir: boolean, placeholder?: string): void {
   let argv = rawArgv.map(unquote);
-  for (let guard = 0; guard < 16 && argv.length > 0; guard++) {
+  const open = rawArgv.some((w) => /^[$`]/.test(w) && !w.startsWith("$'"));
+  let chdir = ctx.chdir;
+  // Set below xargs and friends, which append words read at runtime.
+  let appended = false;
+  for (let guard = 0; guard < 16; guard++) {
     // Assignment prefix: `FOO=1 cmd`.
     let a = 0;
     while (a < argv.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(argv[a]!)) a++;
     argv = argv.slice(a);
     if (argv.length === 0) return;
     const prog = argv[0]!;
-    const shellName = prog.includes("/") ? prog.slice(prog.lastIndexOf("/") + 1) : prog;
-    if ((pipeFed || stdinRedir) && SHELLS.has(shellName) && shellReadsStdin(argv.slice(1))) {
+    const base = prog.slice(prog.lastIndexOf("/") + 1);
+    const args = argv.slice(1);
+    if ((pipeFed || stdinRedir) && readsScriptFromStdin(argv)) {
       // `echo payload | sh`, `bash <<< 'rm x'`, `sh < script` — the shell's
       // commands arrive on stdin, outside the analysed text.
-      ctx.opaque = true;
+      markUnresolved(ctx);
     }
-    // Expansions survive unquote verbatim; one in program position means the
-    // executable is chosen at runtime (`${c} x`, `$shell -c …`) and no static
-    // rule can match it honestly.
-    if (/[$`]/.test(prog)) ctx.opaque = true;
+    if (isRuntimeProgram(prog) || (placeholder && prog.includes(placeholder))) markUnresolved(ctx);
+    if (runsStreamedScript(base, args)) markUnresolved(ctx);
     ctx.commands.add(argv.join(" "));
-    const base = prog.includes("/") ? prog.slice(prog.lastIndexOf("/") + 1) : prog;
+    ctx.invocations.push({ argv, chdir, open });
     if (base !== prog && base) {
-      argv = [base, ...argv.slice(1)];
+      argv = [base, ...args];
       ctx.commands.add(argv.join(" "));
+    }
+    if (base === "cd" || base === "pushd" || base === "chdir") {
+      const target = args.find((a) => a === "-" || !/^-(?:-|[A-Za-z@]+)$/.test(a)) ?? "~";
+      ctx.chdir = target === "-" ? ctx.chdir.slice(0, -1) : [...ctx.chdir, target];
+      return;
+    }
+    if (base === "popd") {
+      ctx.chdir = ctx.chdir.slice(0, -1);
+      return;
     }
     if (base === "coproc") {
       // coproc is a shell keyword the grammar parses as a plain command word;
       // its optional leading NAME makes the program position ambiguous, so
-      // the invocation is opaque while the payload argv is still scanned.
-      ctx.opaque = true;
-      argv = argv.slice(1);
+      // the invocation is unresolved while the payload argv is still scanned.
+      markUnresolved(ctx);
+      argv = args;
       continue;
     }
-    const inner = unwrap(base, argv.slice(1));
-    if (inner === null) return;
-    if (typeof inner === "string") {
-      parseIntoAst(inner, ctx, depth + 1, false);
+    if (base === "git") {
+      const git = afterGitGlobals(args);
+      const dirs = [...chdir, ...git.chdir];
+      if (git.rest.length !== args.length) {
+        ctx.commands.add(["git", ...git.rest].join(" "));
+        ctx.invocations.push({ argv: ["git", ...git.rest], chdir: dirs, open });
+      }
+      for (const run of gitExecs(git.rest)) runNested(run, ctx, depth, dirs);
       return;
     }
-    argv = inner;
+    if (base === "find" || base === "fd" || base === "fdfind") {
+      for (const run of execActions(args, base === "find" ? FIND_EXEC : FD_EXEC)) {
+        runNested(run, ctx, depth, chdir, "{}");
+      }
+      return;
+    }
+    const inner = unwrap(base, args);
+    if (inner === null) return;
+    if (inner.chdir !== undefined) chdir = [...chdir, inner.chdir];
+    placeholder ??= inner.placeholder;
+    if (inner.run.length === 0) {
+      // The wrapper falls back to a shell on stdin, or takes the program
+      // from words appended at runtime.
+      if (appended || base === "parallel" || ((pipeFed || stdinRedir) && base !== "xargs")) markUnresolved(ctx);
+      return;
+    }
+    if (inner.alternate) runNested(inner.alternate, ctx, depth, chdir, placeholder);
+    if (typeof inner.run === "string") {
+      if (placeholder && inner.run.includes(placeholder)) markUnresolved(ctx);
+      runNested(inner.run, ctx, depth, chdir);
+      return;
+    }
+    appended ||= base === "xargs";
+    argv = inner.run;
   }
+  markUnresolved(ctx);
 }
 
-/** Options taking a separate value, per wrapper. */
-const WRAPPER_VALUE_OPTS: Record<string, Set<string>> = {
-  sudo: new Set(["-u", "-g", "-h", "-p", "-C", "-r", "-t", "-U", "-D", "-R", "-T"]),
-  doas: new Set(["-u", "-C"]),
-  env: new Set(["-u", "-C", "--unset", "--chdir"]),
-  nice: new Set(["-n", "--adjustment"]),
-  ionice: new Set(["-c", "-n", "-p", "-P", "-u"]),
-  timeout: new Set(["-s", "-k", "--signal", "--kill-after"]),
-  stdbuf: new Set(["-i", "-o", "-e"]),
-  xargs: new Set(["-I", "-L", "-n", "-P", "-d", "-E", "-s", "-a", "--max-args", "--max-procs", "--delimiter", "--arg-file"]),
-  exec: new Set(["-a"]),
-  watch: new Set(["-n", "-d", "--interval"]),
-  chrt: new Set([]),
-  caffeinate: new Set(["-t", "-w"]),
-};
-
-const PLAIN_WRAPPERS = new Set(["command", "builtin", "nohup", "time", "unbuffer", "noglob"]);
-
-const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish"]);
-
-/** Shell flags that consume the next argv as their value. */
-const SHELL_VALUE_FLAGS = new Set(["-o", "+o", "--rcfile", "--init-file", "--inputrc"]);
-
-/**
- * Whether a shell invocation reads its commands from stdin: no `-c` payload,
- * no script-file operand, or an explicit `-s`. Approximate by design — a
- * misread operand means more opacity, never less.
- */
-function shellReadsStdin(args: string[]): boolean {
-  let operand = false;
-  let forced = false;
-  for (let k = 0; k < args.length; k++) {
-    const a = args[k]!;
-    if (a === "--") {
-      operand = k + 1 < args.length;
-      break;
-    }
-    if (a === "-s" || a === "-si" || a === "-is") forced = true;
-    if (/^-[A-Za-z]*c[A-Za-z]*$/.test(a)) return false;
-    if (SHELL_VALUE_FLAGS.has(a)) {
-      k++;
-      continue;
-    }
-    if (!a.startsWith("-") && !a.startsWith("+")) {
-      operand = true;
-      break;
-    }
+/** Analyse a command or script started by another program, in its own process. */
+function runNested(run: string[] | string, ctx: Ctx, depth: number, chdir: string[], placeholder?: string): void {
+  if (depth >= MAX_DEPTH) {
+    markUnresolved(ctx);
+    return;
   }
-  return forced || !operand;
+  inChildShell(ctx, () => {
+    ctx.chdir = chdir;
+    if (typeof run === "string") parseIntoAst(run, ctx, depth + 1, false);
+    // Words were unquoted by the caller; quote them so they are not unquoted
+    // twice, but leave bare expansions recognisable.
+    else
+      expandCommand(
+        run.map((w) => (/^\$[\w{]/.test(w) ? w : quote(w))),
+        ctx,
+        depth + 1,
+        false,
+        false,
+        placeholder,
+      );
+  });
 }
 
-/**
- * For a wrapper invocation, the argv it execs (array), a script string it
- * evaluates (string), or null when `prog` is not a wrapper.
- */
-function unwrap(prog: string, args: string[]): string[] | string | null {
-  if (prog === "eval") return args.join(" ");
-  if (SHELLS.has(prog)) {
-    for (let k = 0; k < args.length; k++) {
-      const a = args[k]!;
-      if (a === "--") break;
-      if (/^-[A-Za-z]*c[A-Za-z]*$/.test(a)) return args[k + 1] ?? "";
-      if (!a.startsWith("-") && !a.startsWith("+")) break;
-    }
-    return null;
-  }
-  if (PLAIN_WRAPPERS.has(prog)) {
-    let k = 0;
-    while (k < args.length && args[k]!.startsWith("-")) k++;
-    return args.slice(k);
-  }
-  const valueOpts = WRAPPER_VALUE_OPTS[prog];
-  if (!valueOpts) return null;
-  let k = 0;
-  while (k < args.length) {
-    const a = args[k]!;
-    if (a === "--") {
-      k++;
-      break;
-    }
-    if (prog === "env" && /^[A-Za-z_][A-Za-z0-9_]*=/.test(a)) {
-      k++;
-      continue;
-    }
-    if (prog === "env" && (a === "-S" || a === "--split-string")) return args.slice(k + 1).join(" ");
-    if (!a.startsWith("-") || a === "-") break;
-    if (prog === "nice" && /^-\d+$/.test(a)) {
-      k++;
-      continue;
-    }
-    k += valueOpts.has(a) ? 2 : 1;
-  }
-  // timeout's first operand is the duration.
-  if (prog === "timeout" && k < args.length) k++;
-  return args.slice(k);
+function quote(word: string): string {
+  return `'${word.replace(/'/g, "'\\''")}'`;
 }
 
-const ANSI_C_ESCAPES: Record<string, string> = {
-  a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v",
-  "\\": "\\", "'": "'", '"': '"', "?": "?",
-};
+/** The executable is picked by an expansion, glob or brace at runtime, so no
+ * static rule can name it. A `$HOME` prefix is fixed for the session. */
+function isRuntimeProgram(prog: string): boolean {
+  if (prog === "[" || prog === "[[" || prog === "{" || prog === "}") return false;
+  const name = prog.replace(/^(?:\$HOME|\$\{HOME\})(?=\/)/, "");
+  return /[$`*?[\]]/.test(name) || /\{.*,.*\}/.test(name) || name.startsWith("=");
+}
 
-/** Remove shell quoting from one word (best-effort; expansions kept verbatim). */
-export function unquote(w: string): string {
-  let out = "";
-  for (let i = 0; i < w.length; i++) {
-    const c = w[i]!;
-    if (c === "\\") {
-      if (w[i + 1] === "\n") {
-        i++; // line continuation joins without contributing a character; the loop step consumes the newline
-        continue;
-      }
-      if (i + 1 < w.length) out += w[++i];
-      continue;
+/** A shell invoked with neither `-c` nor a script file. */
+export function readsScriptFromStdin(argv: readonly string[]): boolean {
+  const prog = argv[0] ?? "";
+  return SHELLS.has(prog.slice(prog.lastIndexOf("/") + 1)) && shellReadsStdin(argv.slice(1));
+}
+
+/** A script handed over as a process substitution or stdin device. */
+function runsStreamedScript(prog: string, args: string[]): boolean {
+  if (prog !== "source" && prog !== "." && !SHELLS.has(prog)) return false;
+  return args.some((a) => /^(?:<\(|\/dev\/(?:stdin|fd\/))/.test(a));
+}
+
+const FIND_EXEC = /^-(?:exec|execdir|ok|okdir)$/;
+const FD_EXEC = /^(?:-[xX]|--exec(?:-batch)?)$/;
+
+/** Commands `find -exec … ;` and `fd -x …` run for each match. */
+function execActions(args: string[], option: RegExp): string[][] {
+  const out: string[][] = [];
+  for (let i = 0; i < args.length; i++) {
+    if (!option.test(args[i]!)) continue;
+    const start = i + 1;
+    while (++i < args.length && args[i] !== ";" && args[i] !== "+") {
+      /* consume the action */
     }
-    if (c === "$" && w[i + 1] === "'") {
-      // ANSI-C quoting: `\xHH`/`\nnn` escapes can assemble any byte, so the
-      // escapes must be decoded — `$'\x72\x6d'` is the program `rm`.
-      let j = i + 2;
-      while (j < w.length && w[j] !== "'") {
-        if (w[j] === "\\" && j + 1 < w.length) {
-          j++;
-          const e = w[j]!;
-          const simple = ANSI_C_ESCAPES[e];
-          if (simple !== undefined) {
-            out += simple;
-            j++;
-          } else if (e === "x") {
-            const hex = w.slice(j + 1, j + 3).match(/^[0-9A-Fa-f]{1,2}/);
-            if (hex) {
-              out += String.fromCharCode(parseInt(hex[0], 16));
-              j += 1 + hex[0].length;
-            } else j++;
-          } else if (e >= "0" && e <= "7") {
-            const oct = w.slice(j, j + 3).match(/^[0-7]{1,3}/);
-            out += String.fromCharCode(parseInt(oct![0], 8) & 0xff);
-            j += oct![0].length;
-          } else {
-            out += e;
-            j++;
-          }
-        } else {
-          out += w[j];
-          j++;
-        }
-      }
-      i = j;
-      continue;
-    }
-    if (c === "'") {
-      const end = w.indexOf("'", i + 1);
-      if (end === -1) {
-        out += w.slice(i + 1);
-        break;
-      }
-      out += w.slice(i + 1, end);
-      i = end;
-      continue;
-    }
-    if (c === '"') {
-      // Double quotes protect everything except expansions, which are kept
-      // verbatim either way — so the characters pass through unchanged.
-      continue;
-    }
-    out += c;
+    if (start < i) out.push(args.slice(start, i));
   }
   return out;
+}
+
+const GIT_GLOBAL_VALUE_OPTS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"]);
+
+function afterGitGlobals(args: string[]): { rest: string[]; chdir: string[] } {
+  const chdir: string[] = [];
+  let k = 0;
+  while (k < args.length && args[k]!.startsWith("-")) {
+    if (args[k] === "-C" && args[k + 1] !== undefined) chdir.push(args[k + 1]!);
+    k += GIT_GLOBAL_VALUE_OPTS.has(args[k]!) ? 2 : 1;
+  }
+  return { rest: args.slice(k), chdir };
+}
+
+/** Commands git subcommands run on the caller's behalf. */
+function gitExecs(args: string[]): Array<string[] | string> {
+  const [sub, ...rest] = args;
+  if (sub === "bisect" && rest[0] === "run") return [rest.slice(1)];
+  if (sub === "submodule" && rest.includes("foreach")) {
+    return [
+      rest
+        .slice(rest.indexOf("foreach") + 1)
+        .filter((a) => a !== "--recursive")
+        .join(" "),
+    ];
+  }
+  if (sub !== "rebase") return [];
+  return rest.flatMap((a, i) => {
+    if (a === "-x" || a === "--exec") return rest[i + 1] ? [rest[i + 1]!] : [];
+    const inline = /^(?:-x|--exec=)(.+)$/s.exec(a);
+    return inline ? [inline[1]!] : [];
+  });
 }

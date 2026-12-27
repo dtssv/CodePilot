@@ -1,15 +1,18 @@
+// biome-ignore-all lint/suspicious/noArrayIndexKey: positional rendered rows have no stable id; index preserves display order
 /**
  * Reverse-search popup for prompt history (Ctrl+R, bash-style).
  *
  * Pure controlled component: the parent (InputBox) owns the query string
  * and the selection; this only renders the ranked results.
  */
-import React from "react";
+
 import { Box } from "ink";
-import { Text } from "./safeText.js";
-import { color, glyph } from "./theme.js";
+import React from "react";
+import { t } from "../i18n.js";
 import type { HistoryEntry } from "./history.js";
 import { searchHistory } from "./history.js";
+import { Text } from "./safeText.js";
+import { color, glyph } from "./theme.js";
 
 export interface HistorySearchProps {
   query: string;
@@ -24,13 +27,7 @@ export function HistorySearch(props: HistorySearchProps): React.ReactElement {
   const sel = Math.min(Math.max(0, selected), Math.max(0, matches.length - 1));
 
   return (
-    <Box
-      flexDirection="column"
-      borderStyle="round"
-      borderColor={color.info}
-      paddingX={1}
-      marginBottom={0}
-    >
+    <Box flexDirection="column" borderStyle="round" borderColor={color.info} paddingX={1} marginBottom={0}>
       <Box>
         <Text color={color.info}>reverse-search</Text>
         <Text color={color.faint}>{` — "${query}"`}</Text>
@@ -41,14 +38,10 @@ export function HistorySearch(props: HistorySearchProps): React.ReactElement {
       </Box>
       <Box flexDirection="column" marginTop={1}>
         {matches.length === 0 ? (
-          <Text color={color.faint}>  (no history matches)</Text>
+          <Text color={color.faint}> {t("(no history matches)")}</Text>
         ) : (
           matches.slice(0, maxRows).map((e, i) => (
-            <Text
-              key={`${e.at}-${i}`}
-              color={i === sel ? color.accent : undefined}
-              bold={i === sel}
-            >
+            <Text key={`${e.at}-${i}`} color={i === sel ? color.accent : undefined} bold={i === sel}>
               {i === sel ? "▸ " : "  "}
               {oneLine(e.text, 100)}
             </Text>

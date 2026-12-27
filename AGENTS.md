@@ -11,9 +11,11 @@ over JSON-RPC.
 | Path | Role |
 |------|------|
 | `packages/contracts` | Dependency-free wire/domain contracts shared across the kernel |
-| `packages/paths` | Workspace/project-state path primitives |
+| `packages/config` | Configuration schema, loading, merging, bundles, self-update checks |
+| `packages/platform` | Workspace/project-state paths, environment detection, and git worktree primitives |
 | `packages/jsonstream` | Incremental, tolerant parsing of streamed JSON (tool-input previews) |
 | `packages/session-store` | Append-only JSONL session storage, branch reads, compression, derived index |
+| `packages/session` | Session orchestration: state ownership, lifecycle, prompts, compaction, persistence bindings |
 | `packages/trust` | Project trust decisions, permission resolution, sensitive-value redaction |
 | `packages/sandbox` | OS sandbox backend, policy resolution, command wrapping |
 | `packages/permissions` | Permission policy evaluation, rules, audit enrichment |
@@ -27,12 +29,10 @@ over JSON-RPC.
 | `apps/vscode`, `apps/idea` | IDE extensions |
 | `packages/browser` | Controlled-browser primitives: backend contract, tab/ref/generation state, snapshot rendering, browser_* tool shells |
 | `packages/agentloop` | Agent-loop implementation: run machinery, streaming, tool execution orchestration |
-| `packages/agentkernel` | Agent-loop kernel primitives: runtime contract, doom loop, tool-result replay |
+| `packages/kernel` | Agent and tool kernel primitives: runtime contract, doom loop, tool registry, spill, modes |
 | `packages/context` | Compaction pipeline and context-window budget accounting |
 | `packages/filechange` | File-mutation change derivation: tool inputs to reviewable diffs, session touched-files ledger |
-| `packages/environment` | Process/environment detection primitives |
 | `packages/evals` | Evaluation harness, docker runners, CLI |
-| `packages/gitops` | Git machinery and worktree management |
 | `packages/hooks` | Hook engine, event context, adjudication chains (PermissionCheck / SystemPromptSection), fail-closed audit |
 | `packages/mcp` | MCP client transports (stdio/http/sse/jsonrpc) and server management |
 | `packages/memory` | Memory subsystem: store, consolidation, recall |
@@ -41,31 +41,28 @@ over JSON-RPC.
 | `packages/subagent` | Subagent orchestration, background jobs, detached owners |
 | `packages/system-prompt` | Layered system-prompt assembly (blocks + profiles + build) |
 | `packages/telemetry` | Audit logging chain and verification |
-| `packages/toolkernel` | Tool execution kernel: modes, leaf execution, backstop |
 | `packages/tools` | Tool implementations (the tool catalog) |
 | `packages/ui-kit` | Shared rendering-agnostic primitives for clients |
 | `packages/workspace` | Artifact store/GC, fs observation, workspace services |
 
-`packages/core/src` is split by capability folders:
-`agent`, `session`, `config`, `mcp`, `plugins`, `subagent`, `skills`, `tools`,
-`buildinfo`, `publish`, `runtimes`, `scheduler`. Shared contracts, path
-primitives, session storage, trust, sandbox, permissions, memory, hooks,
-workspace, telemetry, providers, compaction helpers, and system-prompt assembly
-are physical leaf packages; do not move them back into core or let them depend
-upward. Public API stays `index.ts` / `types.ts` at the package root of `src`.
+`packages/core/src` is the composition layer: `index.ts` wires the public
+surface, with `agent`, `buildinfo`, `config`, `mcp`, `session`, `subagent`, and
+`tools` extracted into packages (`packages/config`, `packages/session`,
+`packages/kernel`, `packages/platform`, …). Shared contracts, path primitives,
+environment/git primitives, session storage, trust, sandbox, permissions,
+memory, hooks, workspace, telemetry, providers, compaction helpers, and
+system-prompt assembly are physical leaf packages; do not move them back into
+core or let them depend upward. Public API stays `index.ts` / `types.ts` at the package root of `src`.
 Session-facing binders live in the leaf package that owns the capability
 (`sandbox/src/sessionBind`, `permissions/src/sessionBind`, `trust/src/sessionBind`);
-compaction binding is `core/src/session/compactionBind`. Do not dump new
+compaction binding is `packages/session/src/compactionBind.ts`. Do not dump new
 capability wiring into more `session/session-*.ts` files.
 
 Node `>=20`. Package manager: `corepack pnpm` (see root `packageManager`).
 
-Test-resolution trap: after editing a leaf package's `src/`, rebuild it
-(`corepack pnpm --filter <pkg> build`) before trusting test results — core
-tests resolve some leaf packages (agentloop, sandbox, mcp, …) through their
-built `dist/` despite the `source` resolve condition, so a green or red run
-against stale dist is meaningless. Symptom: behavior in tests contradicts
-what the source plainly says.
+Typecheck and tests resolve workspace packages through the `source` export
+condition, so a clean checkout typechecks without a prior build (`tsc -b`
+remains available for ordered builds).
 
 ## Hard rules
 
@@ -115,7 +112,7 @@ what the source plainly says.
   `scanSessionsDir`/`scanSessionsDirSync` for enumeration, both of which cover
   the flat legacy layout and the tiered one).
 - **Workspace-relative path references use posix separators on every
-  platform** (`toPosixPath` in `packages/paths/posixPath.ts`). Anything the
+  platform** (`toPosixPath` in `packages/platform/src/posixPath.ts`). Anything the
   model, a session log, or a client payload consumes as a relative reference
   — grep/glob hits, generated-media result paths, artifact refs — is minted
   with forward slashes: Windows file APIs accept them universally, while
@@ -160,6 +157,26 @@ what the source plainly says.
   In a warm-cache session `input` collapses to a few percent of the real
   prompt — consumers that read it alone under-measure by an order of
   magnitude. Cost accounting is the exception: it wants the lanes separate.
+- **Session durability is write-ahead and kernel-locked.** A session's single
+  writer holds a kernel file lock (`flock` / `LockFileEx`); liveness comes from
+  the lock, never a heartbeat, and a live stalled writer is never reclaimed. A
+  failed JSONL append truncates back to its pre-append length before anything
+  else writes; if truncation fails the session stops writing and says so.
+- **Project files load only through project trust**, which defaults to `ask`
+  (headless declines). A repository layer cannot redirect credentials or loosen
+  security; project-sourced hooks/MCP/plugins also keep their own content-approval
+  gates. The display path and the load path share one resolver.
+- **Network egress defaults to controlled.** In sandboxed modes the default is a
+  local allowlist proxy where the backend can enforce it, otherwise denied;
+  direct full egress is never the silent fallback. Sandbox escalation is
+  per-capability and user-approved.
+- **Sub-agent work enters through one admission lease**, which owns depth,
+  concurrency, total-spawn, cost, and cancellation limits; permission rules are
+  clamped to the parent and never widened by delegation.
+- **Plugin runtimes default to an isolated worker**, and the worker runs inside
+  the OS sandbox; an unavailable isolation layer fails closed rather than
+  silently loading third-party code in-process.
+
 - **Daemon hosting converges to the newest build by build-time voting,** not
   first-come-first-served: packaged artifacts embed `buildTime`/`buildSha` via
   bundler define (scripts/package/*), the daemon advertises them in serve.json,

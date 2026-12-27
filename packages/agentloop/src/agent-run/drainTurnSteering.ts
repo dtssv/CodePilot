@@ -2,7 +2,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { Event } from "@codepilot/contracts/events.js";
-import type { AgentDeps } from "@codepilot/agentkernel/types.js";
+import type { AgentDeps } from "@codepilot/kernel/agentTypes.js";
 
 interface DrainedTurnSteering {
   /** System notices to render in this turn's runtime_context. */

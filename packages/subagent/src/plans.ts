@@ -5,24 +5,23 @@
 
 import { mkdir, writeFile, readFile, readdir, unlink, stat } from "node:fs/promises";
 import { join, resolve, isAbsolute } from "node:path";
-import { homedir } from "node:os";
 import { normalizePlanStepStatus, type PlanStep } from "@codepilot/contracts/blocks.js";
-import { projectStatePath } from "@codepilot/paths/projectState.js";
+import { projectStatePath } from "@codepilot/platform/projectState.js";
 
 interface PlanFile {
- /** Absolute path on disk. */
+  /** Absolute path on disk. */
   path: string;
- /** The slug used in the filename. */
+  /** The slug used in the filename. */
   slug: string;
- /** The plan title (first `# ` line). */
+  /** The plan title (first `# ` line). */
   title: string;
- /** The plan steps parsed from the `## Steps` section. */
+  /** The plan steps parsed from the `## Steps` section. */
   steps: PlanStep[];
- /** Free-text notes (the `## Notes` section). */
+  /** Free-text notes (the `## Notes` section). */
   notes: string;
- /** ISO timestamp from the file's creation line. */
-  createdAt?: string;
- /** Approval status. */
+  /** ISO timestamp from the file's creation line. */
+  createdAt?: string | undefined;
+  /** Approval status. */
   status: "pending" | "approved" | "rejected";
 }
 
@@ -43,14 +42,18 @@ export function plansDir(cwd: string, override?: string): string {
  * lowercased, hyphen-separated, and capped at 60 chars.
  */
 export function planSlug(sessionId: string, summary?: string): string {
-  const base = (summary ?? "plan")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40) || "plan";
- // Add a short hash of the session id so multiple plans from the same
- // session don't collide.
-  const hash = sessionId.replace(/[^a-z0-9]/gi, "").slice(-6).toLowerCase();
+  const base =
+    (summary ?? "plan")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40) || "plan";
+  // Add a short hash of the session id so multiple plans from the same
+  // session don't collide.
+  const hash = sessionId
+    .replace(/[^a-z0-9]/gi, "")
+    .slice(-6)
+    .toLowerCase();
   return `${base}-${hash}`;
 }
 
@@ -63,7 +66,10 @@ export async function writePlanFile(
   sessionId: string,
   summary: string | undefined,
   steps: PlanStep[],
-  opts: { plansDirectory?: string; status?: PlanFile["status"] } = {}
+  opts: {
+    plansDirectory?: string | undefined;
+    status?: PlanFile["status"] | undefined;
+  } = {},
 ): Promise<PlanFile> {
   const dir = plansDir(cwd, opts.plansDirectory);
   await mkdir(dir, { recursive: true });
@@ -82,8 +88,7 @@ export async function writePlanFile(
     lines.push("_(no steps recorded — call `plan` with action=update before action=done)_");
   } else {
     for (const s of steps) {
-      const mark =
-        s.status === "completed" ? "[x]" : s.status === "in_progress" ? "[~]" : "[ ]";
+      const mark = s.status === "completed" ? "[x]" : s.status === "in_progress" ? "[~]" : "[ ]";
       lines.push(`- ${mark} \`${s.id}\` — ${s.title} (${s.status})`);
     }
   }
@@ -106,11 +111,7 @@ export async function writePlanFile(
 /**
  * Read a plan file by slug. Returns undefined when the file doesn't exist.
  */
-export async function readPlanFile(
-  cwd: string,
-  slug: string,
-  opts: { plansDirectory?: string } = {}
-): Promise<PlanFile | undefined> {
+export async function readPlanFile(cwd: string, slug: string, opts: { plansDirectory?: string | undefined } = {}): Promise<PlanFile | undefined> {
   const dir = plansDir(cwd, opts.plansDirectory);
   const path = join(dir, `${slug}.md`);
   try {
@@ -124,10 +125,7 @@ export async function readPlanFile(
 /**
  * List all plan files for a project, newest first.
  */
-export async function listPlanFiles(
-  cwd: string,
-  opts: { plansDirectory?: string } = {}
-): Promise<PlanFile[]> {
+export async function listPlanFiles(cwd: string, opts: { plansDirectory?: string | undefined } = {}): Promise<PlanFile[]> {
   const dir = plansDir(cwd, opts.plansDirectory);
   let entries: string[];
   try {
@@ -145,18 +143,20 @@ export async function listPlanFiles(
       const pf = parsePlanFile(text, path, slug);
       if (pf) out.push(pf);
     } catch {
- /* skip */
+      /* skip */
     }
   }
- // Sort by mtime, newest first.
-  const withMtime = await Promise.all(out.map(async (pf) => {
-    try {
-      const st = await stat(pf.path);
-      return { pf, mtime: st.mtimeMs };
-    } catch {
-      return { pf, mtime: 0 };
-    }
-  }));
+  // Sort by mtime, newest first.
+  const withMtime = await Promise.all(
+    out.map(async (pf) => {
+      try {
+        const st = await stat(pf.path);
+        return { pf, mtime: st.mtimeMs };
+      } catch {
+        return { pf, mtime: 0 };
+      }
+    }),
+  );
   withMtime.sort((a, b) => b.mtime - a.mtime);
   return withMtime.map((x) => x.pf);
 }
@@ -169,16 +169,16 @@ export async function setPlanFileStatus(
   cwd: string,
   slug: string,
   status: PlanFile["status"],
-  opts: { plansDirectory?: string } = {}
+  opts: { plansDirectory?: string | undefined } = {},
 ): Promise<void> {
   const dir = plansDir(cwd, opts.plansDirectory);
   const path = join(dir, `${slug}.md`);
   try {
     const text = await readFile(path, "utf-8");
- // Rewrite the Status token in place on the `_Session: … · Status: …_` line,
- // touching only that token; the session id, created date and closing `_` are
- // preserved. A line-scoped rewrite avoids the capture-group errors a whole-line
- // replace caused.
+    // Rewrite the Status token in place on the `_Session: … · Status: …_` line,
+    // touching only that token; the session id, created date and closing `_` are
+    // preserved. A line-scoped rewrite avoids the capture-group errors a whole-line
+    // replace caused.
     const lines = text.split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {
       if (lines[i]!.startsWith("_Session:")) {
@@ -191,21 +191,17 @@ export async function setPlanFileStatus(
     }
     await writeFile(path, lines.join("\n"), "utf-8");
   } catch {
- /* ignore — best-effort */
+    /* ignore — best-effort */
   }
 }
 
 /** Delete a plan file. */
-export async function deletePlanFile(
-  cwd: string,
-  slug: string,
-  opts: { plansDirectory?: string } = {}
-): Promise<void> {
+export async function deletePlanFile(cwd: string, slug: string, opts: { plansDirectory?: string | undefined } = {}): Promise<void> {
   const dir = plansDir(cwd, opts.plansDirectory);
   try {
     await unlink(join(dir, `${slug}.md`));
   } catch {
- /* ignore */
+    /* ignore */
   }
 }
 
@@ -220,27 +216,21 @@ function parsePlanFile(text: string, path: string, slug: string): PlanFile | und
   const status = (statusMatch?.[1] as PlanFile["status"]) ?? "pending";
   const createdMatch = text.match(/· Created: ([^·]+?) ·/);
   const createdAt = createdMatch?.[1]?.trim();
- // Parse steps from the `## Steps` section.
+  // Parse steps from the `## Steps` section.
   const steps: PlanStep[] = [];
   const stepsSection = text.split(/^## Steps$/m)[1]?.split(/^## /m)[0] ?? "";
   for (const line of stepsSection.split(/\r?\n/)) {
     const m = line.match(/^\s*- \[([ x~!])\] `([^`]+)` — (.+?) \((\w+)\)\s*$/);
     if (m) {
       const mark = m[1]!;
-      const fromMark =
-        mark === "x" ? "completed" : mark === "~" ? "in_progress" : "pending";
+      const fromMark = mark === "x" ? "completed" : mark === "~" ? "in_progress" : "pending";
       // Prefer the explicit status in parens; coerce legacy `blocked` / `!`.
       const declared = m[4] ? normalizePlanStepStatus(m[4]) : fromMark;
       steps.push({ id: m[2]!, title: m[3]!, status: declared });
     }
   }
- // Parse notes from the `## Notes` section.
+  // Parse notes from the `## Notes` section.
   const notesSection = text.split(/^## Notes$/m)[1]?.split(/^## /m)[0] ?? "";
   const notes = notesSection.trim();
   return { path, slug, title, steps, notes, createdAt, status };
-}
-
-// Re-export the user-home fallback for callers that want plans outside the repo.
-function userPlansDir(): string {
-  return join(homedir(), ".codepilot", "plans");
 }

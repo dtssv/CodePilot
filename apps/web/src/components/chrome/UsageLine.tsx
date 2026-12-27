@@ -14,9 +14,7 @@ export function UsageLine({ state }: { state: AppState }): React.ReactElement | 
       <span className="text-[var(--color-ink-faint)]">
         {` · ${t("in")} ${formatTokens(m.input)}`}
         {` · ${t("out")} ${formatTokens(m.output)}`}
-        {m.cache > 0
-          ? ` · ${t("cache")} ${formatTokens(m.cache)} (${formatCacheRatio(m.cacheRatio)})`
-          : ""}
+        {m.cache > 0 ? ` · ${t("cache")} ${formatTokens(m.cache)} (${formatCacheRatio(m.cacheRatio)})` : ""}
         {state.usage.costUSD !== undefined ? ` · $${state.usage.costUSD.toFixed(3)}` : ""}
       </span>
     </span>

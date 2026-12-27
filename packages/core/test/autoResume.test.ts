@@ -8,35 +8,16 @@
 // before; a claimed one stays alive.
 
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import {
-  AUTO_RESUME_COPY,
-  UNATTENDED_SAFE_PERMISSION_MODES,
-  autoResumeVerdict,
-  effectivePermissionModeFromEvents,
-} from "../src/session/autoResume.js";
-import {
-  recoverSuspendedSessions,
-  sessionPath,
-  SESSIONS_DIR,
-} from "../src/session/session-utils.js";
+import { AUTO_RESUME_COPY, UNATTENDED_SAFE_PERMISSION_MODES, autoResumeVerdict, effectivePermissionModeFromEvents } from "@codepilot/session/autoResume.js";
+import { recoverSuspendedSessions, sessionPath, SESSIONS_DIR } from "@codepilot/session/sessionUtils.js";
 import type { Event } from "../src/types.js";
 
 function seedSession(id: string, events: Event[]): void {
   mkdirSync(SESSIONS_DIR, { recursive: true });
-  writeFileSync(
-    sessionPath(id),
-    events.map((e) => JSON.stringify(e)).join("\n") + "\n",
-    "utf-8",
-  );
+  writeFileSync(sessionPath(id), `${events.map((e) => JSON.stringify(e)).join("\n")}\n`, "utf-8");
 }
 
 function cleanup(id: string): void {
@@ -48,7 +29,12 @@ function cleanup(id: string): void {
 
 function crashedSeed(stamp: number): Event[] {
   return [
-    { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "go" }] },
+    {
+      type: "message",
+      id: "u1",
+      role: "user",
+      content: [{ type: "text", text: "go" }],
+    },
     {
       type: "status",
       status: "running",
@@ -65,35 +51,40 @@ function crashedSeed(stamp: number): Event[] {
 
 describe("autoResumeVerdict", () => {
   it("refuses when the operator never opted in — the default posture", () => {
-    expect(autoResumeVerdict({ resumeOnRestart: undefined, permissionMode: "yolo" }))
-      .toEqual({ ok: false, reason: "opted-out" });
-    expect(autoResumeVerdict({ resumeOnRestart: false, permissionMode: "yolo" }))
-      .toEqual({ ok: false, reason: "opted-out" });
+    expect(autoResumeVerdict({ resumeOnRestart: undefined, permissionMode: "yolo" })).toEqual({ ok: false, reason: "opted-out" });
+    expect(autoResumeVerdict({ resumeOnRestart: false, permissionMode: "yolo" })).toEqual({ ok: false, reason: "opted-out" });
   });
 
   it("opt-out wins over every other input — ordering is fail-closed", () => {
     expect(
-      autoResumeVerdict({ resumeOnRestart: false, permissionMode: undefined, restartLimited: true }),
+      autoResumeVerdict({
+        resumeOnRestart: false,
+        permissionMode: undefined,
+        restartLimited: true,
+      }),
     ).toEqual({ ok: false, reason: "opted-out" });
   });
 
   it("refuses a crash-looping session even in a zero-human mode", () => {
     for (const mode of UNATTENDED_SAFE_PERMISSION_MODES) {
-      expect(autoResumeVerdict({ resumeOnRestart: true, permissionMode: mode, restartLimited: true }))
-        .toEqual({ ok: false, reason: "restart-limited" });
+      expect(
+        autoResumeVerdict({
+          resumeOnRestart: true,
+          permissionMode: mode,
+          restartLimited: true,
+        }),
+      ).toEqual({ ok: false, reason: "restart-limited" });
     }
   });
 
   it("refuses modes that can wait on a human — an unanswered approval strands the run", () => {
     for (const mode of ["ask", "auto-edit"] as const) {
-      expect(autoResumeVerdict({ resumeOnRestart: true, permissionMode: mode }))
-        .toEqual({ ok: false, reason: "mode-needs-human" });
+      expect(autoResumeVerdict({ resumeOnRestart: true, permissionMode: mode })).toEqual({ ok: false, reason: "mode-needs-human" });
     }
   });
 
   it("refuses when the crash-time posture cannot be reconstructed", () => {
-    expect(autoResumeVerdict({ resumeOnRestart: true, permissionMode: undefined }))
-      .toEqual({ ok: false, reason: "mode-unknown" });
+    expect(autoResumeVerdict({ resumeOnRestart: true, permissionMode: undefined })).toEqual({ ok: false, reason: "mode-unknown" });
   });
 
   it("admits exactly the zero-human modes when opted in and not limited", () => {
@@ -129,11 +120,7 @@ describe("effectivePermissionModeFromEvents", () => {
   });
 
   it("ignores unrelated events and malformed rows", () => {
-    const events = [
-      { type: "status", status: "running" },
-      { type: "permission_mode" },
-      { type: "message" },
-    ];
+    const events = [{ type: "status", status: "running" }, { type: "permission_mode" }, { type: "message" }];
     expect(effectivePermissionModeFromEvents(events, "auto")).toBe("auto");
   });
 });

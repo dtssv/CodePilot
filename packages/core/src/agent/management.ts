@@ -39,9 +39,9 @@ export function describeMcp(mcp: McpManager | null): McpSummary {
   const resources = mcp.listAllResources();
   const prompts = mcp.listAllPrompts();
   const errors = mcp.startErrors();
- // Derive per-server status. A server is "connected" if it has no entry in
- // startErrors; clients that started successfully may still advertise zero
- // tools, so we infer membership from the configs the manager knows about.
+  // Derive per-server status. A server is "connected" if it has no entry in
+  // startErrors; clients that started successfully may still advertise zero
+  // tools, so we infer membership from the configs the manager knows about.
   const errored = new Set(errors.map((e) => e.server));
   const names = new Set<string>();
   for (const t of tools) names.add(t.server);
@@ -69,9 +69,7 @@ export function formatMcp(s: McpSummary): string {
   const lines: string[] = ["MCP servers:"];
   for (const srv of s.servers) {
     const status = srv.connected ? "✓ connected" : "✗ failed";
-    lines.push(
-      `  ${srv.name}  [${status}]  ${srv.tools} tool(s), ${srv.resources} resource(s), ${srv.prompts} prompt(s)`
-    );
+    lines.push(`  ${srv.name}  [${status}]  ${srv.tools} tool(s), ${srv.resources} resource(s), ${srv.prompts} prompt(s)`);
   }
   if (s.errors.length > 0) {
     lines.push("");
@@ -84,7 +82,7 @@ export function formatMcp(s: McpSummary): string {
     lines.push("");
     lines.push(`Tools (${s.tools.length}):`);
     for (const t of s.tools.slice(0, 50)) {
-      const desc = t.description ? ` — ${t.description.split("\n")[0].slice(0, 60)}` : "";
+      const desc = t.description ? ` — ${(t.description.split("\n")[0] ?? "").slice(0, 60)}` : "";
       lines.push(`  ${t.server}__${t.name}${desc}`);
     }
     if (s.tools.length > 50) lines.push(`  … and ${s.tools.length - 50} more`);
@@ -132,7 +130,7 @@ export function describeHooks(hooks: HookEngine): HooksSummary {
 /** Human-readable rendering of `describeHooks`. */
 export function formatHooks(s: HooksSummary): string {
   if (s.total === 0) {
-    return "No hooks configured. Configure hooks in .codepilot/config.json under \"hooks\".";
+    return 'No hooks configured. Configure hooks in .codepilot/config.json under "hooks".';
   }
   const lines: string[] = [`Hooks (${s.total} total):`];
   for (const ev of s.events) {
@@ -150,7 +148,13 @@ export function formatHooks(s: HooksSummary): string {
 // ---------------------------------------------------------------------------
 
 interface AgentsSummary {
-  agents: Array<{ name: string; description: string; source: string; model?: string; tools?: string[] }>;
+  agents: Array<{
+    name: string;
+    description: string;
+    source: string;
+    model?: string | undefined;
+    tools?: string[] | undefined;
+  }>;
   total: number;
 }
 
@@ -190,7 +194,12 @@ export function formatAgents(s: AgentsSummary): string {
 // ---------------------------------------------------------------------------
 
 interface SkillsSummary {
-  skills: Array<{ name: string; description: string; source: string; when?: string }>;
+  skills: Array<{
+    name: string;
+    description: string;
+    source: string;
+    when?: string | undefined;
+  }>;
   total: number;
 }
 
@@ -269,12 +278,7 @@ export function formatContext(c: ContextSummary): string {
   const pct = c.usagePercent.toFixed(1);
   // Prefer the provider-reported prompt size, then the full send estimate, then
   // the event-log total — matching how `usagePercent` is computed in core.
-  const shown =
-    c.providerInputTokens && c.providerInputTokens > 0
-      ? c.providerInputTokens
-      : c.sentTokens && c.sentTokens > 0
-        ? c.sentTokens
-        : c.totalTokens;
+  const shown = c.providerInputTokens && c.providerInputTokens > 0 ? c.providerInputTokens : c.sentTokens && c.sentTokens > 0 ? c.sentTokens : c.totalTokens;
   const lines: string[] = [
     `Context: ${shown.toLocaleString()} / ${c.window.toLocaleString()} tokens (${pct}%)`,
     `  auto-compact: ${c.autoCompactEnabled ? "on" : "off"} (trigger at ${c.triggerThreshold.toLocaleString()} = ${(c.triggerFraction * 100).toFixed(0)}%)`,
@@ -299,9 +303,7 @@ export function formatContext(c: ContextSummary): string {
   if (c.byEventType.length > 0) {
     lines.push("  by event type:");
     for (const e of c.byEventType.slice(0, 8)) {
-      lines.push(
-        `    ${e.type}: ${e.tokens.toLocaleString()} tok (${e.count} event${e.count === 1 ? "" : "s"})`
-      );
+      lines.push(`    ${e.type}: ${e.tokens.toLocaleString()} tok (${e.count} event${e.count === 1 ? "" : "s"})`);
     }
   }
   if (c.duplicateReads.length > 0) {

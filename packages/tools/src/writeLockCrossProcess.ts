@@ -86,7 +86,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  */
 export async function acquireCrossProcessWriteLock(
   absPath: string,
-  opts: { ttlMs?: number; timeoutMs?: number; now?: () => number } = {},
+  opts: {
+    ttlMs?: number | undefined;
+    timeoutMs?: number | undefined;
+    now?: (() => number) | undefined;
+  } = {},
 ): Promise<() => Promise<void>> {
   const ttlMs = opts.ttlMs ?? WRITE_LOCK_TTL_MS;
   const timeoutMs = opts.timeoutMs ?? WRITE_LOCK_ACQUIRE_TIMEOUT_MS;
@@ -103,7 +107,12 @@ export async function acquireCrossProcessWriteLock(
       // We hold the mkdir. Write the owner record — a crash between mkdir and
       // this write leaves a lock with NO owner file, which isStale treats as
       // reclaimable, so the window self-heals.
-      const owner: OwnerRecord = { pid: process.pid, token, ts: now(), path: absPath };
+      const owner: OwnerRecord = {
+        pid: process.pid,
+        token,
+        ts: now(),
+        path: absPath,
+      };
       try {
         await writeFile(join(dir, "owner.json"), JSON.stringify(owner), "utf-8");
       } catch {

@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HookEngine } from "@codepilot/hooks/hooks.js";
-import { Session } from "../src/session/session.js";
+import { Session } from "@codepilot/session/session.js";
 import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 import { writeHookScript } from "./helpers/hookScript.js";
@@ -29,14 +29,14 @@ describe("HookEngine.runStop", () => {
     const dir = mkdtempSync(join(tmpdir(), "stop-"));
     try {
       const script = writeHookScript(dir, "block.sh", "#!/bin/sh\necho 'tests failed' >&2\nexit 2\n").command;
-      const h = new HookEngine(
-        { Stop: [{ matcher: "*", command: script }] },
-        dir,
-      );
+      const h = new HookEngine({ Stop: [{ matcher: "*", command: script }] }, dir);
       h.setTrustFile(join(dir, "hook_trust.json"));
       await h.approveHook(script);
       await h.loadTrustedHashes();
-      const r = await h.runStop({ reason: "prompt_completed", stop_hook_active: false });
+      const r = await h.runStop({
+        reason: "prompt_completed",
+        stop_hook_active: false,
+      });
       expect(r.action).toBe("block");
       expect(r.reason).toMatch(/tests failed/);
     } finally {
@@ -95,7 +95,11 @@ exit 0
       smallModel: "mock",
       async *stream(): AsyncIterable<StreamEvent> {
         streamCalls += 1;
-        yield { kind: "text_delta", messageId: `m${streamCalls}`, text: `pass ${streamCalls}` };
+        yield {
+          kind: "text_delta",
+          messageId: `m${streamCalls}`,
+          text: `pass ${streamCalls}`,
+        };
         yield { kind: "done", finishReason: "stop" };
       },
     };
@@ -122,7 +126,7 @@ exit 0
     await session.lifecycle.init();
     await session.meta.setTitle("stop-test"); // skip small-model title fetch
     // Trust the Stop script (init loads empty trust file).
-    await session["hooks"].approveHook(script);
+    await session.hooks.approveHook(script);
 
     const events: Event[] = [];
     session.subscribe((e) => events.push(e));
@@ -135,7 +139,11 @@ exit 0
     const seenUser = new Set<string>();
     const userTexts = events
       .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
-      .filter((e) => (seenUser.has(e.id) ? false : (seenUser.add(e.id), true)))
+      .filter((e) => {
+        if (seenUser.has(e.id)) return false;
+        seenUser.add(e.id);
+        return true;
+      })
       .map((e) => e.content.find((b) => b.type === "text" && "text" in b)?.text ?? "");
     expect(userTexts).toEqual(["do the thing"]);
     // Continue feedback reaches the model via systemContinue, not a user bubble.
@@ -180,7 +188,7 @@ exit 0
     });
     await session.lifecycle.init();
     await session.meta.setTitle("stop-cap");
-    await session["hooks"].approveHook(script);
+    await session.hooks.approveHook(script);
 
     await session.turns.prompt("go");
 

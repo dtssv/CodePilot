@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { AgentDeps } from "@codepilot/agentkernel/types.js";
-import { OUTPUT_STARVED_TRUNCATION_RESUME, TRUNCATION_RESUME } from "@codepilot/agentloop/agent-resume.js";
-import { ResumeLadder } from "@codepilot/agentloop/agent-run/resumePolicy.js";
-import { decideStepOutcome } from "@codepilot/agentloop/agent-run/stepOutcome.js";
+import type { AgentDeps } from "@codepilot/kernel/agentTypes.js";
+import { OUTPUT_STARVED_TRUNCATION_RESUME, TRUNCATION_RESUME } from "@codepilot/agentloop/agentResume.js";
+import { ResumeLadder } from "../src/agent-run/resumePolicy.js";
+import { decideStepOutcome } from "../src/agent-run/stepOutcome.js";
 
 function input(overrides: Record<string, unknown> = {}) {
   return {

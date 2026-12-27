@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noArrayIndexKey: positional rendered rows have no stable id; index preserves display order
 // Minimal Markdown renderer for assistant messages. No parser dependency:
 // a small hand-rolled renderer keeps the bundle tiny and unknown syntax renders
 // as plain text. Supports fenced code, headings, lists (incl. task), blockquotes,
@@ -19,20 +20,10 @@ import { useProvenPath } from "./transcript/useProvenPath.js";
  * a rendered link must never lead to ENOENT. When the host provides no
  * resolver the reference degrades to the legacy optimistic link rather than
  * losing preview entirely. */
-function PathRef({
-  code,
-  onOpenPath,
-}: {
-  code: string;
-  onOpenPath: (path: string) => void;
-}): React.ReactElement {
+function PathRef({ code, onOpenPath }: { code: string; onOpenPath: (path: string) => void }): React.ReactElement {
   const proven = useProvenPath(code);
 
-  const plain = (
-    <code className="rounded-sm bg-[var(--color-surface-sunken)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--color-ink-dim)]">
-      {code}
-    </code>
-  );
+  const plain = <code className="rounded-sm bg-[var(--color-surface-sunken)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--color-ink-dim)]">{code}</code>;
   if (proven.state === "proven") {
     // Open the RESOLVED path but carry over any `:line[:col]` anchor from the
     // original reference — resolution strips it, and the preview's scroll
@@ -133,9 +124,7 @@ function ThinkingFold({ text, incomplete }: { text: string; incomplete?: boolean
         <ChevronIcon open={open} className="h-3 w-3 shrink-0 opacity-50" />
       </button>
       {open && (
-        <div className="mt-1 text-[13px] leading-[1.65] whitespace-pre-wrap text-[var(--color-ink-faint)]">
-          {text.trim() || (incomplete ? "…" : "")}
-        </div>
+        <div className="mt-1 text-[13px] leading-[1.65] whitespace-pre-wrap text-[var(--color-ink-faint)]">{text.trim() || (incomplete ? "…" : "")}</div>
       )}
     </div>
   );
@@ -148,13 +137,16 @@ type Align = "left" | "center" | "right" | undefined;
 export type Block =
   | { kind: "code"; lang?: string; lines: string[] }
   | { kind: "heading"; level: 1 | 2 | 3 | 4; text: string }
-  | { kind: "list"; ordered: boolean; start: number; items: Array<{ text: string; task?: boolean; done?: boolean }> }
+  | {
+      kind: "list";
+      ordered: boolean;
+      start: number;
+      items: Array<{ text: string; task?: boolean; done?: boolean }>;
+    }
   | { kind: "quote"; text: string }
   | { kind: "table"; header: string[]; align: Align[]; rows: string[][] }
   | { kind: "rule" }
   | { kind: "para"; text: string };
-
-
 
 /**
  * Collect a fenced code block. Per CommonMark, the block ends at the FIRST line
@@ -174,7 +166,11 @@ export function parseBlocks(src: string): Block[] {
   for (const b of canonical) {
     switch (b.kind) {
       case "code":
-        blocks.push({ kind: "code", ...(b.lang ? { lang: b.lang } : {}), lines: b.lines });
+        blocks.push({
+          kind: "code",
+          ...(b.lang ? { lang: b.lang } : {}),
+          lines: b.lines,
+        });
         break;
       case "heading":
         blocks.push({
@@ -184,13 +180,23 @@ export function parseBlocks(src: string): Block[] {
         });
         break;
       case "list":
-        blocks.push({ kind: "list", ordered: b.ordered, start: b.start, items: b.items });
+        blocks.push({
+          kind: "list",
+          ordered: b.ordered,
+          start: b.start,
+          items: b.items,
+        });
         break;
       case "quote":
         blocks.push({ kind: "quote", text: b.text });
         break;
       case "table":
-        blocks.push({ kind: "table", header: b.header, align: b.align, rows: b.rows });
+        blocks.push({
+          kind: "table",
+          header: b.header,
+          align: b.align,
+          rows: b.rows,
+        });
         break;
       case "rule":
         blocks.push({ kind: "rule" });
@@ -254,12 +260,7 @@ export function normalizeSectionNumbers(blocks: Block[]): Block[] {
 
 const HEADING_SIZE = ["text-[20px]", "text-[15px]", "text-[15px]", "text-[13px]"];
 
-function renderBlock(
-  b: Block,
-  i: number,
-  onOpenPath?: (path: string) => void,
-  onInsertCode?: (text: string) => boolean,
-): ReactNode {
+function renderBlock(b: Block, i: number, onOpenPath?: (path: string) => void, onInsertCode?: (text: string) => boolean): ReactNode {
   switch (b.kind) {
     case "code":
       return <CodeBlock key={i} lang={b.lang} code={b.lines.join("\n")} onInsertCode={onInsertCode} />;
@@ -342,15 +343,7 @@ function renderBlock(
   }
 }
 
-function CodeBlock({
-  lang,
-  code,
-  onInsertCode,
-}: {
-  lang?: string;
-  code: string;
-  onInsertCode?: (text: string) => boolean;
-}): React.ReactElement {
+function CodeBlock({ lang, code, onInsertCode }: { lang?: string; code: string; onInsertCode?: (text: string) => boolean }): React.ReactElement {
   const [copied, setCopied] = useState(false);
   const [inserted, setInserted] = useState(false);
   return (
@@ -426,16 +419,32 @@ function inline(text: string, onOpenPath?: (path: string) => void): ReactNode {
         );
       }
     } else if (m[2] || m[3]) {
-      out.push(<strong key={k++} className="font-semibold">{inline(part.slice(2, -2), onOpenPath)}</strong>);
+      out.push(
+        <strong key={k++} className="font-semibold">
+          {inline(part.slice(2, -2), onOpenPath)}
+        </strong>,
+      );
     } else if (m[4]) {
-      out.push(<del key={k++} className="text-[var(--color-ink-faint)]">{inline(part.slice(2, -2), onOpenPath)}</del>);
+      out.push(
+        <del key={k++} className="text-[var(--color-ink-faint)]">
+          {inline(part.slice(2, -2), onOpenPath)}
+        </del>,
+      );
     } else if (m[5]) {
       const mm = part.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
-      out.push(<Link key={k++} href={mm?.[2] ?? "#"}>{inline(mm?.[1] ?? part, onOpenPath)}</Link>);
+      out.push(
+        <Link key={k++} href={mm?.[2] ?? "#"}>
+          {inline(mm?.[1] ?? part, onOpenPath)}
+        </Link>,
+      );
     } else if (m[6]) {
       out.push(<em key={k++}>{inline(part.slice(1, -1), onOpenPath)}</em>);
     } else if (m[7]) {
-      out.push(<Link key={k++} href={part}>{part}</Link>);
+      out.push(
+        <Link key={k++} href={part}>
+          {part}
+        </Link>,
+      );
     }
   }
   if (last < text.length) out.push(<Fragment key={k++}>{text.slice(last)}</Fragment>);

@@ -5,12 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type {
-  AgentCreateOptions,
-  AgentResult,
-  RunOptions,
-  StreamEvent,
-} from "../src/index.js";
+import type { AgentCreateOptions, AgentResult, RunOptions, StreamEvent } from "../src/index.js";
 import { Agent, run } from "../src/index.js";
 
 // ---------------------------------------------------------------------------
@@ -19,7 +14,10 @@ import { Agent, run } from "../src/index.js";
 
 /** Build a JSONL transcript string from simple assistant turns. */
 function transcript(
-  turns: Array<{ text?: string; toolCalls?: Array<{ id: string; name: string; input: unknown }> }>
+  turns: Array<{
+    text?: string;
+    toolCalls?: Array<{ id: string; name: string; input: unknown }>;
+  }>,
 ): string {
   const lines: string[] = [];
   let n = 0;
@@ -27,13 +25,23 @@ function transcript(
     const content: unknown[] = [];
     if (t.text) content.push({ type: "text", text: t.text });
     for (const tc of t.toolCalls ?? []) {
-      content.push({ type: "tool_use", id: tc.id, name: tc.name, input: tc.input });
+      content.push({
+        type: "tool_use",
+        id: tc.id,
+        name: tc.name,
+        input: tc.input,
+      });
     }
     lines.push(
-      JSON.stringify({ type: "message", id: `m${++n}`, role: "assistant", content })
+      JSON.stringify({
+        type: "message",
+        id: `m${++n}`,
+        role: "assistant",
+        content,
+      }),
     );
   }
-  return lines.join("\n") + "\n";
+  return `${lines.join("\n")}\n`;
 }
 
 let workDir: string;
@@ -57,7 +65,7 @@ function baseOpts(extra: Partial<AgentCreateOptions> = {}): AgentCreateOptions {
     noConfigFiles: true,
     replay: transcriptPath,
     // These tests exercise the SDK surface, not approvals; auto-approve
-    // explicitly so no test depends on the old implicit-yolo default.
+    // explicitly rather than relying on an implicit permission default.
     permissionMode: "yolo",
     config: { sandbox: { mode: "off" } },
     ...extra,
@@ -87,9 +95,7 @@ describe("Agent.create()", () => {
 
   it("requires an approval handler unless the caller opts into yolo", async () => {
     writeFileSync(transcriptPath, transcript([{ text: "hi" }]));
-    await expect(
-      Agent.create(baseOpts({ permissionMode: undefined })),
-    ).rejects.toThrow(/onPermissionRequest/);
+    await expect(Agent.create(baseOpts({ permissionMode: undefined }))).rejects.toThrow(/onPermissionRequest/);
     const explicit = await Agent.create(baseOpts({ permissionMode: "yolo" }));
     expect(explicit).toBeInstanceOf(Agent);
     await explicit.dispose();
@@ -114,9 +120,7 @@ describe("Agent.create()", () => {
 
   it("accepts model and agentMode overrides", async () => {
     writeFileSync(transcriptPath, transcript([{ text: "hi" }]));
-    const agent = await Agent.create(
-      baseOpts({ model: "replay-model", agentMode: "agent" })
-    );
+    const agent = await Agent.create(baseOpts({ model: "replay-model", agentMode: "agent" }));
     expect(agent).toBeInstanceOf(Agent);
     await agent.dispose();
   });
@@ -144,7 +148,7 @@ describe("Agent.prompt()", () => {
   });
 
   it("counts tool calls made during the prompt", async () => {
- // Turn 1: the model calls write_file. Turn 2: it responds with text.
+    // Turn 1: the model calls write_file. Turn 2: it responds with text.
     writeFileSync(
       transcriptPath,
       transcript([
@@ -153,19 +157,22 @@ describe("Agent.prompt()", () => {
             {
               id: "tc1",
               name: "write_file",
-              input: { path: join(workDir, "out.txt"), content: "written by replay" },
+              input: {
+                path: join(workDir, "out.txt"),
+                content: "written by replay",
+              },
             },
           ],
         },
         { text: "done writing" },
-      ])
+      ]),
     );
     const agent = await Agent.create(baseOpts());
     const result = await agent.prompt("write a file");
 
     expect(result.toolCallCount).toBe(1);
     expect(result.text).toContain("done writing");
- // The tool actually executed against the real (temp) workspace.
+    // The tool actually executed against the real (temp) workspace.
     expect(existsSync(join(workDir, "out.txt"))).toBe(true);
     expect(readFileSync(join(workDir, "out.txt"), "utf-8")).toBe("written by replay");
 
@@ -173,12 +180,9 @@ describe("Agent.prompt()", () => {
   });
 
   it("accumulates text across multiple text blocks", async () => {
-    writeFileSync(
-      transcriptPath,
-      transcript([{ text: "part one" }, { text: "part two" }])
-    );
+    writeFileSync(transcriptPath, transcript([{ text: "part one" }, { text: "part two" }]));
     const agent = await Agent.create(baseOpts());
- // First prompt consumes turn 1, second consumes turn 2.
+    // First prompt consumes turn 1, second consumes turn 2.
     const r1 = await agent.prompt("first");
     const r2 = await agent.prompt("second");
     expect(r1.text).toContain("part one");
@@ -207,7 +211,7 @@ describe("Agent.prompt()", () => {
           ],
         },
         { text: "done" },
-      ])
+      ]),
     );
     const agent = await Agent.create(baseOpts());
     await agent.prompt("write");
@@ -230,11 +234,13 @@ describe("Agent.prompt()", () => {
   it("rejects while busy instead of silently queueing an empty result", async () => {
     writeFileSync(transcriptPath, transcript([{ text: "hi" }]));
     const agent = await Agent.create(baseOpts());
-    const controls = agent.session as unknown as { cancelController: AbortController | null };
-    controls.cancelController = new AbortController();
+    const controls = agent.session as unknown as {
+      setCancelController(value: AbortController | null): void;
+    };
+    controls.setCancelController(new AbortController());
     await expect(agent.prompt("second")).rejects.toThrow(/busy/);
     expect(agent.session.followups.listFollowUps()).toEqual([]);
-    controls.cancelController = null;
+    controls.setCancelController(null);
     await agent.dispose();
   });
 });
@@ -258,7 +264,7 @@ describe("Agent.stream()", () => {
     const combined = texts.map((e) => (e as { text: string }).text).join("");
     expect(combined).toContain("streamed text");
 
- // The final event must be { type: "done" }.
+    // The final event must be { type: "done" }.
     expect(events[events.length - 1]).toEqual({ type: "done" });
 
     await agent.dispose();
@@ -278,7 +284,7 @@ describe("Agent.stream()", () => {
           ],
         },
         { text: "finished" },
-      ])
+      ]),
     );
     const agent = await Agent.create(baseOpts());
 
@@ -300,7 +306,7 @@ describe("Agent.stream()", () => {
     expect(tr.name).toBe("write_file");
     expect(tr.isError).toBe(false);
 
- // Done is always last.
+    // Done is always last.
     expect(events[events.length - 1]).toEqual({ type: "done" });
 
     await agent.dispose();
@@ -312,7 +318,7 @@ describe("Agent.stream()", () => {
     await agent.dispose();
     await expect(async () => {
       for await (const _ of agent.stream("hello")) {
- // never reached
+        // never reached
       }
     }).rejects.toThrow(/disposed/);
   });
@@ -350,15 +356,17 @@ describe("Agent.stream()", () => {
   it("rejects stream while busy instead of queueing hidden work", async () => {
     writeFileSync(transcriptPath, transcript([{ text: "hi" }]));
     const agent = await Agent.create(baseOpts());
-    const controls = agent.session as unknown as { cancelController: AbortController | null };
-    controls.cancelController = new AbortController();
+    const controls = agent.session as unknown as {
+      setCancelController(value: AbortController | null): void;
+    };
+    controls.setCancelController(new AbortController());
     await expect(async () => {
       for await (const _ of agent.stream("second")) {
         // never reached
       }
     }).rejects.toThrow(/busy/);
     expect(agent.session.followups.listFollowUps()).toEqual([]);
-    controls.cancelController = null;
+    controls.setCancelController(null);
     await agent.dispose();
   });
 });
@@ -381,7 +389,9 @@ describe("Agent.dispose()", () => {
     await agent.dispose();
     await expect(agent.prompt("x")).rejects.toThrow(/disposed/);
     await expect(async () => {
-      for await (const _ of agent.stream("x")) { /* noop */ }
+      for await (const _ of agent.stream("x")) {
+        /* noop */
+      }
     }).rejects.toThrow(/disposed/);
   });
 });
@@ -418,13 +428,13 @@ describe("run()", () => {
       permissionMode: "yolo",
       prompt: "go",
     });
- // If dispose were skipped, this would leak — no direct way to observe,
- // but we at least confirm run resolves cleanly.
+    // If dispose were skipped, this would leak — no direct way to observe,
+    // but we at least confirm run resolves cleanly.
     expect(result.text).toContain("ok");
   });
 
   it("satisfies the RunOptions type (compile-time check)", () => {
- // This is a type-level assertion: the object must be assignable to RunOptions.
+    // This is a type-level assertion: the object must be assignable to RunOptions.
     const opts: RunOptions = {
       cwd: "/tmp",
       prompt: "p",
@@ -448,11 +458,12 @@ describe("run()", () => {
 describe("first-class headless options", () => {
   it("maxTurns / permissionMode fold into the session config", async () => {
     writeFileSync(transcriptPath, transcript([{ text: "ok" }]));
-    const agent = await Agent.create(
-      baseOpts({ maxTurns: 7, permissionMode: "yolo" }),
-    );
+    const agent = await Agent.create(baseOpts({ maxTurns: 7, permissionMode: "yolo" }));
     // The shortcuts are reflected on the resolved session config.
-    const cfg = agent.session.meta.getConfig() as { maxTurns?: number; permissionMode?: string };
+    const cfg = agent.session.meta.getConfig() as {
+      maxTurns?: number;
+      permissionMode?: string;
+    };
     expect(cfg.maxTurns).toBe(7);
     expect(cfg.permissionMode).toBe("yolo");
     await agent.dispose();
@@ -461,7 +472,10 @@ describe("first-class headless options", () => {
   it("the explicit shortcut wins over the equivalent config key", async () => {
     writeFileSync(transcriptPath, transcript([{ text: "ok" }]));
     const agent = await Agent.create(
-      baseOpts({ config: { sandbox: { mode: "off" }, maxTurns: 1 }, maxTurns: 42 }),
+      baseOpts({
+        config: { sandbox: { mode: "off" }, maxTurns: 1 },
+        maxTurns: 42,
+      }),
     );
     const cfg = agent.session.meta.getConfig() as { maxTurns?: number };
     expect(cfg.maxTurns).toBe(42);
@@ -501,11 +515,11 @@ describe("first-class headless options", () => {
 
 describe("replay mode edge cases", () => {
   it("emits a fallback message when the transcript is exhausted", async () => {
- // Empty transcript: no turns to replay.
+    // Empty transcript: no turns to replay.
     writeFileSync(transcriptPath, "");
     const agent = await Agent.create(baseOpts());
     const result = await agent.prompt("anything");
- // ReplayProvider emits "(replay transcript exhausted)" for missing turns.
+    // ReplayProvider emits "(replay transcript exhausted)" for missing turns.
     expect(result.text).toContain("replay transcript exhausted");
     await agent.dispose();
   });
@@ -524,7 +538,7 @@ describe("replay mode edge cases", () => {
           ],
         },
         { text: "" }, // second turn so the loop terminates after tool exec
-      ])
+      ]),
     );
     const agent = await Agent.create(baseOpts());
     const result = await agent.prompt("do it");
@@ -539,7 +553,7 @@ describe("replay mode edge cases", () => {
       role: "assistant",
       content: [{ type: "text", text: "valid" }],
     });
-    writeFileSync(transcriptPath, good + "\n{bad json\n");
+    writeFileSync(transcriptPath, `${good}\n{bad json\n`);
     const agent = await Agent.create(baseOpts());
     const result = await agent.prompt("hi");
     expect(result.text).toContain("valid");

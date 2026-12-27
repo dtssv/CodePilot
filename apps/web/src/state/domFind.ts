@@ -21,11 +21,7 @@ export function escapeRegExp(text: string): string {
  * default (like the browser find bar). A regexp with the `i` flag is used rather
  * than lowercasing so offsets stay valid for case folding that changes length.
  * An empty query has no hits. */
-export function findInText(
-  text: string,
-  query: string,
-  opts?: { caseSensitive?: boolean },
-): TextHit[] {
+export function findInText(text: string, query: string, opts?: { caseSensitive?: boolean }): TextHit[] {
   if (query === "") return [];
   const re = new RegExp(escapeRegExp(query), opts?.caseSensitive ? "g" : "gi");
   const hits: TextHit[] = [];
@@ -39,10 +35,39 @@ export function findInText(
 
 /** Elements that end a searchable run of text: a match never spans two blocks. */
 const BLOCK_TAGS = new Set([
-  "ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DD", "DIV", "DL", "DT",
-  "FIGCAPTION", "FIGURE", "FOOTER", "FORM", "H1", "H2", "H3", "H4", "H5", "H6",
-  "HEADER", "HR", "LI", "MAIN", "NAV", "OL", "P", "PRE", "SECTION", "TABLE",
-  "TBODY", "TFOOT", "THEAD", "TR", "UL",
+  "ADDRESS",
+  "ARTICLE",
+  "ASIDE",
+  "BLOCKQUOTE",
+  "DD",
+  "DIV",
+  "DL",
+  "DT",
+  "FIGCAPTION",
+  "FIGURE",
+  "FOOTER",
+  "FORM",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+  "HEADER",
+  "HR",
+  "LI",
+  "MAIN",
+  "NAV",
+  "OL",
+  "P",
+  "PRE",
+  "SECTION",
+  "TABLE",
+  "TBODY",
+  "TFOOT",
+  "THEAD",
+  "TR",
+  "UL",
 ]);
 
 /** Text that is never user-visible content (chrome, form fields, scripts). */
@@ -100,7 +125,10 @@ function locate(segs: Segment[], offset: number): { node: Text; offset: number }
   for (let i = segs.length - 1; i >= 0; i--) {
     const seg = segs[i]!;
     if (clamped >= seg.start) {
-      return { node: seg.node, offset: Math.min(clamped - seg.start, seg.length) };
+      return {
+        node: seg.node,
+        offset: Math.min(clamped - seg.start, seg.length),
+      };
     }
   }
   const first = segs[0]!;
@@ -111,11 +139,7 @@ function locate(segs: Segment[], offset: number): { node: Text; offset: number }
  * Capped so a pathological query (single letter over a long transcript) cannot
  * lock the UI. Matches are grouped per block, so inline spans do not break them
  * but a phrase never matches across two paragraphs/rows. */
-export function collectRanges(
-  root: Node,
-  query: string,
-  opts?: { caseSensitive?: boolean; limit?: number },
-): RangeSearch {
+export function collectRanges(root: Node, query: string, opts?: { caseSensitive?: boolean; limit?: number }): RangeSearch {
   const limit = opts?.limit ?? 1000;
   if (query === "") return { ranges: [], truncated: false };
   const doc = root.ownerDocument ?? (root as Document);
@@ -138,9 +162,5 @@ export function collectRanges(
 /** Whether the browser can paint match highlights without touching React DOM.
  * Chromium 105+, Safari 17.2+ and Firefox 140+ support it. */
 export function hasHighlightApi(): boolean {
-  return (
-    typeof CSS !== "undefined" &&
-    typeof CSS.highlights !== "undefined" &&
-    typeof (globalThis as { Highlight?: unknown }).Highlight === "function"
-  );
+  return typeof CSS !== "undefined" && typeof CSS.highlights !== "undefined" && typeof (globalThis as { Highlight?: unknown }).Highlight === "function";
 }

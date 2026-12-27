@@ -4,7 +4,7 @@
 
 import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { parseSseResponse, parseSseStream } from "@codepilot/mcp/mcp-sse.js";
+import { parseSseResponse, parseSseStream } from "../src/mcpSse.js";
 
 function frame(obj: unknown): string {
   return `data: ${JSON.stringify(obj)}\n\n`;
@@ -23,9 +23,7 @@ describe("parseSseResponse", () => {
     // Pretty-printed JSON: the line break lands in whitespace BETWEEN tokens,
     // so the newline-joined data parses. (A literal newline inside a JSON
     // string token is invalid JSON — the spec-correct join is whitespace-shaped.)
-    const body =
-      'data: {"jsonrpc":"2.0","id":1,\n' +
-      'data: "result":{"text":"line1\\nline2"}}\n\n';
+    const body = 'data: {"jsonrpc":"2.0","id":1,\n' + 'data: "result":{"text":"line1\\nline2"}}\n\n';
     expect(parseSseResponse(body)).toEqual([rpc]);
   });
 

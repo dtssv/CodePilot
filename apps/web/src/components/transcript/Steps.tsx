@@ -1,23 +1,13 @@
+// biome-ignore-all lint/suspicious/noArrayIndexKey: positional rendered rows have no stable id; index preserves display order
 import { useContext, useMemo, useState } from "react";
 
 import type { ToolRow } from "../../state/rows.js";
-import type { StepItem } from "../../state/selectors.js";
+import type { StepItem as StepItemState } from "../../state/selectors.js";
 import { toolMatchesQuery } from "../../state/toolSearch.js";
-import {
-  deriveUsageMetrics,
-  formatDuration,
-  formatTokens,
-  toolFilePaths,
-  toolTarget,
-  toolVerb,
-} from "../../state/selectors.js";
+import { deriveUsageMetrics, formatDuration, formatTokens, toolFilePaths, toolTarget, toolVerb } from "../../state/selectors.js";
 import { t } from "../../i18n.js";
 import { looksLikeWorkspacePath } from "../../state/paths.js";
-import {
-  classifyInterruptedResult,
-  formatToolResultForDisplay,
-  toolExitCode,
-} from "../../state/toolResultDisplay.js";
+import { classifyInterruptedResult, formatToolResultForDisplay, toolExitCode } from "../../state/toolResultDisplay.js";
 import { DiffBlock } from "../DiffBlock.js";
 import { ChevronIcon } from "../Icons.js";
 import { SubagentContext, OpenDiffContext, OpenPathContext, TranscriptSearchContext } from "./contexts.js";
@@ -29,13 +19,12 @@ function isInterruptedTool(tool: ToolRow): boolean {
   return tool.status === "error" && classifyInterruptedResult(tool.result) !== null;
 }
 
-
 /** Tool rows of an interleaved steps run, in order (thinking entries skipped). */
-function stepItemsTools(items: StepItem[]): ToolRow[] {
-  return items.filter((x): x is Extract<StepItem, { type: "tool" }> => x.type === "tool").map((x) => x.tool);
+function stepItemsTools(items: StepItemState[]): ToolRow[] {
+  return items.filter((x): x is Extract<StepItemState, { type: "tool" }> => x.type === "tool").map((x) => x.tool);
 }
 
-export function StepGroup({ items, live }: { items: StepItem[]; live: boolean }): React.ReactElement {
+export function StepGroup({ items, live }: { items: StepItemState[]; live: boolean }): React.ReactElement {
   const tools = stepItemsTools(items);
   const running = tools.some((x) => x.status === "running");
   const interrupted = tools.filter((x) => isInterruptedTool(x)).length;
@@ -43,17 +32,14 @@ export function StepGroup({ items, live }: { items: StepItem[]; live: boolean })
   const taskTools = tools.filter((x) => x.name === "task");
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
   const search = useContext(TranscriptSearchContext);
- // While the in-conversation find bar carries a query, a group whose tools
- // match anywhere (input, result, name) opens so the DOM find pass can reach
- // the hit. This is an overlay on top of the fold's own state — the user's
- // open/closed choice is preserved untouched and resumes when the bar closes.
-  const searchOpen = useMemo(
-    () => search !== undefined && tools.some((x) => toolMatchesQuery(x, search.query, search.caseSensitive)),
-    [tools, search],
-  );
- // Live groups stay open so progress is visible; finished ones fold to a
- // one-line summary unless the user opened them — keep open when the group
- // delegated to sub-agents so their transcripts stay one click away.
+  // While the in-conversation find bar carries a query, a group whose tools
+  // match anywhere (input, result, name) opens so the DOM find pass can reach
+  // the hit. This is an overlay on top of the fold's own state — the user's
+  // open/closed choice is preserved untouched and resumes when the bar closes.
+  const searchOpen = useMemo(() => search !== undefined && tools.some((x) => toolMatchesQuery(x, search.query, search.caseSensitive)), [tools, search]);
+  // Live groups stay open so progress is visible; finished ones fold to a
+  // one-line summary unless the user opened them — keep open when the group
+  // delegated to sub-agents so their transcripts stay one click away.
   const open = searchOpen || (userOpen ?? (running || live || tools.length <= 2 || taskTools.length > 0));
 
   // Merged summary for a settled group: count by verb so the fold line reads
@@ -130,9 +116,9 @@ export function StepGroup({ items, live }: { items: StepItem[]; live: boolean })
        * merged group stay *below* the subagent block (not above it). */}
       {items.map((item) =>
         item.type === "thinking" ? (
- // Thinking rows ride the spine like every other row — a bare div left the
- // vertical rule broken above and below them, and their icon floated at a
- // different x-origin than the gutter-carrying tool rows.
+          // Thinking rows ride the spine like every other row — a bare div left the
+          // vertical rule broken above and below them, and their icon floated at a
+          // different x-origin than the gutter-carrying tool rows.
           <TrackRow key={item.key}>
             <ReasoningBlock text={item.text} streaming={false} />
           </TrackRow>
@@ -152,9 +138,7 @@ export function StepGroup({ items, live }: { items: StepItem[]; live: boolean })
  */
 export function subagentTag(toolCallId: string, run: { index: number; runSeq?: number; sessionId?: string }): string {
   const seq = run.runSeq ?? run.index + 1;
-  const id = run.sessionId
-    ? run.sessionId.replace(/[^a-z0-9]/gi, "").slice(-4)
-    : toolCallId.replace(/[^a-z0-9]/gi, "").slice(-4) || toolCallId.slice(0, 4);
+  const id = run.sessionId ? run.sessionId.replace(/[^a-z0-9]/gi, "").slice(-4) : toolCallId.replace(/[^a-z0-9]/gi, "").slice(-4) || toolCallId.slice(0, 4);
   return `#${seq}·${id}`;
 }
 
@@ -169,17 +153,9 @@ function SubagentChips({ toolCallId }: { toolCallId: string }): React.ReactEleme
         const steps = r.view.rows.filter((x) => x.kind === "tool").length;
         const last = [...r.view.rows].reverse().find((x) => x.kind === "tool");
         const doing =
-          r.state === "running" && last?.kind === "tool"
-            ? toolTarget(last.tool.input, last.tool.name) || toolVerb(last.tool.name, last.tool.input)
-            : "";
+          r.state === "running" && last?.kind === "tool" ? toolTarget(last.tool.input, last.tool.name) || toolVerb(last.tool.name, last.tool.input) : "";
         const statusLabel =
-          r.state === "running"
-            ? t("Running")
-            : r.state === "failed"
-              ? t("failed")
-              : r.state === "interrupted"
-                ? t("interrupted")
-                : t("done");
+          r.state === "running" ? t("Running") : r.state === "failed" ? t("failed") : r.state === "interrupted" ? t("interrupted") : t("done");
         // Same token semantics as the trajectory footers and usage rows:
         // deriveUsageMetrics' total (cache-aware, provider-shape-corrected).
         // Showing input/output only here underreported cache-heavy runs by
@@ -203,11 +179,7 @@ function SubagentChips({ toolCallId }: { toolCallId: string }): React.ReactEleme
             <SubagentStateIcon state={r.state} />
             <span className="shrink-0 font-mono text-[var(--color-ink-faint)]">{subagentTag(toolCallId, r)}</span>
             <span className="min-w-0 flex-1 truncate text-[var(--color-ink)]">{r.objective}</span>
-            {doing && (
-              <span className="min-w-0 max-w-[35%] truncate font-mono text-[11px] text-[var(--color-ink-faint)]">
-                {doing}
-              </span>
-            )}
+            {doing && <span className="min-w-0 max-w-[35%] truncate font-mono text-[11px] text-[var(--color-ink-faint)]">{doing}</span>}
             {tok && (
               <span className="shrink-0 text-[11px] text-[var(--color-ink-faint)]" {...(tokTitle ? { title: tokTitle } : {})}>
                 {tok}
@@ -248,8 +220,6 @@ function PathChip({ path }: { path: string }): React.ReactElement {
   );
 }
 
-
-
 /** `task` delegation as a readable brief instead of the input JSON dump:
  * agent type + objective prose; parallel fan-out and teams enumerate. */
 function TaskToolDetail({ tool }: { tool: ToolRow }): React.ReactElement {
@@ -269,7 +239,10 @@ function TaskToolDetail({ tool }: { tool: ToolRow }): React.ReactElement {
   }
   for (const m of input.members ?? []) {
     if (m?.objective || m?.name) {
-      rows.push({ label: [m.role, m.name].filter(Boolean).join(" · ") || "member", text: m.objective ?? "" });
+      rows.push({
+        label: [m.role, m.name].filter(Boolean).join(" · ") || "member",
+        text: m.objective ?? "",
+      });
     }
   }
   return (
@@ -293,7 +266,13 @@ function TaskToolDetail({ tool }: { tool: ToolRow }): React.ReactElement {
       {tool.result !== undefined && (
         <Labelled label={t("result")}>
           <pre className="max-h-72 overflow-auto rounded-sm bg-[var(--color-surface-sunken)] p-2 text-[11px] leading-5 whitespace-pre-wrap text-[var(--color-ink-dim)]">
-            {formatToolResultForDisplay(tool.result, { status: tool.status, translate: t, toolName: tool.name }).text}
+            {
+              formatToolResultForDisplay(tool.result, {
+                status: tool.status,
+                translate: t,
+                toolName: tool.name,
+              }).text
+            }
           </pre>
         </Labelled>
       )}
@@ -306,7 +285,11 @@ function TaskToolDetail({ tool }: { tool: ToolRow }): React.ReactElement {
  * answers they gave. */
 function QuestionToolDetail({ tool }: { tool: ToolRow }): React.ReactElement {
   const questions = Array.isArray((tool.input as { questions?: unknown[] })?.questions)
-    ? ((tool.input as { questions: { id: string; header?: string; question: string }[] }).questions)
+    ? (
+        tool.input as {
+          questions: { id: string; header?: string; question: string }[];
+        }
+      ).questions
     : [];
   // Result text is the "User answers:" Q/A pair format (or the declined
   // variant). Pair them back up for display; unparsable tails pass through.
@@ -377,26 +360,22 @@ function StepItem({
   // already visible) — a buried "input" JSON alone does not explain a failure.
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
   const search = useContext(TranscriptSearchContext);
- // Same search-driven expansion as the group level: a hit inside this step's
- // detail forces it open while the find bar is active, then the fold's own
- // state resumes untouched.
+  // Same search-driven expansion as the group level: a hit inside this step's
+  // detail forces it open while the find bar is active, then the fold's own
+  // state resumes untouched.
   const searchOpen = search !== undefined && toolMatchesQuery(tool, search.query, search.caseSensitive);
- // Delegation rows never expand: their input brief and result belong to the
- // sub-agent rows underneath, which already carry per-child status and the
- // drill-in — a second detail box duplicated both.
+  // Delegation rows never expand: their input brief and result belong to the
+  // sub-agent rows underneath, which already carry per-child status and the
+  // drill-in — a second detail box duplicated both.
   const expandable = tool.name !== "task";
   const open = expandable && (searchOpen || (userOpen ?? tool.status === "error"));
   const onOpenPath = useContext(OpenPathContext);
   const onOpenDiff = useContext(OpenDiffContext);
   const paths = toolFilePaths(tool.input);
-  const target =
-    toolTarget(tool.input, tool.name) ||
-    (tool.status === "streaming" ? tool.inputStream?.path ?? "" : "");
+  const target = toolTarget(tool.input, tool.name) || (tool.status === "streaming" ? (tool.inputStream?.path ?? "") : "");
   const verb = toolVerb(tool.name, tool.input);
-  const duration =
-    tool.startedAt && tool.finishedAt ? formatDuration(tool.finishedAt - tool.startedAt) : undefined;
-  const isFileEdit =
-    tool.name === "edit_file" || tool.name === "write_file" || tool.name === "apply_patch";
+  const duration = tool.startedAt && tool.finishedAt ? formatDuration(tool.finishedAt - tool.startedAt) : undefined;
+  const isFileEdit = tool.name === "edit_file" || tool.name === "write_file" || tool.name === "apply_patch";
   const isShell = tool.name === "bash" || tool.name === "shell" || tool.name === "run_command";
   const matchCount = grepMatchCount(tool);
   const display = formatToolResultForDisplay(tool.result, {
@@ -410,146 +389,135 @@ function StepItem({
   return (
     <TrackRow glyph="├">
       <div className={depth > 0 ? "pl-4" : undefined}>
-      <button
-        type="button"
-        onClick={() => {
-          setUserOpen(!open);
-          // IDE: open native before↔after when the user clicks a finished edit.
-          if (onOpenDiff && isFileEdit && tool.status === "ok") onOpenDiff(tool.id);
-        }}
-        className="flex w-full items-center gap-2 py-1 text-left text-[13px] transition-colors hover:text-[var(--color-ink)]"
-        title={
-          onOpenDiff && isFileEdit && tool.status === "ok" ? t("Open diff") : undefined
-        }
-      >
-        <span className="w-16 shrink-0 truncate text-[var(--color-ink-dim)]">
-          {tool.status === "running" || tool.status === "streaming" ? (
-            <span className="text-[var(--color-ink-dim)]">{t(verb)}</span>
+        <button
+          type="button"
+          onClick={() => {
+            setUserOpen(!open);
+            // IDE: open native before↔after when the user clicks a finished edit.
+            if (onOpenDiff && isFileEdit && tool.status === "ok") onOpenDiff(tool.id);
+          }}
+          className="flex w-full items-center gap-2 py-1 text-left text-[13px] transition-colors hover:text-[var(--color-ink)]"
+          title={onOpenDiff && isFileEdit && tool.status === "ok" ? t("Open diff") : undefined}
+        >
+          <span className="w-16 shrink-0 truncate text-[var(--color-ink-dim)]">
+            {tool.status === "running" || tool.status === "streaming" ? <span className="text-[var(--color-ink-dim)]">{t(verb)}</span> : t(verb)}
+          </span>
+          {duration ? (
+            <span className="shrink-0 text-[11px] tabular-nums text-[var(--color-ink-faint)]">{t("Ran in {d}").replaceAll("{d}", duration)}</span>
+          ) : null}
+          {paths.length > 0 ? (
+            <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              {paths.map((p, i) => (
+                <span key={`${p}-${i}`} className="flex min-w-0 items-center gap-1">
+                  {i > 0 && <span className="text-[var(--color-ink-faint)]">·</span>}
+                  <PathChip path={p} />
+                </span>
+              ))}
+            </span>
+          ) : target ? (
+            <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-[var(--color-ink)]">{target}</span>
           ) : (
-            t(verb)
+            <span className="min-w-0 flex-1" />
           )}
-        </span>
-        {duration ? (
-          <span className="shrink-0 text-[11px] tabular-nums text-[var(--color-ink-faint)]">
-            {t("Ran in {d}").replaceAll("{d}", duration)}
-          </span>
-        ) : null}
-        {paths.length > 0 ? (
-          <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-            {paths.map((p, i) => (
-              <span key={`${p}-${i}`} className="flex min-w-0 items-center gap-1">
-                {i > 0 && <span className="text-[var(--color-ink-faint)]">·</span>}
-                <PathChip path={p} />
-              </span>
-            ))}
-          </span>
-        ) : target ? (
-          <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-[var(--color-ink)]">{target}</span>
-        ) : (
-          <span className="min-w-0 flex-1" />
-        )}
-        {matchCount !== undefined ? (
-          <span className="shrink-0 rounded-full bg-[var(--color-surface-sunken)] px-1.5 py-px text-[11px] text-[var(--color-ink-dim)]">
-            {t("{n} matches").replaceAll("{n}", String(matchCount))}
-          </span>
-        ) : null}
-        {tool.change && (
-          <span className="shrink-0 font-mono text-[12px]">
-            {tool.change.added > 0 && <span className="text-[var(--color-add)]">+{tool.change.added}</span>}
-            {tool.change.removed > 0 && (
-              <span className="ml-1 text-[var(--color-remove)]">−{tool.change.removed}</span>
-            )}
-          </span>
-        )}
-        <span className="flex shrink-0 items-center gap-2 text-[11px] text-[var(--color-ink-faint)]">
-          {tool.permission?.decision === "allow" &&
-            (tool.permission.source === "rule" || tool.permission.source === "classifier") && (
-            <span
-              className="rounded-sm border border-[var(--color-edge-subtle)] px-1 py-px text-[11px] text-[var(--color-ink-faint)]"
-              title={
-                (tool.permission.source === "rule"
-                  ? `${t("Auto-allowed by rule")} · ${tool.permission.scope}`
-                  : `${t("Auto-allowed by review")} · ${tool.permission.scope}`) +
-                (tool.permission.reason ? `
-${tool.permission.reason}` : "")
-              }
-            >
-              {tool.permission.source === "rule" ? t("rule") : t("auto-review")}
-            </span>
-          )}
-          {interrupted ? (
-            <span className="text-[var(--color-ink-dim)]">{t("interrupted")}</span>
-          ) : tool.status === "error" ? (
-            <span className="rounded-sm bg-[var(--color-remove-dim)] px-1 py-px text-[11px] text-[var(--color-remove)]">
-              {(() => {
-                const code = toolExitCode(tool.result);
-                return code !== undefined
-                  ? t("exit code {n}").replaceAll("{n}", String(code))
-                  : t("error");
-              })()}
+          {matchCount !== undefined ? (
+            <span className="shrink-0 rounded-full bg-[var(--color-surface-sunken)] px-1.5 py-px text-[11px] text-[var(--color-ink-dim)]">
+              {t("{n} matches").replaceAll("{n}", String(matchCount))}
             </span>
           ) : null}
-          {expandable && <ChevronIcon open={open} className="h-3 w-3" />}
-        </span>
-      </button>
-      {showSubagents && tool.name === "task" && <SubagentChips toolCallId={tool.id} />}
-      {tool.status === "streaming" && tool.inputStream && (
-        <div className="pb-1.5 pl-18">
-          <div className="text-[11px] text-[var(--color-ink-faint)]">
-            {tool.inputStream.content
-              ? t("writing — {lines} lines so far").replace("{lines}", String(tool.inputStream.content.lines))
-              : t("writing — {chars} chars so far").replace("{chars}", tool.inputStream.bytes.toLocaleString())}
-          </div>
-          {tool.inputStream.content && tool.inputStream.content.tail.trim().length > 0 && (
-            <pre className="mt-1 max-h-28 overflow-auto rounded-sm bg-[var(--color-surface-sunken)] p-2 text-[11px] leading-5 whitespace-pre-wrap text-[var(--color-ink-dim)]">
-              {tool.inputStream.content.tail}
-            </pre>
+          {tool.change && (
+            <span className="shrink-0 font-mono text-[12px]">
+              {tool.change.added > 0 && <span className="text-[var(--color-add)]">+{tool.change.added}</span>}
+              {tool.change.removed > 0 && <span className="ml-1 text-[var(--color-remove)]">−{tool.change.removed}</span>}
+            </span>
           )}
-        </div>
-      )}
-      {open && tool.name === "ask_user_question" ? (
-        <QuestionToolDetail tool={tool} />
-      ) : open && tool.name === "task" ? (
-        <TaskToolDetail tool={tool} />
-      ) : open && isShell ? (
-        <ShellCard
-          command={shellCommandText(tool)}
-          output={tool.result !== undefined ? resultText : undefined}
-          ok={tool.status === "ok"}
-          failed={tool.status === "error" && !interrupted}
-        />
-      ) : open && (
-        <div className="space-y-2 pt-1 pb-2.5 pl-18">
-          {tool.change ? (
-            <DiffBlock change={tool.change} onOpenPath={onOpenPath} />
-          ) : tool.input !== undefined ? (
-            <Labelled label={t("input")}>
-              <pre className="max-h-48 overflow-auto rounded-[10px] bg-[var(--color-surface-sunken)] p-2 text-[11px] leading-5 whitespace-pre-wrap text-[var(--color-ink-dim)]">
-                {formatInput(tool.input)}
-              </pre>
-            </Labelled>
-          ) : null}
-          {tool.result !== undefined && (
-            <Labelled label={resultLabel}>
-              <pre
-                className={`max-h-72 overflow-auto rounded-[10px] bg-[var(--color-surface-sunken)] p-2 text-[11px] leading-5 whitespace-pre-wrap ${
-                  tool.status === "error" && !interrupted
-                    ? "text-[var(--color-remove)]"
-                    : "text-[var(--color-ink-dim)]"
-                }`}
+          <span className="flex shrink-0 items-center gap-2 text-[11px] text-[var(--color-ink-faint)]">
+            {tool.permission?.decision === "allow" && (tool.permission.source === "rule" || tool.permission.source === "classifier") && (
+              <span
+                className="rounded-sm border border-[var(--color-edge-subtle)] px-1 py-px text-[11px] text-[var(--color-ink-faint)]"
+                title={
+                  (tool.permission.source === "rule"
+                    ? `${t("Auto-allowed by rule")} · ${tool.permission.scope}`
+                    : `${t("Auto-allowed by review")} · ${tool.permission.scope}`) +
+                  (tool.permission.reason
+                    ? `
+${tool.permission.reason}`
+                    : "")
+                }
               >
-                {resultText}
-              </pre>
-            </Labelled>
-          )}
-          {tool.images && tool.images.length > 0 && <ImageStrip images={tool.images} />}
-          {tool.artifactRef && (
+                {tool.permission.source === "rule" ? t("rule") : t("auto-review")}
+              </span>
+            )}
+            {interrupted ? (
+              <span className="text-[var(--color-ink-dim)]">{t("interrupted")}</span>
+            ) : tool.status === "error" ? (
+              <span className="rounded-sm bg-[var(--color-remove-dim)] px-1 py-px text-[11px] text-[var(--color-remove)]">
+                {(() => {
+                  const code = toolExitCode(tool.result);
+                  return code !== undefined ? t("exit code {n}").replaceAll("{n}", String(code)) : t("error");
+                })()}
+              </span>
+            ) : null}
+            {expandable && <ChevronIcon open={open} className="h-3 w-3" />}
+          </span>
+        </button>
+        {showSubagents && tool.name === "task" && <SubagentChips toolCallId={tool.id} />}
+        {tool.status === "streaming" && tool.inputStream && (
+          <div className="pb-1.5 pl-18">
             <div className="text-[11px] text-[var(--color-ink-faint)]">
-              {t("Full output saved as artifact")} <code className="cp-chip">{tool.artifactRef}</code>
+              {tool.inputStream.content
+                ? t("writing — {lines} lines so far").replace("{lines}", String(tool.inputStream.content.lines))
+                : t("writing — {chars} chars so far").replace("{chars}", tool.inputStream.bytes.toLocaleString())}
             </div>
-          )}
-        </div>
-      )}
+            {tool.inputStream.content && tool.inputStream.content.tail.trim().length > 0 && (
+              <pre className="mt-1 max-h-28 overflow-auto rounded-sm bg-[var(--color-surface-sunken)] p-2 text-[11px] leading-5 whitespace-pre-wrap text-[var(--color-ink-dim)]">
+                {tool.inputStream.content.tail}
+              </pre>
+            )}
+          </div>
+        )}
+        {open && tool.name === "ask_user_question" ? (
+          <QuestionToolDetail tool={tool} />
+        ) : open && tool.name === "task" ? (
+          <TaskToolDetail tool={tool} />
+        ) : open && isShell ? (
+          <ShellCard
+            command={shellCommandText(tool)}
+            output={tool.result !== undefined ? resultText : undefined}
+            ok={tool.status === "ok"}
+            failed={tool.status === "error" && !interrupted}
+          />
+        ) : (
+          open && (
+            <div className="space-y-2 pt-1 pb-2.5 pl-18">
+              {tool.change ? (
+                <DiffBlock change={tool.change} onOpenPath={onOpenPath} />
+              ) : tool.input !== undefined ? (
+                <Labelled label={t("input")}>
+                  <pre className="max-h-48 overflow-auto rounded-[10px] bg-[var(--color-surface-sunken)] p-2 text-[11px] leading-5 whitespace-pre-wrap text-[var(--color-ink-dim)]">
+                    {formatInput(tool.input)}
+                  </pre>
+                </Labelled>
+              ) : null}
+              {tool.result !== undefined && (
+                <Labelled label={resultLabel}>
+                  <pre
+                    className={`max-h-72 overflow-auto rounded-[10px] bg-[var(--color-surface-sunken)] p-2 text-[11px] leading-5 whitespace-pre-wrap ${
+                      tool.status === "error" && !interrupted ? "text-[var(--color-remove)]" : "text-[var(--color-ink-dim)]"
+                    }`}
+                  >
+                    {resultText}
+                  </pre>
+                </Labelled>
+              )}
+              {tool.images && tool.images.length > 0 && <ImageStrip images={tool.images} />}
+              {tool.artifactRef && (
+                <div className="text-[11px] text-[var(--color-ink-faint)]">
+                  {t("Full output saved as artifact")} <code className="cp-chip">{tool.artifactRef}</code>
+                </div>
+              )}
+            </div>
+          )
+        )}
       </div>
     </TrackRow>
   );
@@ -579,26 +547,14 @@ function grepMatchCount(tool: ToolRow): number | undefined {
 
 /** Expanded shell output as one card: command, then output, copy on hover,
  * and a quiet success marker at the bottom-right. */
-function ShellCard({
-  command,
-  output,
-  ok,
-  failed,
-}: {
-  command: string;
-  output?: string;
-  ok: boolean;
-  failed: boolean;
-}): React.ReactElement {
+function ShellCard({ command, output, ok, failed }: { command: string; output?: string; ok: boolean; failed: boolean }): React.ReactElement {
   return (
     <div className="mb-2 ml-0 overflow-hidden rounded-[12px] bg-[var(--color-surface-sunken)]">
       <div className="flex items-center justify-between px-3 pt-2">
         <span className="text-[11px] text-[var(--color-ink-faint)]">{t("Shell")}</span>
         <CopyIconButton text={command} />
       </div>
-      <pre className="max-h-48 overflow-auto px-3 pb-2 font-mono text-[12px] leading-5 whitespace-pre-wrap text-[var(--color-ink)]">
-        {command}
-      </pre>
+      <pre className="max-h-48 overflow-auto px-3 pb-2 font-mono text-[12px] leading-5 whitespace-pre-wrap text-[var(--color-ink)]">{command}</pre>
       {output !== undefined ? (
         <>
           <div className="flex items-center justify-end px-3">
@@ -613,9 +569,7 @@ function ShellCard({
           </pre>
         </>
       ) : null}
-      {ok ? (
-        <div className="px-3 pb-2 text-right text-[11px] text-[var(--color-ink-faint)]">✓ {t("Succeeded")}</div>
-      ) : null}
+      {ok ? <div className="px-3 pb-2 text-right text-[11px] text-[var(--color-ink-faint)]">✓ {t("Succeeded")}</div> : null}
     </div>
   );
 }
@@ -637,12 +591,8 @@ export function formatInput(input: unknown): string {
   if (typeof input === "object" && input !== null) {
     const o = input as Record<string, unknown>;
     // apply_patch: prefer file list (+ optional patch body) over opaque JSON.
-    const filesFromField =
-      Array.isArray(o.files) && o.files.every((f) => typeof f === "string") ? (o.files as string[]) : null;
-    const filesFromPatch =
-      typeof o.patch === "string"
-        ? toolFilePaths(o)
-        : null;
+    const filesFromField = Array.isArray(o.files) && o.files.every((f) => typeof f === "string") ? (o.files as string[]) : null;
+    const filesFromPatch = typeof o.patch === "string" ? toolFilePaths(o) : null;
     const files = filesFromField ?? filesFromPatch;
     if (files && (files.length > 0 || typeof o.patch === "string")) {
       const head = files.length ? `Files:\n${files.map((f) => `  ${f}`).join("\n")}` : "Files: (none)";

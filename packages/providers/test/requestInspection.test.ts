@@ -20,8 +20,16 @@ function providerCall(): StreamChatOptions {
       { role: "user", content: [{ type: "text", text: "continue" }] },
     ],
     tools: [
-      { name: "read_file", description: "read", inputSchema: { type: "object" } },
-      { name: "edit_file", description: "edit", inputSchema: { type: "object" } },
+      {
+        name: "read_file",
+        description: "read",
+        inputSchema: { type: "object" },
+      },
+      {
+        name: "edit_file",
+        description: "edit",
+        inputSchema: { type: "object" },
+      },
     ],
     systemPrompt: "system policy",
     systemPromptBlocks: ["static policy", "stable context"],
@@ -49,7 +57,9 @@ describe("provider request inspection", () => {
   it("reports request shape and matches the durable fingerprint for the same input", () => {
     const call = providerCall();
     const fingerprint = inspectProviderRequests([call])[0]!.fingerprint;
-    const inspected = inspectProviderRequests([call], { originalFingerprints: [fingerprint] })[0]!;
+    const inspected = inspectProviderRequests([call], {
+      originalFingerprints: [fingerprint],
+    })[0]!;
     expect(inspected.fingerprintStatus).toBe("match");
     expect(inspected.shape).toMatchObject({
       model: "test-model",
@@ -71,7 +81,9 @@ describe("provider request inspection", () => {
     const call = providerCall();
     const fingerprint = inspectProviderRequests([call])[0]!.fingerprint;
     const changed = { ...providerCall(), systemPrompt: "different policy" };
-    const inspected = inspectProviderRequests([changed], { originalFingerprints: [fingerprint] })[0]!;
+    const inspected = inspectProviderRequests([changed], {
+      originalFingerprints: [fingerprint],
+    })[0]!;
     expect(inspected.fingerprintStatus).toBe("drift");
     expect(inspected.originalFingerprint).toBe(fingerprint);
   });
@@ -87,13 +99,15 @@ describe("provider request inspection", () => {
     const originalComponents = fingerprintProviderRequestComponents(original);
     const replayed = { ...providerCall(), systemPrompt: "different policy" };
     const inspected = inspectProviderRequests([replayed], {
-      originalInputManifests: [{
-        inputFingerprint: "original-full",
-        wireMessagesHash: originalComponents.messages,
-        ...(originalComponents.systemPrompt ? { systemPromptHash: originalComponents.systemPrompt } : {}),
-        ...(originalComponents.tools ? { toolsHash: originalComponents.tools } : {}),
-        controlsHash: originalComponents.controls,
-      }],
+      originalInputManifests: [
+        {
+          inputFingerprint: "original-full",
+          wireMessagesHash: originalComponents.messages,
+          ...(originalComponents.systemPrompt ? { systemPromptHash: originalComponents.systemPrompt } : {}),
+          ...(originalComponents.tools ? { toolsHash: originalComponents.tools } : {}),
+          controlsHash: originalComponents.controls,
+        },
+      ],
     })[0]!;
     expect(inspected.components).toEqual({
       messages: "match",
@@ -107,7 +121,9 @@ describe("provider request inspection", () => {
   it("builds a JSON export containing the reconstructed wire request", () => {
     const call = providerCall();
     const fingerprint = inspectProviderRequests([call])[0]!.fingerprint;
-    const exported = buildProviderRequestExport([call], { originalFingerprints: [fingerprint] });
+    const exported = buildProviderRequestExport([call], {
+      originalFingerprints: [fingerprint],
+    });
     expect(exported.version).toBe(1);
     expect(exported.requests).toHaveLength(1);
     expect(exported.requests[0]).toMatchObject({

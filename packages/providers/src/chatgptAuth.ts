@@ -32,10 +32,6 @@ export interface ChatGptCredential {
   scopes: string[];
 }
 
-interface ChatGptLoginResult {
-  credential: ChatGptCredential;
-}
-
 export function generatePkce(): { verifier: string; challenge: string } {
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
@@ -55,7 +51,10 @@ function page(title: string, body: string): string {
 }
 
 function sendHtml(response: ServerResponse, status: number, body: string): void {
-  response.writeHead(status, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+  response.writeHead(status, {
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+  });
   response.end(body);
 }
 
@@ -138,9 +137,7 @@ function startCallbackServer(expectedState: string, signal?: AbortSignal): Promi
 
     server.once("error", (error: NodeJS.ErrnoException) => {
       if (error.code === "EADDRINUSE") {
-        reject(new Error(
-          `Port ${CHATGPT_CALLBACK_PORT} is in use, probably by an unfinished login in another session. Cancel that login and try again.`,
-        ));
+        reject(new Error(`Port ${CHATGPT_CALLBACK_PORT} is in use, probably by an unfinished login in another session. Cancel that login and try again.`));
       } else {
         reject(error);
       }
@@ -153,17 +150,20 @@ function startCallbackServer(expectedState: string, signal?: AbortSignal): Promi
 }
 
 interface TokenResponse {
-  access_token?: unknown;
-  refresh_token?: unknown;
-  expires_in?: unknown;
-  id_token?: unknown;
-  scope?: unknown;
+  access_token?: unknown | undefined;
+  refresh_token?: unknown | undefined;
+  expires_in?: unknown | undefined;
+  id_token?: unknown | undefined;
+  scope?: unknown | undefined;
 }
 
 async function requestToken(body: URLSearchParams, signal?: AbortSignal): Promise<TokenResponse> {
   const response = await fetch(TOKEN_URL, {
     method: "POST",
-    headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
+    headers: {
+      accept: "application/json",
+      "content-type": "application/x-www-form-urlencoded",
+    },
     body,
     signal: signal ?? null,
   });
@@ -207,12 +207,7 @@ export function credentialFromTokenResponse(token: TokenResponse, clientId: stri
   };
 }
 
-export async function exchangeChatGptCode(
-  code: string,
-  verifier: string,
-  clientId: string,
-  signal?: AbortSignal,
-): Promise<ChatGptCredential> {
+export async function exchangeChatGptCode(code: string, verifier: string, clientId: string, signal?: AbortSignal): Promise<ChatGptCredential> {
   const token = await requestToken(
     new URLSearchParams({
       grant_type: "authorization_code",
@@ -230,10 +225,7 @@ export async function exchangeChatGptCode(
   return credentialFromTokenResponse(token, clientId);
 }
 
-export async function refreshChatGptCredential(
-  credential: ChatGptCredential,
-  signal?: AbortSignal,
-): Promise<ChatGptCredential> {
+export async function refreshChatGptCredential(credential: ChatGptCredential, signal?: AbortSignal): Promise<ChatGptCredential> {
   if (!credential.clientId) {
     throw new Error("stored credential has no issued client ID; sign in with ChatGPT again");
   }
@@ -257,14 +249,14 @@ interface ChatGptLoginCallbacks {
   /** Called with the authorization URL once the loopback server holds the
    * port — the host opens the browser (and may surface the URL). */
   onAuthUrl: (url: string) => void;
-  signal?: AbortSignal;
+  signal?: AbortSignal | undefined;
   /** OpenAI identifies each installation by a stable UUID. */
-  deviceId?: string;
+  deviceId?: string | undefined;
   /** When provided, the pasted final redirect URL races the loopback
    * callback — the fallback for environments where the browser cannot reach
    * the loopback server (remote host, container port-forwarding quirks).
    * The promise stays pending until the user pastes or the host settles it. */
-  manualCode?: Promise<string>;
+  manualCode?: Promise<string> | undefined;
 }
 
 /** Browser sign-in with ChatGPT: loopback callback race against cancellation.
@@ -296,15 +288,11 @@ export async function loginChatGpt(callbacks: ChatGptLoginCallbacks): Promise<Ch
   callbacks.onAuthUrl(authorizationUrl.toString());
 
   try {
-    const manualResult = callbacks.manualCode?.then((input) =>
-      authorizationResultFromManualInput(input, state),
-    );
+    const manualResult = callbacks.manualCode?.then((input) => authorizationResultFromManualInput(input, state));
     // A paste error rejects the race even while the browser flow is still
     // pending — surface it rather than swallowing, but never unhandled.
     manualResult?.catch(() => undefined);
-    const result = manualResult
-      ? await Promise.race([callback.result, manualResult])
-      : await callback.result;
+    const result = manualResult ? await Promise.race([callback.result, manualResult]) : await callback.result;
     return await exchangeChatGptCode(result.code, verifier, result.clientId, callbacks.signal);
   } finally {
     callback.server.close();

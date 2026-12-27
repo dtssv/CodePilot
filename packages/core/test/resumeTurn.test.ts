@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Session } from "../src/session/session.js";
+import { Session } from "@codepilot/session/session.js";
 import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 
@@ -95,14 +95,9 @@ describe("Session.resumeLastTurn", () => {
     // message is still the original prompt.
     expect(userTexts(events)).toEqual(["do the thing"]);
     // The resumed turn's text made it into the transcript.
-    expect(
-      events.some(
-        (e) =>
-          e.type === "message" &&
-          e.role === "assistant" &&
-          e.content.some((b) => b.type === "text" && b.text.includes("recovered")),
-      ),
-    ).toBe(true);
+    expect(events.some((e) => e.type === "message" && e.role === "assistant" && e.content.some((b) => b.type === "text" && b.text.includes("recovered")))).toBe(
+      true,
+    );
   });
 
   it("is a no-op when the last turn did not end in an error", async () => {

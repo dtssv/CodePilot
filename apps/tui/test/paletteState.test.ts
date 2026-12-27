@@ -13,7 +13,11 @@ import type { CommandInfo } from "../src/ui/commands.js";
 const cmds: CommandInfo[] = [
   { name: "help", description: "Show available commands" },
   { name: "model", description: "Switch the model", args: "<name>" },
-  { name: "mode", description: "Switch permission mode", args: "<ask|auto-edit|yolo>" },
+  {
+    name: "mode",
+    description: "Switch permission mode",
+    args: "<ask|auto-edit|yolo>",
+  },
   { name: "sessions", description: "List saved sessions" },
 ];
 
@@ -31,9 +35,13 @@ describe("paletteState", () => {
   });
 
   it("narrows as the query refines", () => {
-    expect(paletteState(cmds, "mo", 0).filtered.map((c) => c.name).sort((a, b) => a.localeCompare(b))).toEqual(["model", "mode"].sort((a, b) => a.localeCompare(b)));
- // "mode" exact-matches /mode and is also a subsequence of "model", so
- // both survive; the exact match must rank first.
+    expect(
+      paletteState(cmds, "mo", 0)
+        .filtered.map((c) => c.name)
+        .sort((a, b) => a.localeCompare(b)),
+    ).toEqual(["model", "mode"].sort((a, b) => a.localeCompare(b)));
+    // "mode" exact-matches /mode and is also a subsequence of "model", so
+    // both survive; the exact match must rank first.
     const refined = paletteState(cmds, "mode", 0).filtered.map((c) => c.name);
     expect(refined[0]).toBe("mode");
   });

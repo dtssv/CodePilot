@@ -17,5 +17,7 @@ export function isolateTestHome(prefix) {
   process.env.HOME = tempHome;
   process.env.USERPROFILE = tempHome;
   process.env.CODEPILOT_HOME = tempHome;
+  // Tests must not write the developer's OS keychain.
+  process.env.CODEPILOT_KEYCHAIN = "off";
   return tempHome;
 }

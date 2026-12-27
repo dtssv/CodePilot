@@ -1,21 +1,32 @@
+// biome-ignore-all lint/suspicious/noArrayIndexKey: positional rendered rows have no stable id; index preserves display order
 /**
  * Message-type leaf renderers: user/assistant/thinking/notice/plan items.
  * Split from TranscriptView.tsx.
  */
 
-import React from "react";
-import { Box, useStdout } from "ink";
-import { Text } from "./safeText.js";
-import { errorRecoveryCopy, compactionAnnotation, compactionTitle, noticeKindLabel, hasVisibleAssistantContent, formatCopy, attemptRowCopy, retryRowCopy } from "@codepilot/ui-kit";
 import { type PlanStep } from "@codepilot/core";
-import { Markdown } from "./Markdown.js";
-import { type MessageRow, type Row, type ToolRow } from "./state.js";
-import { color, formatDuration, glyph, oneLine, syntax } from "./theme.js";
+import {
+  attemptRowCopy,
+  compactionAnnotation,
+  compactionTitle,
+  errorRecoveryCopy,
+  formatCopy,
+  hasVisibleAssistantContent,
+  noticeKindLabel,
+  retryRowCopy,
+} from "@codepilot/ui-kit";
+import { Box, useStdout } from "ink";
+import React from "react";
+import { t } from "../i18n.js";
 import { type TokenKind } from "./highlight.js";
-import { planProgress } from "./transcript.js";
+import { Markdown } from "./Markdown.js";
+import { Text } from "./safeText.js";
+import { type MessageRow, type Row, type ToolRow } from "./state.js";
 import { padToWidth, wrapLine } from "./textWidth.js";
-import { tailMarkdown } from "./transcriptCore.js";
+import { color, formatDuration, glyph, oneLine, syntax } from "./theme.js";
+import { planProgress } from "./transcript.js";
 import type { RowView } from "./transcriptCore.js";
+import { tailMarkdown } from "./transcriptCore.js";
 
 export const SYNTAX_COLOR: Record<TokenKind, string | undefined> = {
   plain: undefined,
@@ -70,17 +81,7 @@ export function UserItem({ text, steer }: { text: string; steer?: boolean }): Re
   );
 }
 
-export function AssistantItem({
-  msg,
-  maxLines,
-  open,
-  focused,
-}: {
-  msg: MessageRow;
-  maxLines?: number;
-  open?: boolean;
-  focused?: boolean;
-}): React.ReactElement {
+export function AssistantItem({ msg, maxLines, open, focused }: { msg: MessageRow; maxLines?: number; open?: boolean; focused?: boolean }): React.ReactElement {
   const streaming = msg.streaming;
   const body = maxLines !== undefined ? tailMarkdown(msg.text, Math.max(3, maxLines)) : { text: msg.text, hidden: 0 };
   const reasoning = msg.reasoning?.trim() ?? "";
@@ -96,7 +97,9 @@ export function AssistantItem({
             {streaming && maxLines !== undefined ? (
               <LivePlain text={body.text} />
             ) : (
-              <Markdown dimColor={false} final={!streaming}>{body.text}</Markdown>
+              <Markdown dimColor={false} final={!streaming}>
+                {body.text}
+              </Markdown>
             )}
           </Box>
         </Box>
@@ -124,17 +127,7 @@ function LivePlain({ text }: { text: string }): React.ReactElement {
   );
 }
 
-function ThinkingItem({
-  text,
-  live,
-  open = false,
-  focused = false,
-}: {
-  text: string;
-  live: boolean;
-  open?: boolean;
-  focused?: boolean;
-}): React.ReactElement {
+function ThinkingItem({ text, live, open = false, focused = false }: { text: string; live: boolean; open?: boolean; focused?: boolean }): React.ReactElement {
   const lines = text.split("\n").filter((l) => l.trim() !== "");
   // Settled rows collapse to ONE quiet line — a dim excerpt inline instead of a
   // separate preview row, so finished reasoning stops costing vertical space.
@@ -183,7 +176,7 @@ export function useTick(active: boolean, ms: number): number {
 
 export function StatusDot({ status, live }: { status: ToolRow["status"]; live: boolean }): React.ReactElement {
   const tick = useTick(live && (status === "running" || status === "streaming"), 500);
-  if (status === "streaming") return <Text color={color.info}>{BLINK[tick % 2]}</Text>
+  if (status === "streaming") return <Text color={color.info}>{BLINK[tick % 2]}</Text>;
   if (status === "running") return <Text color={color.accent}>{BLINK[tick % 2]}</Text>;
   // ✓/✗ read at a glance in a dense transcript where three dot shapes do not.
   if (status === "error") return <Text color={color.remove}>{glyph.fail}</Text>;
@@ -200,15 +193,7 @@ export function elapsed(tool: Pick<ToolRow, "startedAt" | "finishedAt" | "status
 
 /* ---------------- plan & notices ---------------- */
 
-export function PlanItem({
-  steps,
-  open = true,
-  focused = false,
-}: {
-  steps: PlanStep[];
-  open?: boolean;
-  focused?: boolean;
-}): React.ReactElement {
+export function PlanItem({ steps, open = true, focused = false }: { steps: PlanStep[]; open?: boolean; focused?: boolean }): React.ReactElement {
   const { done, total } = planProgress(steps);
   const shown = open ? steps : steps.filter((s) => s.status !== "completed");
   const folded = steps.length - shown.length;
@@ -216,8 +201,11 @@ export function PlanItem({
     <Box marginTop={1} flexDirection="column">
       <Text>
         <Text color={focused ? color.accent : color.info}>{focused ? "▸ " : "▤ "}</Text>
-        <Text bold>Plan</Text>
-        <Text color={color.faint}>  {done}/{total} done</Text>
+        <Text bold>{t("Plan")}</Text>
+        <Text color={color.faint}>
+          {" "}
+          {done}/{total} done
+        </Text>
         <Text color={color.faint}>
           {"  "}
           {open ? "▾" : "▸"}
@@ -248,13 +236,99 @@ export function PlanItem({
   );
 }
 
-export function NoticeItem({ row, view }: { row: Exclude<Row, { kind: "user" | "assistant" | "tool" | "plan" | "usage" }>; view?: RowView }): React.ReactElement | null {
+type NoticeRow = Exclude<Row, { kind: "user" | "assistant" | "tool" | "plan" | "usage" }>;
+
+function SystemNoticeItem({ row, view }: { row: Extract<NoticeRow, { kind: "system_notice" }>; view?: RowView }): React.ReactElement | null {
+  // Completion notices are noise next to the wake-up turn's own report —
+  // the detail lives in the task center / sub-agent view.
+  if (row.noticeKind === "background_subagent_completion") return null;
+  // Shell-job completions are the wake-up mechanism, not user-facing
+  // information — the reaction turn reports the outcome in prose.
+  // Media completions stay: the notice is what carries the result paths.
+  if (row.noticeKind === "background_job_completion" && !row.mediaKind) return null;
+  const lines = row.text
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim().length > 0);
+  const expanded = view?.open === true;
+  const cap = expanded ? 24 : 4;
+  const preview = lines.slice(0, cap);
+  const hidden = Math.max(0, lines.length - preview.length);
+  const label = noticeKindLabel(row.noticeKind);
+  return (
+    <Box marginTop={1} flexDirection="column" borderStyle="round" borderColor={color.accent} paddingX={1}>
+      <Text color={color.accent} bold>
+        {glyph.dot} {label}
+      </Text>
+      {preview.map((line, i) => (
+        <Text key={i} color={i === 0 ? undefined : color.faint}>
+          {oneLine(line, 160)}
+        </Text>
+      ))}
+      {hidden > 0 ? (
+        <Text color={color.faint}>
+          … {hidden} more line{hidden === 1 ? "" : "s"}
+          {expanded ? " (capped)" : ""}
+        </Text>
+      ) : null}
+    </Box>
+  );
+}
+
+function GoalNoticeItem({ row }: { row: Extract<NoticeRow, { kind: "goal" }> }): React.ReactElement {
+  const cap = row.maxRounds ? `/${row.maxRounds}` : "";
+  const head =
+    row.status === "running"
+      ? `${glyph.active} Goal · round ${row.round}${cap} · running…`
+      : row.status === "completed"
+        ? `${glyph.ok} Goal · completed after round ${row.round}${cap}`
+        : row.status === "blocked"
+          ? `${glyph.warn} Goal · blocked at round ${row.round}${cap}`
+          : `${glyph.warn} Goal · round limit (${row.round}${cap})`;
+  const tint = row.status === "completed" ? color.add : row.status === "running" ? color.accent : color.warn;
+  return (
+    <Box marginTop={1} flexDirection="column">
+      <Text color={tint}>{head}</Text>
+      {row.detail ? <Text color={color.faint}> {oneLine(row.detail, 120)}</Text> : null}
+    </Box>
+  );
+}
+
+function TeamNoticeItem({ row }: { row: Extract<NoticeRow, { kind: "team" }> }): React.ReactElement {
+  const tint =
+    row.msgKind === "assignment"
+      ? color.info
+      : row.msgKind === "conclusion"
+        ? color.add
+        : row.msgKind === "conflict"
+          ? color.warn
+          : row.msgKind === "summary"
+            ? color.accent
+            : color.faint;
+  const full = row.msgKind === "assignment" || row.msgKind === "conflict";
+  const lines = row.text.split("\n");
+  const body = full ? row.text : lines.slice(0, 2).join("\n") + (lines.length > 2 ? `\n… ${lines.length - 2} more lines` : "");
+  return (
+    <Box marginTop={1} flexDirection="column">
+      <Text color={tint}>
+        ⇄ {row.msgKind ?? "msg"} {glyph.dot} {row.from} {glyph.arrow} {row.to}
+      </Text>
+      <Box marginLeft={2}>
+        <Text color={color.faint}>{body}</Text>
+      </Box>
+    </Box>
+  );
+}
+
+export function NoticeItem({ row, view }: { row: NoticeRow; view?: RowView }): React.ReactElement | null {
   switch (row.kind) {
     case "attempt": {
       const copy = attemptRowCopy(row.attempt);
       return (
         <Box marginTop={1}>
-          <Text color={color.faint}>{glyph.dot} {formatCopy(copy.template, copy.params)}</Text>
+          <Text color={color.faint}>
+            {glyph.dot} {formatCopy(copy.template, copy.params)}
+          </Text>
         </Box>
       );
     }
@@ -283,9 +357,8 @@ export function NoticeItem({ row, view }: { row: Exclude<Row, { kind: "user" | "
       );
     case "compaction": {
       const finalRung = row.rungs?.at(-1);
-      const tokenTrend = finalRung && finalRung.tokensAfter < finalRung.tokensBefore
-        ? ` ${glyph.dot} ${finalRung.tokensBefore}→${finalRung.tokensAfter} tokens`
-        : "";
+      const tokenTrend =
+        finalRung && finalRung.tokensAfter < finalRung.tokensBefore ? ` ${glyph.dot} ${finalRung.tokensBefore}→${finalRung.tokensAfter} tokens` : "";
       const level = row.level && row.level !== "verbatim" ? ` ${glyph.dot} level ${row.level}` : "";
       const budgetReset = row.rungs?.some((rung) => rung.rung === "budget-reset") === true;
       const fallback = budgetReset
@@ -293,11 +366,17 @@ export function NoticeItem({ row, view }: { row: Exclude<Row, { kind: "user" | "
         : row.summaryFailure?.outcome === "hard-trim-fallback"
           ? ` ${glyph.dot} ${compactionAnnotation({ kind: "hard-trim-fallback", form: "long" })}`
           : "";
-      const title = compactionTitle({ ...(row.foldKind ? { foldKind: row.foldKind } : {}), budgetReset });
+      const title = compactionTitle({
+        ...(row.foldKind ? { foldKind: row.foldKind } : {}),
+        budgetReset,
+      });
       return (
         <Box marginTop={1}>
           <Text color={budgetReset || row.summaryFailure ? color.warn : color.faint}>
-            {glyph.compact} {title}{level}{fallback}{tokenTrend} {glyph.dot} {oneLine(row.summary, 100)}
+            {glyph.compact} {title}
+            {level}
+            {fallback}
+            {tokenTrend} {glyph.dot} {oneLine(row.summary, 100)}
           </Text>
         </Box>
       );
@@ -306,7 +385,7 @@ export function NoticeItem({ row, view }: { row: Exclude<Row, { kind: "user" | "
       return (
         <Box marginTop={1}>
           <Text color={color.faint}>
-            {glyph.compact} Branch exploration summarized {glyph.dot} {oneLine(row.summary, 100)}
+            {glyph.compact} {t("Branch exploration summarized")} {glyph.dot} {oneLine(row.summary, 100)}
           </Text>
         </Box>
       );
@@ -320,13 +399,9 @@ export function NoticeItem({ row, view }: { row: Exclude<Row, { kind: "user" | "
           <Text bold color={color.accent}>
             {glyph.dot} /browser {row.command}
           </Text>
-          {row.output.trim().length === 0 ? (
-            <Text color={color.faint}>(no output)</Text>
-          ) : (
-            shown.map((line, i) => <Text key={i}>{line}</Text>)
-          )}
+          {row.output.trim().length === 0 ? <Text color={color.faint}>{t("(no output)")}</Text> : shown.map((line, i) => <Text key={i}>{line}</Text>)}
           {hidden > 0 ? <Text color={color.faint}>… {hidden} more lines</Text> : null}
-          {!row.ok ? <Text color={color.warn}>(action failed)</Text> : null}
+          {!row.ok ? <Text color={color.warn}>{t("(action failed)")}</Text> : null}
         </Box>
       );
     }
@@ -339,18 +414,14 @@ export function NoticeItem({ row, view }: { row: Exclude<Row, { kind: "user" | "
         <Box marginTop={1} flexDirection="column" borderStyle="round" borderColor={color.faint} paddingX={1}>
           <Text bold color={color.accent}>
             {glyph.dot} ! {row.command}
-            {row.running ? <Text color={color.warn}>  (running — Esc kills)</Text> : null}
-            {row.excluded ? <Text color={color.faint}>  (local only)</Text> : null}
+            {row.running ? <Text color={color.warn}> {t("(running — Esc kills)")}</Text> : null}
+            {row.excluded ? <Text color={color.faint}> {t("(local only)")}</Text> : null}
           </Text>
-          {row.output.trim().length === 0 ? (
-            <Text color={color.faint}>(no output)</Text>
-          ) : (
-            shown.map((line, i) => <Text key={i}>{line}</Text>)
-          )}
+          {row.output.trim().length === 0 ? <Text color={color.faint}>{t("(no output)")}</Text> : shown.map((line, i) => <Text key={i}>{line}</Text>)}
           {hidden > 0 ? <Text color={color.faint}>… {hidden} more lines</Text> : null}
-          {row.truncated ? <Text color={color.faint}>(output truncated to newest bytes)</Text> : null}
+          {row.truncated ? <Text color={color.faint}>{t("(output truncated to newest bytes)")}</Text> : null}
           {row.cancelled ? (
-            <Text color={color.warn}>(cancelled)</Text>
+            <Text color={color.warn}>{t("(cancelled)")}</Text>
           ) : row.exitCode !== null && row.exitCode !== 0 ? (
             <Text color={color.warn}>exit code {row.exitCode}</Text>
           ) : null}
@@ -365,68 +436,11 @@ export function NoticeItem({ row, view }: { row: Exclude<Row, { kind: "user" | "
           </Text>
         </Box>
       );
-    case "system_notice": {
- // Completion notices are noise next to the wake-up turn's own report —
- // the detail lives in the task center / sub-agent view.
-      if (row.noticeKind === "background_subagent_completion") return null;
-      // Shell-job completions are the wake-up mechanism, not user-facing
-      // information — the reaction turn reports the outcome in prose.
-      // Media completions stay: the notice is what carries the result paths.
-      if (row.noticeKind === "background_job_completion" && !row.mediaKind) return null;
-      const lines = row.text.split("\n").map((line) => line.trimEnd()).filter((line) => line.trim().length > 0);
-      const expanded = view?.open === true;
-      const cap = expanded ? 24 : 4;
-      const preview = lines.slice(0, cap);
-      const hidden = Math.max(0, lines.length - preview.length);
-      const label = noticeKindLabel(row.noticeKind);
-      return (
-        <Box marginTop={1} flexDirection="column" borderStyle="round" borderColor={color.accent} paddingX={1}>
-          <Text color={color.accent} bold>{glyph.dot} {label}</Text>
-          {preview.map((line, i) => (
-            <Text key={i} color={i === 0 ? undefined : color.faint}>{oneLine(line, 160)}</Text>
-          ))}
-          {hidden > 0 ? <Text color={color.faint}>… {hidden} more line{hidden === 1 ? "" : "s"}{expanded ? " (capped)" : ""}</Text> : null}
-        </Box>
-      );
-    }
-    case "goal": {
-      const cap = row.maxRounds ? `/${row.maxRounds}` : "";
-      const head =
-        row.status === "running"
-          ? `${glyph.active} Goal · round ${row.round}${cap} · running…`
-          : row.status === "completed"
-            ? `${glyph.ok} Goal · completed after round ${row.round}${cap}`
-            : row.status === "blocked"
-              ? `${glyph.warn} Goal · blocked at round ${row.round}${cap}`
-              : `${glyph.warn} Goal · round limit (${row.round}${cap})`;
-      const tint = row.status === "completed" ? color.add : row.status === "running" ? color.accent : color.warn;
-      return (
-        <Box marginTop={1} flexDirection="column">
-          <Text color={tint}>{head}</Text>
-          {row.detail ? <Text color={color.faint}>  {oneLine(row.detail, 120)}</Text> : null}
-        </Box>
-      );
-    }
-    case "team": {
-      const tint =
-        row.msgKind === "assignment" ? color.info
-        : row.msgKind === "conclusion" ? color.add
-        : row.msgKind === "conflict" ? color.warn
-        : row.msgKind === "summary" ? color.accent
-        : color.faint;
-      const full = row.msgKind === "assignment" || row.msgKind === "conflict";
-      const lines = row.text.split("\n");
-      const body = full ? row.text : lines.slice(0, 2).join("\n") + (lines.length > 2 ? `\n… ${lines.length - 2} more lines` : "");
-      return (
-        <Box marginTop={1} flexDirection="column">
-          <Text color={tint}>
-            ⇄ {row.msgKind ?? "msg"} {glyph.dot} {row.from} {glyph.arrow} {row.to}
-          </Text>
-          <Box marginLeft={2}>
-            <Text color={color.faint}>{body}</Text>
-          </Box>
-        </Box>
-      );
-    }
+    case "system_notice":
+      return <SystemNoticeItem row={row} {...(view !== undefined ? { view } : {})} />;
+    case "goal":
+      return <GoalNoticeItem row={row} />;
+    case "team":
+      return <TeamNoticeItem row={row} />;
   }
 }

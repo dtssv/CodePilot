@@ -3,56 +3,63 @@
  * are defined in {@link ./wireSchemas.js} (Zod single source of truth).
  */
 
-
 // Types that cross the wire inside registered RPC params/results. They are
 // defined in core (or the oauth handler) rather than the zod schemas, but
 // clients need them to type those payloads — the barrel is incomplete without
 // them.
-import type { ReasoningEffort, RedactedProviderPreset, SelectableModel, ProviderTemplate, CustomSearchTemplate, SearchEngineTemplate, McpSummary } from "@codepilot/core";
+import type {
+  CustomSearchTemplate,
+  McpSummary,
+  ProviderTemplate,
+  ReasoningEffort,
+  RedactedProviderPreset,
+  SearchEngineTemplate,
+  SelectableModel,
+} from "@codepilot/core";
 import type { SandboxStatusWire } from "./sandboxWire.js";
 
 export type {
-  PermissionMode,
-  ProviderName,
-  CustomSearchTemplate,
-  ReasoningEffort,
-  WebSearchConfig,
-  PermissionPresetName,
-  CatalogListTab,
-  SkillListTab,
-  Session,
+  BranchNodeSummary,
+  BudgetReport,
   CacheWasteReport,
+  CatalogListTab,
   ConnectorListPage,
+  CustomSearchTemplate,
   InspectMcpServerResult,
+  InstalledMcpServer,
   InstallMcpJsonResult,
   InstallSkillArchiveResult,
-  InstalledMcpServer,
   MarketplaceEntry,
   McpMarketLink,
+  PermissionMode,
+  PermissionPresetName,
   PluginCapabilityReport,
   ProjectMcpServer,
+  ProviderName,
+  ProviderTemplate,
+  ReasoningEffort,
+  RedactedProviderPreset,
   SaveSkillResult,
   ScheduledTask,
+  SearchEngineTemplate,
+  SelectableModel,
+  Session,
+  SessionContextReport,
+  SessionUsageSummary,
   SkillContent,
   SkillFileContent,
   SkillListPage,
-  BranchNodeSummary,
-  BudgetReport,
-  SessionUsageSummary,
-  SessionContextReport,
-  SearchEngineTemplate,
-  RedactedProviderPreset,
-  SelectableModel,
-  ProviderTemplate,
+  SkillListTab,
+  WebSearchConfig,
 } from "@codepilot/core";
-export type { McpOauthState } from "./mcpOpenAuth.js";
-export type { DeviceAuthSnapshot } from "./deviceOauth.js";
-export type { GatewayGetResult } from "./handlers/gateway.js";
-export type { BrowserHostAttachParams } from "./handlers/browserHost.js";
 export type { GatewayStatsSummary } from "../gateway/stats.js";
 export type { TerminalShellsResult } from "../terminalHost.js";
-
+export type { DeviceAuthSnapshot } from "./deviceOauth.js";
+export type { BrowserHostAttachParams } from "./handlers/browserHost.js";
+export type { GatewayGetResult } from "./handlers/gateway.js";
+export type { McpOauthState } from "./mcpOpenAuth.js";
 export type {
+  ChatGptAuthSnapshot,
   CommandInfoRpc,
   CommandsExpandParams,
   CommandsExpandResult,
@@ -62,7 +69,12 @@ export type {
   CompletionCandidate,
   CompletionKind,
   ConfigDeleteProviderParams,
+  ConfigResolveModelTargetParams,
+  ConfigResolveModelTargetResult,
+  ConfigSelectableModelsParams,
+  ConfigSelectableModelsResult,
   ConfigSetActiveParams,
+  ConfigStartupNoticesResult,
   ConfigUpsertProviderParams,
   CopilotAuthSnapshot,
   CopilotAuthStartParams,
@@ -70,8 +82,6 @@ export type {
   DiagnosticsRequestParams,
   DiagnosticsRequestResult,
   EventParams,
-  SessionEventsSinceParams,
-  SessionEventsSinceResult,
   GitActionParams,
   GitBranchesResult,
   GitCheckoutParams,
@@ -83,6 +93,12 @@ export type {
   InitializeResult,
   InlineCompletionParams,
   InlineCompletionResult,
+  McpExposure,
+  McpResolveToolExposureParams,
+  McpResolveToolExposureResult,
+  MethodName,
+  MethodParamsMap,
+  MethodResultMap,
   PermissionRequestParams,
   PermissionRespondParams,
   PermissionRuleEffect,
@@ -101,11 +117,15 @@ export type {
   PromptResumeResult,
   PromptSendParams,
   PromptSendResult,
+  ProviderChatGptAuthSubmitParams,
   QuestionRequestParams,
   QuestionRespondParams,
+  SandboxEscalationScope,
+  SandboxStatusWire,
   SessionBranchParams,
   SessionBranchTreeParams,
-  SandboxStatusWire,
+  SessionEventsSinceParams,
+  SessionEventsSinceResult,
   SessionForkParams,
   SessionGetEnvironmentParams,
   SessionGetEnvironmentResult,
@@ -117,18 +137,21 @@ export type {
   SessionHistoryResult,
   SessionInvocationLedgerParams,
   SessionInvocationLedgerResult,
+  SessionListParams,
+  SessionListResult,
+  SessionNewParams,
+  SessionNewResult,
+  SessionResumeParams,
+  SessionResumeResult,
+  SessionSearchParams,
+  SessionSetModelParams,
+  SessionSetModeParams,
+  SessionSetReasoningEffortParams,
   SessionSubagentControlParams,
   SessionSubagentInterruptResult,
   SessionSubagentListParams,
   SessionSubagentListResult,
   SessionSubagentWaitResult,
-  SessionListResult,
-  SessionNewParams,
-  SessionResumeParams,
-  SessionResumeResult,
-  SessionSetModelParams,
-  SessionSetModeParams,
-  SessionSetReasoningEffortParams,
   SystemUpdateApplyResult,
   SystemUpdateCheckResult,
   UsageParams,
@@ -158,6 +181,7 @@ export type {
   WorkspaceWriteResult,
 } from "./wireSchemas.js";
 export {
+  ChatGptAuthSnapshotSchema,
   CommandInfoRpcSchema,
   CommandsExpandParamsSchema,
   CommandsExpandResultSchema,
@@ -167,14 +191,26 @@ export {
   CompletionCandidateSchema,
   CompletionKindSchema,
   ConfigDeleteProviderParamsSchema,
+  ConfigGetWireResultSchema,
+  ConfigResolveModelTargetParamsSchema,
+  ConfigResolveModelTargetResultSchema,
+  ConfigSelectableModelsParamsSchema,
+  ConfigSelectableModelsResultSchema,
   ConfigSetActiveParamsSchema,
+  ConfigStartupNoticesResultSchema,
   ConfigUpsertProviderParamsSchema,
+  CopilotAuthResultSchema,
   CopilotAuthSnapshotSchema,
   CopilotAuthStartParamsSchema,
   DEFAULT_RESUME_HISTORY_LIMIT,
+  DeviceAuthSnapshotSchema,
   DiagnosticsRequestParamsSchema,
   DiagnosticsRequestResultSchema,
+  EVENT_SCHEMAS,
   EventParamsSchema,
+  EventSchema,
+  GatewayGetResultSchema,
+  GatewayStatsResultSchema,
   GitActionParamsSchema,
   GitBranchesResultSchema,
   GitCheckoutParamsSchema,
@@ -186,7 +222,12 @@ export {
   InitializeResultSchema,
   InlineCompletionParamsSchema,
   InlineCompletionResultSchema,
+  McpExposureSchema,
+  McpResolveToolExposureParamsSchema,
+  McpResolveToolExposureResultSchema,
+  McpRuntimeWireResultSchema,
   METHOD_PARAM_SCHEMAS,
+  METHOD_RESULT_SCHEMAS,
   PermissionRequestParamsSchema,
   PermissionRespondParamsSchema,
   PermissionsAddResultSchema,
@@ -203,10 +244,13 @@ export {
   PromptResumeResultSchema,
   PromptSendParamsSchema,
   PromptSendResultSchema,
+  ProviderChatGptAuthSubmitParamsSchema,
   QuestionRequestParamsSchema,
   QuestionRespondParamsSchema,
+  SandboxEscalationScopeSchema,
   SandboxStatusWireSchema,
   SessionForkParamsSchema,
+  SessionGetEndpointWireResultSchema,
   SessionGetEnvironmentParamsSchema,
   SessionGetEnvironmentResultSchema,
   SessionGetPermissionProfileParamsSchema,
@@ -216,15 +260,20 @@ export {
   SessionHistoryParamsSchema,
   SessionHistoryResultSchema,
   SessionIdSchema,
+  SessionListParamsSchema,
   SessionListResultSchema,
   SessionNewParamsSchema,
+  SessionNewResultSchema,
+  SessionReloadResultSchema,
   SessionResumeParamsSchema,
   SessionResumeResultSchema,
+  SessionSearchParamsSchema,
   SessionSetModelParamsSchema,
   SessionSetModeParamsSchema,
   SessionSetReasoningEffortParamsSchema,
   SystemUpdateApplyResultSchema,
   SystemUpdateCheckResultSchema,
+  TerminalShellsResultSchema,
   UsageParamsSchema,
   WIRE_SCHEMA_REGISTRY,
   WorkspaceBrowseParamsSchema,
@@ -252,21 +301,97 @@ export {
   WorkspaceWriteParamsSchema,
   WorkspaceWriteResultSchema,
 } from "./wireSchemas.js";
+export {
+  installClientWireValidation,
+  installServerWireValidation,
+  WIRE_PROTOCOL_VALIDATOR,
+} from "./wireValidation.js";
 
 /** Wire result shape pinned for the contract — handler conformance is enforced at registration. */
-export type SessionGetEndpointWireResult = { model: string; providerId?: string | undefined; provider?: string | undefined; baseURL?: string | undefined; reasoningEffort?: ReasoningEffort | undefined; };
+export type SessionGetEndpointWireResult = {
+  model: string;
+  providerId?: string | undefined;
+  provider?: string | undefined;
+  baseURL?: string | undefined;
+  reasoningEffort?: ReasoningEffort | undefined;
+};
 
 /** Wire result shape pinned for the contract — handler conformance is enforced at registration. */
-export type ConfigGetWireResult = { active: { provider?: string | undefined; model?: string | undefined; smallModel?: string | undefined; baseURL?: string | undefined; providerId?: string | undefined; hasApiKey: boolean; apiKeyHint?: string | undefined; onboardedAt?: string | undefined; }; providers: Record<string, RedactedProviderPreset>; selectableModels: SelectableModel[]; templates: ProviderTemplate[]; imageGen: { baseURL?: string | undefined; model?: string | undefined; enabled: boolean; hasApiKey: boolean; }; webSearch: { provider?: string | undefined; hasApiKey: boolean; customUrl?: string | undefined; engineId?: string | undefined; custom?: CustomSearchTemplate | undefined; env?: Record<string, string> | undefined; engines: SearchEngineTemplate[]; }; sandbox: SandboxStatusWire; browser: { enabled: boolean; backend: "auto" | "playwright" | "desktop"; headless: boolean; profile: "isolated" | "persistent"; allowLocal: boolean; tunnel: boolean; openLinksIn: "system" | "browser"; extensions: string[]; }; };
+export type ConfigGetWireResult = {
+  active: {
+    provider?: string | undefined;
+    model?: string | undefined;
+    smallModel?: string | undefined;
+    baseURL?: string | undefined;
+    providerId?: string | undefined;
+    hasApiKey: boolean;
+    apiKeyHint?: string | undefined;
+    onboardedAt?: string | undefined;
+  };
+  providers: Record<string, RedactedProviderPreset>;
+  selectableModels: SelectableModel[];
+  templates: ProviderTemplate[];
+  imageGen: {
+    baseURL?: string | undefined;
+    model?: string | undefined;
+    enabled: boolean;
+    hasApiKey: boolean;
+  };
+  webSearch: {
+    provider?: string | undefined;
+    hasApiKey: boolean;
+    customUrl?: string | undefined;
+    engineId?: string | undefined;
+    custom?: CustomSearchTemplate | undefined;
+    env?: Record<string, string> | undefined;
+    engines: SearchEngineTemplate[];
+  };
+  sandbox: SandboxStatusWire;
+  statusLine?: unknown;
+  browser: {
+    enabled: boolean;
+    backend: "auto" | "playwright" | "desktop";
+    headless: boolean;
+    profile: "isolated" | "persistent";
+    allowLocal: boolean;
+    tunnel: boolean;
+    openLinksIn: "system" | "browser";
+    extensions: string[];
+  };
+};
 
 /** Wire result shape pinned for the contract — handler conformance is enforced at registration. */
-export type CopilotAuthStartWireResult = { state: "idle" | "pending" | "authorized" | "error"; error?: string | undefined; userCode?: string | undefined; verificationUri?: string | undefined; expiresIn?: number | undefined; };
+export type CopilotAuthStartWireResult = {
+  state: "idle" | "pending" | "authorized" | "error";
+  error?: string | undefined;
+  userCode?: string | undefined;
+  verificationUri?: string | undefined;
+  expiresIn?: number | undefined;
+};
 
 /** Wire result shape pinned for the contract — handler conformance is enforced at registration. */
-export type CopilotAuthStatusWireResult = { state: "idle" | "pending" | "authorized" | "error"; error?: string | undefined; userCode?: string | undefined; verificationUri?: string | undefined; expiresIn?: number | undefined; };
+export type CopilotAuthStatusWireResult = {
+  state: "idle" | "pending" | "authorized" | "error";
+  error?: string | undefined;
+  userCode?: string | undefined;
+  verificationUri?: string | undefined;
+  expiresIn?: number | undefined;
+};
 
 /** Wire result shape pinned for the contract — handler conformance is enforced at registration. */
-export type CopilotAuthCancelWireResult = { state: "idle" | "pending" | "authorized" | "error"; error?: string | undefined; userCode?: string | undefined; verificationUri?: string | undefined; expiresIn?: number | undefined; };
+export type CopilotAuthCancelWireResult = {
+  state: "idle" | "pending" | "authorized" | "error";
+  error?: string | undefined;
+  userCode?: string | undefined;
+  verificationUri?: string | undefined;
+  expiresIn?: number | undefined;
+};
 
 /** Wire result shape pinned for the contract — handler conformance is enforced at registration. */
-export type McpRuntimeWireResult = { summary: McpSummary; disabled: string[]; configured: string[]; exposure: Record<string, string>; toolExposure: Record<string, Record<string, string>>; };
+export type McpRuntimeWireResult = {
+  summary: McpSummary;
+  disabled: string[];
+  configured: string[];
+  exposure: Record<string, string>;
+  toolExposure: Record<string, Record<string, string>>;
+};

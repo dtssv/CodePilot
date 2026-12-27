@@ -4,7 +4,14 @@
  */
 
 import { z } from "zod";
-import { CommandKindSchema, CommandSourceSchema, CompletionKindSchema, SessionId, WorkspaceEncodingSchema, WorkspaceEntryKindSchema } from "./wireSchemaPrims.js";
+import {
+  CommandKindSchema,
+  CommandSourceSchema,
+  CompletionKindSchema,
+  SessionId,
+  WorkspaceEncodingSchema,
+  WorkspaceEntryKindSchema,
+} from "./wireSchemaPrims.js";
 
 export const WorkspaceListParamsSchema = z.object({
   path: z.string().optional(),
@@ -92,9 +99,7 @@ export const WorkspaceSearchParamsSchema = z.object({
 export type WorkspaceSearchParams = z.infer<typeof WorkspaceSearchParamsSchema>;
 
 export const WorkspaceSearchResultSchema = z.object({
-  matches: z.array(
-    z.object({ path: z.string(), line: z.number().int(), text: z.string() }),
-  ),
+  matches: z.array(z.object({ path: z.string(), line: z.number().int(), text: z.string() })),
   truncated: z.boolean(),
 });
 
@@ -359,27 +364,39 @@ export const WorkspaceChangedParamsSchema = z.object({
 
 export type WorkspaceChangedParams = z.infer<typeof WorkspaceChangedParamsSchema>;
 
-export const SandboxStatusWireSchema = z.object({
-  mode: z.enum(["off", "workspace-write", "read-only"]),
-  unavailable: z.boolean(),
-  backend: z.enum(["seatbelt", "bwrap", "landlock", "wsl-bwrap", "win32-acl", "win32-jobobject", "none"]),
-  enforcement: z.enum(["full", "partial", "unavailable"]),
-  missing: z.array(z.string()),
-  network: z
-    .object({
-      mode: z.enum(["off", "full", "proxy"]),
-      enforcement: z.enum(["enforced", "best-effort", "unavailable"]).optional(),
-      defaulted: z.boolean().optional(),
-      allowCount: z.number().int().nonnegative(),
-    })
-    .optional(),
-  reason: z
-    .object({
-      backend: z.enum(["seatbelt", "bwrap", "landlock", "wsl-bwrap", "win32-acl", "win32-jobobject", "none"]),
-      platform: z.string(),
-      hint: z.string(),
-    })
-    .optional(),
-});
+export const SandboxStatusWireSchema = z
+  .object({
+    mode: z.enum(["off", "workspace-write", "read-only"]),
+    unavailable: z.boolean(),
+    backend: z.enum(["seatbelt", "bwrap", "landlock", "wsl-bwrap", "win32-acl", "win32-jobobject", "none"]),
+    enforcement: z.enum(["full", "partial", "unavailable"]),
+    missing: z.array(z.string()),
+    /** Seatbelt read confinement posture where the platform exposes one. */
+    readModel: z.enum(["strict", "open", "legacy"]).optional(),
+    /** Configured read/write openings (sandbox.readablePaths/writablePaths). */
+    openings: z
+      .object({
+        readable: z.array(z.string()),
+        writable: z.array(z.string()),
+      })
+      .optional(),
+    network: z
+      .object({
+        mode: z.enum(["off", "full", "proxy"]),
+        enforcement: z.enum(["enforced", "best-effort", "unavailable"]).optional(),
+        defaulted: z.boolean().optional(),
+        allowCount: z.number().int().nonnegative(),
+        reason: z.string().optional(),
+      })
+      .optional(),
+    reason: z
+      .object({
+        backend: z.enum(["seatbelt", "bwrap", "landlock", "wsl-bwrap", "win32-acl", "win32-jobobject", "none"]),
+        platform: z.string(),
+        hint: z.string(),
+      })
+      .optional(),
+  })
+  .passthrough();
 
 export type SandboxStatusWire = z.infer<typeof SandboxStatusWireSchema>;

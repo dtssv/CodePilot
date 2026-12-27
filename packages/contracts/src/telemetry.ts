@@ -4,14 +4,18 @@
 export interface Span {
   traceId: string;
   spanId: string;
-  parentSpanId?: string;
+  parentSpanId?: string | undefined;
   name: string;
   kind: number; // 0=unspecified, 1=internal, 2=server, 3=client
   startTimeUnixNano: string;
-  endTimeUnixNano?: string;
+  endTimeUnixNano?: string | undefined;
   attributes: Record<string, string | number | boolean | string[] | number[] | boolean[]>;
-  events: Array<{ name: string; timeUnixNano: string; attributes?: Record<string, unknown> }>;
-  status: { code: number; message?: string }; // 0=unset, 1=ok, 2=error
+  events: Array<{
+    name: string;
+    timeUnixNano: string;
+    attributes?: Record<string, unknown> | undefined;
+  }>;
+  status: { code: number; message?: string | undefined }; // 0=unset, 1=ok, 2=error
   /** The service.resource for this span. */
   resource: { attributes: Record<string, string> };
 }

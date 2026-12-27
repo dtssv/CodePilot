@@ -62,9 +62,7 @@ export class SettingsView {
     panel.webview.onDidReceiveMessage((m: unknown) => this.onMessage(m as FromWebview), undefined, this.disposables);
     panel.onDidDispose(() => this.onPanelDisposed(), undefined, this.disposables);
 
-    const themeEvent = vscode.window.onDidChangeActiveColorTheme?.((t) =>
-      this.post({ type: "host/theme", theme: themeOf(t.kind) }),
-    );
+    const themeEvent = vscode.window.onDidChangeActiveColorTheme?.((t) => this.post({ type: "host/theme", theme: themeOf(t.kind) }));
     if (themeEvent) this.disposables.push(themeEvent);
   }
 
@@ -106,7 +104,10 @@ export class SettingsView {
         }
         return;
       case "ready": {
-        const prefs: UiPrefs = { ...loadUiPrefs(this.ctx), panelPosition: readPanelPosition() };
+        const prefs: UiPrefs = {
+          ...loadUiPrefs(this.ctx),
+          panelPosition: readPanelPosition(),
+        };
         this.post({
           type: "host/init",
           cwd: this.opts.cwd(),

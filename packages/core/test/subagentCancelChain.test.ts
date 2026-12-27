@@ -10,8 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 
-import { createSubagentRunner } from "../src/subagent/subagent.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { createSubagentRunner } from "@codepilot/session/subagent/subagent.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
 
 const tempHome = process.env.HOME ?? tmpdir();
@@ -38,23 +38,29 @@ async function fakeOpenAiLoop(toolName: string): Promise<{ server: Server; url: 
     req.on("end", () => {
       res.writeHead(200, { "Content-Type": "text/event-stream" });
       res.end(
-        sse({
-          id: "tool",
-          object: "chat.completion.chunk",
-          choices: [{
-            index: 0,
-            delta: {
-              role: "assistant",
-              tool_calls: [{
+        `${
+          sse({
+            id: "tool",
+            object: "chat.completion.chunk",
+            choices: [
+              {
                 index: 0,
-                id: "tc_loop",
-                type: "function",
-                function: { name: toolName, arguments: "{}" },
-              }],
-            },
-            finish_reason: "tool_calls",
-          }],
-        }) + sse(usageChunk()) + "data: [DONE]\n\n",
+                delta: {
+                  role: "assistant",
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "tc_loop",
+                      type: "function",
+                      function: { name: toolName, arguments: "{}" },
+                    },
+                  ],
+                },
+                finish_reason: "tool_calls",
+              },
+            ],
+          }) + sse(usageChunk())
+        }data: [DONE]\n\n`,
       );
     });
   });
@@ -75,10 +81,7 @@ function configFor(url: string): CodepilotConfig {
   } as unknown as CodepilotConfig;
 }
 
-function registryWith(tool: {
-  name: string;
-  execute: (input: unknown, ctx: { signal?: AbortSignal }) => Promise<{ content: string }>;
-}): ToolRegistry {
+function registryWith(tool: { name: string; execute: (input: unknown, ctx: { signal?: AbortSignal }) => Promise<{ content: string }> }): ToolRegistry {
   const registry = new ToolRegistry();
   registry.register({
     name: tool.name,
@@ -101,8 +104,11 @@ describe("sub-agent cancellation chain", () => {
 
   function makeRunner(dir: string, url: string, registry: ToolRegistry) {
     return createSubagentRunner({
-
-      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
+      buildSystemPrompt: async () => ({
+        staticPrefix: "",
+        dynamicSuffix: "",
+        full: "",
+      }),
       cwd: dir,
       config: configFor(url),
       model: "claude-sonnet-4.5",
@@ -116,10 +122,14 @@ describe("sub-agent cancellation chain", () => {
     dirs.push(dir);
     const fake = await fakeOpenAiLoop("probe_noop");
     servers.push(fake.server);
-    const runner = makeRunner(dir, fake.url, registryWith({
-      name: "probe_noop",
-      execute: async () => ({ content: "step" }),
-    }));
+    const runner = makeRunner(
+      dir,
+      fake.url,
+      registryWith({
+        name: "probe_noop",
+        execute: async () => ({ content: "step" }),
+      }),
+    );
     const controller = new AbortController();
     controller.abort();
     const started = Date.now();
@@ -138,10 +148,14 @@ describe("sub-agent cancellation chain", () => {
     dirs.push(dir);
     const fake = await fakeOpenAiLoop("probe_noop");
     servers.push(fake.server);
-    const runner = makeRunner(dir, fake.url, registryWith({
-      name: "probe_noop",
-      execute: async () => ({ content: "step" }),
-    }));
+    const runner = makeRunner(
+      dir,
+      fake.url,
+      registryWith({
+        name: "probe_noop",
+        execute: async () => ({ content: "step" }),
+      }),
+    );
     const controller = new AbortController();
     const started = Date.now();
     const promise = runner.run({
@@ -182,11 +196,15 @@ describe("sub-agent cancellation chain", () => {
             reject(new Error("aborted"));
             return;
           }
-          signal.addEventListener("abort", () => {
-            toolAborted = true;
-            clearTimeout(timer);
-            reject(new Error("aborted"));
-          }, { once: true });
+          signal.addEventListener(
+            "abort",
+            () => {
+              toolAborted = true;
+              clearTimeout(timer);
+              reject(new Error("aborted"));
+            },
+            { once: true },
+          );
         });
       },
     });

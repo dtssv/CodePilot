@@ -14,11 +14,8 @@ const IMAGE_OFFLOAD_BYTES = 8 * 1024;
  * + original byte size) so the caller can record content_replacement audit
  * events. Small images stay inline. Non-image events pass through unchanged
  * (by reference — no copy cost) with an empty offload list. */
-export async function offloadEventImages(
-  host: ImageStoreHost,
-  e: Event,
-): Promise<{ event: Event; offloads: Array<{ ref: string; bytes: number }> }> {
-  const imgs = (e as { images?: ImageAttachment[] }).images;
+export async function offloadEventImages(host: ImageStoreHost, e: Event): Promise<{ event: Event; offloads: Array<{ ref: string; bytes: number }> }> {
+  const imgs = (e as { images?: ImageAttachment[] | undefined }).images;
   if (!Array.isArray(imgs) || imgs.length === 0) return { event: e, offloads: [] };
   let changed = false;
   const offloads: Array<{ ref: string; bytes: number }> = [];
@@ -48,7 +45,18 @@ export async function offloadEventImages(
  * loading from disk, so the in-memory transcript is complete. Best-effort:
  * a missing artifact leaves a placeholder note rather than crashing resume. */
 export async function rehydrateEventImages(host: ImageStoreHost, e: Event): Promise<Event> {
-  const imgs = (e as { images?: Array<{ mediaType: string; base64?: string; ref?: string; displayOnly?: boolean }> }).images;
+  const imgs = (
+    e as {
+      images?:
+        | Array<{
+            mediaType: string;
+            base64?: string | undefined;
+            ref?: string | undefined;
+            displayOnly?: boolean | undefined;
+          }>
+        | undefined;
+    }
+  ).images;
   if (!Array.isArray(imgs) || imgs.length === 0) return e;
   let changed = false;
   const mapped = await Promise.all(
@@ -83,7 +91,7 @@ export async function recordContentReplacements(
   for (const off of imageOffloads) {
     records.push({
       type: "content_replacement",
-      ownerId: (e as { id?: string }).id ?? host.id,
+      ownerId: (e as { id?: string | undefined }).id ?? host.id,
       target: "image",
       artifactRef: off.ref,
       bytes: off.bytes,
@@ -92,9 +100,7 @@ export async function recordContentReplacements(
   if (e.type === "tool_result" && e.artifactRef) {
     // The full payload's authoritative size is the stored artifact's size;
     // the inline content is only the head+tail stub.
-    const bytes =
-      (await host.artifacts.size(e.artifactRef)) ??
-      Buffer.byteLength(e.content, "utf-8");
+    const bytes = (await host.artifacts.size(e.artifactRef)) ?? Buffer.byteLength(e.content, "utf-8");
     records.push({
       type: "content_replacement",
       ownerId: e.toolCallId,
@@ -105,7 +111,7 @@ export async function recordContentReplacements(
     });
   }
   for (const rec of records) {
-    host.events.push(rec);
+    host.appendEvent(rec);
     await persist(rec).catch(() => undefined);
     // Notify subscribers so a live UI can render it quietly. Non-model, not a
     // transcript row — clients surface it as an advisory (like micro-fold).
@@ -114,7 +120,11 @@ export async function recordContentReplacements(
 }
 
 export function eventHasOffloadedImages(e: Event): boolean {
-  const imgs = (e as { images?: Array<{ base64?: string; ref?: string }> }).images;
+  const imgs = (
+    e as {
+      images?: Array<{ base64?: string | undefined; ref?: string | undefined }> | undefined;
+    }
+  ).images;
   if (!Array.isArray(imgs) || imgs.length === 0) return false;
   return imgs.some((img) => !img.base64 && !!img.ref);
 }

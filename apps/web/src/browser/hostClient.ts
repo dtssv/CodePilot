@@ -34,11 +34,7 @@ let nextAttachmentSeq = 0;
 /** Offer this client's webview surface as the session's controlled browser.
  * Resolves once the daemon accepted the attach; rejects when it refuses
  * (non-desktop surface, foreign session, remote connection). */
-export async function attachBrowserHost(
-  transport: HostClientTransport,
-  sessionId: string,
-  webviewFactory: () => WebviewLike,
-): Promise<BrowserHostAttachment> {
+export async function attachBrowserHost(transport: HostClientTransport, sessionId: string, webviewFactory: () => WebviewLike): Promise<BrowserHostAttachment> {
   const attachmentId = `bh-${Date.now().toString(36)}-${++nextAttachmentSeq}`;
   // The CDP bridge exists only inside the desktop app's preload — plain
   // browsers and test doubles simply capture no network events, which the
@@ -70,8 +66,7 @@ export async function attachBrowserHost(
               if (typeof p !== "string" || p.length === 0) throw new Error("upload staging failed on the desktop host");
               return p;
             }),
-          readFileBytes: (path: string) =>
-            desktop.browserReadFileBytes ? desktop.browserReadFileBytes(path) : Promise.resolve(null),
+          readFileBytes: (path: string) => (desktop.browserReadFileBytes ? desktop.browserReadFileBytes(path) : Promise.resolve(null)),
         }
       : undefined;
   const host = createBrowserHost({
@@ -83,7 +78,11 @@ export async function attachBrowserHost(
       transport.notify("browserHost/event", { sessionId, attachmentId, event });
     },
   });
-  await transport.request("browserHost/attach", { sessionId, surface: "desktop", attachmentId });
+  await transport.request("browserHost/attach", {
+    sessionId,
+    surface: "desktop",
+    attachmentId,
+  });
   const live: LiveAttachment = { sessionId, attachmentId, host };
   attachments.set(attachmentId, live);
   return {
@@ -100,9 +99,7 @@ export async function attachBrowserHost(
 /** Route a daemon reverse command to the owning host. Throws for unknown
  * attachments — the daemon treats that as a dead browser and surfaces a
  * proper backend error instead of silently losing the operation. */
-export async function executeBrowserHostCommand(
-  params: { attachmentId?: string; command?: Record<string, unknown> },
-): Promise<unknown> {
+export async function executeBrowserHostCommand(params: { attachmentId?: string; command?: Record<string, unknown> }): Promise<unknown> {
   const live = params.attachmentId ? attachments.get(params.attachmentId) : undefined;
   if (!live) throw new Error(`unknown browser host attachment: ${params.attachmentId ?? "(missing)"}`);
   if (!params.command) throw new Error("browserHost/command without command");

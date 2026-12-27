@@ -9,9 +9,7 @@ export function ConnectionPill({ state }: { state: AppState }): React.ReactEleme
       : state.connection === "connecting"
         ? "bg-[var(--color-warn)] animate-breathe"
         : "bg-[var(--color-remove)]";
-  const label = reconnecting
-    ? `${t("reconnecting")} (${state.reconnectAttempt})`
-    : t(state.connection);
+  const label = reconnecting ? `${t("reconnecting")} (${state.reconnectAttempt})` : t(state.connection);
   return (
     <span className="flex items-center gap-1.5 text-[12px] text-[var(--color-ink-dim)]" title={state.connectionError}>
       <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${tone}`} />

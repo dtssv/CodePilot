@@ -1,81 +1,94 @@
 // Stream-overlapping tool scheduler.
 //
- // Admit tool_calls as the provider emits them.
- // - Parallel-safe calls start when the in-flight set is empty or all-safe.
- // - Exclusive (write/execute) calls may also early-start when nothing is in
- //   flight, so a lone long bash overlaps the rest of the provider stream.
- // - Calls that must not run until the stream seals (incomplete / unparsed
- //   args) set `mayEarlyStart` false and wait for {@link awaitAll}, where the
- //   runner can be rebound to a truncation/malformed stub.
- // - After the first exclusive in a batch, further exclusives wait for
- //   awaitAll so `shouldPause` can still skip them.
- //
- // Results stay in admission order. `discard()` cancels not-yet-finished work.
- //
- // Each slot moves pending → running → settled (or pending → settled when it is
- // stubbed without running). A slot that has started is never overwritten by a
- // stub: once `run()` was invoked its side effects may have happened, and the
- // transcript must carry its real result (see {@link retryGate}).
+// Admit tool_calls as the provider emits them.
+// - Before the batch is sealed, only side-effect-free overlapping calls start.
+// - Side-effecting calls wait for {@link awaitAll} and then run exclusively
+//   in model order.
+// - Calls that must not run until the stream seals (incomplete / unparsed
+//   args) set `mayEarlyStart` false and wait for {@link awaitAll}, where the
+//   runner can be rebound to a truncation/malformed stub.
+// - A later overlapping call cannot pass a still-pending exclusive, so a
+//   read after a write never observes pre-write state.
+//
+// Results stay in admission order. `discard()` cancels not-yet-finished work.
+//
+// Each slot moves pending → running → settled (or pending → settled when it is
+// stubbed without running). A slot that has started is never overwritten by a
+// stub: once `run()` was invoked its side effects may have happened, and the
+// transcript must carry its real result (see {@link retryGate}).
 
 import type { ToolErrorInfo, ToolUseBlock } from "@codepilot/contracts/blocks.js";
-import { type EffectiveToolInterruptContract, effectiveToolInterrupt, type PermissionLevel } from "@codepilot/toolkernel/types.js";
-import {
-  isParallelSafeTool,
-  normalizeToolConcurrency,
-  runToolsWithBarrier,
-} from "./agent-barrier.js";
-import { errorNeverExecuted, type ToolExecResult } from "./agent-tools.js";
+import { type EffectiveToolInterruptContract, effectiveToolInterrupt, type PermissionLevel } from "@codepilot/kernel/types.js";
+import { isParallelSafeTool, normalizeToolConcurrency, runToolsWithBarrier } from "./agentBarrier.js";
+import { errorNeverExecuted, type ToolExecResult } from "./agentTools.js";
 
 type ToolSchedulerRun = (tc: ToolUseBlock, signal?: AbortSignal) => Promise<ToolExecResult>;
 
 interface ToolSchedulerOpts {
-  /** True → may overlap peers (read/network, or concurrencySafe). */
+  /** True → may overlap peers (read/network, or mayOverlap). */
   isParallelSafe: (tc: ToolUseBlock) => boolean;
+  /** True → mutates state; must wait for the seal and run exclusively in model order. */
+  hasSideEffects?: ((tc: ToolUseBlock) => boolean) | undefined;
   /**
    * False → never early-start during the stream (wait for awaitAll).
    * Use for incomplete tool args that need the sealed finish reason.
    * Default: always true.
    */
-  mayEarlyStart?: (tc: ToolUseBlock) => boolean;
+  mayEarlyStart?: ((tc: ToolUseBlock) => boolean) | undefined;
   /**
    * True when the call will never execute (for example unparsed arguments that
    * are always rebound to a malformed-call stub). Such calls keep their result
    * slot but do not constrain the start order of other calls. Default: false.
    */
-  isNonExecutable?: (tc: ToolUseBlock) => boolean;
+  isNonExecutable?: ((tc: ToolUseBlock) => boolean) | undefined;
   /** Per-tool interruption contract used when admitted work is discarded. */
-  interruptForTool?: (tc: ToolUseBlock) => EffectiveToolInterruptContract;
+  interruptForTool?: ((tc: ToolUseBlock) => EffectiveToolInterruptContract) | undefined;
   /** Cap on concurrent parallel-safe tool calls (default 10). */
-  maxConcurrency?: number;
+  maxConcurrency?: number | undefined;
   run: ToolSchedulerRun;
   /** Optional notification fired as each non-discarded call settles. */
-  onSettled?: (tc: ToolUseBlock, result: ToolExecResult) => void;
+  onSettled?: ((tc: ToolUseBlock, result: ToolExecResult) => void) | undefined;
   /** When an exclusive (write/execute) call settles with an error, settle
    * every still-pending exclusive with this stub instead of starting it.
    * Read/network calls are never touched, and any call that already started
    * runs to completion — the cancellation is cooperative, not a revocation. */
-  cancelPendingExclusivesOnFailure?: ToolExecResult;
+  cancelPendingExclusivesOnFailure?: ToolExecResult | undefined;
 }
 
-/**
- * Build the parallel-safe predicate from a tool registry lookup, matching the
- * runAgent barrier wiring (concurrencySafe override, else permission tier).
- */
-export function parallelSafeFromTools(
-  lookup: (name: string) =>
-    | { concurrencySafe?: (input: never) => boolean; permission?: PermissionLevel }
-    | undefined,
-): (tc: ToolUseBlock) => boolean {
+type ScheduleDef = {
+  mayOverlap?: ((input: never) => boolean) | undefined;
+  hasSideEffects?: ((input: never) => boolean) | undefined;
+  permission?: PermissionLevel | undefined;
+};
+
+/** Overlap predicate: mayOverlap override, else the permission-tier default. */
+export function parallelSafeFromTools(lookup: (name: string) => ScheduleDef | undefined): (tc: ToolUseBlock) => boolean {
   return (tc) => {
     const def = lookup(tc.name);
-    if (def?.concurrencySafe) {
+    if (def?.mayOverlap) {
       try {
-        return def.concurrencySafe(tc.input as never) === true;
+        return def.mayOverlap(tc.input as never) === true;
       } catch {
         return false;
       }
     }
     return isParallelSafeTool(def?.permission);
+  };
+}
+
+/** Side-effect predicate: hasSideEffects override, else write/execute/network. */
+export function sideEffectsFromTools(lookup: (name: string) => ScheduleDef | undefined): (tc: ToolUseBlock) => boolean {
+  return (tc) => {
+    const def = lookup(tc.name);
+    if (def?.hasSideEffects) {
+      try {
+        return def.hasSideEffects(tc.input as never) !== false;
+      } catch {
+        return true;
+      }
+    }
+    const permission = def?.permission;
+    return permission === "write" || permission === "execute" || permission === "network" || permission === undefined;
   };
 }
 
@@ -111,8 +124,8 @@ export type ToolCallSnapshot = { state: ToolCallState; ran: boolean };
 
 type Slot = {
   tc: ToolUseBlock;
-  work?: Promise<ToolExecResult>;
-  result?: ToolExecResult;
+  work?: Promise<ToolExecResult> | undefined;
+  result?: ToolExecResult | undefined;
   state: ToolCallState;
   /** True once `run()` was invoked: the result (when settled) is real, not a stub. */
   ran: boolean;
@@ -129,9 +142,7 @@ type Slot = {
  *   write/execute call is among them). The partial assistant message must be
  *   kept and sealed with the real results, then the loop continues from there.
  */
-export type RetryGateDecision =
-  | { kind: "regenerate"; discardToolCallIds: string[] }
-  | { kind: "seal"; exclusiveStarted: boolean };
+export type RetryGateDecision = { kind: "regenerate"; discardToolCallIds: string[] } | { kind: "seal"; exclusiveStarted: boolean };
 
 /**
  * Single retry gate for every recovery path of a failed attempt (payload
@@ -144,7 +155,10 @@ export function retryGate(scheduler: ToolScheduler | null): RetryGateDecision {
   if (scheduler?.anyStarted) {
     return { kind: "seal", exclusiveStarted: scheduler.exclusiveStarted };
   }
-  return { kind: "regenerate", discardToolCallIds: scheduler?.unstartedIds() ?? [] };
+  return {
+    kind: "regenerate",
+    discardToolCallIds: scheduler?.unstartedIds() ?? [],
+  };
 }
 
 /**
@@ -153,12 +167,13 @@ export function retryGate(scheduler: ToolScheduler | null): RetryGateDecision {
 export class ToolScheduler {
   private readonly slots: Slot[] = [];
   private readonly isParallelSafe: (tc: ToolUseBlock) => boolean;
+  private readonly hasSideEffects: (tc: ToolUseBlock) => boolean;
   private readonly mayEarlyStart: (tc: ToolUseBlock) => boolean;
   private readonly isNonExecutable: (tc: ToolUseBlock) => boolean;
   private readonly interruptForTool: (tc: ToolUseBlock) => EffectiveToolInterruptContract;
   private readonly maxConcurrency: number;
-  private readonly onSettled?: (tc: ToolUseBlock, result: ToolExecResult) => void;
-  private readonly cancelOnFailure?: ToolExecResult;
+  private readonly onSettled?: ((tc: ToolUseBlock, result: ToolExecResult) => void) | undefined;
+  private readonly cancelOnFailure?: ToolExecResult | undefined;
   private cancelArmed = false;
   private run: ToolSchedulerRun;
   private discarded = false;
@@ -169,6 +184,7 @@ export class ToolScheduler {
 
   constructor(opts: ToolSchedulerOpts) {
     this.isParallelSafe = opts.isParallelSafe;
+    this.hasSideEffects = opts.hasSideEffects ?? ((tc) => !opts.isParallelSafe(tc));
     this.mayEarlyStart = opts.mayEarlyStart ?? (() => true);
     this.isNonExecutable = opts.isNonExecutable ?? (() => false);
     this.interruptForTool = opts.interruptForTool ?? (() => effectiveToolInterrupt(undefined));
@@ -197,9 +213,9 @@ export class ToolScheduler {
     return this.slots.some((s) => s.ran);
   }
 
-  /** True when an exclusive (write/execute) call has started running. */
+  /** True when a side-effecting call has started running. */
   get exclusiveStarted(): boolean {
-    return this.slots.some((s) => s.ran && !this.isParallelSafe(s.tc));
+    return this.slots.some((s) => s.ran && this.hasSideEffects(s.tc));
   }
 
   /** Ids of admitted calls that never started (no side effects). */
@@ -228,33 +244,31 @@ export class ToolScheduler {
     if (this.frozen && !this.draining) return false;
     const slot = this.slots[index];
     if (!slot || slot.state !== "pending" || slot.discarded) return false;
-    const safe = this.isParallelSafe(slot.tc);
+    const overlap = this.isParallelSafe(slot.tc);
+    const effects = this.hasSideEffects(slot.tc);
     for (let i = 0; i < index; i++) {
       const prior = this.slots[i]!;
       if (prior.state !== "pending" || prior.discarded) continue;
       // Non-executable calls are rebound to a stub after the stream seals, so
       // they are not ordering dependencies.
       if (this.isNonExecutable(prior.tc)) continue;
-      const priorSafe = this.isParallelSafe(prior.tc);
-      // A parallel-safe call may pass another parallel-safe call, but not a
-      // write/execute call. An exclusive call never passes work that may run.
-      if (!priorSafe || !safe) return false;
+      const priorOverlap = this.isParallelSafe(prior.tc);
+      // An overlapping call may pass another overlapping call, but not an
+      // exclusive one. An exclusive call never passes work that may run.
+      if (!priorOverlap || !overlap) return false;
     }
 
     if (!this.draining) {
-      // Write/execute calls never start before the drain, whatever the
-      // early-start policy says: the drain is only entered after the
-      // assistant batch is sealed (or with every unstarted call already
-      // stubbed), so this makes "no write before the seal" a property of
-      // the mechanism rather than of any construction site.
-      if (!safe) return false;
+      // Side-effecting calls never start before the drain: the drain is only
+      // entered after the assistant batch is sealed.
+      if (effects) return false;
       // Incomplete args (etc.) always wait for the sealed stream.
       if (!this.mayEarlyStart(slot.tc)) return false;
     }
 
     const inflight = this.slots.filter((s) => s.state === "running" && !s.discarded);
     if (inflight.length === 0) return true;
-    if (!safe) return false;
+    if (!overlap) return false;
     if (inflight.length >= this.maxConcurrency) return false;
     return inflight.every((s) => this.isParallelSafe(s.tc));
   }
@@ -274,15 +288,9 @@ export class ToolScheduler {
       .then((result) => {
         slot.result = result;
         slot.state = "settled";
-        if (
-          !this.cancelArmed &&
-          this.cancelOnFailure &&
-          result.isError === true &&
-          !errorNeverExecuted(result.error) &&
-          !this.isParallelSafe(slot.tc)
-        ) {
+        if (!this.cancelArmed && this.cancelOnFailure && result.isError === true && !errorNeverExecuted(result.error) && this.hasSideEffects(slot.tc)) {
           this.cancelArmed = true;
-          this.stubMatching((tc) => !this.isParallelSafe(tc), this.cancelOnFailure);
+          this.stubMatching((tc) => this.hasSideEffects(tc), this.cancelOnFailure);
         }
         if (!slot.discarded && this.onSettled) {
           try {
@@ -313,15 +321,20 @@ export class ToolScheduler {
         discarded: true,
         abort: new AbortController(),
         result: {
-          content:
-            "[interrupted: tool batch was discarded before this call started.]",
+          content: "[interrupted: tool batch was discarded before this call started.]",
           isError: true,
           error: { code: "superseded", retryable: true, origin: "runtime" },
         },
       });
       return;
     }
-    this.slots.push({ tc, state: "pending", ran: false, discarded: false, abort: new AbortController() });
+    this.slots.push({
+      tc,
+      state: "pending",
+      ran: false,
+      discarded: false,
+      abort: new AbortController(),
+    });
     this.pump();
   }
 
@@ -330,10 +343,7 @@ export class ToolScheduler {
    * work receives its per-call abort signal according to its interrupt contract and is still awaited by {@link awaitAll}
    * (its real, possibly partial, result is kept). Settled slots are untouched.
    */
-  discard(
-    message = "[interrupted: tool batch discarded.]",
-    error?: ToolErrorInfo,
-  ): void {
+  discard(message = "[interrupted: tool batch discarded.]", error?: ToolErrorInfo): void {
     this.discarded = true;
     for (const slot of this.slots) {
       if (slot.state === "settled") continue;
@@ -341,7 +351,11 @@ export class ToolScheduler {
         slot.state = "settled";
         slot.discarded = true;
         slot.abort.abort();
-        slot.result = { content: message, isError: true, ...(error ? { error } : {}) };
+        slot.result = {
+          content: message,
+          isError: true,
+          ...(error ? { error } : {}),
+        };
       } else {
         slot.discarded = true;
         if (this.interruptForTool(slot.tc).behavior === "cancel") {
@@ -356,10 +370,7 @@ export class ToolScheduler {
    * Slots that are running or settled are left alone: a call that started
    * keeps its real result (there is deliberately no overwrite option).
    */
-  stubMatching(
-    pred: (tc: ToolUseBlock) => boolean,
-    result: ToolExecResult,
-  ): void {
+  stubMatching(pred: (tc: ToolUseBlock) => boolean, result: ToolExecResult): void {
     for (const slot of this.slots) {
       if (slot.state !== "pending" || !pred(slot.tc)) continue;
       slot.state = "settled";
@@ -373,40 +384,30 @@ export class ToolScheduler {
    * `opts.run` rebinds not-yet-started calls (truncation → TRUNCATED_CALL).
    */
   async awaitAll(opts?: {
-    shouldPause?: () => boolean;
-    run?: ToolSchedulerRun;
+    shouldPause?: (() => boolean) | undefined;
+    shouldAbort?: (() => boolean) | undefined;
+    run?: ToolSchedulerRun | undefined;
   }): Promise<ToolExecResult[]> {
     if (this.slots.length === 0) return [];
     if (opts?.run) this.run = opts.run;
     this.draining = true;
     this.holdPump = true;
 
-    await Promise.all(
-      this.slots.filter((s) => s.work && !s.result).map((s) => s.work!),
-    );
+    await Promise.all(this.slots.filter((s) => s.work && !s.result).map((s) => s.work!));
 
-    const unstartedIdx = this.slots
-      .map((s, i) => (s.state === "pending" && !s.discarded ? i : -1))
-      .filter((i) => i >= 0);
+    const unstartedIdx = this.slots.map((s, i) => (s.state === "pending" && !s.discarded ? i : -1)).filter((i) => i >= 0);
 
     if (unstartedIdx.length > 0) {
       // An exclusive that early-started during the stream already counts as
       // the first barrier batch. If shouldPause is already true, skip the rest
       // without running another exclusive.
-      const earlyExclusiveDone = this.slots.some(
-        (s) =>
-          s.ran &&
-          !s.discarded &&
-          !this.isParallelSafe(s.tc),
-      );
-      const skipAll =
-        earlyExclusiveDone && opts?.shouldPause?.() === true;
+      const earlyExclusiveDone = this.slots.some((s) => s.ran && !s.discarded && this.hasSideEffects(s.tc));
+      const skipAll = earlyExclusiveDone && opts?.shouldPause?.() === true;
 
       if (skipAll) {
         const skipped: ToolExecResult = {
           content:
-            "[interrupted: a user message was injected before this tool started, so it had no effect. " +
-            "It is safe to re-issue the call if still needed.]",
+            "[interrupted: a user message was injected before this tool started, so it had no effect. " + "It is safe to re-issue the call if still needed.]",
           isError: true,
           error: { code: "superseded", retryable: true, origin: "user" },
         };
@@ -425,34 +426,34 @@ export class ToolScheduler {
         // touched, matching the stream-path semantics of cancelArmed. Without
         // this wrapper the drain bypassed the slot machine entirely and the
         // option only covered failures of early-started calls.
-        const cascadeSkipped = new Set<string>();
+        const cascadeSkipped = new Set<ToolUseBlock>();
         let cascadeFailed = false;
+        const slotFor = (tc: ToolUseBlock) => this.slots.find((slot) => slot.tc === tc);
         const drainRun =
           this.cancelOnFailure === undefined
-            ? (tc: ToolUseBlock) => this.run(tc, this.slots.find((slot) => slot.tc.id === tc.id)?.abort.signal)
+            ? (tc: ToolUseBlock) => this.run(tc, slotFor(tc)?.abort.signal)
             : (tc: ToolUseBlock): Promise<ToolExecResult> => {
-                if (cascadeFailed && !this.isParallelSafe(tc)) {
-                  cascadeSkipped.add(tc.id);
+                if (cascadeFailed && this.hasSideEffects(tc)) {
+                  cascadeSkipped.add(tc);
                   return Promise.resolve({ ...this.cancelOnFailure! });
                 }
-                return Promise.resolve(this.run(tc, this.slots.find((slot) => slot.tc.id === tc.id)?.abort.signal)).then((r) => {
-                  if (r.isError === true && !errorNeverExecuted(r.error) && !this.isParallelSafe(tc)) cascadeFailed = true;
+                return Promise.resolve(this.run(tc, slotFor(tc)?.abort.signal)).then((r) => {
+                  if (r.isError === true && !errorNeverExecuted(r.error) && this.hasSideEffects(tc)) cascadeFailed = true;
                   return r;
                 });
               };
-        const lateResults = await runToolsWithBarrier(
-          lateCalls,
-          this.isParallelSafe,
-          drainRun,
-          { ...opts, maxConcurrency: this.maxConcurrency },
-        );
+        const lateResults = await runToolsWithBarrier(lateCalls, this.isParallelSafe, drainRun, {
+          ...opts,
+          maxConcurrency: this.maxConcurrency,
+          shouldAbort: opts?.shouldAbort,
+        });
         for (let j = 0; j < unstartedIdx.length; j++) {
           const i = unstartedIdx[j]!;
           this.slots[i]!.state = "settled";
           // A cascade-skipped call never ran — keep ran false so retryGate and
           // the transcript treat its result as the stub it is, not as evidence
           // of side effects.
-          this.slots[i]!.ran = !cascadeSkipped.has(this.slots[i]!.tc.id);
+          this.slots[i]!.ran = !cascadeSkipped.has(this.slots[i]!.tc);
           this.slots[i]!.result = lateResults[j]!;
         }
       }

@@ -6,7 +6,7 @@ const DEFAULT_EVAL_DIR = path.join(process.cwd(), ".eval");
 
 export interface EvalReportOptions {
   /** Directory root for eval artifacts (default: package cwd `.eval/`). */
-  rootDir?: string;
+  rootDir?: string | undefined;
   /** When false, skip writing files (useful in fast unit checks). */
   persist?: boolean;
 }
@@ -18,10 +18,7 @@ function slugify(id: string): string {
 /**
  * Persist transcript and token usage for one harness run under `.eval/<taskId>/`.
  */
-export async function writeEvalReport(
-  result: EvalRunResult,
-  options: EvalReportOptions = {},
-): Promise<string | null> {
+export async function writeEvalReport(result: EvalRunResult, options: EvalReportOptions = {}): Promise<string | null> {
   const persist = options.persist ?? true;
   if (!persist) return null;
 
@@ -34,11 +31,7 @@ export async function writeEvalReport(
   const metaPath = path.join(runDir, "meta.json");
 
   await writeFile(transcriptPath, JSON.stringify(result.transcript, null, 2), "utf8");
-  await writeFile(
-    usagePath,
-    JSON.stringify(result.usage ?? { inputTokens: 0, outputTokens: 0 }, null, 2),
-    "utf8",
-  );
+  await writeFile(usagePath, JSON.stringify(result.usage ?? { inputTokens: 0, outputTokens: 0 }, null, 2), "utf8");
   await writeFile(
     metaPath,
     JSON.stringify(

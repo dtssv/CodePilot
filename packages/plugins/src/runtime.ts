@@ -1,24 +1,17 @@
-import { cpSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { cpSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { collectToolDefs } from "./declarativeTools.js";
 import { pathToFileURL } from "node:url";
-import type { RuntimeFactory } from "@codepilot/agentkernel/runtimeContract.js";
-import type { PluginRuntimeRegistry } from "./types.js";
-import { IsolatedPluginRuntime, isolatedRuntimeAvailable } from "./isolatedRuntime.js";
-import { resolvePluginUserConfig, type PluginUserConfigValues } from "./userConfig.js";
-import { PluginTrustStore } from "./plugins-trust.js";
-import { pluginSensitiveTrusted } from "./capabilities.js";
+import type { RuntimeFactory } from "@codepilot/kernel/runtimeContract.js";
+import { inProcessRuntimeRefusal, pluginSensitiveTrusted, runtimeIsolationOf } from "./capabilities.js";
+import { collectToolDefs } from "./declarativeTools.js";
 import { discoverPlugins, pluginDefaultRuntime } from "./discover.js";
 import { allowsCapability, untrustedPluginMessage } from "./gating.js";
-import type {
-  InitPluginRuntimesOptions,
-  Plugin,
-  PluginRuntimeInit,
-  PluginRuntimeLoadResult,
-  PluginTrustGate,
-} from "./types.js";
+import { IsolatedPluginRuntime, isolatedRuntimeAvailable } from "./isolatedRuntime.js";
+import { PluginTrustStore } from "./pluginsTrust.js";
+import type { InitPluginRuntimesOptions, Plugin, PluginRuntimeInit, PluginRuntimeLoadResult, PluginRuntimeRegistry, PluginTrustGate } from "./types.js";
+import { resolvePluginUserConfig } from "./userConfig.js";
 
 /**
  * Runtime-name ownership by registry. Runtime factories themselves carry no
@@ -110,6 +103,7 @@ export async function loadPluginRuntimes(
   registry: PluginRuntimeRegistry,
   trust?: PluginTrustGate,
   strictPermissions = true,
+  cwd?: string,
 ): Promise<PluginRuntimeLoadResult> {
   const registered = new Map<string, string>();
   const errors = new Map<string, string>();
@@ -117,6 +111,17 @@ export async function loadPluginRuntimes(
   for (const p of plugins.values()) {
     const rt = p.manifest.runtime;
     if (!rt) continue;
+    const runtimeIsolation = runtimeIsolationOf(p.manifest);
+    if (runtimeIsolation === "in-process") {
+      // In-process execution bypasses the worker + OS sandbox: it needs an
+      // explicit capability declaration, content trust approval, and is never
+      // permitted for project-sourced plugins.
+      const refusal = inProcessRuntimeRefusal(p);
+      if (refusal) {
+        errors.set(p.manifest.name, refusal);
+        continue;
+      }
+    }
     if (!pluginSensitiveTrusted(p, trust)) {
       errors.set(p.manifest.name, untrustedPluginMessage(p, trust));
       continue;
@@ -125,10 +130,7 @@ export async function loadPluginRuntimes(
       // Opted into enforcement but didn't declare "runtime": do NOT import
       // the module (importing is itself code execution). Record it so hosts
       // can surface the refusal via /plugins.
-      errors.set(
-        p.manifest.name,
-        `runtime module not loaded: plugin did not declare the "runtime" permission`,
-      );
+      errors.set(p.manifest.name, `runtime module not loaded: plugin did not declare the "runtime" permission`);
       continue;
     }
     const relModule = typeof rt === "string" ? rt : rt.module;
@@ -140,53 +142,65 @@ export async function loadPluginRuntimes(
       }
       const staged = stagePluginTree(p);
       // Isolation is the default posture: plugin code never executes in the
-      // host process unless the manifest explicitly opts out. Compat evidence:
-      // every reference runtime shape (delegation / sink / tool contribution)
-      // passes through the bridge (isolatedCompat.test.ts). An explicit
-      // `isolated:true` is a hard requirement — it errors rather than fall
-      // back; the default degrades to in-process with a warning where no
-      // worker runtime exists (compiled single-file binaries, for now).
-      // Isolation is decided BEFORE any import: importing is itself code
-      // execution, so a path that imports in-process first would void it.
-      // Isolation requires the name contract: the factory's declared name is
-      // unknowable without executing the module, so only manifests declaring
-      // runtime.name are isolatable. Nameless manifests degrade in-process
-      // with a nudge — backward compatibility is exact, isolation is the
-      // reward for declaring. `isolated:false` opts out silently;
-      // `isolated:true` is a hard contract and errors when unfulfillable.
-      // Opt-in: session-integration evidence (pluginRuntimeSession) shows the
-      // delegation path under default isolation still drops plugin effects in
-      // real sessions. The flip stays blocked until those integration
-      // failures close; bridge coverage alone is not sufficient.
-      const isolatedWanted = typeof rt === "object" && rt.isolated === true;
-      const nameDeclared = typeof rt === "object" && typeof rt.name === "string" && rt.name.length > 0;
+      // host process unless the manifest explicitly opts out with
+      // `isolated: false`. Isolation is decided BEFORE any import: importing
+      // is itself code execution. The runtime name comes from the manifest
+      // (`runtime.name`, else the plugin name) so the factory module is never
+      // loaded in-process just to learn it. Missing worker runtime fails
+      // closed rather than falling back to in-process execution.
+      const isolatedWanted = runtimeIsolation !== "in-process";
+      const declaredName = typeof rt === "object" && typeof rt.name === "string" && rt.name.length > 0 ? rt.name : undefined;
       let isolated = false;
       if (isolatedWanted) {
         if (!isolatedRuntimeAvailable()) {
-          throw new Error(
-            "runtime isolation explicitly required but no worker runtime is available in this build",
-          );
-        } else if (!nameDeclared) {
-          throw new Error(
-            "isolated runtime must declare runtime.name in the manifest (the factory name cannot be discovered without executing the module)",
-          );
-        } else {
-          isolated = true;
+          throw new Error("runtime isolation is the default but no worker runtime is available in this build");
         }
+        isolated = true;
       }
 
       let factory: RuntimeFactory | undefined;
       let factoryName: string | undefined;
       if (isolated) {
-        factoryName = nameOverride;
+        const contributesProbe =
+          (
+            p.manifest as {
+              contributes?: { tools?: string[] | undefined } | undefined;
+            }
+          ).contributes?.tools ?? [];
+        const declaredToolsProbe = allowsCapability(p.manifest, "tools", strictPermissions);
+        if (contributesProbe.length > 0 && !declaredToolsProbe) {
+          throw new Error(
+            `plugin "${p.manifest.name}" declares contributes.tools without the "tools" permission in its manifest — refused (capability enforcement)`,
+          );
+        }
+        const probe = new IsolatedPluginRuntime(
+          declaredName ?? p.manifest.name,
+          join(staged, relModule),
+          {
+            runDefault: async () => ({ events: [], stopReason: "end_turn" }),
+            runTool: async () => ({ content: "", isError: false }),
+            registerTool: () => {},
+          },
+          contributesProbe.map((t) => join(staged, t)),
+          {},
+          {
+            cwd: cwd ?? p.path,
+            pluginRoot: staged,
+            permissions: p.manifest.permissions,
+          },
+        );
+        try {
+          await probe.ready;
+          factoryName = nameOverride ?? declaredName ?? probe.loadedFactoryName;
+        } finally {
+          probe.dispose();
+        }
       } else {
         const moduleUrl = pathToFileURL(join(staged, relModule)).href;
         const mod = (await import(moduleUrl)) as Record<string, unknown>;
         factory = (mod.default ?? mod.factory ?? mod.runtimeFactory) as RuntimeFactory | undefined;
         if (!factory || typeof factory !== "object") {
-          throw new Error(
-            `plugin runtime module must export a RuntimeFactory (default, "factory", or "runtimeFactory" export)`
-          );
+          throw new Error(`plugin runtime module must export a RuntimeFactory (default, "factory", or "runtimeFactory" export)`);
         }
         factoryName = nameOverride ?? factory.name;
         if (typeof factory.create !== "function") {
@@ -213,181 +227,28 @@ export async function loadPluginRuntimes(
         throw new Error(`runtime name "default" is reserved for the built-in agent loop`);
       }
       if (existingOwner && existingOwner !== p.manifest.name) {
-        throw new Error(
-          `runtime name "${factoryName}" is already registered by plugin "${existingOwner}"`,
-        );
+        throw new Error(`runtime name "${factoryName}" is already registered by plugin "${existingOwner}"`);
       }
       if (!existingOwner && registry.has(factoryName)) {
-        throw new Error(
-          `runtime name "${factoryName}" would shadow an existing non-plugin runtime`,
-        );
+        throw new Error(`runtime name "${factoryName}" would shadow an existing non-plugin runtime`);
       }
       if (isolated) {
-        const stagedModule = join(staged, relModule);
-        const fname = factoryName;
-        const declaredToolsIso = allowsCapability(p.manifest, "tools", strictPermissions);
-        const pluginLabelIso = p.manifest.name;
-        // Declarative tool contribution: module paths resolve against the
-        // staged tree exactly like the runtime module itself. The capability
-        // gate is identical to programmatic registerTool — an undeclared
-        // `tools` permission voids the channel before any import happens.
-        const contributesIso = (p.manifest as { contributes?: { tools?: string[] } }).contributes?.tools ?? [];
-        if (contributesIso.length > 0 && !declaredToolsIso) {
-          throw new Error(
-            `plugin "${pluginLabelIso}" declares contributes.tools without the "tools" permission in its manifest — refused (capability enforcement)`,
-          );
-        }
-        const stagedToolPaths = contributesIso.map((t) => join(staged, t));
-        registry.register({
-          name: fname,
-          create: (deps) => {
-            // userConfig resolution is per-session and static: user values
-            // live in the host config; the schema always wins over stale or
-            // hand-edited values. The worker receives a frozen copy over IPC —
-            // read-only by construction.
-            const cfg = (deps as { config?: { pluginConfig?: Record<string, Record<string, string | number | boolean>> } }).config;
-            const pluginUserConfig = resolvePluginUserConfig(p.manifest, cfg?.pluginConfig?.[pluginLabelIso]);
-            const uiBridgeIso = deps.toolkit.pluginUiBridge;
-            const rt0 = new IsolatedPluginRuntime(fname, stagedModule, {
-              runDefault: (input, d) => deps.toolkit.runDefault(input as never, d as never),
-              runTool: (call, d, _mode) =>
-                deps.toolkit.runTool(call as never, d as never, async () => {}, "agent") as never,
-              registerTool: (def, execute) => {
-                // Same capability enforcement as the in-process path — worker
-                // isolation must not become a bypass for undeclared tools.
-                if (!declaredToolsIso) {
-                  throw new Error(
-                    `plugin "${pluginLabelIso}" registered a tool without declaring the "tools" permission in its manifest — refused (capability enforcement)`,
-                  );
-                }
-                return deps.toolkit.registerTool({ ...def, execute } as never);
-              },
-              setContextTransform: (t) => deps.toolkit.setContextTransform(t as never),
-              registerEventSink: (s) => deps.toolkit.registerEventSink(s as never),
-              // Plugin identity binds here, once — the worker only ever pushes
-              // frames, and attribution is decided on the trusted side of the
-              // boundary. Capability enforcement itself lives in the host
-              // mediation layer so neither transport can bypass it.
-              uiBridge: uiBridgeIso
-                ? {
-                    render: (frame, sink) => uiBridgeIso.render(pluginLabelIso, frame, sink),
-                    update: (panelId, root) => uiBridgeIso.update(pluginLabelIso, panelId, root),
-                    unrender: (panelId) => uiBridgeIso.unrender(pluginLabelIso, panelId),
-                  }
-                : undefined,
-              onWorkerExit: () => uiBridgeIso?.detach(pluginLabelIso),
-            }, stagedToolPaths, pluginUserConfig) as never;
-            return rt0;
-          },
+        registerIsolatedPluginRuntime({
+          plugin: p,
+          registry,
+          staged,
+          relModule,
+          factoryName,
+          strictPermissions,
         });
       } else {
-        // Same migration semantics as the runtime/hooks/mcp gates: a missing
-        // permissions array is legacy-allow; a present array (even empty)
-        // opts into enforcement and undeclared tools are refused.
-        const declaredTools = allowsCapability(p.manifest, "tools", strictPermissions);
-        const boundCreate = factory!.create.bind(factory);
-        const pluginLabel = p.manifest.name;
-        // Declarative tool contribution (in-process twin of the worker path):
-        // modules import here, in the plugin's own execution context; a
-        // declared module with no valid export fails the load with the same
-        // contract error the worker raises.
-        const contributesInproc = (p.manifest as { contributes?: { tools?: string[] } }).contributes?.tools ?? [];
-        if (contributesInproc.length > 0 && !declaredTools) {
-          throw new Error(
-            `plugin "${pluginLabel}" declares contributes.tools without the "tools" permission in its manifest — refused (capability enforcement)`,
-          );
-        }
-        const declarativeDefs: Array<Record<string, unknown>> = [];
-        for (const toolRel of contributesInproc) {
-          const toolUrl = pathToFileURL(join(staged, toolRel)).href;
-          const toolMod = (await import(toolUrl)) as Record<string, unknown>;
-          const exported = collectToolDefs(toolMod);
-          if (exported.length === 0) {
-            throw new Error(
-              `plugin "${pluginLabel}" declared tool module ${toolRel} exports no valid tool definitions ` +
-                `(expected a ToolDef-shaped export: { name, description, parameters, execute })`,
-            );
-          }
-          declarativeDefs.push(...(exported as Array<Record<string, unknown>>));
-        }
-        registry.register({
-          name: factoryName,
-          create: (deps) => {
-            const registerDeclarative = (): void => {
-              for (const def of declarativeDefs) {
-                deps.toolkit.registerTool(def as never);
-              }
-            };
-            // Plugin-facing additions to the shared toolkit: the userConfig
-            // values are per-plugin, so they cannot live on the shared object
-            // — every plugin gets a facade carrying its own resolved config.
-            // When the plugin never declared the "tools" permission the same
-            // facade also intercepts registerTool: silently allowing it would
-            // make the permission advisory-only, and the throw aborts create(),
-            // surfacing as a runtime-creation error rather than a silent skip.
-            const toolkit = deps.toolkit;
-            if (typeof toolkit?.registerTool !== "function") return boundCreate(deps);
-            const cfg = (deps as { config?: { pluginConfig?: Record<string, Record<string, string | number | boolean>> } }).config;
-            const userConfigValues = Object.freeze(
-              resolvePluginUserConfig(p.manifest, cfg?.pluginConfig?.[pluginLabel]),
-            );
-            // Panel interaction handlers live on the plugin side of the
-            // boundary exactly like the isolated worker's — the host only
-            // ever routes declarative events back through the sink, and the
-            // facade resolves them to plugin code locally.
-            const panelHandlers = new Map<string, (event: unknown) => void>();
-            // Proxy delegation preserves the toolkit's prototype methods;
-            // only the intercepted members are replaced.
-            const wrapped = new Proxy(toolkit, {
-              get(target, prop, receiver) {
-                if (prop === "getUserConfig") {
-                  return () => userConfigValues;
-                }
-                if (prop === "ui") {
-                  const bridge = target.pluginUiBridge;
-                  if (!bridge) return undefined;
-                  return {
-                    render: async (
-                      frame: unknown,
-                      opts?: { onEvent?: (event: unknown) => void },
-                    ): Promise<string | null> => {
-                      const panelId =
-                        frame && typeof frame === "object" && typeof (frame as { panelId?: unknown }).panelId === "string"
-                          ? (frame as { panelId: string }).panelId
-                          : undefined;
-                      const refusal = bridge.render(pluginLabel, frame, (pid, event) => {
-                        panelHandlers.get(pid)?.(event);
-                      });
-                      if (refusal === null && panelId && typeof opts?.onEvent === "function") {
-                        panelHandlers.set(panelId, opts.onEvent);
-                      } else if (refusal === null && panelId) {
-                        panelHandlers.delete(panelId);
-                      }
-                      return refusal;
-                    },
-                    update: (panelId: string, root: unknown): Promise<string | null> =>
-                      Promise.resolve(bridge.update(pluginLabel, panelId, root)),
-                    unrender: (panelId: string): Promise<void> => {
-                      panelHandlers.delete(panelId);
-                      bridge.unrender(pluginLabel, panelId);
-                      return Promise.resolve();
-                    },
-                  };
-                }
-                if (prop === "registerTool" && !declaredTools) {
-                  return () => {
-                    throw new Error(
-                      `plugin "${pluginLabel}" registered a tool without declaring the "tools" permission in its manifest — refused (capability enforcement)`,
-                    );
-                  };
-                }
-                return Reflect.get(target, prop, receiver);
-              },
-            });
-            const rt = boundCreate({ ...deps, toolkit: wrapped });
-            registerDeclarative();
-            return rt;
-          },
+        await registerInProcessPluginRuntime({
+          plugin: p,
+          registry,
+          staged,
+          factory: factory!,
+          factoryName,
+          strictPermissions,
         });
       }
       owners.set(factoryName, p.manifest.name);
@@ -399,15 +260,225 @@ export async function loadPluginRuntimes(
   return { registered, errors };
 }
 
+function registerIsolatedPluginRuntime(input: {
+  plugin: Plugin;
+  registry: PluginRuntimeRegistry;
+  staged: string;
+  relModule: string;
+  factoryName: string;
+  strictPermissions: boolean;
+}): void {
+  const { plugin: p, registry, staged, relModule, factoryName, strictPermissions } = input;
+  const stagedModule = join(staged, relModule);
+  const fname = factoryName;
+  const declaredToolsIso = allowsCapability(p.manifest, "tools", strictPermissions);
+  const pluginLabelIso = p.manifest.name;
+  // Declarative tool contribution: module paths resolve against the
+  // staged tree exactly like the runtime module itself. The capability
+  // gate is identical to programmatic registerTool — an undeclared
+  // `tools` permission voids the channel before any import happens.
+  const contributesIso =
+    (
+      p.manifest as {
+        contributes?: { tools?: string[] | undefined } | undefined;
+      }
+    ).contributes?.tools ?? [];
+  if (contributesIso.length > 0 && !declaredToolsIso) {
+    throw new Error(`plugin "${pluginLabelIso}" declares contributes.tools without the "tools" permission in its manifest — refused (capability enforcement)`);
+  }
+  const stagedToolPaths = contributesIso.map((t) => join(staged, t));
+  registry.register({
+    name: fname,
+    create: (deps) => {
+      // userConfig resolution is per-session and static: user values
+      // live in the host config; the schema always wins over stale or
+      // hand-edited values. The worker receives a frozen copy over IPC —
+      // read-only by construction.
+      const cfg = (
+        deps as {
+          config?:
+            | {
+                pluginConfig?: Record<string, Record<string, string | number | boolean>> | undefined;
+              }
+            | undefined;
+        }
+      ).config;
+      const pluginUserConfig = resolvePluginUserConfig(p.manifest, cfg?.pluginConfig?.[pluginLabelIso]);
+      const uiBridgeIso = deps.toolkit.pluginUiBridge;
+      const rt0 = new IsolatedPluginRuntime(
+        fname,
+        stagedModule,
+        {
+          runDefault: (input, d) => deps.toolkit.runDefault(input as never, d as never),
+          runTool: (call, d, _mode) => deps.toolkit.runTool(call as never, d as never, async () => {}, "agent") as never,
+          registerTool: (def, execute) => {
+            // Same capability enforcement as the in-process path — worker
+            // isolation must not become a bypass for undeclared tools.
+            if (!declaredToolsIso) {
+              throw new Error(
+                `plugin "${pluginLabelIso}" registered a tool without declaring the "tools" permission in its manifest — refused (capability enforcement)`,
+              );
+            }
+            return deps.toolkit.registerTool({ ...def, execute } as never);
+          },
+          setContextTransform: (t) => deps.toolkit.setContextTransform(t as never),
+          registerEventSink: (s) => deps.toolkit.registerEventSink(s as never),
+          // Plugin identity binds here, once — the worker only ever pushes
+          // frames, and attribution is decided on the trusted side of the
+          // boundary. Capability enforcement itself lives in the host
+          // mediation layer so neither transport can bypass it.
+          uiBridge: uiBridgeIso
+            ? {
+                render: (frame, sink) => uiBridgeIso.render(pluginLabelIso, frame, sink),
+                update: (panelId, root) => uiBridgeIso.update(pluginLabelIso, panelId, root),
+                unrender: (panelId) => uiBridgeIso.unrender(pluginLabelIso, panelId),
+              }
+            : undefined,
+          onWorkerExit: () => uiBridgeIso?.detach(pluginLabelIso),
+        },
+        stagedToolPaths,
+        pluginUserConfig,
+        {
+          cwd: (deps as { cwd?: string | undefined }).cwd ?? p.path,
+          pluginRoot: staged,
+          permissions: p.manifest.permissions,
+        },
+      ) as never;
+      return rt0;
+    },
+  });
+}
+
+async function registerInProcessPluginRuntime(input: {
+  plugin: Plugin;
+  registry: PluginRuntimeRegistry;
+  staged: string;
+  factory: RuntimeFactory;
+  factoryName: string;
+  strictPermissions: boolean;
+}): Promise<void> {
+  const { plugin: p, registry, staged, factory, factoryName, strictPermissions } = input;
+  // Same migration semantics as the runtime/hooks/mcp gates: a missing
+  // permissions array is legacy-allow; a present array (even empty)
+  // opts into enforcement and undeclared tools are refused.
+  const declaredTools = allowsCapability(p.manifest, "tools", strictPermissions);
+  const boundCreate = factory.create.bind(factory);
+  const pluginLabel = p.manifest.name;
+  // Declarative tool contribution (in-process twin of the worker path):
+  // modules import here, in the plugin's own execution context; a
+  // declared module with no valid export fails the load with the same
+  // contract error the worker raises.
+  const contributesInproc =
+    (
+      p.manifest as {
+        contributes?: { tools?: string[] | undefined } | undefined;
+      }
+    ).contributes?.tools ?? [];
+  if (contributesInproc.length > 0 && !declaredTools) {
+    throw new Error(`plugin "${pluginLabel}" declares contributes.tools without the "tools" permission in its manifest — refused (capability enforcement)`);
+  }
+  const declarativeDefs: Array<Record<string, unknown>> = [];
+  for (const toolRel of contributesInproc) {
+    const toolUrl = pathToFileURL(join(staged, toolRel)).href;
+    const toolMod = (await import(toolUrl)) as Record<string, unknown>;
+    const exported = collectToolDefs(toolMod);
+    if (exported.length === 0) {
+      throw new Error(
+        `plugin "${pluginLabel}" declared tool module ${toolRel} exports no valid tool definitions ` +
+          `(expected a ToolDef-shaped export: { name, description, parameters, execute })`,
+      );
+    }
+    declarativeDefs.push(...(exported as Array<Record<string, unknown>>));
+  }
+  registry.register({
+    name: factoryName,
+    create: (deps) => {
+      const registerDeclarative = (): void => {
+        for (const def of declarativeDefs) {
+          deps.toolkit.registerTool(def as never);
+        }
+      };
+      // Plugin-facing additions to the shared toolkit: the userConfig
+      // values are per-plugin, so they cannot live on the shared object
+      // — every plugin gets a facade carrying its own resolved config.
+      // When the plugin never declared the "tools" permission the same
+      // facade also intercepts registerTool: silently allowing it would
+      // make the permission advisory-only, and the throw aborts create(),
+      // surfacing as a runtime-creation error rather than a silent skip.
+      const toolkit = deps.toolkit;
+      if (typeof toolkit?.registerTool !== "function") return boundCreate(deps);
+      const cfg = (
+        deps as {
+          config?:
+            | {
+                pluginConfig?: Record<string, Record<string, string | number | boolean>> | undefined;
+              }
+            | undefined;
+        }
+      ).config;
+      const userConfigValues = Object.freeze(resolvePluginUserConfig(p.manifest, cfg?.pluginConfig?.[pluginLabel]));
+      // Panel interaction handlers live on the plugin side of the
+      // boundary exactly like the isolated worker's — the host only
+      // ever routes declarative events back through the sink, and the
+      // facade resolves them to plugin code locally.
+      const panelHandlers = new Map<string, (event: unknown) => void>();
+      // Proxy delegation preserves the toolkit's prototype methods;
+      // only the intercepted members are replaced.
+      const wrapped = new Proxy(toolkit, {
+        get(target, prop, receiver) {
+          if (prop === "getUserConfig") {
+            return () => userConfigValues;
+          }
+          if (prop === "ui") {
+            const bridge = target.pluginUiBridge;
+            if (!bridge) return undefined;
+            return {
+              render: async (frame: unknown, opts?: { onEvent?: ((event: unknown) => void) | undefined }): Promise<string | null> => {
+                const panelId =
+                  frame && typeof frame === "object" && typeof (frame as { panelId?: unknown | undefined }).panelId === "string"
+                    ? (frame as { panelId: string }).panelId
+                    : undefined;
+                const refusal = bridge.render(pluginLabel, frame, (pid, event) => {
+                  panelHandlers.get(pid)?.(event);
+                });
+                if (refusal === null && panelId && typeof opts?.onEvent === "function") {
+                  panelHandlers.set(panelId, opts.onEvent);
+                } else if (refusal === null && panelId) {
+                  panelHandlers.delete(panelId);
+                }
+                return refusal;
+              },
+              update: (panelId: string, root: unknown): Promise<string | null> => Promise.resolve(bridge.update(pluginLabel, panelId, root)),
+              unrender: (panelId: string): Promise<void> => {
+                panelHandlers.delete(panelId);
+                bridge.unrender(pluginLabel, panelId);
+                return Promise.resolve();
+              },
+            };
+          }
+          if (prop === "registerTool" && !declaredTools) {
+            return () => {
+              throw new Error(
+                `plugin "${pluginLabel}" registered a tool without declaring the "tools" permission in its manifest — refused (capability enforcement)`,
+              );
+            };
+          }
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+      const rt = boundCreate({ ...deps, toolkit: wrapped });
+      registerDeclarative();
+      return rt;
+    },
+  });
+}
+
 /**
  * Discover plugins for `cwd`, register their runtimes, and report the session
  * default runtime if any. The one call hosts need; `createSession` does it
  * automatically. Idempotent — safe to call once per session.
  */
-export async function initPluginRuntimes(
-  cwd: string,
-  opts: InitPluginRuntimesOptions
-): Promise<PluginRuntimeInit> {
+export async function initPluginRuntimes(cwd: string, opts: InitPluginRuntimesOptions): Promise<PluginRuntimeInit> {
   const plugins = await discoverPlugins(cwd, opts);
   let trust = opts.trust;
   if (!trust) {
@@ -415,12 +486,10 @@ export async function initPluginRuntimes(
     await store.load();
     trust = store;
   }
-  const loaded = await loadPluginRuntimes(plugins, opts.registry, trust, opts.strictPermissions);
- // A plugin whose module failed to load must not be named as the default —
- // that would turn a load warning into a hard failure at prompt time.
-  const loadable = new Map(
-    [...plugins].filter(([name]) => !loaded.errors.has(name))
-  );
+  const loaded = await loadPluginRuntimes(plugins, opts.registry, trust, opts.strictPermissions, cwd);
+  // A plugin whose module failed to load must not be named as the default —
+  // that would turn a load warning into a hard failure at prompt time.
+  const loadable = new Map([...plugins].filter(([name]) => !loaded.errors.has(name)));
   return {
     ...loaded,
     plugins,

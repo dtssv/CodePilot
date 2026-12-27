@@ -10,9 +10,9 @@ export {
   reasoningEffortToChoice,
   supportsReasoningEffort,
   REASONING_EFFORTS,
-} from "@codepilot/core/reasoning";
+} from "@codepilot/config/reasoningEffort.js";
 export type {
   ReasoningEffort,
   ReasoningEffortCaps,
   ReasoningEffortChoice,
-} from "@codepilot/core/reasoning";
+} from "@codepilot/config/reasoningEffort.js";

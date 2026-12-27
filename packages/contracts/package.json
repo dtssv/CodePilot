@@ -1,5 +1,6 @@
 {
   "name": "@codepilot/contracts",
+  "private": true,
   "version": "1.0.0",
   "description": "Shared CodePilot wire and domain contracts: event schemas, session shapes, provider/model vocabulary.",
   "type": "module",
@@ -41,11 +42,6 @@
       "types": "./dist/diagnostics.d.ts",
       "import": "./dist/diagnostics.js"
     },
-    "./doomLoop.js": {
-      "source": "./src/doomLoop.ts",
-      "types": "./dist/doomLoop.d.ts",
-      "import": "./dist/doomLoop.js"
-    },
     "./errorRecovery.js": {
       "source": "./src/errorRecovery.ts",
       "types": "./dist/errorRecovery.d.ts",
@@ -71,20 +67,10 @@
       "types": "./dist/frontmatter.d.ts",
       "import": "./dist/frontmatter.js"
     },
-    "./gateway.js": {
-      "source": "./src/gateway.ts",
-      "types": "./dist/gateway.d.ts",
-      "import": "./dist/gateway.js"
-    },
     "./hooks.js": {
       "source": "./src/hooks.ts",
       "types": "./dist/hooks.d.ts",
       "import": "./dist/hooks.js"
-    },
-    "./mcp.js": {
-      "source": "./src/mcp.ts",
-      "types": "./dist/mcp.d.ts",
-      "import": "./dist/mcp.js"
     },
     "./modelCapabilities.js": {
       "source": "./src/modelCapabilities.ts",
@@ -100,6 +86,16 @@
       "source": "./src/modes.ts",
       "types": "./dist/modes.d.ts",
       "import": "./dist/modes.js"
+    },
+    "./branchTreeView.js": {
+      "source": "./src/branchTreeView.ts",
+      "types": "./dist/branchTreeView.d.ts",
+      "import": "./dist/branchTreeView.js"
+    },
+    "./lastAssistantText.js": {
+      "source": "./src/lastAssistantText.ts",
+      "types": "./dist/lastAssistantText.d.ts",
+      "import": "./dist/lastAssistantText.js"
     },
     "./package.json": "./package.json",
     "./permissionResolution.js": {
@@ -143,8 +139,8 @@
       "import": "./dist/session.js"
     },
     "./slashCommand.js": {
-      "types": "./dist/slashCommand.d.ts",
       "source": "./src/slashCommand.ts",
+      "types": "./dist/slashCommand.d.ts",
       "default": "./dist/slashCommand.js"
     },
     "./statusLine.js": {
@@ -200,7 +196,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
   },
   "license": "Apache-2.0"
 }

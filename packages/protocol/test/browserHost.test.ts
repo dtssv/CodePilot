@@ -1,16 +1,8 @@
 import { beforeEach, describe, expect, test } from "vitest";
-import {
-  handleBrowserHostAttach,
-  handleBrowserHostEvent,
-  teardownBrowserHosts,
-} from "../src/server/handlers/browserHost.js";
+import { handleBrowserHostAttach, handleBrowserHostEvent, teardownBrowserHosts } from "../src/server/handlers/browserHost.js";
 import { browserHostChannel, resetBrowserHostRegistry } from "@codepilot/core";
 
-function fakeCtx(overrides?: {
-  sessions?: string[];
-  remoteGrant?: boolean;
-  requests?: Array<{ method: string; params: unknown }>;
-}) {
+function fakeCtx(overrides?: { sessions?: string[]; remoteGrant?: boolean; requests?: Array<{ method: string; params: unknown }> }) {
   const requests: Array<{ method: string; params: unknown }> = overrides?.requests ?? [];
   const sessions = new Map((overrides?.sessions ?? ["s1"]).map((id) => [id, { id }]));
   const ctx = {
@@ -35,14 +27,22 @@ describe("browserHost handlers", () => {
 
   test("attach registers a live channel whose commands reverse-request down the same connection", async () => {
     const { ctx, requests } = fakeCtx();
-    handleBrowserHostAttach(ctx, { sessionId: "s1", surface: "desktop", attachmentId: "a1" });
+    handleBrowserHostAttach(ctx, {
+      sessionId: "s1",
+      surface: "desktop",
+      attachmentId: "a1",
+    });
     const channel = browserHostChannel("s1");
     expect(channel).toBeTruthy();
     await channel!.send({ kind: "openTab", tabId: "t1" });
     expect(requests).toEqual([
       {
         method: "browserHost/command",
-        params: { sessionId: "s1", attachmentId: "a1", command: { kind: "openTab", tabId: "t1" } },
+        params: {
+          sessionId: "s1",
+          attachmentId: "a1",
+          command: { kind: "openTab", tabId: "t1" },
+        },
       },
     ]);
   });
@@ -50,7 +50,11 @@ describe("browserHost handlers", () => {
   test("attach rejects non-desktop surfaces", () => {
     const { ctx } = fakeCtx();
     expect(() =>
-      handleBrowserHostAttach(ctx, { sessionId: "s1", surface: "web", attachmentId: "a1" }),
+      handleBrowserHostAttach(ctx, {
+        sessionId: "s1",
+        surface: "web",
+        attachmentId: "a1",
+      }),
     ).toThrow(/desktop/);
     expect(browserHostChannel("s1")).toBeUndefined();
   });
@@ -58,7 +62,11 @@ describe("browserHost handlers", () => {
   test("attach rejects sessions the connection does not hold", () => {
     const { ctx } = fakeCtx({ sessions: ["other"] });
     expect(() =>
-      handleBrowserHostAttach(ctx, { sessionId: "s1", surface: "desktop", attachmentId: "a1" }),
+      handleBrowserHostAttach(ctx, {
+        sessionId: "s1",
+        surface: "desktop",
+        attachmentId: "a1",
+      }),
     ).toThrow(/unknown session/);
     expect(browserHostChannel("s1")).toBeUndefined();
   });
@@ -66,14 +74,22 @@ describe("browserHost handlers", () => {
   test("remote-control connections may not attach", () => {
     const { ctx } = fakeCtx({ remoteGrant: true });
     expect(() =>
-      handleBrowserHostAttach(ctx, { sessionId: "s1", surface: "desktop", attachmentId: "a1" }),
+      handleBrowserHostAttach(ctx, {
+        sessionId: "s1",
+        surface: "desktop",
+        attachmentId: "a1",
+      }),
     ).toThrow(/remote/);
     expect(browserHostChannel("s1")).toBeUndefined();
   });
 
   test("host events route into channel listeners", () => {
     const { ctx } = fakeCtx();
-    handleBrowserHostAttach(ctx, { sessionId: "s1", surface: "desktop", attachmentId: "a1" });
+    handleBrowserHostAttach(ctx, {
+      sessionId: "s1",
+      surface: "desktop",
+      attachmentId: "a1",
+    });
     const events: unknown[] = [];
     browserHostChannel("s1")!.onEvent((event) => events.push(event));
     handleBrowserHostEvent(ctx, {
@@ -86,18 +102,34 @@ describe("browserHost handlers", () => {
 
   test("stale-attachment events are dropped silently", () => {
     const { ctx } = fakeCtx();
-    handleBrowserHostAttach(ctx, { sessionId: "s1", surface: "desktop", attachmentId: "a1" });
+    handleBrowserHostAttach(ctx, {
+      sessionId: "s1",
+      surface: "desktop",
+      attachmentId: "a1",
+    });
     const events: unknown[] = [];
     browserHostChannel("s1")!.onEvent((event) => events.push(event));
-    handleBrowserHostEvent(ctx, { sessionId: "s1", attachmentId: "stale", event: { kind: "navigated", tabId: "t", url: "u" } });
+    handleBrowserHostEvent(ctx, {
+      sessionId: "s1",
+      attachmentId: "stale",
+      event: { kind: "navigated", tabId: "t", url: "u" },
+    });
     expect(events).toEqual([]);
   });
 
   test("teardown detaches exactly the attachments this connection owned", () => {
     const { ctx } = fakeCtx();
     const { ctx: other } = fakeCtx({ sessions: ["s2"] });
-    handleBrowserHostAttach(ctx, { sessionId: "s1", surface: "desktop", attachmentId: "a1" });
-    handleBrowserHostAttach(other, { sessionId: "s2", surface: "desktop", attachmentId: "a2" });
+    handleBrowserHostAttach(ctx, {
+      sessionId: "s1",
+      surface: "desktop",
+      attachmentId: "a1",
+    });
+    handleBrowserHostAttach(other, {
+      sessionId: "s2",
+      surface: "desktop",
+      attachmentId: "a2",
+    });
     teardownBrowserHosts(ctx);
     expect(browserHostChannel("s1")).toBeUndefined();
     expect(browserHostChannel("s2")).toBeTruthy();
@@ -108,8 +140,16 @@ describe("browserHost handlers", () => {
   test("teardown after re-attach never kills the newer attachment", () => {
     const { ctx } = fakeCtx();
     const { ctx: newer } = fakeCtx();
-    handleBrowserHostAttach(ctx, { sessionId: "s1", surface: "desktop", attachmentId: "a1" });
-    handleBrowserHostAttach(newer, { sessionId: "s1", surface: "desktop", attachmentId: "a2" });
+    handleBrowserHostAttach(ctx, {
+      sessionId: "s1",
+      surface: "desktop",
+      attachmentId: "a1",
+    });
+    handleBrowserHostAttach(newer, {
+      sessionId: "s1",
+      surface: "desktop",
+      attachmentId: "a2",
+    });
     // the old connection closes late — its stale a1 must not kill a2
     teardownBrowserHosts(ctx);
     expect(browserHostChannel("s1")).toBeTruthy();

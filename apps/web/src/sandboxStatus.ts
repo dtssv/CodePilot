@@ -31,6 +31,7 @@ function sandboxNetworkLabel(status: SandboxStatusInfo): string | undefined {
 
 /** Warning for a network proxy the OS sandbox cannot actually force traffic through. */
 function cooperativeNetworkWarning(status: SandboxStatusInfo): string | null {
+  if (status.network?.reason) return status.network.reason;
   if (status.network?.mode !== "proxy") return null;
   if (status.network.enforcement === "best-effort") {
     return t("Network proxy is cooperative; raw sockets can bypass it.");
@@ -75,9 +76,7 @@ export function sandboxStatusHint(status: SandboxStatusInfo | null): string | un
 export function sandboxStatusWarning(status: SandboxStatusInfo): string | null {
   if (status.mode === "off") return null;
   const networkWarning = cooperativeNetworkWarning(status);
-  const readWarning = status.readModel === "legacy"
-    ? t("Read model is legacy: file reads outside the sensitive-path blacklist are not confined.")
-    : null;
+  const readWarning = status.readModel === "legacy" ? t("Read model is legacy: file reads outside the sensitive-path blacklist are not confined.") : null;
   if (status.enforcement === "full") {
     return [readWarning, networkWarning].filter(Boolean).join(" ") || null;
   }

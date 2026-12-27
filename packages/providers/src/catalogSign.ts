@@ -57,11 +57,13 @@ export interface SignedManifest {
   version: number;
   updatedAt: string;
   catalogs: Record<string, { file: string; sha256: string }>;
-  signature?: {
-    keyId: string;
-    algorithm: string;
-    value: string;
-  };
+  signature?:
+    | {
+        keyId: string;
+        algorithm: string;
+        value: string;
+      }
+    | undefined;
 }
 
 /** Deterministic serialization used as catalog-signature input. */
@@ -80,17 +82,12 @@ export function manifestSigningPayload(manifest: SignedManifest): string {
   return canonicalJson(body);
 }
 
-export type ManifestVerification =
-  | { ok: true; manifest: SignedManifest }
-  | { ok: false; reason: string };
+export type ManifestVerification = { ok: true; manifest: SignedManifest } | { ok: false; reason: string };
 
 /** Verify a signed manifest document. Pure check — no freshness comparison
  * here; the caller compares `updatedAt` against what it already holds because
  * only it knows the baseline. */
-export function verifyManifest(
-  manifestText: string,
-  keys: readonly CatalogSigningKey[] = verificationKeys(),
-): ManifestVerification {
+export function verifyManifest(manifestText: string, keys: readonly CatalogSigningKey[] = verificationKeys()): ManifestVerification {
   let parsed: SignedManifest;
   try {
     parsed = JSON.parse(manifestText) as SignedManifest;
@@ -102,11 +99,17 @@ export function verifyManifest(
     return { ok: false, reason: "manifest carries no signature" };
   }
   if (sig.algorithm !== "ed25519") {
-    return { ok: false, reason: `unsupported signature algorithm: ${sig.algorithm}` };
+    return {
+      ok: false,
+      reason: `unsupported signature algorithm: ${sig.algorithm}`,
+    };
   }
   const key = keys.find((k) => k.keyId === sig.keyId);
   if (!key || key.publicKeyBase64.length === 0) {
-    return { ok: false, reason: `no embedded verification key for id "${sig.keyId}"` };
+    return {
+      ok: false,
+      reason: `no embedded verification key for id "${sig.keyId}"`,
+    };
   }
   if (!/^\d{4}-\d{2}-\d{2}/.test(parsed.updatedAt ?? "")) {
     return { ok: false, reason: "manifest updatedAt missing or malformed" };
@@ -127,7 +130,10 @@ export function verifyManifest(
       Buffer.from(sig.value, "base64"),
     );
   } catch {
-    return { ok: false, reason: "signature verification errored (malformed key or signature)" };
+    return {
+      ok: false,
+      reason: "signature verification errored (malformed key or signature)",
+    };
   }
   if (!valid) return { ok: false, reason: "signature does not match manifest body" };
   return { ok: true, manifest: parsed };
@@ -135,16 +141,15 @@ export function verifyManifest(
 
 /** Verify one fetched catalog file against its manifest entry: the sha256 of
  * the exact bytes served must match the signed hash. */
-export function verifyCatalogBytes(
-  name: string,
-  fileBytes: string,
-  manifest: SignedManifest,
-): { ok: true } | { ok: false; reason: string } {
+export function verifyCatalogBytes(name: string, fileBytes: string, manifest: SignedManifest): { ok: true } | { ok: false; reason: string } {
   const entry = manifest.catalogs[name];
   if (!entry) return { ok: false, reason: `manifest has no entry for "${name}"` };
   const actual = sha256Hex(fileBytes);
   if (actual !== entry.sha256) {
-    return { ok: false, reason: `hash mismatch for "${name}" (manifest ${entry.sha256.slice(0, 12)}…, served ${actual.slice(0, 12)}…)` };
+    return {
+      ok: false,
+      reason: `hash mismatch for "${name}" (manifest ${entry.sha256.slice(0, 12)}…, served ${actual.slice(0, 12)}…)`,
+    };
   }
   return { ok: true };
 }
@@ -152,22 +157,14 @@ export function verifyCatalogBytes(
 /** Signing side — used by the maintainer tooling and tests. Ships in the
  * package because it is key-material-agnostic: nothing here is sensitive,
  * only the private key a caller supplies is. */
-export function signManifest(
-  body: Omit<SignedManifest, "signature">,
-  keyId: string,
-  privateKeyBase64: string,
-): SignedManifest {
+export function signManifest(body: Omit<SignedManifest, "signature">, keyId: string, privateKeyBase64: string): SignedManifest {
   const unsigned: SignedManifest = { ...body };
   const payload = manifestSigningPayload(unsigned);
-  const signature = cryptoSign(
-    null,
-    Buffer.from(payload, "utf-8"),
-    {
-      key: Buffer.from(privateKeyBase64, "base64"),
-      format: "der",
-      type: "pkcs8",
-    },
-  );
+  const signature = cryptoSign(null, Buffer.from(payload, "utf-8"), {
+    key: Buffer.from(privateKeyBase64, "base64"),
+    format: "der",
+    type: "pkcs8",
+  });
   return {
     ...unsigned,
     signature: {
@@ -180,10 +177,7 @@ export function signManifest(
 
 /** Build the manifest body for a set of catalog files: hashes over exact
  * file bytes. Tooling helper shared by the signing script and tests. */
-export function buildManifestBody(
-  updatedAt: string,
-  files: Record<string, { file: string; bytes: string }>,
-): Omit<SignedManifest, "signature"> {
+export function buildManifestBody(updatedAt: string, files: Record<string, { file: string; bytes: string }>): Omit<SignedManifest, "signature"> {
   const catalogs: Record<string, { file: string; sha256: string }> = {};
   for (const [name, entry] of Object.entries(files)) {
     catalogs[name] = { file: entry.file, sha256: sha256Hex(entry.bytes) };

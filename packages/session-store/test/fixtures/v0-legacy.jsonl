@@ -1,0 +1,2 @@
+{"type":"plan","steps":[{"id":"1","title":"inspect","status":"blocked"}]}
+{"type":"message","id":"u1","role":"user","content":[{"type":"text","text":"legacy v0 session"}]}

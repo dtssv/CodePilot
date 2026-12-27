@@ -16,13 +16,7 @@ export interface PreviewImage {
   base64: string;
 }
 
-export function ImageLightbox({
-  image,
-  onClose,
-}: {
-  image: PreviewImage;
-  onClose(): void;
-}): React.ReactElement {
+export function ImageLightbox({ image, onClose }: { image: PreviewImage; onClose(): void }): React.ReactElement {
   const [dims, setDims] = useState<{ width: number; height: number } | null>(null);
 
   useEffect(() => {
@@ -35,10 +29,7 @@ export function ImageLightbox({
 
   const src = `data:${image.mediaType};base64,${image.base64}`;
   return (
-    <div
-      className="fixed inset-0 z-[70] flex flex-col items-center justify-center gap-3 bg-black/70 p-4 backdrop-blur-sm sm:p-8"
-      onClick={onClose}
-    >
+    <div className="fixed inset-0 z-[70] flex flex-col items-center justify-center gap-3 bg-black/70 p-4 backdrop-blur-sm sm:p-8" onClick={onClose}>
       <button
         type="button"
         onClick={onClose}
@@ -51,7 +42,12 @@ export function ImageLightbox({
       <img
         src={src}
         alt={image.name}
-        onLoad={(e) => setDims({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
+        onLoad={(e) =>
+          setDims({
+            width: e.currentTarget.naturalWidth,
+            height: e.currentTarget.naturalHeight,
+          })
+        }
         onClick={(e) => e.stopPropagation()}
         className="max-h-[78vh] max-w-full rounded-sm border border-[var(--color-edge)] object-contain shadow-2xl"
       />
@@ -64,16 +60,13 @@ export function ImageLightbox({
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
           <span>
-            <span className="text-[var(--color-ink-faint)]">{t("Dimensions")}</span>{" "}
-            {dims ? `${dims.width} × ${dims.height}` : "…"}
+            <span className="text-[var(--color-ink-faint)]">{t("Dimensions")}</span> {dims ? `${dims.width} × ${dims.height}` : "…"}
           </span>
           <span>
-            <span className="text-[var(--color-ink-faint)]">{t("Format")}</span>{" "}
-            {formatImageType(image.mediaType)}
+            <span className="text-[var(--color-ink-faint)]">{t("Format")}</span> {formatImageType(image.mediaType)}
           </span>
           <span>
-            <span className="text-[var(--color-ink-faint)]">{t("Size")}</span>{" "}
-            {formatBytes(base64Bytes(image.base64))}
+            <span className="text-[var(--color-ink-faint)]">{t("Size")}</span> {formatBytes(base64Bytes(image.base64))}
           </span>
         </div>
       </div>

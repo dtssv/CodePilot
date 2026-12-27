@@ -46,11 +46,41 @@ export interface CookieImportSource {
 const CHROME_EPOCH_DELTA_SECONDS = 11644473600;
 
 const CHROMIUM_SOURCES: Array<Omit<CookieImportSource, "root" | "profile"> & { rel: string }> = [
-  { id: "chrome", name: "Google Chrome", rel: "Google/Chrome", keychainService: "Chrome Safe Storage", keychainAccount: "Chrome" },
-  { id: "edge", name: "Microsoft Edge", rel: "Microsoft Edge", keychainService: "Microsoft Edge Safe Storage", keychainAccount: "Microsoft Edge" },
-  { id: "brave", name: "Brave", rel: "BraveSoftware/Brave-Browser", keychainService: "Brave Safe Storage", keychainAccount: "Brave" },
-  { id: "arc", name: "Arc", rel: "Arc/User Data", keychainService: "Arc Safe Storage", keychainAccount: "Arc" },
-  { id: "chromium", name: "Chromium", rel: "Chromium", keychainService: "Chromium Safe Storage", keychainAccount: "Chromium" },
+  {
+    id: "chrome",
+    name: "Google Chrome",
+    rel: "Google/Chrome",
+    keychainService: "Chrome Safe Storage",
+    keychainAccount: "Chrome",
+  },
+  {
+    id: "edge",
+    name: "Microsoft Edge",
+    rel: "Microsoft Edge",
+    keychainService: "Microsoft Edge Safe Storage",
+    keychainAccount: "Microsoft Edge",
+  },
+  {
+    id: "brave",
+    name: "Brave",
+    rel: "BraveSoftware/Brave-Browser",
+    keychainService: "Brave Safe Storage",
+    keychainAccount: "Brave",
+  },
+  {
+    id: "arc",
+    name: "Arc",
+    rel: "Arc/User Data",
+    keychainService: "Arc Safe Storage",
+    keychainAccount: "Arc",
+  },
+  {
+    id: "chromium",
+    name: "Chromium",
+    rel: "Chromium",
+    keychainService: "Chromium Safe Storage",
+    keychainAccount: "Chromium",
+  },
 ];
 
 /** Sources whose user-data root exists on this machine, one entry per
@@ -126,11 +156,9 @@ interface CookieRow {
 }
 
 async function readSafeStorageSecret(source: CookieImportSource): Promise<string> {
-  const { stdout } = await execFileAsync(
-    "security",
-    ["find-generic-password", "-s", source.keychainService, "-a", source.keychainAccount, "-w"],
-    { timeout: 60_000 },
-  );
+  const { stdout } = await execFileAsync("security", ["find-generic-password", "-s", source.keychainService, "-a", source.keychainAccount, "-w"], {
+    timeout: 60_000,
+  });
   const secret = stdout.trim();
   if (!secret) throw new Error(`keychain entry for ${source.name} is empty`);
   return secret;
@@ -165,10 +193,7 @@ function stageCookieDb(dbPath: string): { staged: string; dir: string } {
 /** Import the decrypted cookies of one source's default profile. Profiles
  * beyond Default are out of scope — multi-profile selection needs a picker
  * UX that does not exist yet. */
-export async function importCookiesFromSource(
-  source: CookieImportSource,
-  opts: { sqliteBin?: string } = {},
-): Promise<ImportedCookie[]> {
+export async function importCookiesFromSource(source: CookieImportSource, opts: { sqliteBin?: string } = {}): Promise<ImportedCookie[]> {
   const sqliteBin = opts.sqliteBin ?? "/usr/bin/sqlite3";
   const profiles = [source.profile];
   const key = deriveCookieKey(await readSafeStorageSecret(source));
@@ -178,10 +203,11 @@ export async function importCookiesFromSource(
     if (!existsSync(dbPath)) continue;
     const { staged, dir } = stageCookieDb(dbPath);
     try {
-      const { stdout } = await execFileAsync(sqliteBin, [
-        "-json", staged,
-        "SELECT host_key, name, path, expires_utc, is_secure, is_httponly, hex(encrypted_value) ev FROM cookies",
-      ], { timeout: 60_000, maxBuffer: 256 * 1024 * 1024 });
+      const { stdout } = await execFileAsync(
+        sqliteBin,
+        ["-json", staged, "SELECT host_key, name, path, expires_utc, is_secure, is_httponly, hex(encrypted_value) ev FROM cookies"],
+        { timeout: 60_000, maxBuffer: 256 * 1024 * 1024 },
+      );
       const rows = JSON.parse(stdout.trim() || "[]") as CookieRow[];
       for (const row of rows) {
         const blob = Buffer.from(row.ev, "hex");
@@ -192,9 +218,7 @@ export async function importCookiesFromSource(
           value,
           domain: row.host_key,
           path: row.path || "/",
-          expires: row.expires_utc > 0
-            ? Math.max(0, Math.floor(row.expires_utc / 1_000_000) - CHROME_EPOCH_DELTA_SECONDS)
-            : 0,
+          expires: row.expires_utc > 0 ? Math.max(0, Math.floor(row.expires_utc / 1_000_000) - CHROME_EPOCH_DELTA_SECONDS) : 0,
           secure: row.is_secure === 1,
           httpOnly: row.is_httponly === 1,
         });

@@ -13,7 +13,7 @@ import { z } from "zod";
 import { runAgent } from "@codepilot/agentloop/agent.js";
 import type { AgentDeps } from "@codepilot/agentloop/agent.js";
 import type { Event } from "../src/types.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
@@ -56,7 +56,11 @@ function makeDeps(cwd: string, provider: ChatProvider, executed: string[]): () =
       return {
         content: `search text not found in ${input.path}`,
         isError: true,
-        error: { code: "search_miss", retryable: false, origin: "tool" as const },
+        error: {
+          code: "search_miss",
+          retryable: false,
+          origin: "tool" as const,
+        },
       };
     },
   });

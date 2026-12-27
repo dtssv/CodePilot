@@ -44,11 +44,7 @@ export function mergeRefsIntoPrompt(text: string, refs: ComposerRef[]): string {
  * Match an `@mention` token at/near the caret. Mentions run until whitespace.
  * Used so Backspace/Delete removes the whole `@path` (or `@path:L1-2`) token.
  */
-export function findMentionAtCaret(
-  text: string,
-  caret: number,
-  mode: "backspace" | "delete",
-): { start: number; end: number } | null {
+export function findMentionAtCaret(text: string, caret: number, mode: "backspace" | "delete"): { start: number; end: number } | null {
   if (mode === "backspace") {
     if (caret <= 0) return null;
     // If caret is right after a mention, or inside one, delete that mention.

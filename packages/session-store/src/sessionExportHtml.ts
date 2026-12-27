@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noControlCharactersInRegex: matching ANSI/control bytes is intentional
 // Self-contained HTML session export. One file, inline
 // CSS, zero network dependencies, native <details> collapsing instead of a
 // 2000-line interactive template.js — the shareable-artifact value without the
@@ -14,17 +15,11 @@ import type { Event } from "@codepilot/contracts/events.js";
 /** Strip ANSI escape sequences — terminal colors mean nothing in static HTML
  * Scope decision: strip rather than colour-convert, documented. */
 function stripAnsi(s: string): string {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI stripping is the purpose of this regex
   return s.replace(/\x1b\[[0-9;]*[A-Za-z]|\x1b\][^\x07]*\x07/g, "");
 }
 
 function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
 /** Render a markdown subset on ALREADY-escaped text: fenced code, inline code,
@@ -33,7 +28,7 @@ function escapeHtml(s: string): string {
 function renderMarkdownLite(escaped: string): string {
   // Fenced code blocks first (they swallow everything inside verbatim).
   const blocks: string[] = [];
-  let text = escaped.replace(/```(\w*)\n([\s\S]*?)```/g, (_m, lang: string, body: string) => {
+  let text = escaped.replace(/```(\w*)\n([\s\S]*?)```/g, (_m, _lang: string, body: string) => {
     blocks.push(`<pre class="code"><code>${body.replace(/\n$/, "")}</code></pre>`);
     return `\x00B${blocks.length - 1}\x00`;
   });
@@ -54,19 +49,31 @@ function renderMarkdownLite(escaped: string): string {
   for (const line of lines) {
     const h = line.match(/^(#{1,4})\s+(.*)$/);
     if (h) {
-      if (inList) { out.push("</ul>"); inList = false; }
+      if (inList) {
+        out.push("</ul>");
+        inList = false;
+      }
       const level = Math.min(h[1]!.length + 1, 6);
       out.push(`<h${level}>${inlineFmt(h[2]!)}</h${level}>`);
       continue;
     }
     const li = line.match(/^\s*[-*]\s+(.*)$/);
     if (li) {
-      if (!inList) { out.push("<ul>"); inList = true; }
+      if (!inList) {
+        out.push("<ul>");
+        inList = true;
+      }
       out.push(`<li>${inlineFmt(li[1]!)}</li>`);
       continue;
     }
-    if (inList) { out.push("</ul>"); inList = false; }
-    if (line.trim() === "") { out.push(""); continue; }
+    if (inList) {
+      out.push("</ul>");
+      inList = false;
+    }
+    if (line.trim() === "") {
+      out.push("");
+      continue;
+    }
     out.push(`<p>${inlineFmt(line)}</p>`);
   }
   if (inList) out.push("</ul>");
@@ -76,9 +83,7 @@ function renderMarkdownLite(escaped: string): string {
   // be re-matched by a later restoration pass.
   return out
     .join("\n")
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: NUL sentinel framing is the mechanism being matched
     .replace(/\x00B(\d+)\x00/g, (_m, i: string) => blocks[Number(i)] ?? _m)
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: NUL sentinel framing is the mechanism being matched
     .replace(/\x00I(\d+)\x00/g, (_m, i: string) => inline[Number(i)] ?? _m);
 }
 
@@ -119,7 +124,7 @@ export function renderHtmlTranscript(events: Event[], id: string): string {
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     `<title>Session ${escapeHtml(id)}</title>`,
     `<style>${CSS}</style>`,
-    "</head><body><div class=\"wrap\">",
+    '</head><body><div class="wrap">',
   );
   const first = events.find((e) => e.cwd || e.gitBranch || e.version);
   const metaBits: string[] = [];
@@ -129,20 +134,17 @@ export function renderHtmlTranscript(events: Event[], id: string): string {
   parts.push(
     '<header class="meta">',
     `<h1>Session ${escapeHtml(id)}</h1>`,
-    `<div>Exported at ${new Date().toISOString()}${metaBits.length ? " · " + metaBits.join(" · ") : ""}</div>`,
+    `<div>Exported at ${new Date().toISOString()}${metaBits.length ? ` · ${metaBits.join(" · ")}` : ""}</div>`,
     "</header>",
   );
-  let msgIdx = 0;
+  let _msgIdx = 0;
   for (const e of events) {
     if (e.type !== "message") continue;
-    msgIdx++;
+    _msgIdx++;
     const when = e.ts ? `<span class="when">${new Date(e.ts).toISOString()}</span>` : "";
     const model = e.model ? `<span class="model">${escapeHtml(e.model)}</span>` : "";
     const cls = e.role === "user" ? "user" : "assistant";
-    parts.push(
-      '<section class="turn">',
-      `<div class="speaker ${cls}">${e.role === "user" ? "User" : "Assistant"}${when}${model}</div>`,
-    );
+    parts.push('<section class="turn">', `<div class="speaker ${cls}">${e.role === "user" ? "User" : "Assistant"}${when}${model}</div>`);
     for (const b of e.content) {
       if (b.type === "reasoning") {
         parts.push(
@@ -159,9 +161,7 @@ export function renderHtmlTranscript(events: Event[], id: string): string {
           "</div></details>",
         );
       } else if (b.type === "tool_result") {
-        const c = b.content.length > 1500
-          ? b.content.slice(0, 1500) + `\n\n[...truncated ${b.content.length - 1500} chars]`
-          : b.content;
+        const c = b.content.length > 1500 ? `${b.content.slice(0, 1500)}\n\n[...truncated ${b.content.length - 1500} chars]` : b.content;
         parts.push(
           `<details class="${b.isError ? "error" : ""}"><summary>tool result${b.isError ? " (error)" : ""}${b.artifactRef ? ` · artifact ${escapeHtml(b.artifactRef)}` : ""}</summary><div class="body">`,
           `<pre class="toolio">${escapeHtml(stripAnsi(c))}</pre>`,

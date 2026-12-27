@@ -14,11 +14,7 @@ export function parseHeaderLines(text: string): Record<string, string> {
 }
 
 /** Collect unique `${ENV}` names from a search template's url/headers/body. */
-export function listTemplateEnvVars(parts: {
-  url?: string;
-  body?: string;
-  headers?: Record<string, string>;
-}): string[] {
+export function listTemplateEnvVars(parts: { url?: string; body?: string; headers?: Record<string, string> }): string[] {
   const chunks = [parts.url, parts.body, ...Object.values(parts.headers ?? {})];
   const found = new Set<string>();
   for (const chunk of chunks) {

@@ -31,7 +31,7 @@ interface Aggregate {
 export function aggregateSessions(input: {
   dir: string;
   /** Max sessions to scan, newest first. */
-  maxSessions?: number;
+  maxSessions?: number | undefined;
 }): Aggregate {
   const meter = new Meter({ enabled: false });
   const cap = input.maxSessions ?? 200;
@@ -73,7 +73,12 @@ export function aggregateSessions(input: {
     }
   }
   const snap = meter.snapshot();
-  return { sessions: entries.length, events, counters: snap.counters, histograms: snap.histograms };
+  return {
+    sessions: entries.length,
+    events,
+    counters: snap.counters,
+    histograms: snap.histograms,
+  };
 }
 
 function renderText(agg: Aggregate): string {
@@ -92,7 +97,12 @@ function renderText(agg: Aggregate): string {
     if (!m) continue;
     toolCalls += value;
     if (m[1] === "error") toolErrors += value;
-    const row = byTool.get(m[2]!) ?? { calls: 0, errors: 0, latencyMs: 0, latencyCount: 0 };
+    const row = byTool.get(m[2]!) ?? {
+      calls: 0,
+      errors: 0,
+      latencyMs: 0,
+      latencyCount: 0,
+    };
     row.calls += value;
     if (m[1] === "error") row.errors += value;
     byTool.set(m[2]!, row);
@@ -100,7 +110,12 @@ function renderText(agg: Aggregate): string {
   for (const [key, h] of Object.entries(agg.histograms)) {
     const m = /^codepilot\.tool\.latency_ms\{tool="([^"]+)"\}$/.exec(key);
     if (!m) continue;
-    const row = byTool.get(m[1]!) ?? { calls: 0, errors: 0, latencyMs: 0, latencyCount: 0 };
+    const row = byTool.get(m[1]!) ?? {
+      calls: 0,
+      errors: 0,
+      latencyMs: 0,
+      latencyCount: 0,
+    };
     row.latencyMs += h.sum;
     row.latencyCount += h.count;
     byTool.set(m[1]!, row);
@@ -127,10 +142,10 @@ function renderText(agg: Aggregate): string {
   let cacheWrite = 0;
   let costMicros = 0;
   for (const [key, value] of Object.entries(agg.counters)) {
-    if (key.startsWith("codepilot.tokens{direction=\"input\"")) input += value;
-    else if (key.startsWith("codepilot.tokens{direction=\"output\"")) output += value;
-    else if (key.startsWith("codepilot.tokens{direction=\"cache_read\"")) cacheRead += value;
-    else if (key.startsWith("codepilot.tokens{direction=\"cache_write\"")) cacheWrite += value;
+    if (key.startsWith('codepilot.tokens{direction="input"')) input += value;
+    else if (key.startsWith('codepilot.tokens{direction="output"')) output += value;
+    else if (key.startsWith('codepilot.tokens{direction="cache_read"')) cacheRead += value;
+    else if (key.startsWith('codepilot.tokens{direction="cache_write"')) cacheWrite += value;
     else if (key.startsWith("codepilot.cost_usd_micros")) costMicros += value;
   }
   lines.push(`tokens:           ${input} in / ${output} out`);
@@ -142,18 +157,15 @@ function renderText(agg: Aggregate): string {
   return lines.join("\n");
 }
 
-export async function cmdStats(
-  _positional: string[],
-  flags: Record<string, string | boolean>,
-): Promise<number> {
+export async function cmdStats(_positional: string[], flags: Record<string, string | boolean>): Promise<number> {
   const agg = aggregateSessions({
     dir: sessionsDir(),
-    maxSessions: typeof flags["sessions"] === "string" ? Number(flags["sessions"]) : undefined,
+    maxSessions: typeof flags.sessions === "string" ? Number(flags.sessions) : undefined,
   });
-  if (flags["json"] === true) {
-    process.stdout.write(JSON.stringify(agg, null, 2) + "\n");
+  if (flags.json === true) {
+    process.stdout.write(`${JSON.stringify(agg, null, 2)}\n`);
   } else {
-    process.stdout.write(renderText(agg) + "\n");
+    process.stdout.write(`${renderText(agg)}\n`);
   }
   return 0;
 }

@@ -51,24 +51,11 @@ export interface TuiPalette {
 }
 
 /** Base colours a theme must specify; semantic roles are optional overrides. */
-export type ThemeDefinition = Pick<
-  TuiPalette,
-  "accent" | "accentStrong" | "info" | "add" | "remove" | "warn" | "faint" | "edge"
-> &
+export type ThemeDefinition = Pick<TuiPalette, "accent" | "accentStrong" | "info" | "add" | "remove" | "warn" | "faint" | "edge"> &
   Partial<
     Pick<
       TuiPalette,
-      | "textMuted"
-      | "surface"
-      | "selection"
-      | "borderFocus"
-      | "success"
-      | "error"
-      | "diffAddedBg"
-      | "diffRemovedBg"
-      | "diffHunk"
-      | "signal"
-      | "track"
+      "textMuted" | "surface" | "selection" | "borderFocus" | "success" | "error" | "diffAddedBg" | "diffRemovedBg" | "diffHunk" | "signal" | "track"
     >
   >;
 
@@ -76,8 +63,7 @@ export type ThemeDefinition = Pick<
 export function blendHex(a: string, b: string, t: number): string {
   const pa = parseInt(a.slice(1), 16);
   const pb = parseInt(b.slice(1), 16);
-  const mix = (sa: number, sb: number): number =>
-    Math.round(((pa >> sa) & 0xff) * (1 - t) + ((pb >> sb) & 0xff) * t);
+  const mix = (sa: number, sb: number): number => Math.round(((pa >> sa) & 0xff) * (1 - t) + ((pb >> sb) & 0xff) * t);
   const r = mix(16, 16);
   const g = mix(8, 8);
   const bl = mix(0, 0);
@@ -108,27 +94,10 @@ export function defineTheme(def: ThemeDefinition): TuiPalette {
   };
 }
 
-export type ThemeName =
-  | "default"
-  | "nord"
-  | "solarized"
-  | "high-contrast"
-  | "tokyonight"
-  | "catppuccin"
-  | "dracula"
-  | "gruvbox";
+export type ThemeName = "default" | "nord" | "solarized" | "high-contrast" | "tokyonight" | "catppuccin" | "dracula" | "gruvbox";
 
 /** All selectable palettes, in display order. */
-export const THEME_NAMES: readonly ThemeName[] = [
-  "default",
-  "nord",
-  "solarized",
-  "high-contrast",
-  "tokyonight",
-  "catppuccin",
-  "dracula",
-  "gruvbox",
-] as const;
+export const THEME_NAMES: readonly ThemeName[] = ["default", "nord", "solarized", "high-contrast", "tokyonight", "catppuccin", "dracula", "gruvbox"] as const;
 
 export const THEMES: Record<ThemeName, TuiPalette> = {
   default: defineTheme({
@@ -253,16 +222,7 @@ export const THEME_LABELS: Record<ThemeName, string> = {
 
 const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
-const BASE_KEYS = [
-  "accent",
-  "accentStrong",
-  "info",
-  "add",
-  "remove",
-  "warn",
-  "faint",
-  "edge",
-] as const;
+const BASE_KEYS = ["accent", "accentStrong", "info", "add", "remove", "warn", "faint", "edge"] as const;
 
 const SEMANTIC_KEYS = [
   "textMuted",
@@ -294,10 +254,7 @@ export function validateThemeDefinition(value: unknown): string | null {
   }
   const obj = value as Record<string, unknown>;
   for (const key of Object.keys(obj)) {
-    if (
-      !(BASE_KEYS as readonly string[]).includes(key) &&
-      !(SEMANTIC_KEYS as readonly string[]).includes(key)
-    ) {
+    if (!(BASE_KEYS as readonly string[]).includes(key) && !(SEMANTIC_KEYS as readonly string[]).includes(key)) {
       return `unknown token "${key}" — valid tokens: ${[...BASE_KEYS, ...SEMANTIC_KEYS].join(", ")}`;
     }
   }
@@ -317,14 +274,14 @@ export function validateThemeDefinition(value: unknown): string | null {
 }
 
 /** Parse and validate one theme file's text. Exported for tests. */
-export function parseCustomTheme(
-  text: string,
-): { palette: TuiPalette } | { error: string } {
+export function parseCustomTheme(text: string): { palette: TuiPalette } | { error: string } {
   let value: unknown;
   try {
     value = JSON.parse(text);
   } catch (err) {
-    return { error: `invalid JSON — ${err instanceof Error ? err.message : String(err)}` };
+    return {
+      error: `invalid JSON — ${err instanceof Error ? err.message : String(err)}`,
+    };
   }
   const invalid = validateThemeDefinition(value);
   if (invalid) return { error: invalid };
@@ -348,14 +305,20 @@ export function loadCustomThemes(dir: string = defaultThemesDir()): CustomThemeL
     const name = file.slice(0, -".json".length);
     if (name.length === 0) continue;
     if ((THEME_NAMES as readonly string[]).includes(name)) {
-      errors.push({ file, reason: `"${name}" shadows a built-in theme — rename the file` });
+      errors.push({
+        file,
+        reason: `"${name}" shadows a built-in theme — rename the file`,
+      });
       continue;
     }
     let text: string;
     try {
       text = readFileSync(join(dir, file), "utf-8");
     } catch (err) {
-      errors.push({ file, reason: `unreadable — ${err instanceof Error ? err.message : String(err)}` });
+      errors.push({
+        file,
+        reason: `unreadable — ${err instanceof Error ? err.message : String(err)}`,
+      });
       continue;
     }
     const parsed = parseCustomTheme(text);
@@ -389,7 +352,10 @@ export function registerCustomThemes(dir?: string): CustomThemeLoadResult {
 }
 
 /** Rejected custom theme files from the last registration, for display. */
-export function customThemeLoadErrors(): readonly { file: string; reason: string }[] {
+export function customThemeLoadErrors(): readonly {
+  file: string;
+  reason: string;
+}[] {
   return customThemeErrors;
 }
 

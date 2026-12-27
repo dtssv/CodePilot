@@ -1,5 +1,6 @@
 {
   "name": "@codepilot/sandbox",
+  "private": true,
   "version": "1.0.0",
   "description": "OS sandbox backend selection, policy resolution, command wrapping, and sandbox session binding.",
   "type": "module",
@@ -21,51 +22,21 @@
       "types": "./dist/capabilityMatrix.d.ts",
       "import": "./dist/capabilityMatrix.js"
     },
-    "./commandChecks.js": {
-      "source": "./src/commandChecks.ts",
-      "types": "./dist/commandChecks.d.ts",
-      "import": "./dist/commandChecks.js"
-    },
     "./configSchema.js": {
-      "types": "./dist/configSchema.d.ts",
       "source": "./src/configSchema.ts",
+      "types": "./dist/configSchema.d.ts",
       "default": "./dist/configSchema.js"
     },
-    "./denialDetection.js": {
-      "source": "./src/denialDetection.ts",
-      "types": "./dist/denialDetection.d.ts",
-      "import": "./dist/denialDetection.js"
-    },
     "./networkNotice.js": {
-      "types": "./dist/networkNotice.d.ts",
       "source": "./src/networkNotice.ts",
+      "types": "./dist/networkNotice.d.ts",
       "default": "./dist/networkNotice.js"
     },
     "./package.json": "./package.json",
-    "./pathEnforcement.js": {
-      "source": "./src/pathEnforcement.ts",
-      "types": "./dist/pathEnforcement.d.ts",
-      "import": "./dist/pathEnforcement.js"
-    },
-    "./pathUtils.js": {
-      "source": "./src/pathUtils.ts",
-      "types": "./dist/pathUtils.d.ts",
-      "import": "./dist/pathUtils.js"
-    },
-    "./persistentShell.js": {
-      "source": "./src/persistentShell.ts",
-      "types": "./dist/persistentShell.d.ts",
-      "import": "./dist/persistentShell.js"
-    },
     "./policy.js": {
       "source": "./src/policy.ts",
       "types": "./dist/policy.d.ts",
       "import": "./dist/policy.js"
-    },
-    "./policyGeometry.js": {
-      "source": "./src/policyGeometry.ts",
-      "types": "./dist/policyGeometry.d.ts",
-      "import": "./dist/policyGeometry.js"
     },
     "./policyResolve.js": {
       "source": "./src/policyResolve.ts",
@@ -76,11 +47,6 @@
       "source": "./src/sandbox.ts",
       "types": "./dist/sandbox.d.ts",
       "import": "./dist/sandbox.js"
-    },
-    "./seatbeltProfile.js": {
-      "source": "./src/seatbeltProfile.ts",
-      "types": "./dist/seatbeltProfile.d.ts",
-      "import": "./dist/seatbeltProfile.js"
     },
     "./sensitivePaths.js": {
       "source": "./src/sensitivePaths.ts",
@@ -107,11 +73,6 @@
       "types": "./dist/terminateTree.d.ts",
       "import": "./dist/terminateTree.js"
     },
-    "./winAcl.js": {
-      "source": "./src/winAcl.ts",
-      "types": "./dist/winAcl.d.ts",
-      "import": "./dist/winAcl.js"
-    },
     "./wrap.js": {
       "source": "./src/wrap.ts",
       "types": "./dist/wrap.d.ts",
@@ -125,12 +86,12 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@codepilot/contracts": "workspace:*",
-    "@codepilot/paths": "workspace:*",
-    "@codepilot/trust": "workspace:*",
+    "@codepilot/platform": "workspace:*",
     "tree-sitter-bash": "0.25.1",
     "web-tree-sitter": "0.27.2",
     "zod": "^3.23.8"

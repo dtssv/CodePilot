@@ -2,16 +2,27 @@
 // events one commit at a time — the batch is a transport compression, not a
 // semantic change.
 
-
 import type { Event } from "@codepilot/core";
 import { describe, expect, it } from "vitest";
 import { initialState, reducer } from "../src/state/reducer.js";
 
 function streamScript(): Event[] {
   return [
-    { type: "message_delta", messageId: "m1", delta: { type: "text", text: "Hel" } },
-    { type: "message_delta", messageId: "m1", delta: { type: "text", text: "lo" } },
-    { type: "message_delta", messageId: "m1", delta: { type: "text", text: " world" } },
+    {
+      type: "message_delta",
+      messageId: "m1",
+      delta: { type: "text", text: "Hel" },
+    },
+    {
+      type: "message_delta",
+      messageId: "m1",
+      delta: { type: "text", text: "lo" },
+    },
+    {
+      type: "message_delta",
+      messageId: "m1",
+      delta: { type: "text", text: " world" },
+    },
     {
       type: "message",
       id: "m1",
@@ -31,7 +42,11 @@ function streamScript(): Event[] {
       name: "read_file",
       content: "file body",
     } as Event,
-    { type: "message_delta", messageId: "m2", delta: { type: "text", text: "done" } },
+    {
+      type: "message_delta",
+      messageId: "m2",
+      delta: { type: "text", text: "done" },
+    },
     {
       type: "message",
       id: "m2",
@@ -41,7 +56,6 @@ function streamScript(): Event[] {
     },
   ];
 }
-
 
 // Fold timestamps differ between runs; they are wall-clock metadata, not
 // folded content.
@@ -60,13 +74,10 @@ function stripTimes(value: unknown): unknown {
 describe("batched event folding", () => {
   it("batch-folded state equals per-event folded state for a mixed stream", () => {
     const events = streamScript();
-    const perEvent = events.reduce(
-      (acc, event) => reducer(acc, { type: "event", event }),
-      initialState("/repo"),
-    );
+    const perEvent = events.reduce((acc, event) => reducer(acc, { type: "event", event }), initialState("/repo"));
     const batched = reducer(initialState("/repo"), { type: "events", events });
     expect(stripTimes(batched)).toEqual(stripTimes(perEvent));
- // Non-vacuousness: the script must actually fold into content rows.
+    // Non-vacuousness: the script must actually fold into content rows.
     expect(perEvent.rows.length).toBeGreaterThanOrEqual(3);
     expect(perEvent.rows.some((r) => r.kind === "tool")).toBe(true);
   });
@@ -81,16 +92,10 @@ describe("batched event folding", () => {
     const events = streamScript();
     const half = Math.floor(events.length / 2);
     const mixed = reducer(
-      events.slice(0, half).reduce(
-        (acc, event) => reducer(acc, { type: "event", event }),
-        initialState("/repo"),
-      ),
+      events.slice(0, half).reduce((acc, event) => reducer(acc, { type: "event", event }), initialState("/repo")),
       { type: "events", events: events.slice(half) },
     );
-    const perEvent = events.reduce(
-      (acc, event) => reducer(acc, { type: "event", event }),
-      initialState("/repo"),
-    );
+    const perEvent = events.reduce((acc, event) => reducer(acc, { type: "event", event }), initialState("/repo"));
     expect(stripTimes(mixed)).toEqual(stripTimes(perEvent));
   });
 });

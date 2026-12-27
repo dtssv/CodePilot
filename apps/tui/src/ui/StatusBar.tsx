@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noArrayIndexKey: positional rendered rows have no stable id; index preserves display order
 /**
  * Bottom status bar — shows model, permission mode, collaboration mode,
  * session id (first 8 chars), and cumulative token usage.
@@ -5,30 +6,48 @@
  * Two distinct mode fields are surfaced because they answer different
  * questions:
  * - permission mode — how the user is prompted for tool calls
- * - agent mode — which tools the model can call 
+ * - agent mode — which tools the model can call
  *
  * When `config.statusLine` is configured, a custom
  * command is spawned on each update and its stdout replaces the default
  * status bar content. ANSI color codes are preserved.
  */
-import React from "react";
-import { Box, useStdout } from "ink";
-import { Text } from "./safeText.js";
+import { spawnSync } from "node:child_process";
+import { buildPayload, renderPresetStatusLine, runStatusLine } from "@codepilot/config/statusLine.js";
+import { DEFAULT_MODEL_CONTEXT_WINDOW } from "@codepilot/contracts/modelCapabilities.js";
 import type { AgentMode, StatusLineConfig } from "@codepilot/core";
-import {
-  runStatusLine,
-  buildPayload,
-  renderPresetStatusLine,
-  readGitBranch,
-  DEFAULT_MODEL_CONTEXT_WINDOW,
-} from "@codepilot/core";
+import { Box, useStdout } from "ink";
+import React from "react";
+import { Text } from "./safeText.js";
 
 /** The camelCase rate-limit snapshot the session captures from provider headers
  * (mapped into the status-line payload by buildPayload). */
-type RateLimitSnapshot = { requestsRemaining?: number; tokensRemaining?: number; resetsInSeconds?: number };
+type RateLimitSnapshot = {
+  requestsRemaining?: number;
+  tokensRemaining?: number;
+  resetsInSeconds?: number;
+};
+
 import type { TuiState } from "./state.js";
-import { color, formatTokens, glyph } from "./theme.js";
 import { textWidth } from "./textWidth.js";
+import { color, formatTokens, glyph } from "./theme.js";
+
+/** Current git branch for the status-line payload, fail-soft (cached per cwd). */
+function readGitBranch(cwd: string): string | undefined {
+  try {
+    const r = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+      cwd,
+      encoding: "utf8",
+      timeout: 1500,
+      windowsHide: true,
+    });
+    if (r.status !== 0) return undefined;
+    const branch = (r.stdout ?? "").trim();
+    return branch || undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Separator between status segments. */
 const DOT = ` ${glyph.dot} `;
@@ -78,9 +97,9 @@ export function StatusBar({
   statusLineConfig?: StatusLineConfig;
   cwd: string;
   version: string;
- /** Active model's context window; falls back to the core default when unknown. */
+  /** Active model's context window; falls back to the core default when unknown. */
   contextWindow?: number;
- /** Latest provider rate-limit snapshot (fed into the status-line payload). */
+  /** Latest provider rate-limit snapshot (fed into the status-line payload). */
   rateLimit?: RateLimitSnapshot;
 }): React.ReactElement {
   const [customText, setCustomText] = React.useState<string | null>(null);
@@ -93,8 +112,8 @@ export function StatusBar({
     setGitBranch(readGitBranch(cwd));
   }, [cwd]);
 
- // Render the status line on state changes. A declarative preset renders
- // in-process (synchronous); a custom script is spawned (debounced).
+  // Render the status line on state changes. A declarative preset renders
+  // in-process (synchronous); a custom script is spawned (debounced).
   React.useEffect(() => {
     if (!statusLineConfig) return;
     const totalInput = state.usage.input + (state.usage.cacheRead ?? 0);
@@ -125,10 +144,13 @@ export function StatusBar({
         if (!cancelled && r.ok) setCustomText(r.text);
       });
     }, statusLineConfig.updateIntervalMs ?? 300);
-    return () => { cancelled = true; clearTimeout(timer); };
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [state.model, state.sessionId, state.usage, statusLineConfig, cwd, version, contextWindow, gitBranch, rateLimit]);
 
- // Rendered status line: a preset's text or a script's stdout (ANSI preserved).
+  // Rendered status line: a preset's text or a script's stdout (ANSI preserved).
   if (statusLineConfig && customText !== null) {
     return (
       <Box paddingX={(statusLineConfig.padding ?? 0) + 1}>
@@ -138,17 +160,17 @@ export function StatusBar({
   }
 
   const sid = state.sessionId !== undefined ? (state.sessionId.split("_").pop() ?? state.sessionId).slice(0, 8) : undefined;
-  const total =
-    state.usage.input +
-    state.usage.output +
-    (state.usage.cacheRead ?? 0) +
-    (state.usage.cacheWrite ?? 0);
+  const total = state.usage.input + state.usage.output + (state.usage.cacheRead ?? 0) + (state.usage.cacheWrite ?? 0);
 
   // Segments are added by priority until the line no longer fits. A status line
   // that wraps is not merely ugly: Ink erases the previous frame by line count,
   // so one extra wrapped line leaves stale text interleaved with the new frame.
   const leftCandidates: Seg[] = [
-    { text: `${glyph.running} ${AGENT_LABEL[state.agentMode]}`, color: agentColor(state.agentMode), bold: true },
+    {
+      text: `${glyph.running} ${AGENT_LABEL[state.agentMode]}`,
+      color: agentColor(state.agentMode),
+      bold: true,
+    },
     {
       text: state.permissionMode,
       ...(permColor(state.permissionMode) ? { color: permColor(state.permissionMode) } : {}),
@@ -158,15 +180,14 @@ export function StatusBar({
     { text: state.model ?? "model unset", dim: true },
   ];
   if (state.reasoningEffort) {
-    leftCandidates.push({ text: `think ${state.reasoningEffort}`, color: color.info });
+    leftCandidates.push({
+      text: `think ${state.reasoningEffort}`,
+      color: color.info,
+    });
   }
   const tb = state.turnBudget;
   const ceiling =
-    tb === undefined
-      ? null
-      : tb.windDownAt !== null && tb.maxTurns !== null
-        ? Math.min(tb.windDownAt, tb.maxTurns)
-        : (tb.windDownAt ?? tb.maxTurns);
+    tb === undefined ? null : tb.windDownAt !== null && tb.maxTurns !== null ? Math.min(tb.windDownAt, tb.maxTurns) : (tb.windDownAt ?? tb.maxTurns);
   if (tb && ceiling !== null) {
     leftCandidates.push({
       text: `turn ${tb.turn + 1}/${ceiling}`,
@@ -174,11 +195,12 @@ export function StatusBar({
     });
   }
 
-  const rightCandidates: Seg[] = [
-    { text: `${formatTokens(total)} tokens`, color: color.faint },
-  ];
+  const rightCandidates: Seg[] = [{ text: `${formatTokens(total)} tokens`, color: color.faint }];
   if (state.usage.costUSD !== undefined) {
-    rightCandidates.push({ text: `$${state.usage.costUSD.toFixed(4)}`, color: color.faint });
+    rightCandidates.push({
+      text: `$${state.usage.costUSD.toFixed(4)}`,
+      color: color.faint,
+    });
   }
   if (sid) rightCandidates.push({ text: sid, color: color.faint });
 
@@ -200,7 +222,14 @@ export function StatusBar({
 
   const renderRun = (segs: readonly Seg[], keyPrefix: string): React.ReactElement[] =>
     segs.flatMap((s, i) => {
-      const sep = i === 0 ? [] : [<Text key={`${keyPrefix}-sep${i}`} color={color.faint}>{DOT}</Text>];
+      const sep =
+        i === 0
+          ? []
+          : [
+              <Text key={`${keyPrefix}-sep${i}`} color={color.faint}>
+                {DOT}
+              </Text>,
+            ];
       return [
         ...sep,
         <Text

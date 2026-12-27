@@ -34,7 +34,7 @@ export default [
     file: "packages/permissions/src/permissionClassifier.ts",
     find: "  const demote = confidence !== undefined && confidence < CLASSIFIER_CONFIDENCE_FLOOR;",
     replace: "  const demote = false;",
-    test: "packages/core/test/permissionClassifier.test.ts",
+    test: "packages/kernel/test/permissionClassifier.test.ts",
     expectFail: "a low-confidence allow is no decision at all",
   },
   {
@@ -42,10 +42,10 @@ export default [
     // allow that settles without the reviewer is a configured bypass of every
     // deny the reviewer would have issued.
     name: "hook-allow-bypasses-reviewer",
-    file: "packages/agentloop/src/agent-toolPermission.ts",
-    find: "        if (reviewerPending) {",
-    replace: "        if (false) {",
-    test: "packages/core/test/reviewerChain.test.ts",
+    file: "packages/agentloop/src/agentToolPermission.ts",
+    find: "      if (reviewerPending) {",
+    replace: "      if (false) {",
+    test: "packages/subagent/test/reviewerChain.test.ts",
     expectFail: "a hook allow does not bypass the reviewer",
   },
   {
@@ -53,10 +53,10 @@ export default [
     // still be on the record, or the audit can only see verdicts that decided
     // outcomes and the reviewer's true uncertainty rate is invisible.
     name: "uncertain-episodes-not-audited",
-    file: "packages/agentloop/src/agent-toolPermission.ts",
-    find: "      classifierAudit = {",
-    replace: "      classifierAudit = undefined && {",
-    test: "packages/core/test/reviewerChain.test.ts",
+    file: "packages/agentloop/src/agentToolPermission.ts",
+    find: "    state.classifierAudit = {",
+    replace: "    state.classifierAudit = undefined && {",
+    test: "packages/subagent/test/reviewerChain.test.ts",
     expectFail: "the audit event records the review episode even when the human decided",
   },
 ];

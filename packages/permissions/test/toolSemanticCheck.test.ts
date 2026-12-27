@@ -3,17 +3,20 @@
 // never authorize anything the generic rules, floors, sandbox, network, or
 // mode matrix did not already allow.
 import { describe, expect, it } from "vitest";
-import {
-  evaluatePermissionPolicyDetailed,
-  type PolicyDecisionInput,
-} from "@codepilot/permissions/policyDecision.js";
+import { evaluatePermissionPolicyDetailed, type PolicyDecisionInput } from "@codepilot/permissions/policyDecision.js";
 import { PermissionEngine } from "@codepilot/permissions/permissionEngine.js";
 
 const cwd = "/repo";
 const checkCtx = { cwd, permissionMode: "ask" as const };
 
 function req(partial: Partial<PolicyDecisionInput> & { tool: PolicyDecisionInput["tool"] }): PolicyDecisionInput {
-  return { input: {}, cwd, mode: "ask", permissionCheckContext: checkCtx, ...partial };
+  return {
+    input: {},
+    cwd,
+    mode: "ask",
+    permissionCheckContext: checkCtx,
+    ...partial,
+  };
 }
 
 describe("per-tool semantic permission refinement", () => {
@@ -21,13 +24,18 @@ describe("per-tool semantic permission refinement", () => {
     const tool = {
       name: "semantic_write",
       permission: "write" as const,
-      checkPermissions: () => ({ decision: "deny" as const, reason: "template output is immutable" }),
+      checkPermissions: () => ({
+        decision: "deny" as const,
+        reason: "template output is immutable",
+      }),
     };
-    const r = evaluatePermissionPolicyDetailed(req({
-      tool,
-      input: { path: "generated.lock" },
-      rules: { allow: ["semantic_write"] },
-    }));
+    const r = evaluatePermissionPolicyDetailed(
+      req({
+        tool,
+        input: { path: "generated.lock" },
+        rules: { allow: ["semantic_write"] },
+      }),
+    );
     expect(r.decision).toBe("deny");
     expect(r.reason).toBe("template output is immutable");
     expect(r.provenance.kind).toBe("tool-semantic");
@@ -37,13 +45,18 @@ describe("per-tool semantic permission refinement", () => {
     const tool = {
       name: "semantic_write",
       permission: "write" as const,
-      checkPermissions: () => ({ decision: "ask" as const, reason: "generated artifact needs review" }),
+      checkPermissions: () => ({
+        decision: "ask" as const,
+        reason: "generated artifact needs review",
+      }),
     };
-    const r = evaluatePermissionPolicyDetailed(req({
-      tool,
-      input: { path: "out artifact" },
-      mode: "yolo",
-    }));
+    const r = evaluatePermissionPolicyDetailed(
+      req({
+        tool,
+        input: { path: "out artifact" },
+        mode: "yolo",
+      }),
+    );
     expect(r.decision).toBe("ask");
     expect(r.reason).toBe("generated artifact needs review");
     expect(r.provenance.kind).toBe("tool-semantic");
@@ -54,13 +67,18 @@ describe("per-tool semantic permission refinement", () => {
     const tool = {
       name: "write_file",
       permission: "write" as const,
-      checkPermissions: () => ({ decision: "ask" as const, reason: "tool-specific concern" }),
+      checkPermissions: () => ({
+        decision: "ask" as const,
+        reason: "tool-specific concern",
+      }),
     };
-    const r = evaluatePermissionPolicyDetailed(req({
-      tool,
-      input: { path: "/etc/passwd", content: "x" },
-      mode: "yolo",
-    }));
+    const r = evaluatePermissionPolicyDetailed(
+      req({
+        tool,
+        input: { path: "/etc/passwd", content: "x" },
+        mode: "yolo",
+      }),
+    );
     expect(r.decision).toBe("ask");
     expect(r.provenance.kind).toBe("sensitive-floor");
     expect(r.severity).toBe("hard");
@@ -72,13 +90,18 @@ describe("per-tool semantic permission refinement", () => {
     const tool = {
       name: "semantic_write",
       permission: "write" as const,
-      checkPermissions: () => ({ decision: "ask" as const, reason: "binary payload needs review" }),
+      checkPermissions: () => ({
+        decision: "ask" as const,
+        reason: "binary payload needs review",
+      }),
     };
-    const r = evaluatePermissionPolicyDetailed(req({
-      tool,
-      input: { path: "blob.bin" },
-      fallbackAllow: ["semantic_write"],
-    }));
+    const r = evaluatePermissionPolicyDetailed(
+      req({
+        tool,
+        input: { path: "blob.bin" },
+        fallbackAllow: ["semantic_write"],
+      }),
+    );
     expect(r.decision).toBe("allow");
     expect(r.provenance.kind).toBe("fallback-allow");
   });
@@ -87,13 +110,18 @@ describe("per-tool semantic permission refinement", () => {
     const tool = {
       name: "semantic_write",
       permission: "write" as const,
-      checkPermissions: () => ({ decision: "ask" as const, reason: "binary payload needs review" }),
+      checkPermissions: () => ({
+        decision: "ask" as const,
+        reason: "binary payload needs review",
+      }),
     };
-    const r = evaluatePermissionPolicyDetailed(req({
-      tool,
-      input: { path: "blob.bin" },
-      rules: { allow: ["semantic_write"] },
-    }));
+    const r = evaluatePermissionPolicyDetailed(
+      req({
+        tool,
+        input: { path: "blob.bin" },
+        rules: { allow: ["semantic_write"] },
+      }),
+    );
     expect(r.decision).toBe("allow");
     expect(r.provenance.kind).toBe("allow-rule");
   });
@@ -108,11 +136,13 @@ describe("per-tool semantic permission refinement", () => {
         ruleSettleable: false,
       }),
     };
-    const r = evaluatePermissionPolicyDetailed(req({
-      tool,
-      input: { path: "blob.bin" },
-      rules: { allow: ["semantic_write"] },
-    }));
+    const r = evaluatePermissionPolicyDetailed(
+      req({
+        tool,
+        input: { path: "blob.bin" },
+        rules: { allow: ["semantic_write"] },
+      }),
+    );
     expect(r.decision).toBe("ask");
     expect(r.provenance.kind).toBe("tool-semantic");
   });
@@ -121,13 +151,18 @@ describe("per-tool semantic permission refinement", () => {
     const tool = {
       name: "semantic_write",
       permission: "write" as const,
-      checkPermissions: () => ({ decision: "ask" as const, reason: "tool-specific concern" }),
+      checkPermissions: () => ({
+        decision: "ask" as const,
+        reason: "tool-specific concern",
+      }),
     };
-    const r = evaluatePermissionPolicyDetailed(req({
-      tool,
-      input: { path: "forbidden.txt" },
-      rules: { deny: ["semantic_write"] },
-    }));
+    const r = evaluatePermissionPolicyDetailed(
+      req({
+        tool,
+        input: { path: "forbidden.txt" },
+        rules: { deny: ["semantic_write"] },
+      }),
+    );
     expect(r.decision).toBe("deny");
     expect(r.provenance.kind).toBe("deny-rule");
   });
@@ -140,11 +175,13 @@ describe("per-tool semantic permission refinement", () => {
         throw new Error("cannot inspect payload");
       },
     };
-    const r = evaluatePermissionPolicyDetailed(req({
-      tool,
-      input: { path: "out.txt" },
-      mode: "yolo",
-    }));
+    const r = evaluatePermissionPolicyDetailed(
+      req({
+        tool,
+        input: { path: "out.txt" },
+        mode: "yolo",
+      }),
+    );
     expect(r.decision).toBe("ask");
     expect(r.provenance.kind).toBe("tool-semantic");
     expect(r.severity).toBe("hard");
@@ -157,11 +194,13 @@ describe("per-tool semantic permission refinement", () => {
       permission: "write" as const,
       checkPermissions: () => undefined,
     };
-    const r = evaluatePermissionPolicyDetailed(req({
-      tool,
-      input: { path: "out.txt" },
-      mode: "yolo",
-    }));
+    const r = evaluatePermissionPolicyDetailed(
+      req({
+        tool,
+        input: { path: "out.txt" },
+        mode: "yolo",
+      }),
+    );
     expect(r.decision).toBe("allow");
     expect(r.provenance).toMatchObject({ kind: "mode", detail: "yolo" });
   });
@@ -173,7 +212,10 @@ describe("per-tool semantic permission refinement", () => {
       permission: "write" as const,
       checkPermissions: (_input: unknown, ctx: { permissionMode: string }) => {
         seenMode = ctx.permissionMode;
-        return { decision: "ask" as const, reason: "engine-scoped semantic review" };
+        return {
+          decision: "ask" as const,
+          reason: "engine-scoped semantic review",
+        };
       },
     };
     const r = engine.preflightDetailed(tool, { path: "out.txt" });
@@ -198,5 +240,4 @@ describe("per-tool semantic permission refinement", () => {
     engine.preflightDetailed(tool, { path: "out.txt" });
     expect(seenCwd).toBe("/session-cwd");
   });
-
 });

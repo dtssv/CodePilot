@@ -9,7 +9,7 @@ import { classifyInterruptedResult } from "./toolResultDisplay.js";
 
 // Tool category/verb labels are shared with the TUI and CLI renderers so the
 // three surfaces cannot drift; see toolMeta in @codepilot/protocol.
-import { patchTouches, toolCategory, toolFilePaths } from "@codepilot/protocol/tool-meta";
+import { patchTouches, toolCategory } from "@codepilot/protocol/tool-meta";
 export {
   CATEGORY_ACTIVE,
   CATEGORY_VERB,
@@ -29,12 +29,7 @@ export function toolTarget(input: unknown, toolName?: string): string {
   if (typeof input !== "object") return oneLine(String(input), 160);
   const o = input as Record<string, unknown>;
   // task wait/interrupt: show the session id (no objective on control calls).
-  if (
-    toolName === "task" &&
-    (o.action === "wait" || o.action === "interrupt") &&
-    typeof o.session_id === "string" &&
-    o.session_id.trim()
-  ) {
+  if (toolName === "task" && (o.action === "wait" || o.action === "interrupt") && typeof o.session_id === "string" && o.session_id.trim()) {
     return oneLine(o.session_id, 160);
   }
   // goal: start shows the objective, status shows why the loop ended.
@@ -64,12 +59,7 @@ export function toolTarget(input: unknown, toolName?: string): string {
   if (typeof o.patch === "string") {
     const touches = patchTouches(o.patch);
     if (touches.length > 0) {
-      return oneLine(
-        touches
-          .map((t) => (t.op === "add" ? `+ ${t.path}` : t.op === "delete" ? `− ${t.path}` : t.path))
-          .join(" · "),
-        160,
-      );
+      return oneLine(touches.map((t) => (t.op === "add" ? `+ ${t.path}` : t.op === "delete" ? `− ${t.path}` : t.path)).join(" · "), 160);
     }
   }
   return "";
@@ -78,9 +68,7 @@ export function toolTarget(input: unknown, toolName?: string): string {
 /** One entry in a steps run: a tool call, or the thinking that preceded it.
  * Interleaving matters — the reasoning between two tool batches explains why
  * the next batch exists, so it stays inline at the position it happened. */
-export type StepItem =
-  | { type: "tool"; tool: ToolRow }
-  | { type: "thinking"; key: string; text: string };
+export type StepItem = { type: "tool"; tool: ToolRow } | { type: "thinking"; key: string; text: string };
 
 /** Tools of a steps part, in order — the thinking entries are not tools. */
 export function stepTools(part: Extract<TurnPart, { kind: "steps" }>): ToolRow[] {
@@ -93,12 +81,19 @@ export type TurnPart =
   | { kind: "steer"; msg: MessageRow }
   | { kind: "steps"; items: StepItem[] }
   | { kind: "plan"; steps: PlanStep[]; latest: boolean }
-  | { kind: "row"; row: Exclude<Row, { kind: "message" | "tool" | "plan" | "usage" }> };
+  | {
+      kind: "row";
+      row: Exclude<Row, { kind: "message" | "tool" | "plan" | "usage" }>;
+    };
 
 export type Block =
   | { kind: "message"; key: string; msg: MessageRow; at: number }
-  | { kind: "row"; key: string; row: Exclude<Row, { kind: "message" | "tool" | "plan" | "usage" }> }
- /** Everything after a user message until the next one — one avatar, one Q&A. */
+  | {
+      kind: "row";
+      key: string;
+      row: Exclude<Row, { kind: "message" | "tool" | "plan" | "usage" }>;
+    }
+  /** Everything after a user message until the next one — one avatar, one Q&A. */
   | { kind: "assistant_turn"; key: string; parts: TurnPart[] };
 
 /**
@@ -140,7 +135,12 @@ export function groupRows(rows: Row[]): Block[] {
             return;
           }
           flushTurn();
-          blocks.push({ kind: "message", key: `m-${r.msg.id}`, msg: r.msg, at: r.at });
+          blocks.push({
+            kind: "message",
+            key: `m-${r.msg.id}`,
+            msg: r.msg,
+            at: r.at,
+          });
           return;
         }
         // Carrier messages (reasoning + tool calls, no prose) contribute
@@ -149,7 +149,11 @@ export function groupRows(rows: Row[]): Block[] {
         if (!hasVisibleAssistantContent(r.msg.text)) {
           if (!r.msg.reasoning) return;
           if (!turnKey) turnKey = `turn-${r.msg.id}`;
-          const item: StepItem = { type: "thinking", key: r.msg.id, text: r.msg.reasoning };
+          const item: StepItem = {
+            type: "thinking",
+            key: r.msg.id,
+            text: r.msg.reasoning,
+          };
           const prev = turnParts[turnParts.length - 1];
           if (prev && prev.kind === "steps") {
             prev.items.push(item);
@@ -168,13 +172,20 @@ export function groupRows(rows: Row[]): Block[] {
         if (prev && prev.kind === "steps") {
           prev.items.push({ type: "tool", tool: r.tool });
         } else {
-          turnParts.push({ kind: "steps", items: [{ type: "tool", tool: r.tool }] });
+          turnParts.push({
+            kind: "steps",
+            items: [{ type: "tool", tool: r.tool }],
+          });
         }
         return;
       }
       case "plan": {
         if (!turnKey) turnKey = `turn-p-${i}`;
-        const planPart = { kind: "plan" as const, steps: r.steps, latest: i === lastPlanIdx };
+        const planPart = {
+          kind: "plan" as const,
+          steps: r.steps,
+          latest: i === lastPlanIdx,
+        };
         // Consecutive plan updates supersede each other — a pile of stale
         // progress snapshots is noise. Only the newest survives a run.
         const prev = turnParts[turnParts.length - 1];
@@ -186,12 +197,12 @@ export function groupRows(rows: Row[]): Block[] {
         return;
       }
       case "system_notice":
- // Background sub-agent completion notices render NOTHING: the wake-up
- // reaction turn reports the outcome in prose and the detail lives in the
- // sub-agent view. Other control-plane notices (shell-job completion,
- // sandbox verdicts, loop warnings) stay inside the current turn. They are
- // evidence about the work in flight, not turn boundaries — flushing here
- // used to manufacture a fresh assistant avatar after every notification.
+        // Background sub-agent completion notices render NOTHING: the wake-up
+        // reaction turn reports the outcome in prose and the detail lives in the
+        // sub-agent view. Other control-plane notices (shell-job completion,
+        // sandbox verdicts, loop warnings) stay inside the current turn. They are
+        // evidence about the work in flight, not turn boundaries; flushing here
+        // would manufacture a fresh assistant avatar after every notification.
         if (r.noticeKind === "background_subagent_completion") return;
         // Shell-job completion notices are the wake-up mechanism leaking into
         // the transcript — the reaction turn reports the outcome in prose.
@@ -264,10 +275,7 @@ export function reconcileBlocks(prev: readonly Block[] | undefined, next: Block[
     if (!old || old.kind !== block.kind) return block;
     switch (block.kind) {
       case "message":
-        if (
-          (old as Extract<Block, { kind: "message" }>).msg !== block.msg ||
-          (old as Extract<Block, { kind: "message" }>).at !== block.at
-        ) {
+        if ((old as Extract<Block, { kind: "message" }>).msg !== block.msg || (old as Extract<Block, { kind: "message" }>).at !== block.at) {
           return block;
         }
         break;
@@ -311,12 +319,7 @@ export function planProgress(steps: PlanStep[]): PlanProgress {
 
 export type { TouchedFile } from "@codepilot/filechange/touchedFiles.js";
 
-import {
-  accumulateTouchedFiles,
-  seedTouchedFiles,
-  touchedFilesSorted,
-  type TouchedFileMutation,
-} from "@codepilot/filechange/touchedFiles.js";
+import { accumulateTouchedFiles, seedTouchedFiles, touchedFilesSorted, type TouchedFileMutation } from "@codepilot/filechange/touchedFiles.js";
 
 /** Files the agent created or edited in the loaded rows, most recent first.
  * Session-authoritative totals come from the resume baseline (server-computed
@@ -364,12 +367,7 @@ export function touchedFilesMerged(
 export function lastUserPrompt(rows: Row[]): string | undefined {
   for (let i = rows.length - 1; i >= 0; i--) {
     const r = rows[i]!;
-    if (
-      r.kind === "message" &&
-      r.msg.role === "user" &&
-      !r.msg.steer &&
-      r.msg.text.trim() !== ""
-    ) {
+    if (r.kind === "message" && r.msg.role === "user" && !r.msg.steer && r.msg.text.trim() !== "") {
       return r.msg.text;
     }
   }
@@ -433,12 +431,7 @@ export function formatTokens(n: number): string {
 }
 
 /** Derived token totals for UI: total / input / output / cache / cache %. */
-export function deriveUsageMetrics(usage: {
-  input: number;
-  output: number;
-  cacheRead?: number;
-  cacheWrite?: number;
-}): {
+export function deriveUsageMetrics(usage: { input: number; output: number; cacheRead?: number; cacheWrite?: number }): {
   total: number;
   input: number;
   output: number;
@@ -503,7 +496,6 @@ export function detectTailInterrupted(rows: Row[]): boolean {
       // Any message after the tools — user or assistant — means the turn
       // moved on; the interruption is history, not the tail.
       if (row.msg.text.trim() !== "" || row.msg.role === "user") return false;
-      continue;
     }
     // Other row kinds (retry notices, team rows…) are transparent to the scan.
   }

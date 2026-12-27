@@ -5,10 +5,20 @@
  * readers repaint on the next Ink render.
  */
 
-import { listThemeNames, resolveTheme, THEMES, type ThemeName, type TuiPalette } from "./themes.js";
+import { listThemeNames, resolveTheme, THEMES, type TuiPalette } from "./themes.js";
 
-export { THEME_NAMES, THEME_LABELS, type ThemeName, type TuiPalette } from "./themes.js";
-export { listThemeNames, themeLabel, customThemeLoadErrors, registerCustomThemes } from "./themes.js";
+export {
+  THEME_NAMES,
+  THEME_LABELS,
+  type ThemeName,
+  type TuiPalette,
+} from "./themes.js";
+export {
+  listThemeNames,
+  themeLabel,
+  customThemeLoadErrors,
+  registerCustomThemes,
+} from "./themes.js";
 
 /** The active palette. Mutated in place by {@link setTheme} so live component
  * reads of `color.*` pick up the new values on the next render. */
@@ -84,12 +94,7 @@ export function toolTarget(input: unknown): string {
   if (typeof o.patch === "string") {
     const touches = patchTouches(o.patch);
     if (touches.length > 0) {
-      return oneLine(
-        touches
-          .map((t) => (t.op === "add" ? `+ ${t.path}` : t.op === "delete" ? `− ${t.path}` : t.path))
-          .join(" · "),
-        120,
-      );
+      return oneLine(touches.map((t) => (t.op === "add" ? `+ ${t.path}` : t.op === "delete" ? `− ${t.path}` : t.path)).join(" · "), 120);
     }
   }
   return "";

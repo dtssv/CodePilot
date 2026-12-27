@@ -12,13 +12,14 @@
 // makes the step lifecycle explicit: stream → seal assistant → (early exits)
 // → dispatch tools → next step.
 
-import type { AgentDeps, AgentRunResult } from "@codepilot/agentkernel/types.js";
+import type { StopReason } from "@codepilot/kernel/stopReason.js";
+import type { AgentDeps, AgentRunResult } from "@codepilot/kernel/agentTypes.js";
 import type { ToolUseBlock } from "@codepilot/contracts/blocks.js";
 import type { Event } from "@codepilot/contracts/events.js";
-import { isAbortMessage } from "../agent-barrier.js";
+import { isAbortMessage } from "../agentBarrier.js";
 import type { ToolCallSnapshot } from "../toolScheduler.js";
-import { unexecutedInvocationFinished } from "@codepilot/toolkernel/toolInvocation.js";
-import { STREAM_INTERRUPTED_CALL } from "../agent-resume.js";
+import { unexecutedInvocationFinished } from "@codepilot/kernel/toolInvocation.js";
+import { STREAM_INTERRUPTED_CALL } from "../agentResume.js";
 import { sealUserAbortedTurn } from "./turnAbortSeal.js";
 import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
 
@@ -42,13 +43,14 @@ interface StepExit {
   schedulerConsumed: boolean;
 }
 
-function endRun(
-  produced: readonly Event[],
-  sawToolCalls: boolean,
-  finalText: string,
-  reachedTurnBudget: boolean,
-): AgentRunResult {
-  return { events: produced, hadToolCalls: sawToolCalls, finalText, reachedTurnBudget };
+function endRun(produced: readonly Event[], sawToolCalls: boolean, finalText: string, reachedTurnBudget: boolean, stopReason: StopReason): AgentRunResult {
+  return {
+    events: produced,
+    hadToolCalls: sawToolCalls,
+    finalText,
+    reachedTurnBudget,
+    stopReason,
+  };
 }
 
 /** Evaluate the two early-exit conditions in their original order. Returns
@@ -62,7 +64,11 @@ export async function evaluateStepExits(input: StepExitInput): Promise<StepExit 
     // calls started: close each persisted tool_use with a not-started stub so
     // the transcript and the UI rows stay paired.
     for (const tc of toolCalls) {
-      const error = { code: "interrupted", retryable: true, origin: "runtime" } as const;
+      const error = {
+        code: "interrupted",
+        retryable: true,
+        origin: "runtime",
+      } as const;
       await emit(unexecutedInvocationFinished(tc, deps.tools.get(tc.name), error)).catch(() => undefined);
       await emit({
         type: "tool_result",
@@ -80,7 +86,7 @@ export async function evaluateStepExits(input: StepExitInput): Promise<StepExit 
     if (toolCalls.length > 0) {
       await emit({ type: "status", status: "idle" });
       return {
-        result: endRun(produced, sawToolCalls, finalText(), reachedTurnBudget),
+        result: endRun(produced, sawToolCalls, finalText(), reachedTurnBudget, "error"),
         schedulerConsumed: false,
       };
     }
@@ -94,11 +100,16 @@ export async function evaluateStepExits(input: StepExitInput): Promise<StepExit 
     // (it got the abort), a not-started stub otherwise.
     const stopped = input.toolScheduler;
     if (stopped && stopped.length > 0) {
-      await sealUserAbortedTurn({ scheduler: stopped, abortedAtSeal: input.abortedAtSeal, deps, emit });
+      await sealUserAbortedTurn({
+        scheduler: stopped,
+        abortedAtSeal: input.abortedAtSeal,
+        deps,
+        emit,
+      });
     }
     await emit({ type: "status", status: "idle" });
     return {
-      result: endRun(produced, sawToolCalls, finalText(), reachedTurnBudget),
+      result: endRun(produced, sawToolCalls, finalText(), reachedTurnBudget, "user_stop"),
       schedulerConsumed: true,
     };
   }

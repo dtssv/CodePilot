@@ -1,0 +1,82 @@
+{
+  "name": "@codepilot/platform",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Platform primitives: workspace/project paths, environment detection, and git worktree machinery.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./atomicWrite.js": {
+      "source": "./src/atomicWrite.ts",
+      "types": "./dist/atomicWrite.d.ts",
+      "import": "./dist/atomicWrite.js"
+    },
+    "./configPaths.js": {
+      "source": "./src/configPaths.ts",
+      "types": "./dist/configPaths.d.ts",
+      "import": "./dist/configPaths.js"
+    },
+    "./deliveryRoots.js": {
+      "source": "./src/deliveryRoots.ts",
+      "types": "./dist/deliveryRoots.d.ts",
+      "import": "./dist/deliveryRoots.js"
+    },
+    "./installName.js": {
+      "source": "./src/installName.ts",
+      "types": "./dist/installName.d.ts",
+      "import": "./dist/installName.js"
+    },
+    "./sensitiveWrite.js": {
+      "source": "./src/sensitiveWrite.ts",
+      "types": "./dist/sensitiveWrite.d.ts",
+      "import": "./dist/sensitiveWrite.js"
+    },
+    "./patchPaths.js": {
+      "source": "./src/patchPaths.ts",
+      "types": "./dist/patchPaths.d.ts",
+      "import": "./dist/patchPaths.js"
+    },
+    "./posixPath.js": {
+      "source": "./src/posixPath.ts",
+      "types": "./dist/posixPath.d.ts",
+      "import": "./dist/posixPath.js"
+    },
+    "./projectState.js": {
+      "source": "./src/projectState.ts",
+      "types": "./dist/projectState.d.ts",
+      "import": "./dist/projectState.js"
+    },
+    "./env.js": {
+      "source": "./src/env.ts",
+      "types": "./dist/env.d.ts",
+      "import": "./dist/env.js"
+    },
+    "./exitReason.js": {
+      "source": "./src/exitReason.ts",
+      "types": "./dist/exitReason.d.ts",
+      "import": "./dist/exitReason.js"
+    },
+    "./worktree.js": {
+      "source": "./src/worktree.ts",
+      "types": "./dist/worktree.d.ts",
+      "import": "./dist/worktree.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
+  },
+  "license": "Apache-2.0"
+}

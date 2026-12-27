@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 import { runAgent } from "@codepilot/agentloop/agent.js";
 import type { AgentDeps } from "@codepilot/agentloop/agent.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
@@ -44,19 +44,13 @@ function deps(cwd: string, provider: ChatProvider, extra: Partial<AgentDeps> = {
 }
 
 function messagesText(opts: StreamChatOptions): string {
-  return opts.messages
-    .map((m) =>
-      m.content
-        .map((b) => (b.type === "text" ? b.text : ""))
-        .join(" "),
-    )
-    .join("\n");
+  return opts.messages.map((m) => m.content.map((b) => (b.type === "text" ? b.text : "")).join(" ")).join("\n");
 }
 
 describe("post-compression steering re-checkpoint", () => {
   it("a steer arriving mid-preparation reaches the FIRST provider send", async () => {
     const dir = mkdtempSync(join(tmpdir(), "resteer-"));
-    const emitted: Event[] = [];
+    const _emitted: Event[] = [];
     try {
       const provider = new OneShotProvider();
       // Deterministic mid-preparation arrival: the first turn-top drain finds
@@ -119,9 +113,7 @@ describe("post-compression steering re-checkpoint", () => {
           },
         }),
       );
-      const turnBudgets = observed.filter((e) => e.type === "turn_budget") as Array<
-        Event & { turn: number }
-      >;
+      const turnBudgets = observed.filter((e) => e.type === "turn_budget") as Array<Event & { turn: number }>;
       // The resteered preparation emitted turn 0 twice: once for the abandoned
       // preparation, once for the re-run — proof the counter rewound instead
       // of burning budget on a sendless turn.
@@ -161,9 +153,7 @@ describe("post-compression steering re-checkpoint", () => {
       expect(provider.calls.length).toBeGreaterThanOrEqual(1);
       // Every resteer emits one turn_budget for turn 0: 8 capped resteers plus
       // the one preparation that finally sent — bounded, never a spin.
-      const zeros = observed.filter(
-        (e) => e.type === "turn_budget" && (e as Event & { turn: number }).turn === 0,
-      );
+      const zeros = observed.filter((e) => e.type === "turn_budget" && (e as Event & { turn: number }).turn === 0);
       expect(zeros.length).toBeLessThanOrEqual(10);
     } finally {
       rmSync(dir, { recursive: true, force: true });

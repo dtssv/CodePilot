@@ -1,3 +1,5 @@
+import { type DiffModel, parseGitDiffHeader, parseGitDiffModels } from "@codepilot/ui-kit";
+
 /**
  * Parse a unified `git diff` into per-file sections. Pure; exported for tests.
  * The viewer needs file-level +/- counts and a way to slice one file's hunks
@@ -15,19 +17,14 @@ export interface DiffFileSection {
   lines: string[];
   isNew: boolean;
   isDeleted: boolean;
-}
-
-function unquote(p: string): string {
-  // git quotes paths with spaces/non-ASCII as "a/b c". The common case is
-  // unquoted; strip quotes best-effort for display.
-  return p.replace(/^"/, "").replace(/"$/, "");
+  /** Review model with inline spans, line numbers, rename/binary/no-newline
+   * metadata shared with the web clients (parsed by @codepilot/ui-kit). */
+  model: DiffModel;
 }
 
 /** Parse the `diff --git a/<old> b/<new>` header line. */
 export function parseGitHeader(line: string): { oldPath: string; newPath: string } | null {
-  const m = /^diff --git a\/(.+) b\/(.+)$/.exec(line);
-  if (!m) return null;
-  return { oldPath: unquote(m[1]!), newPath: unquote(m[2]!) };
+  return parseGitDiffHeader(line);
 }
 
 export function parseGitDiff(diff: string): DiffFileSection[] {
@@ -50,6 +47,7 @@ export function parseGitDiff(diff: string): DiffFileSection[] {
         lines: [line],
         isNew: false,
         isDeleted: false,
+        model: parseGitDiffModels(line)[0]!,
       };
       continue;
     }
@@ -62,7 +60,18 @@ export function parseGitDiff(diff: string): DiffFileSection[] {
     else if (line.startsWith("-")) cur.removed++;
   }
   flush();
-  return sections;
+  const models = parseGitDiffModels(diff);
+  return sections.map((section, idx) => ({
+    ...section,
+    model: models[idx] ??
+      parseGitDiffModels(section.lines.join("\n"))[0] ?? {
+        binary: false,
+        missingNewline: false,
+        lines: [],
+        added: section.added,
+        removed: section.removed,
+      },
+  }));
 }
 
 /** Strip the file headers, keeping only hunks for display. */

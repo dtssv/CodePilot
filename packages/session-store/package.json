@@ -1,5 +1,6 @@
 {
   "name": "@codepilot/session-store",
+  "private": true,
   "version": "1.0.0",
   "description": "Append-only JSONL session storage, branch-tree reads, compression, and derived indexes.",
   "type": "module",
@@ -27,8 +28,8 @@
       "import": "./dist/checkpointFile.js"
     },
     "./compactionDiff.js": {
-      "types": "./dist/compactionDiff.d.ts",
       "source": "./src/compactionDiff.ts",
+      "types": "./dist/compactionDiff.d.ts",
       "default": "./dist/compactionDiff.js"
     },
     "./compression.js": {
@@ -66,19 +67,14 @@
       "types": "./dist/hostTypes.d.ts",
       "import": "./dist/hostTypes.js"
     },
-    "./images.js": {
-      "source": "./src/images.ts",
-      "types": "./dist/images.d.ts",
-      "import": "./dist/images.js"
-    },
     "./invocationLedger.js": {
       "source": "./src/invocationLedger.ts",
       "types": "./dist/invocationLedger.d.ts",
       "import": "./dist/invocationLedger.js"
     },
     "./lastAssistantText.js": {
-      "types": "./dist/lastAssistantText.d.ts",
       "source": "./src/lastAssistantText.ts",
+      "types": "./dist/lastAssistantText.d.ts",
       "default": "./dist/lastAssistantText.js"
     },
     "./migrate.js": {
@@ -93,8 +89,8 @@
       "import": "./dist/paths.js"
     },
     "./projection.js": {
-      "types": "./dist/projection.d.ts",
       "source": "./src/projection.ts",
+      "types": "./dist/projection.d.ts",
       "default": "./dist/projection.js"
     },
     "./read.js": {
@@ -107,29 +103,24 @@
       "types": "./dist/readEvents.d.ts",
       "import": "./dist/readEvents.js"
     },
-    "./sessionExportHtml.js": {
-      "source": "./src/sessionExportHtml.ts",
-      "types": "./dist/sessionExportHtml.d.ts",
-      "import": "./dist/sessionExportHtml.js"
-    },
     "./sessionHousekeeping.js": {
-      "types": "./dist/sessionHousekeeping.d.ts",
       "source": "./src/sessionHousekeeping.ts",
+      "types": "./dist/sessionHousekeeping.d.ts",
       "default": "./dist/sessionHousekeeping.js"
     },
     "./sessionIo.js": {
-      "types": "./dist/sessionIo.d.ts",
       "source": "./src/sessionIo.ts",
+      "types": "./dist/sessionIo.d.ts",
       "default": "./dist/sessionIo.js"
     },
     "./sessionLock.js": {
-      "types": "./dist/sessionLock.d.ts",
       "source": "./src/sessionLock.ts",
+      "types": "./dist/sessionLock.d.ts",
       "default": "./dist/sessionLock.js"
     },
     "./sessionShare.js": {
-      "types": "./dist/sessionShare.d.ts",
       "source": "./src/sessionShare.ts",
+      "types": "./dist/sessionShare.d.ts",
       "default": "./dist/sessionShare.js"
     },
     "./sink.js": {
@@ -153,13 +144,15 @@
     "README.md"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build:native": "node native/build.mjs",
+    "build": "node native/build.mjs && tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "node native/build.mjs && vitest run",
+    "test:coverage": "node native/build.mjs && vitest run --coverage"
   },
   "dependencies": {
     "@codepilot/contracts": "workspace:*",
-    "@codepilot/paths": "workspace:*",
+    "@codepilot/platform": "workspace:*",
     "better-sqlite3": "^12.4.1",
     "@codepilot/telemetry": "workspace:*"
   },

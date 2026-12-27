@@ -13,17 +13,17 @@ export interface BackgroundSubagentJob {
   parentToolCallId: string;
   index: number;
   objective: string;
-  runSeq?: number;
+  runSeq?: number | undefined;
   status: BackgroundSubagentJobStatus;
-  startedAt?: number;
-  updatedAt?: number;
-  finishedAt?: number;
-  summary?: string;
-  steps?: number;
+  startedAt?: number | undefined;
+  updatedAt?: number | undefined;
+  finishedAt?: number | undefined;
+  summary?: string | undefined;
+  steps?: number | undefined;
   /** True when this process still owns the abort controller/promise. */
   live: boolean;
   /** True when reload reconciliation proved a persisted running job was dead. */
-  reconciled?: boolean;
+  reconciled?: boolean | undefined;
 }
 
 function terminal(status: string | undefined): boolean {
@@ -37,6 +37,12 @@ export function projectBackgroundSubagentJobs(events: readonly Event[]): Backgro
     if (e.type === "system_notice" && e.kind === "background_subagent_completion" && e.subagentSessionId) {
       const prior = jobs.get(e.subagentSessionId);
       if (prior && e.subagentStatus) {
+        // A completion notice for an older run must never overwrite a newer
+        // run's state for the same session id. Compatibility keeps legacy
+        // rows without a sequence usable on either side.
+        if (e.subagentRunSeq !== undefined && prior.runSeq !== undefined && e.subagentRunSeq !== prior.runSeq) {
+          continue;
+        }
         // Completion delivery is independently durable. Use it only as terminal
         // evidence for a job already projected from lifecycle rows; never parse
         // the notice text to reconstruct objective/input.
@@ -82,10 +88,7 @@ export function projectBackgroundSubagentJobs(events: readonly Event[]): Backgro
 }
 
 /** Merge the process-local registry over the durable projection. */
-export function mergeLiveBackgroundSubagentJobs(
-  projected: readonly BackgroundSubagentJob[],
-  live: readonly BackgroundSubagentMeta[],
-): BackgroundSubagentJob[] {
+export function mergeLiveBackgroundSubagentJobs(projected: readonly BackgroundSubagentJob[], live: readonly BackgroundSubagentMeta[]): BackgroundSubagentJob[] {
   const out = new Map<string, BackgroundSubagentJob>();
   for (const job of projected) out.set(job.sessionId, { ...job });
   for (const meta of live) {
@@ -111,10 +114,7 @@ export function mergeLiveBackgroundSubagentJobs(
 /** Persisted jobs still marked running but not owned by this process. A writer
  * session holds the session lease, so such rows can only belong to a dead or
  * disposed process and must be reconciled as interrupted. */
-export function staleRunningBackgroundSubagentJobs(
-  events: readonly Event[],
-  live: readonly BackgroundSubagentMeta[],
-): BackgroundSubagentJob[] {
+export function staleRunningBackgroundSubagentJobs(events: readonly Event[], live: readonly BackgroundSubagentMeta[]): BackgroundSubagentJob[] {
   const liveIds = new Set(live.filter((m) => m.status === "running").map((m) => m.sessionId));
   return projectBackgroundSubagentJobs(events).filter((job) => job.status === "running" && !liveIds.has(job.sessionId));
 }

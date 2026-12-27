@@ -1,27 +1,8 @@
 // Summarisation, transcript views, and hard-trim compaction pipeline.
 
-import { projectContextEdits } from "./contextTransform.js";
-import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
-import { normalizePlanStepStatus, type PlanStep } from "@codepilot/contracts/blocks.js";
 import { type Event } from "@codepilot/contracts/events.js";
-import { extractFileLedger, type FileLedger, formatFileLedger, mergeFileLedgers } from "./fileLedger.js";
-import {
-  type CompactionResult,
-  defaultKeepRecentTokens,
-  findCutoff,
-  foldToolResults,
-  MIN_KEEP_RECENT_MESSAGES,
-} from "./fold.js";
-import type { CompactionOptions } from "./geometry.js";
-import {
-  estimateEventTokens,
-  FORCED_SHRINK_RATIO,
-  shouldCompact,
-} from "./geometry.js";
-import { applyToolResultPruneOverlays } from "./prune.js";
-import { estimateTokens as defaultTokenEstimator, estimateMessagesTokens } from "./tokens.js";
+import { estimateTokens as defaultTokenEstimator } from "./tokens.js";
 import { truncateToolCallInput } from "./toolInput.js";
-
 
 /** Error tool_results keep a short diagnostic head for Errors;
  * successful bodies are omitted. */
@@ -29,7 +10,6 @@ const SUMMARY_ERROR_RESULT_CHARS = 400;
 const SUMMARY_RESULT_CHARS = 800;
 const SUMMARY_DEGRADED_RESULT_CHARS = 160;
 const SUMMARY_USER_CLIP_CHARS = 2_000;
-
 
 /** Fidelity levels for the transcript sent to the summariser. Higher levels
  * omit more detail so the request can fit a bounded input budget. */
@@ -41,7 +21,7 @@ function clipMiddle(text: string, maxChars: number): string {
   return `${text.slice(0, side)}\n[... ${text.length - maxChars} chars omitted ...]\n${text.slice(-side)}`;
 }
 
-type ToolCallMeta = { name: string; target?: string };
+type ToolCallMeta = { name: string; target?: string | undefined };
 
 /** Pull a path/pattern/query from tool_use input for summary stubs. */
 function toolCallTarget(input: unknown): string | undefined {
@@ -71,11 +51,7 @@ function collectToolCallMeta(events: Event[]): Map<string, ToolCallMeta> {
 
 /** Summariser input for one event. Tool bodies are stubbed (paths/meta only)
  * so the checkpoint does not paste read_file/code dumps. */
-export function serializeForSummary(
-  e: Event,
-  callMeta: Map<string, ToolCallMeta> = new Map(),
-  level: SummarySerializationLevel = 0,
-): string {
+export function serializeForSummary(e: Event, callMeta: Map<string, ToolCallMeta> = new Map(), level: SummarySerializationLevel = 0): string {
   switch (e.type) {
     case "message": {
       if (level >= 4) return "";
@@ -104,10 +80,7 @@ export function serializeForSummary(
       }
       const errorCap = level >= 1 ? SUMMARY_DEGRADED_RESULT_CHARS : SUMMARY_ERROR_RESULT_CHARS;
       if (e.isError) {
-        const head =
-          e.content.length > errorCap
-            ? `${e.content.slice(0, errorCap)}…`
-            : e.content;
+        const head = e.content.length > errorCap ? `${e.content.slice(0, errorCap)}…` : e.content;
         return `RESULT ${e.name} (error)${targetBit}${refBit}: ${head.replace(/\s+/g, " ").trim()}`;
       }
       // Success: include a bounded head of the body — the summariser cannot
@@ -118,10 +91,7 @@ export function serializeForSummary(
         return `RESULT ${e.name}${targetBit}${refBit} (empty)`;
       }
       const resultCap = level >= 1 ? SUMMARY_DEGRADED_RESULT_CHARS : SUMMARY_RESULT_CHARS;
-      const body =
-        e.content.length > resultCap
-          ? `${e.content.slice(0, resultCap)}…`
-          : e.content;
+      const body = e.content.length > resultCap ? `${e.content.slice(0, resultCap)}…` : e.content;
       return `RESULT ${e.name}${targetBit}${refBit} (${e.content.length} chars): ${body.replace(/\s+/g, " ").trim()}`;
     }
     case "plan": {
@@ -131,9 +101,7 @@ export function serializeForSummary(
     }
     case "compaction":
       if (level >= 4) return "";
-      return level >= 3
-        ? `EARLIER SUMMARY:\n${clipMiddle(e.summary, SUMMARY_USER_CLIP_CHARS)}`
-        : `EARLIER SUMMARY:\n${e.summary}`;
+      return level >= 3 ? `EARLIER SUMMARY:\n${clipMiddle(e.summary, SUMMARY_USER_CLIP_CHARS)}` : `EARLIER SUMMARY:\n${e.summary}`;
     case "error":
       if (level >= 4) return "";
       return level >= 3 ? `ERROR: ${clipMiddle(e.message, SUMMARY_USER_CLIP_CHARS)}` : `ERROR: ${e.message}`;
@@ -143,10 +111,7 @@ export function serializeForSummary(
 }
 
 /** Full transcript text fed to the summariser model. */
-export function serializeEventsForSummary(
-  events: Event[],
-  level: SummarySerializationLevel = 0,
-): string {
+export function serializeEventsForSummary(events: Event[], level: SummarySerializationLevel = 0): string {
   const callMeta = collectToolCallMeta(events);
   return events
     .map((e) => serializeForSummary(e, callMeta, level))
@@ -186,17 +151,7 @@ export function serializeEventsForSummaryWithinBudget(
   return renderSuffix(lo);
 }
 
-const SUMMARY_REQUIRED_HEADINGS = [
-  "## Goals",
-  "## Concepts",
-  "## Key files",
-  "## Errors",
-  "## Done",
-  "## Pending",
-  "## Current",
-  "## Up next",
-  "## Critical",
-];
+const SUMMARY_REQUIRED_HEADINGS = ["## Goals", "## Concepts", "## Key files", "## Errors", "## Done", "## Pending", "## Current", "## Up next", "## Critical"];
 
 /** Structural acceptance bar for a checkpoint: non-empty and at least most of
  * the fixed handoff sections are present. Invalid output is treated as a

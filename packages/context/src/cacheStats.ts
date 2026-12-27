@@ -3,13 +3,13 @@
 // no timers or provider calls. Fail-soft: unknown model price → undefined cost
 // (never a fabricated zero); the first turn is never waste.
 //
- // When a miss cannot be explained by idle expiry or model switch, optional
- // prompt-shape hashes (system / tools / cache-control / per-tool) narrow the
- // cause to a specific tool description drift and can emit a short diff into
- // the session artifact store.
+// When a miss cannot be explained by idle expiry or model switch, the sent
+// prefix bytes name the first changed region.
 
-import { createHash } from "node:crypto";
+import { type CacheMissCause, firstSentPrefixChange, resolveCacheMissCause, type SentPrefixSnapshot } from "./cacheAttribution.js";
 import { estimateCostUSD } from "./tokens.js";
+
+export type { CacheMissCause } from "./cacheAttribution.js";
 
 /** A single turn's cache-relevant usage, in model-reported tokens. */
 export interface CacheTurn {
@@ -22,32 +22,16 @@ export interface CacheTurn {
   /** Tokens served from cache this turn (0 when nothing hit). */
   cacheRead: number;
   /** Tokens written to the cache this turn (cache-create), if reported. */
-  cacheWrite?: number;
+  cacheWrite?: number | undefined;
   /**
    * True when the context legitimately changed just before this turn
    * (compaction ran, or a branch/new-task boundary). A re-bill here is
    * expected — new prompt content, not a broken cache — so it is NOT waste.
    */
-  contextChanged?: boolean;
-  /** Hash of the static system-prompt prefix (when known). */
-  systemHash?: string;
-  /** Hash of the ordered tool schema table. */
-  toolsHash?: string;
-  /** Hash of cache-control / breakpoint placement. */
-  cacheControlHash?: string;
-  /** Ordered tool names for the turn. */
-  toolNames?: string[];
-  /** Per-tool content hashes (name → hash of description+schema). */
-  perToolHashes?: Record<string, string>;
-  /** Character count of the system prefix (diagnostic). */
-  systemCharCount?: number;
+  contextChanged?: boolean | undefined;
+  /** Canonical sent-prefix snapshot captured from the wire request. */
+  sentPrefix?: SentPrefixSnapshot | undefined;
 }
-
-export type CacheMissCause =
-  | "idle_expiry" // the gap since the previous turn exceeded the cache TTL
-  | "model_switch" // a different model than the previous turn → different cache
-  | "cold_start" // first cacheable turn; nothing to reuse yet (not billed as waste)
-  | "unknown"; // a miss we cannot attribute to idle/model (e.g. prefix drift)
 
 interface CacheMiss {
   turnIndex: number;
@@ -55,15 +39,15 @@ interface CacheMiss {
   /** Input tokens re-billed that a hit would have served from cache. */
   missedTokens: number;
   /** USD cost of the re-bill (undefined when the model is not priced). */
-  missedCostUSD?: number;
+  missedCostUSD?: number | undefined;
   /** Idle gap before this turn (ms). */
   idleMs: number;
-  /** When cause is unknown, which prompt-shape field(s) changed vs previous. */
-  breakFields?: string[];
-  /** Human-readable per-tool hash diffs (name listed when its hash changed). */
-  toolBreaks?: string[];
+  /** First differing sent-prefix byte when the cause is a prefix rewrite. */
+  breakOffset?: number | undefined;
+  /** Region of the first sent-prefix change. */
+  breakRegion?: "tools" | "system" | "history" | undefined;
   /** Optional artifact path written for a longer break diff. */
-  breakDiffArtifact?: string;
+  breakDiffArtifact?: string | undefined;
 }
 
 export interface CacheWasteReport {
@@ -77,7 +61,7 @@ export interface CacheWasteReport {
   /** Aggregate cache hit rate over all turns: cacheRead / (cacheRead + input).
    * Undefined when no billable input was recorded — a rate over zero tokens
    * is not a measurement. This is the spec's hit-rate reporting dimension. */
-  hitRate?: number;
+  hitRate?: number | undefined;
   /** Totals the rate derives from, exposed so consumers never re-derive. */
   totalCacheReadTokens: number;
   totalInputTokens: number;
@@ -97,66 +81,10 @@ export const DEFAULT_CACHE_TTL_MS = 5 * 60_000;
  */
 export const CACHE_MISS_NOISE_FLOOR = 1024;
 
-/** Stable short hash for prompt-shape fingerprints. */
-export function hashPromptPart(text: string): string {
-  return createHash("sha256").update(text).digest("hex").slice(0, 16);
-}
-
-function diffBreakFields(
-  prev: CacheTurn,
-  next: CacheTurn,
-): { fields: string[]; toolBreaks: string[]; diffText: string } {
-  const fields: string[] = [];
-  const toolBreaks: string[] = [];
-  const lines: string[] = [];
-  const check = (name: string, a?: string, b?: string) => {
-    if (a !== undefined && b !== undefined && a !== b) {
-      fields.push(name);
-      lines.push(`${name}: ${a} → ${b}`);
-    }
-  };
-  check("systemHash", prev.systemHash, next.systemHash);
-  check("toolsHash", prev.toolsHash, next.toolsHash);
-  check("cacheControlHash", prev.cacheControlHash, next.cacheControlHash);
-  if (
-    prev.systemCharCount !== undefined &&
-    next.systemCharCount !== undefined &&
-    prev.systemCharCount !== next.systemCharCount
-  ) {
-    fields.push("systemCharCount");
-    lines.push(
-      `systemCharCount: ${prev.systemCharCount} → ${next.systemCharCount}`,
-    );
-  }
-  if (prev.toolNames && next.toolNames) {
-    const a = prev.toolNames.join(",");
-    const b = next.toolNames.join(",");
-    if (a !== b) {
-      fields.push("toolNames");
-      lines.push(`toolNames: ${a} → ${b}`);
-    }
-  }
-  const prevTools = prev.perToolHashes ?? {};
-  const nextTools = next.perToolHashes ?? {};
-  const names = new Set([...Object.keys(prevTools), ...Object.keys(nextTools)]);
-  for (const name of [...names].sort()) {
-    const a = prevTools[name];
-    const b = nextTools[name];
-    if (a !== b) {
-      toolBreaks.push(name);
-      lines.push(`tool:${name}: ${a ?? "(missing)"} → ${b ?? "(missing)"}`);
-    }
-  }
-  if (toolBreaks.length > 0 && !fields.includes("perToolHashes")) {
-    fields.push("perToolHashes");
-  }
-  return { fields, toolBreaks, diffText: lines.join("\n") };
-}
-
 type AnalyzeCacheWasteOpts = {
-  ttlMs?: number;
+  ttlMs?: number | undefined;
   /** When set, unknown breaks with a non-empty diff are written here. */
-  writeBreakDiff?: (text: string, hint: string) => Promise<string>;
+  writeBreakDiff?: ((text: string, hint: string) => Promise<string>) | undefined;
 };
 
 /**
@@ -164,12 +92,8 @@ type AnalyzeCacheWasteOpts = {
  * model_switch, cold_start (not waste), or unknown (likely prefix drift). A
  * `contextChanged` turn is an expected re-bill, never waste.
  */
-export function analyzeCacheWaste(
-  turns: readonly CacheTurn[],
-  ttlMsOrOpts: number | AnalyzeCacheWasteOpts = DEFAULT_CACHE_TTL_MS,
-): CacheWasteReport {
-  const opts: AnalyzeCacheWasteOpts =
-    typeof ttlMsOrOpts === "number" ? { ttlMs: ttlMsOrOpts } : ttlMsOrOpts;
+export function analyzeCacheWaste(turns: readonly CacheTurn[], ttlMsOrOpts: number | AnalyzeCacheWasteOpts = DEFAULT_CACHE_TTL_MS): CacheWasteReport {
+  const opts: AnalyzeCacheWasteOpts = typeof ttlMsOrOpts === "number" ? { ttlMs: ttlMsOrOpts } : ttlMsOrOpts;
   const ttlMs = opts.ttlMs ?? DEFAULT_CACHE_TTL_MS;
   const misses: CacheMiss[] = [];
   let wastedTokens = 0;
@@ -188,7 +112,12 @@ export function analyzeCacheWaste(
 
     if (!prev) {
       if (rebilled > CACHE_MISS_NOISE_FLOOR) {
-        misses.push({ turnIndex: i, cause: "cold_start", missedTokens: 0, idleMs });
+        misses.push({
+          turnIndex: i,
+          cause: "cold_start",
+          missedTokens: 0,
+          idleMs,
+        });
       }
       prev = t;
       continue;
@@ -205,10 +134,14 @@ export function analyzeCacheWaste(
       continue;
     }
 
-    let cause: CacheMissCause;
-    if (idleMs > ttlMs) cause = "idle_expiry";
-    else if (t.model !== prev.model) cause = "model_switch";
-    else cause = "unknown";
+    const change = prev.sentPrefix && t.sentPrefix ? firstSentPrefixChange(prev.sentPrefix, t.sentPrefix) : undefined;
+    const verdict = resolveCacheMissCause({
+      providerChanged: t.model !== prev.model,
+      compacted: false,
+      ...(change !== undefined ? { sentPrefixChange: change } : {}),
+      idleExpired: idleMs > ttlMs,
+    });
+    const cause: CacheMissCause = verdict.cause;
 
     const missedCostUSD = estimateCostUSD(t.model, { input: rebilled });
     const miss: CacheMiss = {
@@ -217,23 +150,10 @@ export function analyzeCacheWaste(
       missedTokens: rebilled,
       missedCostUSD,
       idleMs,
+      ...(cause === "tools" || cause === "system" || cause === "history"
+        ? { breakRegion: cause, ...(verdict.offset !== undefined ? { breakOffset: verdict.offset } : {}) }
+        : {}),
     };
-
-    if (cause === "unknown") {
-      const { fields, toolBreaks, diffText } = diffBreakFields(prev, t);
-      if (fields.length > 0) miss.breakFields = fields;
-      if (toolBreaks.length > 0) miss.toolBreaks = toolBreaks;
-      if (diffText && opts.writeBreakDiff) {
-        // Fire-and-forget is awkward in a sync function — callers that need
-        // the artifact should use analyzeCacheWasteAsync.
-        void opts.writeBreakDiff(diffText, `cache-break:turn-${i}`).then(
-          (ref) => {
-            miss.breakDiffArtifact = ref;
-          },
-          () => undefined,
-        );
-      }
-    }
 
     misses.push(miss);
     wastedTokens += rebilled;
@@ -249,30 +169,34 @@ export function analyzeCacheWaste(
   }
   const denominator = totalCacheReadTokens + totalInputTokens;
   const hitRate = denominator > 0 ? totalCacheReadTokens / denominator : undefined;
-  return { misses, wastedTokens, wastedCostUSD, expectedRebills, hitRate, totalCacheReadTokens, totalInputTokens };
+  return {
+    misses,
+    wastedTokens,
+    wastedCostUSD,
+    expectedRebills,
+    hitRate,
+    totalCacheReadTokens,
+    totalInputTokens,
+  };
 }
 
-/** Async variant that awaits break-diff artifact writes for unknown misses. */
-export async function analyzeCacheWasteAsync(
-  turns: readonly CacheTurn[],
-  opts: AnalyzeCacheWasteOpts = {},
-): Promise<CacheWasteReport> {
+/** Async variant that awaits break-diff artifact writes for prefix misses. */
+export async function analyzeCacheWasteAsync(turns: readonly CacheTurn[], opts: AnalyzeCacheWasteOpts = {}): Promise<CacheWasteReport> {
   const ttlMs = opts.ttlMs ?? DEFAULT_CACHE_TTL_MS;
   const base = analyzeCacheWaste(turns, { ttlMs });
   if (!opts.writeBreakDiff) return base;
 
   for (const miss of base.misses) {
-    if (miss.cause !== "unknown") continue;
+    if (miss.cause !== "unknown" && miss.cause !== "tools" && miss.cause !== "system" && miss.cause !== "history") {
+      continue;
+    }
     const prev = turns[miss.turnIndex - 1];
     const cur = turns[miss.turnIndex];
-    if (!prev || !cur) continue;
-    const { diffText } = diffBreakFields(prev, cur);
-    if (!diffText) continue;
+    if (!prev?.sentPrefix || !cur?.sentPrefix) continue;
+    const change = firstSentPrefixChange(prev.sentPrefix, cur.sentPrefix);
+    if (change.region === "append" || change.region === "none") continue;
     try {
-      miss.breakDiffArtifact = await opts.writeBreakDiff(
-        diffText,
-        `cache-break:turn-${miss.turnIndex}`,
-      );
+      miss.breakDiffArtifact = await opts.writeBreakDiff(`${change.region} first differed at byte ${change.offset}`, `cache-break:turn-${miss.turnIndex}`);
     } catch {
       /* fail-soft */
     }

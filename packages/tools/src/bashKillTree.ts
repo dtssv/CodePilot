@@ -7,11 +7,7 @@ import { terminateTree } from "@codepilot/sandbox/terminateTree.js";
 
 /** Stop `pid` and its descendants. Falls back to `proc.kill` when the tree
  * signal cannot be delivered (already exited, or no pid). */
-export function killBashProcessTree(
-  pid: number | undefined,
-  signal: NodeJS.Signals,
-  proc?: ChildProcess,
-): void {
+export function killBashProcessTree(pid: number | undefined, signal: NodeJS.Signals, proc?: ChildProcess): void {
   if (pid && pid > 0) {
     try {
       terminateTree(pid, signal);

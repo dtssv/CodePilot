@@ -1,9 +1,10 @@
+// biome-ignore-all lint/suspicious/noControlCharactersInRegex: matching ANSI/control bytes is the purpose
 // Composer history browse keyflow: Esc opens the queryless browser, arrows
 // navigate, Enter refills (undoably), Esc-cancel restores the draft.
 import { EventEmitter } from "node:events";
 import { render } from "ink";
 import React from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { InputBox } from "../src/ui/InputBox.js";
 import { writeFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -34,13 +35,17 @@ function harness(el: React.ReactElement) {
       return queue.length > 0 ? queue.shift() : null;
     },
   });
-  const app = render(el, { stdout: out as never, stdin: input as never, debug: true, patchConsole: false });
+  const app = render(el, {
+    stdout: out as never,
+    stdin: input as never,
+    debug: true,
+    patchConsole: false,
+  });
   // Ink 5 listens to raw stdin data and parses keypresses itself.
   const press = (str: string) => {
     queue.push(str);
     input.emit("readable");
   };
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping ANSI escapes requires matching the escape character
   const frame = () => (out.frames.at(-1) ?? "").replace(/\u001b\[[0-9;]*m/g, "");
   return { app, press, frame };
 }
@@ -48,11 +53,7 @@ function harness(el: React.ReactElement) {
 function seedHistory(): string {
   const dir = mkdtempSync(join(tmpdir(), "cp-hist-"));
   const path = join(dir, "history.jsonl");
-  writeFileSync(
-    path,
-    [1, 2].map((i) => JSON.stringify({ text: `prompt number ${i}`, cwd: "/w", at: i })).join("\n") + "\n",
-    "utf-8",
-  );
+  writeFileSync(path, `${[1, 2].map((i) => JSON.stringify({ text: `prompt number ${i}`, cwd: "/w", at: i })).join("\n")}\n`, "utf-8");
   return path;
 }
 
@@ -90,9 +91,9 @@ describe("InputBox history browse", () => {
   it.skipIf(!!process.env.CI)("esc-cancel restores the draft typed before browsing", async () => {
     const hist = seedHistory();
     const values: string[] = [];
-    let current = "";
+    let _current = "";
     const onChange = (v: string) => {
-      current = v;
+      _current = v;
       values.push(v);
     };
     // Start with a draft already in the composer.

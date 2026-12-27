@@ -21,7 +21,7 @@ import type { TurnProgressState } from "@codepilot/agentloop/agent-run/executeTu
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import type { Event } from "../src/types.js";
 
 function progress(overrides: Partial<TurnProgressState> = {}): TurnProgressState {
@@ -80,26 +80,45 @@ function outcome(overrides: Partial<StepOutcomeSummary> = {}): StepOutcomeSummar
 describe("step policies", () => {
   it("planStall: empty/below/at threshold and persistent state", () => {
     const p = progress();
-    expect(planStallPolicy.beforeSend?.(policyCtx(p))).toEqual([]);
+    expect(windDownPolicy.beforeSend?.(policyCtx(p))).toEqual([]);
     p.planProgressSig = "2:1";
     p.turnsSincePlanProgress = 2;
-    expect(planStallPolicy.beforeSend?.(policyCtx(p))).toEqual([]);
+    expect(windDownPolicy.beforeSend?.(policyCtx(p))).toEqual([]);
     p.turnsSincePlanProgress = 3;
-    expect(planStallPolicy.beforeSend?.(policyCtx(p))).toHaveLength(1);
+    expect(windDownPolicy.beforeSend?.(policyCtx(p))).toEqual([
+      {
+        kind: "notice",
+        text: expect.stringContaining("<plan_stall>"),
+        budgetWarning: false,
+      },
+    ]);
     p.planStalled = true;
     p.turnsSincePlanProgress = 0;
-    expect(planStallPolicy.beforeSend?.(policyCtx(p))).toHaveLength(1);
+    expect(windDownPolicy.beforeSend?.(policyCtx(p))).toEqual([
+      {
+        kind: "notice",
+        text: expect.stringContaining("<plan_stall>"),
+        budgetWarning: false,
+      },
+    ]);
   });
 
   it("planStall afterStep counts unchanged plans and resets on plan advance", () => {
-    const p = progress({ planProgressSig: "2:1", turnsSincePlanProgress: 1, planStalled: true });
+    const p = progress({
+      planProgressSig: "2:1",
+      turnsSincePlanProgress: 1,
+      planStalled: true,
+    });
     planStallPolicy.afterStep?.(policyCtx(p), outcome({ planSigBefore: "2:1", planProgressSig: "2:1" }));
     expect(p.turnsSincePlanProgress).toBe(2);
-    planStallPolicy.afterStep?.(policyCtx(p), outcome({
-      planSigBefore: "2:1",
-      planProgressSig: "2:2",
-      planChanged: true,
-    }));
+    planStallPolicy.afterStep?.(
+      policyCtx(p),
+      outcome({
+        planSigBefore: "2:1",
+        planProgressSig: "2:2",
+        planChanged: true,
+      }),
+    );
     expect(p.planProgressSig).toBe("2:2");
     expect(p.turnsSincePlanProgress).toBe(0);
     expect(p.planStalled).toBe(false);
@@ -190,13 +209,28 @@ describe("step policy ablation", () => {
         description: "echo",
         inputSchema: z.object({ x: z.string() }),
         permission: "read",
-        async execute() { return { content: "echoed" }; },
+        async execute() {
+          return { content: "echoed" };
+        },
       });
       const provider = new MockProvider();
-      provider.responses = Array.from({ length: 4 }, (_, i) => [
-        { kind: "tool_call", messageId: `m${i}`, toolCall: { type: "tool_use", id: `t${i}`, name: "echo", input: { x: `${i}` } } },
-        { kind: "done", finishReason: "stop" },
-      ] as StreamEvent[]);
+      provider.responses = Array.from(
+        { length: 4 },
+        (_, i) =>
+          [
+            {
+              kind: "tool_call",
+              messageId: `m${i}`,
+              toolCall: {
+                type: "tool_use",
+                id: `t${i}`,
+                name: "echo",
+                input: { x: `${i}` },
+              },
+            },
+            { kind: "done", finishReason: "stop" },
+          ] as StreamEvent[],
+      );
       const seen: Event[] = [];
       const deps: AgentDeps = {
         provider,
@@ -216,7 +250,9 @@ describe("step policy ablation", () => {
           },
         } as AgentDeps["config"],
         cwd: dir,
-        onEvent: async (e) => { seen.push(e); },
+        onEvent: async (e) => {
+          seen.push(e);
+        },
       };
       const result = await runAgent({ history: [], userText: "go" }, deps, policies ? { policies } : undefined);
       rmSync(dir, { recursive: true, force: true });
@@ -225,8 +261,7 @@ describe("step policy ablation", () => {
 
     const baseline = await run();
     const ablated = await run(defaultStepPolicies.filter((p) => p.name !== "noProgress"));
-    const notices = (events: Event[]) => events.filter((e) =>
-      e.type === "policy_verdict" && e.policy === "windDown" && e.verdict === "notice");
+    const notices = (events: Event[]) => events.filter((e) => e.type === "policy_verdict" && e.policy === "windDown" && e.verdict === "notice");
     expect(notices(baseline.seen).length).toBeGreaterThan(0);
     expect(notices(ablated.seen)).toHaveLength(0);
     expect(ablated.result.events.map((e) => e.type)).toEqual(baseline.result.events.map((e) => e.type));

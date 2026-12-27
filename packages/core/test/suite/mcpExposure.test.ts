@@ -14,13 +14,24 @@ function writeFixtureServer(cwd: string): string {
   const table = JSON.stringify([
     {
       match: { method: "initialize" },
-      result: { protocolVersion: "2024-11-05", serverInfo: { name: "fx", version: "0" }, capabilities: {} },
+      result: {
+        protocolVersion: "2024-11-05",
+        serverInfo: { name: "fx", version: "0" },
+        capabilities: {},
+      },
     },
     {
       match: { method: "tools/list" },
       result: {
         tools: [
-          { name: "echo", description: "echo input", inputSchema: { type: "object", properties: { x: { type: "string" } } } },
+          {
+            name: "echo",
+            description: "echo input",
+            inputSchema: {
+              type: "object",
+              properties: { x: { type: "string" } },
+            },
+          },
         ],
       },
     },

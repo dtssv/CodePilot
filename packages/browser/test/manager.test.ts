@@ -1,13 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { BrowserSessionManager } from "../src/manager.js";
-import type {
-  BrowserActionResult,
-  BrowserBackend,
-  BrowserCapabilities,
-  BrowserImage,
-  BrowserSnapshot,
-  BrowserTabState,
-} from "../src/types.js";
+import type { BrowserActionResult, BrowserBackend, BrowserCapabilities, BrowserImage, BrowserSnapshot, BrowserTabState } from "../src/types.js";
 
 /** In-memory backend double: navigation bumps the generation the way a real
  * renderer does, letting the manager's ref/generation semantics be tested
@@ -19,7 +12,14 @@ class FakeBackend implements BrowserBackend {
   private counter = 0;
 
   capabilities(): BrowserCapabilities {
-    return { network: false, console: false, upload: false, download: false, multiFrame: false, trace: false };
+    return {
+      network: false,
+      console: false,
+      upload: false,
+      download: false,
+      multiFrame: false,
+      trace: false,
+    };
   }
 
   async openTab(input: { url?: string }): Promise<BrowserTabState> {
@@ -39,16 +39,20 @@ class FakeBackend implements BrowserBackend {
     return { tabId, url, title: "", generation };
   }
 
-  async snapshot(tabId: string, opts: { maxNodes: number }): Promise<BrowserSnapshot> {
+  async snapshot(tabId: string, _opts: { maxNodes: number }): Promise<BrowserSnapshot> {
     return { tabId, generation: this.gens.get(tabId) ?? 1, nodes: [] };
   }
 
-  async screenshot(tabId: string): Promise<BrowserImage> {
+  async screenshot(_tabId: string): Promise<BrowserImage> {
     return { bytes: new Uint8Array(4), width: 1, height: 1 };
   }
 
   private result(tabId: string): BrowserActionResult {
-    return { tabId, generation: this.gens.get(tabId) ?? 1, url: "http://fixture/" };
+    return {
+      tabId,
+      generation: this.gens.get(tabId) ?? 1,
+      url: "http://fixture/",
+    };
   }
 
   async click(tabId: string): Promise<BrowserActionResult> {
@@ -94,9 +98,7 @@ describe("BrowserSessionManager", () => {
   test("snapshot allocates refs resolvable for a following action", async () => {
     const manager = makeManager(new FakeBackend());
     const tab = await manager.openTab({});
-    await manager.noteSnapshotRefs(tab.tabId, tab.generation, [
-      { role: "button", name: "sign in", tag: "button", backendKey: "k1" },
-    ]);
+    await manager.noteSnapshotRefs(tab.tabId, tab.generation, [{ role: "button", name: "sign in", tag: "button", backendKey: "k1" }]);
     const result = await manager.click(tab.tabId, "e1");
     expect(result).toMatchObject({ tabId: tab.tabId });
     await manager.close();
@@ -105,9 +107,7 @@ describe("BrowserSessionManager", () => {
   test("rejects a ref after navigation bumped the generation", async () => {
     const manager = makeManager(new FakeBackend());
     const tab = await manager.openTab({});
-    await manager.noteSnapshotRefs(tab.tabId, tab.generation, [
-      { role: "button", name: "sign in", tag: "button", backendKey: "k1" },
-    ]);
+    await manager.noteSnapshotRefs(tab.tabId, tab.generation, [{ role: "button", name: "sign in", tag: "button", backendKey: "k1" }]);
     await manager.navigate(tab.tabId, "http://fixture/next");
     await expect(manager.click(tab.tabId, "e1")).rejects.toMatchObject({
       code: "stale_ref",

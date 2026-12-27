@@ -10,8 +10,8 @@ export function contentHasRuntimeContext(content: unknown): boolean {
     (p) =>
       p &&
       typeof p === "object" &&
-      (p as { type?: string; text?: string }).type === "text" &&
-      typeof (p as { text?: string }).text === "string" &&
+      (p as { type?: string | undefined; text?: string | undefined }).type === "text" &&
+      typeof (p as { text?: string | undefined }).text === "string" &&
       (p as { text: string }).text.includes("<runtime_context>"),
   );
 }

@@ -10,7 +10,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { projectsStateRoot } from "@codepilot/paths/projectState.js";
+import { projectsStateRoot } from "@codepilot/platform/projectState.js";
 import { killBashProcessTree } from "./bashKillTree.js";
 
 export interface BashProcessRecord {
@@ -19,7 +19,7 @@ export interface BashProcessRecord {
   /** ISO time recorded immediately after spawn. */
   startedAt: string;
   /** Job metadata path, when this child is a background job. */
-  metaPath?: string;
+  metaPath?: string | undefined;
 }
 
 interface LedgerFile {
@@ -50,9 +50,7 @@ function readLedger(): BashProcessRecord[] {
   try {
     const raw = JSON.parse(readFileSync(ledgerPath(), "utf8")) as LedgerFile;
     if (!Array.isArray(raw.processes)) return [];
-    return raw.processes.filter(
-      (row) => row && typeof row.pid === "number" && typeof row.ownerPid === "number" && typeof row.startedAt === "string",
-    );
+    return raw.processes.filter((row) => row && typeof row.pid === "number" && typeof row.ownerPid === "number" && typeof row.startedAt === "string");
   } catch {
     return [];
   }
@@ -211,7 +209,10 @@ function processIdentities(pids: number[]): Map<number, ProcessIdentity> {
         for (const line of out.split(/\r?\n/)) {
           const match = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)$/);
           if (!match) continue;
-          found.set(Number(match[1]), { startedMs: Number(match[2]), parentPid: Number(match[3]) });
+          found.set(Number(match[1]), {
+            startedMs: Number(match[2]),
+            parentPid: Number(match[3]),
+          });
         }
       } catch {
         /* identity probe failed — caller refuses to kill */
@@ -230,7 +231,10 @@ function sameSpawn(recordedAt: string, startedMs: number | undefined): boolean {
 function markJobKilled(metaPath: string | undefined): void {
   if (!metaPath || !existsSync(metaPath)) return;
   try {
-    const meta = JSON.parse(readFileSync(metaPath, "utf8")) as { status?: string; finishedAt?: string };
+    const meta = JSON.parse(readFileSync(metaPath, "utf8")) as {
+      status?: string | undefined;
+      finishedAt?: string | undefined;
+    };
     if (meta.status !== "running" && meta.status !== "unknown") return;
     meta.status = "killed";
     meta.finishedAt = new Date().toISOString();
@@ -262,12 +266,17 @@ function runningJobRecords(): BashProcessRecord[] {
       const metaPath = join(dir, file);
       try {
         const meta = JSON.parse(readFileSync(metaPath, "utf8")) as {
-          status?: string;
-          pid?: number;
-          startedAt?: string;
+          status?: string | undefined;
+          pid?: number | undefined;
+          startedAt?: string | undefined;
         };
         if (meta.status !== "running" || typeof meta.pid !== "number" || typeof meta.startedAt !== "string") continue;
-        found.push({ pid: meta.pid, ownerPid: 0, startedAt: meta.startedAt, metaPath });
+        found.push({
+          pid: meta.pid,
+          ownerPid: 0,
+          startedAt: meta.startedAt,
+          metaPath,
+        });
       } catch {
         /* skip unreadable metadata */
       }
@@ -286,7 +295,10 @@ export async function reapOrphanedBashProcesses(): Promise<number> {
   for (const row of [...readLedger(), ...runningJobRecords()]) {
     if (!candidates.has(row.pid)) candidates.set(row.pid, row);
     else if (row.metaPath && !candidates.get(row.pid)?.metaPath) {
-      candidates.set(row.pid, { ...candidates.get(row.pid)!, metaPath: row.metaPath });
+      candidates.set(row.pid, {
+        ...candidates.get(row.pid)!,
+        metaPath: row.metaPath,
+      });
     }
   }
 

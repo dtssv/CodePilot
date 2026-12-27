@@ -1,7 +1,6 @@
 // Browser protocol client, driven against a fake WebSocket that plays the
 // server side. Exercises the real `Peer` from @codepilot/protocol/rpc.
 
-
 import type { Event } from "@codepilot/core";
 import { RpcError } from "@codepilot/protocol/rpc";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,7 +22,7 @@ type Handler = (ev: unknown) => void;
 class FakeWebSocket {
   static OPEN = 1;
   static instances: FakeWebSocket[] = [];
- /** Set to make the next socket fail its handshake. */
+  /** Set to make the next socket fail its handshake. */
   static failNext = false;
 
   readyState = 0;
@@ -43,7 +42,7 @@ class FakeWebSocket {
     }
   }
 
- /** Drive a socket created with `failNext` through its failed handshake. */
+  /** Drive a socket created with `failNext` through its failed handshake. */
   failHandshake(): void {
     this.fire("error", {});
     this.fire("close", {});
@@ -65,22 +64,27 @@ class FakeWebSocket {
     this.fire("close", {});
   }
 
- /** Server → client. */
+  /** Server → client. */
   deliver(msg: unknown): void {
     this.fire("message", { data: JSON.stringify(msg) });
   }
- /** A frame that is not text — the protocol never uses these. */
+  /** A frame that is not text — the protocol never uses these. */
   deliverBinary(): void {
     this.fire("message", { data: new Uint8Array([1, 2, 3]) });
   }
- /** The requests the client has sent, parsed. */
-  requests(): Array<{ id?: number; method?: string; params?: any; result?: any }> {
+  /** The requests the client has sent, parsed. */
+  requests(): Array<{
+    id?: number;
+    method?: string;
+    params?: any;
+    result?: any;
+  }> {
     return this.sent.map((s) => JSON.parse(s));
   }
   lastRequest(method: string): { id?: number; params?: any } | undefined {
     return [...this.requests()].reverse().find((m) => m.method === method);
   }
- /** Reply to the client's request for `method` with `result`. */
+  /** Reply to the client's request for `method` with `result`. */
   reply(method: string, result: unknown): void {
     const req = this.lastRequest(method);
     if (!req) throw new Error(`client never called ${method}`);
@@ -130,11 +134,18 @@ const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 async function connected() {
   const harness = callbacks();
   const client = new CodepilotClient(harness.cb);
-  const connecting = client.connect({ url: "ws://127.0.0.1:1/rpc", token: "t", cwd: "/repo" });
+  const connecting = client.connect({
+    url: "ws://127.0.0.1:1/rpc",
+    token: "t",
+    cwd: "/repo",
+  });
   await tick();
   const socket = FakeWebSocket.instances.at(-1)!;
   await tick();
-  socket.reply("initialize", { protocolVersion: 1, capabilities: CAPABILITIES });
+  socket.reply("initialize", {
+    protocolVersion: 1,
+    capabilities: CAPABILITIES,
+  });
   const init = await connecting;
   return { client, socket, harness, init };
 }
@@ -160,7 +171,9 @@ describe("parseServeUrl", () => {
   });
 
   it("passes a bare URL through and tolerates junk", () => {
-    expect(parseServeUrl(" ws://host:1/rpc ")).toEqual({ url: "ws://host:1/rpc" });
+    expect(parseServeUrl(" ws://host:1/rpc ")).toEqual({
+      url: "ws://host:1/rpc",
+    });
     expect(parseServeUrl("not a url")).toEqual({ url: "not a url" });
   });
 });
@@ -174,15 +187,11 @@ describe("buildUrl", () => {
 
 describe("describeError", () => {
   it("explains SessionNotFound, which is the common post-restart failure", () => {
-    expect(describeError(new RpcError(-32000, "session not found: s1"))).toMatch(
-      /may have restarted/,
-    );
+    expect(describeError(new RpcError(-32000, "session not found: s1"))).toMatch(/may have restarted/);
   });
 
   it("rewrites server-busy so a switch does not surface the raw in-flight cap", () => {
-    expect(describeError(new RpcError(-32005, "server busy: too many in-flight requests"))).toMatch(
-      /busy/i,
-    );
+    expect(describeError(new RpcError(-32005, "server busy: too many in-flight requests"))).toMatch(/busy/i);
   });
 
   it("passes other messages through", () => {
@@ -234,7 +243,10 @@ describe("CodepilotClient", () => {
     FakeWebSocket.failNext = true;
     const harness = callbacks();
     const client = new CodepilotClient(harness.cb);
-    const attempt = client.connect({ url: "ws://127.0.0.1:1/rpc", cwd: "/repo" });
+    const attempt = client.connect({
+      url: "ws://127.0.0.1:1/rpc",
+      cwd: "/repo",
+    });
     await tick();
     FakeWebSocket.instances.at(-1)!.failHandshake();
     await expect(attempt).rejects.toThrow(/token matches|origin is allowed/);
@@ -248,12 +260,61 @@ describe("CodepilotClient", () => {
       method: "event",
       params: {
         sessionId: "s1",
-        event: { type: "message_delta", messageId: "m1", delta: { type: "text", text: "hi" } },
+        event: {
+          type: "message_delta",
+          messageId: "m1",
+          delta: { type: "text", text: "hi" },
+        },
       },
     });
     await tick();
     expect(harness.events).toHaveLength(1);
     expect(harness.events[0]).toMatchObject({ sessionId: "s1" });
+  });
+
+  it("rejects an invalid response instead of passing it to callers", async () => {
+    const { client, socket } = await connected();
+    const pending = client.newSession({ cwd: "/repo" });
+    await tick();
+    socket.reply("session/new", { sessionId: "s1" });
+    await expect(pending).rejects.toMatchObject({
+      code: -32603,
+      message: expect.stringContaining("invalid result for session/new"),
+    });
+  });
+
+  it("drops invalid events while still delivering valid ones", async () => {
+    const { socket, harness } = await connected();
+    socket.deliver({
+      jsonrpc: "2.0",
+      method: "event",
+      params: {
+        sessionId: "s1",
+        event: { type: "status" },
+      },
+    });
+    socket.deliver({
+      jsonrpc: "2.0",
+      method: "event",
+      params: {
+        sessionId: "s1",
+        event: { type: "not_a_real_event" },
+      },
+    });
+    socket.deliver({
+      jsonrpc: "2.0",
+      method: "event",
+      params: {
+        sessionId: "s1",
+        event: { type: "status", status: "running" },
+      },
+    });
+    await tick();
+    expect(harness.events).toHaveLength(1);
+    expect(harness.events[0]).toMatchObject({
+      sessionId: "s1",
+      event: { type: "status", status: "running" },
+    });
   });
 
   it("surfaces a permission request and answers the reverse request immediately", async () => {
@@ -276,7 +337,12 @@ describe("CodepilotClient", () => {
           enforcement: "full",
           missing: [],
           network: { mode: "proxy", allowCount: 1, enforcement: "enforced" },
-          filesystem: { strictReadModel: false, writableRootCount: 1, readableRootCount: 0, protectedSubpathCount: 0 },
+          filesystem: {
+            strictReadModel: false,
+            writableRootCount: 1,
+            readableRootCount: 0,
+            protectedSubpathCount: 0,
+          },
           classifierActive: false,
           ignoringPersistedAllows: false,
           summary: ["Permission mode: auto-edit.", "Sandbox: workspace-write."],
@@ -295,8 +361,8 @@ describe("CodepilotClient", () => {
         summary: ["Permission mode: auto-edit.", "Sandbox: workspace-write."],
       },
     });
- // The dialog decides later; the reverse request itself is acknowledged now
- // so the server is not left waiting on the transport.
+    // The dialog decides later; the reverse request itself is acknowledged now
+    // so the server is not left waiting on the transport.
     const ack = socket.requests().find((m) => m.id === 99);
     expect(ack).toMatchObject({ result: {} });
 
@@ -358,7 +424,9 @@ describe("CodepilotClient", () => {
     });
     await tick();
     expect(harness.questions[0]?.questions[0]?.id).toBe("confirm");
-    expect(socket.requests().find((m) => m.id === 77)).toMatchObject({ result: {} });
+    expect(socket.requests().find((m) => m.id === 77)).toMatchObject({
+      result: {},
+    });
   });
 
   it("notifies onClose when the socket drops", async () => {
@@ -380,12 +448,14 @@ describe("CodepilotClient", () => {
 
     const newSession = client.newSession({ cwd: "/repo", agentMode: "plan" });
     await tick();
-    socket.reply("session/new", { sessionId: "s1" });
+    socket.reply("session/new", { sessionId: "s1", instanceId: "i1", currentSeq: 0 });
     expect(await newSession).toBe("s1");
 
     const list = client.listSessions();
     await tick();
-    socket.reply("session/list", { sessions: [{ id: "s1", title: "t", updatedAt: 1, cwd: "/repo" }] });
+    socket.reply("session/list", {
+      sessions: [{ id: "s1", title: "t", updatedAt: 1, cwd: "/repo", messageCount: 0 }],
+    });
     expect(await list).toHaveLength(1);
 
     const resume = client.resumeSession("s1");
@@ -433,10 +503,12 @@ describe("CodepilotClient", () => {
 // --- Transport ------------------------------------------------------------
 
 describe("automatic reconnect", () => {
- /** Open a client under fake timers and complete the initialize handshake. */
+  /** Open a client under fake timers and complete the initialize handshake. */
   async function connectFake(
     cb: ConstructorParameters<typeof CodepilotClient>[0],
-    extra: { rediscover?: () => Promise<{ url: string; token?: string } | null> } = {},
+    extra: {
+      rediscover?: () => Promise<{ url: string; token?: string } | null>;
+    } = {},
   ) {
     const client = new CodepilotClient(cb);
     const connecting = client.connect({
@@ -448,7 +520,10 @@ describe("automatic reconnect", () => {
     await vi.advanceTimersByTimeAsync(0);
     const socket = FakeWebSocket.instances.at(-1)!;
     await vi.advanceTimersByTimeAsync(0);
-    socket.reply("initialize", { protocolVersion: 1, capabilities: CAPABILITIES });
+    socket.reply("initialize", {
+      protocolVersion: 1,
+      capabilities: CAPABILITIES,
+    });
     await connecting;
     await vi.advanceTimersByTimeAsync(0);
     return { client, socket };
@@ -466,13 +541,13 @@ describe("automatic reconnect", () => {
         onReconnected: () => void reconnected.push(1),
       });
 
- // Drop the transport without a manual disconnect.
+      // Drop the transport without a manual disconnect.
       first.close();
       expect(attempts).toEqual([1]);
 
- // The drop schedules a 1s reconnect; `connect` first awaits the old
- // transport teardown (microtasks) before dialing, so run microtasks
- // until the replacement socket actually exists.
+      // The drop schedules a 1s reconnect; `connect` first awaits the old
+      // transport teardown (microtasks) before dialing, so run microtasks
+      // until the replacement socket actually exists.
       let second: FakeWebSocket | undefined;
       for (let elapsed = 0; elapsed < 5000 && !second; elapsed += 50) {
         await vi.advanceTimersByTimeAsync(50);
@@ -481,7 +556,10 @@ describe("automatic reconnect", () => {
       }
       expect(second).toBeDefined();
       for (let i = 0; i < 100 && second!.sent.length === 0; i++) await vi.advanceTimersByTimeAsync(1);
-      second!.reply("initialize", { protocolVersion: 1, capabilities: CAPABILITIES });
+      second!.reply("initialize", {
+        protocolVersion: 1,
+        capabilities: CAPABILITIES,
+      });
       await vi.advanceTimersByTimeAsync(0);
       await vi.advanceTimersByTimeAsync(0);
       expect(reconnected).toEqual([1]);
@@ -552,15 +630,15 @@ describe("automatic reconnect", () => {
 
       first.close();
       FakeWebSocket.failNext = true;
- // First retry: the socket is created, then fails its handshake, which
- // starts the next backoff (attempt 2 at 2s).
+      // First retry: the socket is created, then fails its handshake, which
+      // starts the next backoff (attempt 2 at 2s).
       await vi.advanceTimersByTimeAsync(1000);
       expect(FakeWebSocket.instances).toHaveLength(2);
       const second = FakeWebSocket.instances.at(-1)!;
       second.failHandshake();
       await vi.advanceTimersByTimeAsync(0);
       expect(attempts).toEqual([1, 2]);
- // After the 2s backoff a third socket is attempted.
+      // After the 2s backoff a third socket is attempted.
       await vi.advanceTimersByTimeAsync(2000);
       expect(FakeWebSocket.instances).toHaveLength(3);
       await client.disconnect();
@@ -578,12 +656,12 @@ describe("BrowserWebSocketTransport", () => {
     socket.deliver({ a: 1 });
     expect(await transport.readLine()).toBe('{"a":1}');
 
- // A pending read is resolved by the next frame.
+    // A pending read is resolved by the next frame.
     const pending = transport.readLine();
     socket.deliver({ b: 2 });
     expect(await pending).toBe('{"b":2}');
 
- // Buffered lines are delivered before EOF.
+    // Buffered lines are delivered before EOF.
     socket.deliver({ c: 3 });
     socket.close();
     expect(await transport.readLine()).toBe('{"c":3}');
@@ -605,7 +683,7 @@ describe("BrowserWebSocketTransport", () => {
     const pending = transport.readLine();
     socket.deliverBinary();
     socket.deliver({ ok: true });
- // The binary frame is skipped, so the first line read is the JSON one.
+    // The binary frame is skipped, so the first line read is the JSON one.
     expect(await pending).toBe('{"ok":true}');
   });
 });

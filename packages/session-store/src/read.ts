@@ -12,6 +12,8 @@ import { appendFile, readFile, truncate } from "node:fs/promises";
 import type { Event } from "@codepilot/contracts/events.js";
 import type { ForkOrigin } from "@codepilot/contracts/session.js";
 import { assembleForkChain, parseSessionLines, type AssembledChain, type ChainLink } from "./forkMerge.js";
+import { persistMigratedSessionFile } from "./migrateFile.js";
+import { migrateSessionEvents, SESSION_FORMAT_VERSION } from "./migrate.js";
 import { leafSidecarPath, sessionPath } from "./paths.js";
 import { readColdSessionText, thawSession } from "./compression.js";
 import { buildBranchPath } from "./treePath.js";
@@ -20,9 +22,9 @@ import type { StoreReadHost } from "./hostTypes.js";
 
 type SessionDiskImage = {
   events: Event[];
-  forkedFrom?: ForkOrigin;
+  forkedFrom?: ForkOrigin | undefined;
   inheritedCount: number;
-  leafNodeId?: string;
+  leafNodeId?: string | undefined;
   /** Lines that were not parseable JSON objects with a string `type` —
    * corruption evidence beyond the torn tail. Surfacing the count (rather
    * than silently dropping) makes projection integrity auditable. */
@@ -51,8 +53,9 @@ async function readLeafSidecar(id: string): Promise<string> {
  * file. The walk stops at the first missing ancestor or non-forking header;
  * cycles and depth are capped by the seen set. */
 async function readChainLinks(id: string, ownText?: string): Promise<ChainLink[]> {
-  const ownParsed = parseSessionLines(ownText ?? (await readLiveOrColdText(id)) ?? "");
-  const links: ChainLink[] = [{ id, parsed: ownParsed, leaf: await readLeafSidecar(id) }];
+  const ownRaw = ownText ?? (await readLiveOrColdText(id)) ?? "";
+  const ownParsed = parseSessionLines(ownRaw);
+  const links: ChainLink[] = [{ id, rawText: ownRaw, parsed: ownParsed, leaf: await readLeafSidecar(id) }];
   const seen = new Set<string>([id]);
   let origin = ownParsed.forkOrigin;
   while (origin && !seen.has(origin.sessionId) && seen.size <= 32) {
@@ -62,6 +65,7 @@ async function readChainLinks(id: string, ownText?: string): Promise<ChainLink[]
     const parsed = parseSessionLines(text);
     links.unshift({
       id: origin.sessionId,
+      rawText: text,
       parsed,
       leaf: await readLeafSidecar(origin.sessionId),
     });
@@ -104,7 +108,7 @@ async function repairTornTail(host: StoreReadHost, path: string, text: string): 
   // single torn line with no prior complete record → truncate to empty.
   const keep = lastNl >= 0 ? lastNl + 1 : 0;
   await truncate(path, keep);
-  host.tornTailRepairs += 1;
+  host.setTornTailRepairs(host.tornTailRepairs + 1);
 }
 
 function imageFromAssembly(assembled: AssembledChain, events: Event[]): SessionDiskImage {
@@ -118,10 +122,7 @@ function imageFromAssembly(assembled: AssembledChain, events: Event[]): SessionD
   };
 }
 
-export async function readSessionDiskImage(
-  host: StoreReadHost,
-  projectForkView: (events: Event[]) => Event[],
-): Promise<SessionDiskImage | null> {
+export async function readSessionDiskImage(host: StoreReadHost, projectForkView: (events: Event[]) => Event[]): Promise<SessionDiskImage | null> {
   try {
     const path = sessionPath(host.id);
     // Cold-storage: a session compressed by housekeeping has only a `.jsonl.br`.
@@ -149,6 +150,16 @@ export async function readSessionDiskImage(
     // `\n` boundary so appendFile doesn't concatenate onto a partial line.
     if (!host.readOnly) {
       await repairTornTail(host, path, text).catch(() => undefined);
+      // Parse the repaired file. The pre-repair text still contains the torn
+      // fragment, and treating that fragment as a mid-file gap would hide the
+      // leaf the repair just restored.
+      text = await readFile(path, "utf-8");
+      const own = parseSessionLines(text);
+      if (own.formatVersion < SESSION_FORMAT_VERSION) {
+        const migratedOwn = migrateSessionEvents(own.events, own.formatVersion, SESSION_FORMAT_VERSION).events;
+        await persistMigratedSessionFile(path, own.formatVersion, migratedOwn, own.forkOrigin);
+        text = await readFile(path, "utf-8");
+      }
     }
     const links = await readChainLinks(host.id, text);
     const assembled = assembleForkChain(links, projectForkView);

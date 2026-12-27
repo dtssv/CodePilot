@@ -22,7 +22,11 @@ function fakeWebview(id: number): WebviewLike & { fire(type: string, detail?: un
 }
 
 function fakeBridge(): CdpBridge {
-  return { attach: async () => true, command: async () => ({}), onEvent: () => {} };
+  return {
+    attach: async () => true,
+    command: async () => ({}),
+    onEvent: () => {},
+  };
 }
 
 describe("host executor download capture wiring", () => {
@@ -35,7 +39,10 @@ describe("host executor download capture wiring", () => {
       webviewFactory: () => view,
       cdpBridge: fakeBridge(),
       downloadBridge: {
-        configure: async (dir) => { configured.push(dir); return true; },
+        configure: async (dir) => {
+          configured.push(dir);
+          return true;
+        },
         onEvent: () => {},
       },
     };
@@ -54,7 +61,9 @@ describe("host executor download capture wiring", () => {
       cdpBridge: fakeBridge(),
       downloadBridge: {
         configure: async () => true,
-        onEvent: (h) => { downloadHandler = h; },
+        onEvent: (h) => {
+          downloadHandler = h;
+        },
       },
     };
     const host = createBrowserHost(deps);
@@ -63,7 +72,11 @@ describe("host executor download capture wiring", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(downloadHandler).toBeDefined();
 
-    downloadHandler!(42, { filename: "report.csv", path: "/tmp/cp-dl/ab12-report.csv", sizeBytes: 123 });
+    downloadHandler!(42, {
+      filename: "report.csv",
+      path: "/tmp/cp-dl/ab12-report.csv",
+      sizeBytes: 123,
+    });
     const dl = events.filter((e) => (e as { kind?: string }).kind === "download");
     expect(dl.length).toBe(1);
     expect((dl[0] as { tabId: string }).tabId).toBe("t1");
@@ -80,7 +93,9 @@ describe("host executor download capture wiring", () => {
       cdpBridge: fakeBridge(),
       downloadBridge: {
         configure: async () => true,
-        onEvent: (h) => { downloadHandler = h; },
+        onEvent: (h) => {
+          downloadHandler = h;
+        },
       },
     };
     const host = createBrowserHost(deps);
@@ -95,7 +110,10 @@ describe("host executor download capture wiring", () => {
   test("configureDownloads without a bridge fails honestly", async () => {
     const events: unknown[] = [];
     const view = fakeWebview(42);
-    const host = createBrowserHost({ pushEvent: (e) => events.push(e), webviewFactory: () => view });
+    const host = createBrowserHost({
+      pushEvent: (e) => events.push(e),
+      webviewFactory: () => view,
+    });
     await expect(host.execute({ kind: "configureDownloads", dir: "/tmp/x" })).rejects.toThrow(/unsupported|bridge/i);
   });
 });
@@ -112,8 +130,13 @@ describe("host executor download byte serving", () => {
         readFileBytes: async (path: string) => (path === "/dl/a.bin" ? Buffer.from("payload").toString("base64") : null),
       } as never,
     });
-    const result = await host.execute({ kind: "readFileBytes", path: "/dl/a.bin" });
-    expect(result).toEqual({ bytesBase64: Buffer.from("payload").toString("base64") });
+    const result = await host.execute({
+      kind: "readFileBytes",
+      path: "/dl/a.bin",
+    });
+    expect(result).toEqual({
+      bytesBase64: Buffer.from("payload").toString("base64"),
+    });
   });
 
   test("readFileBytes reports absent files honestly without throwing", async () => {
@@ -127,13 +150,19 @@ describe("host executor download byte serving", () => {
         readFileBytes: async () => null,
       } as never,
     });
-    const result = await host.execute({ kind: "readFileBytes", path: "/dl/gone.bin" });
+    const result = await host.execute({
+      kind: "readFileBytes",
+      path: "/dl/gone.bin",
+    });
     expect(result).toEqual({ bytesBase64: null });
   });
 
   test("readFileBytes without a file bridge fails honestly", async () => {
     const events: unknown[] = [];
-    const host = createBrowserHost({ pushEvent: (e) => events.push(e), webviewFactory: () => fakeWebview(42) });
+    const host = createBrowserHost({
+      pushEvent: (e) => events.push(e),
+      webviewFactory: () => fakeWebview(42),
+    });
     await expect(host.execute({ kind: "readFileBytes", path: "/dl/a.bin" })).rejects.toThrow(/unsupported|bridge/i);
   });
 });

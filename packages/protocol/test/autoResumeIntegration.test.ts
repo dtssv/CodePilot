@@ -27,11 +27,7 @@ interface SeedEvent {
 
 function seedCrashedSession(id: string, events: SeedEvent[]): void {
   mkdirSync(SESSIONS_DIR, { recursive: true });
-  writeFileSync(
-    transcriptPath(id),
-    events.map((e) => JSON.stringify(e)).join("\n") + "\n",
-    "utf-8",
-  );
+  writeFileSync(transcriptPath(id), `${events.map((e) => JSON.stringify(e)).join("\n")}\n`, "utf-8");
 }
 
 function readPersisted(id: string): SeedEvent[] {
@@ -81,7 +77,12 @@ describe("boot auto-resume integration", () => {
 
     // A crashed run: user prompt, live-switched yolo posture, running claim.
     seedCrashedSession(id, [
-      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "go" }] },
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "go" }],
+      },
       { type: "permission_mode", mode: "yolo" },
       {
         type: "status",

@@ -18,7 +18,9 @@ describe("canonicalJson — hash-integrity invariants", () => {
   });
 
   test("nesting depth composes recursively", () => {
-    const out = canonicalJson({ outer: { inner: { deep: [3, { k2: 1, k1: 2 }] } } });
+    const out = canonicalJson({
+      outer: { inner: { deep: [3, { k2: 1, k1: 2 }] } },
+    });
     expect(out).toBe('{"outer":{"inner":{"deep":[3,{"k1":2,"k2":1}]}}}');
   });
 
@@ -41,7 +43,7 @@ describe("frontmatter — parsing edge semantics", () => {
     expect(stripQuotes('"double"')).toBe("double");
     expect(stripQuotes("'single'")).toBe("single");
     expect(stripQuotes("bare")).toBe("bare");
-    expect(stripQuotes('"mismatched\'')).toBe('"mismatched\'');
+    expect(stripQuotes("\"mismatched'")).toBe("\"mismatched'");
   });
 
   test("parseFlowList parses bracketed comma lists, null otherwise", () => {
@@ -51,7 +53,10 @@ describe("frontmatter — parsing edge semantics", () => {
   });
 
   test("matchKeyLine matches 'key: value' and captures both sides", () => {
-    expect(matchKeyLine("description: some text")).toEqual({ key: "description", value: "some text" });
+    expect(matchKeyLine("description: some text")).toEqual({
+      key: "description",
+      value: "some text",
+    });
     expect(matchKeyLine("- not a key line")).toBeNull();
   });
 });

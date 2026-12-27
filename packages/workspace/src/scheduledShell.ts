@@ -13,35 +13,20 @@ import { shellTaskDefinitionApproved, type ScheduledTask } from "@codepilot/work
 
 export interface ScheduledShellRunResult {
   ok: boolean;
-  error?: string;
-  output?: string;
-  sandboxed?: boolean;
-  sandboxBackend?: SandboxBackend;
+  error?: string | undefined;
+  output?: string | undefined;
+  sandboxed?: boolean | undefined;
+  sandboxBackend?: SandboxBackend | undefined;
 }
 
 export interface ScheduledShellRunOptions {
-  timeoutMs?: number;
-  sandbox?: ResolvedSandbox;
-  backend?: SandboxBackend;
+  timeoutMs?: number | undefined;
+  sandbox?: ResolvedSandbox | undefined;
+  backend?: SandboxBackend | undefined;
 }
 
 function minimalSchedulerBaseEnv(): NodeJS.ProcessEnv {
-  const names = [
-    "PATH",
-    "HOME",
-    "USER",
-    "LOGNAME",
-    "SHELL",
-    "TMPDIR",
-    "TEMP",
-    "TMP",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "SYSTEMROOT",
-    "COMSPEC",
-    "PATHEXT",
-  ];
+  const names = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "LC_CTYPE", "SYSTEMROOT", "COMSPEC", "PATHEXT"];
   const out: NodeJS.ProcessEnv = {};
   for (const name of names) {
     if (process.env[name] !== undefined) out[name] = process.env[name];
@@ -60,16 +45,12 @@ export function schedulerShellEnv(): Record<string, string> {
  * as the bash tool, with a minimal non-secret environment. Approval is a MAC
  * over command+cwd, so editing the persisted task definition invalidates it
  * instead of silently running the new command. */
-export async function runScheduledShellCommand(
-  task: ScheduledTask,
-  opts: ScheduledShellRunOptions = {},
-): Promise<ScheduledShellRunResult> {
+export async function runScheduledShellCommand(task: ScheduledTask, opts: ScheduledShellRunOptions = {}): Promise<ScheduledShellRunResult> {
   if (!task.shellCommand) return { ok: false, error: "task has no shellCommand" };
   if (!(await shellTaskDefinitionApproved(task))) {
     return {
       ok: false,
-      error:
-        "shell task definition is not approved (missing approval or command/cwd changed); recreate or edit it through an approved schedule flow",
+      error: "shell task definition is not approved (missing approval or command/cwd changed); recreate or edit it through an approved schedule flow",
     };
   }
 

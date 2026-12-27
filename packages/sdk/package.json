@@ -23,9 +23,11 @@
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
+    "@codepilot/contracts": "workspace:*",
     "@codepilot/core": "workspace:*",
     "@codepilot/protocol": "workspace:*",
-    "ws": "^8.18.0"
+    "ws": "^8.18.0",
+    "@codepilot/sandbox": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

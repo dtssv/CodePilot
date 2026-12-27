@@ -5,7 +5,6 @@
 // syntax highlighting, line numbers, in-editor search (Ctrl/⌘-F) and theme
 // that follows the app's light/dark palette.
 
-
 import { css } from "@codemirror/lang-css";
 import { go } from "@codemirror/lang-go";
 import { html } from "@codemirror/lang-html";

@@ -8,23 +8,23 @@ import { fetchWithRetry } from "./retry.js";
 
 interface ImageGenRequest {
   prompt: string;
-  size?: string;
-  quality?: string;
-  style?: string;
-  background?: string;
+  size?: string | undefined;
+  quality?: string | undefined;
+  style?: string | undefined;
+  background?: string | undefined;
   /** Visible-watermark switch for endpoints that support it (seedream,
    * qwen-image and most OpenAI-images-compatible relays all take a top-level
    * boolean `watermark`). Seedream watermarks by DEFAULT, so callers pass
    * false explicitly rather than omitting the field. Strict endpoints
    * (OpenAI proper) reject unknown parameters — those are retried without
    * the field automatically, see {@link isUnknownWatermarkError}. */
-  watermark?: boolean;
+  watermark?: boolean | undefined;
   /** Base64 (no data-URL prefix) input images for image-to-image editing. */
-  images?: string[];
+  images?: string[] | undefined;
   /** Number of candidate images to generate in one call. Passed through to
    * the endpoint as `n`; cost scales linearly with the count. */
-  n?: number;
-  signal?: AbortSignal;
+  n?: number | undefined;
+  signal?: AbortSignal | undefined;
 }
 
 interface ImageGenResult {
@@ -44,19 +44,24 @@ function joinUrl(base: string, path: string): string {
 }
 
 function pickImages(json: unknown): ImageGenResult {
-  const data = (json as { data?: Array<{ b64_json?: string; url?: string }> })?.data;
+  const data = (
+    json as {
+      data?: Array<{ b64_json?: string | undefined; url?: string | undefined }> | undefined;
+    }
+  )?.data;
   const items = Array.isArray(data) ? data : [];
   const images = items
     .filter((item) => typeof item?.b64_json === "string" && item.b64_json.length > 0)
-    .map((item) => ({ base64: item.b64_json as string, mediaType: "image/png" }));
+    .map((item) => ({
+      base64: item.b64_json as string,
+      mediaType: "image/png",
+    }));
   if (images.length > 0) return { images };
   // Some gateways return a URL instead of inline base64. We don't fetch it
   // here — surface a clear error so the caller can report it. Inline base64
   // is the portable path (works for remote/web clients too).
   if (items[0]?.url) {
-    throw new Error(
-      "image endpoint returned a URL instead of inline base64; set response_format=b64_json or use a gateway that returns base64",
-    );
+    throw new Error("image endpoint returned a URL instead of inline base64; set response_format=b64_json or use a gateway that returns base64");
   }
   throw new Error("image endpoint returned no image data");
 }
@@ -70,18 +75,11 @@ function pickImages(json: unknown): ImageGenResult {
  * generation that takes tens of seconds.
  */
 function isUnknownWatermarkError(status: number, text: string): boolean {
-  return (
-    status === 400 &&
-    /watermark/i.test(text) &&
-    /unknown|unrecognized|unsupported|not\s+permitted|unexpected/i.test(text)
-  );
+  return status === 400 && /watermark/i.test(text) && /unknown|unrecognized|unsupported|not\s+permitted|unexpected/i.test(text);
 }
 
 /** Generate an image from a text prompt (text-to-image). */
-export async function generateImage(
-  endpoint: ImageGenEndpoint,
-  req: ImageGenRequest,
-): Promise<ImageGenResult> {
+export async function generateImage(endpoint: ImageGenEndpoint, req: ImageGenRequest): Promise<ImageGenResult> {
   const body: Record<string, unknown> = {
     model: endpoint.model,
     prompt: req.prompt,
@@ -105,7 +103,7 @@ export async function generateImage(
           authorization: `Bearer ${endpoint.apiKey}`,
         },
         body: JSON.stringify(payload),
-        signal: req.signal,
+        ...(req.signal ? { signal: req.signal } : {}),
       },
       { signal: req.signal },
     );
@@ -127,10 +125,7 @@ export async function generateImage(
 
 /** Edit/transform existing image(s) with a text instruction (image-to-image).
  * Uses multipart/form-data as the OpenAI images/edits route expects. */
-export async function editImage(
-  endpoint: ImageGenEndpoint,
-  req: ImageGenRequest,
-): Promise<ImageGenResult> {
+export async function editImage(endpoint: ImageGenEndpoint, req: ImageGenRequest): Promise<ImageGenResult> {
   const buildForm = (withWatermark: boolean) => {
     const form = new FormData();
     form.set("model", endpoint.model);
@@ -157,7 +152,7 @@ export async function editImage(
         method: "POST",
         headers: { authorization: `Bearer ${endpoint.apiKey}` },
         body: buildForm(withWatermark),
-        signal: req.signal,
+        ...(req.signal ? { signal: req.signal } : {}),
       },
       { signal: req.signal },
     );

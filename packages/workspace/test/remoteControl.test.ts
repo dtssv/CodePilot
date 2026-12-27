@@ -1,12 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
-import {
-  mintRemotePairing,
-  redeemRemotePairing,
-  revokeAllRemoteControl,
-} from "@codepilot/workspace/remoteControl.js";
+import { mintRemotePairing, redeemRemotePairing, revokeAllRemoteControl } from "@codepilot/workspace/remoteControl.js";
 
 describe("remoteControl one-time pairing", () => {
   afterEach(async () => {
@@ -43,10 +39,7 @@ describe("remoteControl one-time pairing", () => {
       cwds: [a, b],
     });
     const url = new URL(minted.url);
-    const redeemed = await redeemRemotePairing(
-      url.searchParams.get("code")!,
-      url.searchParams.get("s")!,
-    );
+    const redeemed = await redeemRemotePairing(url.searchParams.get("code")!, url.searchParams.get("s")!);
     expect(redeemed.cwd).toBe(a);
     expect(redeemed.cwds).toEqual([a, b]);
     expect(redeemed.grant.cwds).toEqual([a, b]);
@@ -54,12 +47,12 @@ describe("remoteControl one-time pairing", () => {
 
   it("defaults cwds to the single bound workspace", async () => {
     const a = mkdtempSync(join(tmpdir(), "rc-single-"));
-    const minted = await mintRemotePairing({ serveUrl: "http://127.0.0.1:18765", cwd: a });
+    const minted = await mintRemotePairing({
+      serveUrl: "http://127.0.0.1:18765",
+      cwd: a,
+    });
     const url = new URL(minted.url);
-    const redeemed = await redeemRemotePairing(
-      url.searchParams.get("code")!,
-      url.searchParams.get("s")!,
-    );
+    const redeemed = await redeemRemotePairing(url.searchParams.get("code")!, url.searchParams.get("s")!);
     expect(redeemed.cwds).toEqual([a]);
   });
 });

@@ -14,9 +14,26 @@ function refFor(n: SnapshotNode, ref: string): RefRecord {
 describe("renderSnapshotText", () => {
   test("renders nodes as indented lines with model-facing refs", () => {
     const nodes = [
-      node({ role: "heading", name: "fixture login", backendKey: "k1", depth: 0 }),
-      node({ role: "textbox", name: "user", backendKey: "k2", depth: 1, tag: "input" }),
-      node({ role: "button", name: "sign in", backendKey: "k3", depth: 1, tag: "button" }),
+      node({
+        role: "heading",
+        name: "fixture login",
+        backendKey: "k1",
+        depth: 0,
+      }),
+      node({
+        role: "textbox",
+        name: "user",
+        backendKey: "k2",
+        depth: 1,
+        tag: "input",
+      }),
+      node({
+        role: "button",
+        name: "sign in",
+        backendKey: "k3",
+        depth: 1,
+        tag: "button",
+      }),
     ];
     const refs = nodes.map((n, i) => refFor(n, `e${i + 1}`));
     const { text } = renderSnapshotText(nodes, refs, 20_000);
@@ -28,10 +45,7 @@ describe("renderSnapshotText", () => {
   });
 
   test("indents by depth so the tree shape is legible", () => {
-    const nodes = [
-      node({ role: "heading", name: "top", backendKey: "k1", depth: 0 }),
-      node({ role: "button", name: "nested", backendKey: "k2", depth: 2 }),
-    ];
+    const nodes = [node({ role: "heading", name: "top", backendKey: "k1", depth: 0 }), node({ role: "button", name: "nested", backendKey: "k2", depth: 2 })];
     const refs = nodes.map((n, i) => refFor(n, `e${i + 1}`));
     const { text } = renderSnapshotText(nodes, refs, 20_000);
     const lines = text.split("\n");
@@ -41,7 +55,12 @@ describe("renderSnapshotText", () => {
 
   test("truncates over-budget text keeping head and tail", () => {
     const nodes = Array.from({ length: 200 }, (_, i) =>
-      node({ role: "button", name: `button number ${i} with a reasonably long accessible name`, backendKey: `k${i}`, depth: 0 }),
+      node({
+        role: "button",
+        name: `button number ${i} with a reasonably long accessible name`,
+        backendKey: `k${i}`,
+        depth: 0,
+      }),
     );
     const refs = nodes.map((n, i) => refFor(n, `e${i + 1}`));
     const { text, truncated } = renderSnapshotText(nodes, refs, 2000);

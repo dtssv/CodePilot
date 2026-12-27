@@ -14,9 +14,7 @@ interface InlineCompletionInput {
 }
 
 /** Decision of the model gate. */
-type CompletionModelDecision =
-  | { run: true; model: string }
-  | { run: false; disabledReason: "no-small-model" };
+type CompletionModelDecision = { run: true; model: string } | { run: false; disabledReason: "no-small-model" };
 
 /** Completion must run on a lightweight model, never the main chat model.
  * `smallModel` falls back to the main model when unconfigured, so we refuse to
@@ -28,7 +26,7 @@ export function decideCompletionModel(opts: {
   /** Resolved small model (may equal mainModel when unconfigured). */
   smallModel: string;
   /** Optional explicit completion-model override from config. */
-  completionModel?: string;
+  completionModel?: string | undefined;
 }): CompletionModelDecision {
   const override = opts.completionModel?.trim();
   if (override) return { run: true, model: override };

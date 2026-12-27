@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noArrayIndexKey: positional rendered rows have no stable id; index preserves display order
 // Plugin-UI panel renderer: the host half of the declarative component-tree
 // contract. Every frame arrived here already validated by the session's
 // mediation layer — this renderer still treats the tree as data only: it
@@ -7,12 +8,7 @@
 // values); no callback or host object ever crosses into plugin hands.
 
 import { useEffect, useState, type ReactNode } from "react";
-import type {
-  PluginUiEvent,
-  PluginUiFrame,
-  PluginUiNode,
-  PluginUiTone,
-} from "@codepilot/contracts/pluginUi.js";
+import type { PluginUiEvent, PluginUiFrame, PluginUiNode, PluginUiTone } from "@codepilot/contracts/pluginUi.js";
 
 import { Markdown } from "./Markdown.js";
 import { HighlightedCode } from "./HighlightedCode.js";
@@ -61,13 +57,7 @@ function collectFieldKeys(node: PluginUiNode, out: Map<string, string>): void {
   }
 }
 
-function FormScope({
-  node,
-  ctx,
-}: {
-  node: Extract<PluginUiNode, { type: "form" }>;
-  ctx: RenderCtx;
-}): React.ReactElement {
+function FormScope({ node, ctx }: { node: Extract<PluginUiNode, { type: "form" }>; ctx: RenderCtx }): React.ReactElement {
   const seed = (): Map<string, string> => {
     const out = new Map<string, string>();
     for (const child of node.children) collectFieldKeys(child, out);
@@ -78,8 +68,8 @@ function FormScope({
   // and local uncommitted edits are by definition not the truth.
   useEffect(() => {
     setValues(seed());
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [node]);
+    // biome-ignore lint/correctness/useExhaustiveDependencies: trigger-only dependency re-runs the callback intentionally
+  }, [seed]);
 
   const formCtx: RenderCtx = {
     emit: ctx.emit,
@@ -132,11 +122,7 @@ function NodeView({
 }): ReactNode {
   switch (node.type) {
     case "text":
-      return (
-        <span className={`text-[13px] leading-relaxed ${TONE_TEXT[node.tone ?? "default"]} ${node.bold ? "font-semibold" : ""}`}>
-          {node.text}
-        </span>
-      );
+      return <span className={`text-[13px] leading-relaxed ${TONE_TEXT[node.tone ?? "default"]} ${node.bold ? "font-semibold" : ""}`}>{node.text}</span>;
     case "markdown":
       return (
         <div className="min-w-0">
@@ -160,9 +146,7 @@ function NodeView({
     case "card":
       return (
         <div className={`rounded-sm border ${TONE_BORDER[node.tone ?? "default"]} bg-[var(--color-surface-raised)] px-3 py-2`}>
-          {node.title !== undefined && (
-            <div className="mb-1.5 text-[12px] font-semibold text-[var(--color-ink-dim)]">{node.title}</div>
-          )}
+          {node.title !== undefined && <div className="mb-1.5 text-[12px] font-semibold text-[var(--color-ink-dim)]">{node.title}</div>}
           <div className="flex flex-col gap-2">
             {node.children.map((child, i) => (
               <NodeView key={i} node={child} ctx={ctx} fieldValues={fieldValues} setField={setField} />
@@ -215,14 +199,9 @@ function NodeView({
       return (
         <div className="flex items-center gap-2">
           <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-sm bg-[var(--color-surface-sunken)]">
-            <div
-              className="h-full rounded-sm bg-[var(--color-accent)] transition-all"
-              style={{ width: `${Math.round((node.value ?? 0) * 100)}%` }}
-            />
+            <div className="h-full rounded-sm bg-[var(--color-accent)] transition-all" style={{ width: `${Math.round((node.value ?? 0) * 100)}%` }} />
           </div>
-          {node.label !== undefined && (
-            <span className="shrink-0 text-[11px] text-[var(--color-ink-faint)]">{node.label}</span>
-          )}
+          {node.label !== undefined && <span className="shrink-0 text-[11px] text-[var(--color-ink-faint)]">{node.label}</span>}
         </div>
       );
     case "button": {
@@ -249,9 +228,7 @@ function NodeView({
       const value = fieldValues?.get(node.key) ?? node.value ?? "";
       return (
         <label className="flex flex-col gap-1">
-          {node.label !== undefined && (
-            <span className="text-[11px] font-medium text-[var(--color-ink-faint)]">{node.label}</span>
-          )}
+          {node.label !== undefined && <span className="text-[11px] font-medium text-[var(--color-ink-faint)]">{node.label}</span>}
           {node.multiline === true ? (
             <textarea
               value={value}
@@ -275,9 +252,7 @@ function NodeView({
       const value = fieldValues?.get(node.key) ?? node.value ?? node.options[0]?.value ?? "";
       return (
         <label className="flex flex-col gap-1">
-          {node.label !== undefined && (
-            <span className="text-[11px] font-medium text-[var(--color-ink-faint)]">{node.label}</span>
-          )}
+          {node.label !== undefined && <span className="text-[11px] font-medium text-[var(--color-ink-faint)]">{node.label}</span>}
           <select
             value={value}
             onChange={(ev) => setField?.(node.key, ev.target.value)}
@@ -308,12 +283,8 @@ export function PluginUiPanel({
   return (
     <div className="rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface)] shadow-sm">
       <div className="flex items-center gap-2 border-b border-[var(--color-edge-subtle)] px-3 py-1.5">
-        <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-[var(--color-ink-dim)]">
-          {frame.title ?? frame.panelId}
-        </span>
-        <span className="shrink-0 rounded-sm bg-[var(--color-surface-sunken)] px-1.5 py-0.5 text-[11px] text-[var(--color-ink-faint)]">
-          {plugin}
-        </span>
+        <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-[var(--color-ink-dim)]">{frame.title ?? frame.panelId}</span>
+        <span className="shrink-0 rounded-sm bg-[var(--color-surface-sunken)] px-1.5 py-0.5 text-[11px] text-[var(--color-ink-faint)]">{plugin}</span>
       </div>
       <div className="px-3 py-2">
         <NodeView node={frame.root} ctx={{ emit: onEvent }} />
@@ -336,12 +307,7 @@ export function PluginUiPanelStack({
   return (
     <div className="mb-3 flex flex-col gap-2">
       {Object.entries(panels).map(([key, panel]) => (
-        <PluginUiPanel
-          key={key}
-          plugin={panel.plugin}
-          frame={panel.frame}
-          onEvent={(event) => postEvent(panel.plugin, panel.panelId, event)}
-        />
+        <PluginUiPanel key={key} plugin={panel.plugin} frame={panel.frame} onEvent={(event) => postEvent(panel.plugin, panel.panelId, event)} />
       ))}
     </div>
   );

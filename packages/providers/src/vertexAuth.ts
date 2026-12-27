@@ -9,8 +9,7 @@ import { join } from "node:path";
 
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const SCOPE = "https://www.googleapis.com/auth/cloud-platform";
-const METADATA_URL =
-  "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token";
+const METADATA_URL = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token";
 const ADC_PATH = join(homedir(), ".config", "gcloud", "application_default_credentials.json");
 
 interface CachedToken {
@@ -38,10 +37,7 @@ export function isVertexGeminiBaseURL(baseURL: string): boolean {
 export function isVertexAnthropicBaseURL(baseURL: string): boolean {
   try {
     const url = new URL(baseURL);
-    return (
-      isVertexHost(url.hostname) &&
-      url.pathname.includes("/publishers/anthropic/models")
-    );
+    return isVertexHost(url.hostname) && url.pathname.includes("/publishers/anthropic/models");
   } catch {
     return false;
   }
@@ -61,7 +57,10 @@ async function exchange(body: URLSearchParams): Promise<CachedToken> {
     const text = await res.text().catch(() => "");
     throw new Error(`Vertex token exchange failed (${res.status}): ${text.slice(0, 200)}`);
   }
-  const json = (await res.json()) as { access_token?: string; expires_in?: number };
+  const json = (await res.json()) as {
+    access_token?: string | undefined;
+    expires_in?: number | undefined;
+  };
   if (!json.access_token) throw new Error("Vertex token exchange returned no access_token");
   return {
     token: json.access_token,
@@ -69,9 +68,7 @@ async function exchange(body: URLSearchParams): Promise<CachedToken> {
   };
 }
 
-async function fromServiceAccount(
-  cred: { client_email?: string; private_key?: string },
-): Promise<CachedToken> {
+async function fromServiceAccount(cred: { client_email?: string | undefined; private_key?: string | undefined }): Promise<CachedToken> {
   if (!cred.client_email || !cred.private_key) {
     throw new Error("GOOGLE_APPLICATION_CREDENTIALS service_account is missing email/key");
   }
@@ -99,9 +96,9 @@ async function fromServiceAccount(
 }
 
 async function fromAuthorizedUser(cred: {
-  client_id?: string;
-  client_secret?: string;
-  refresh_token?: string;
+  client_id?: string | undefined;
+  client_secret?: string | undefined;
+  refresh_token?: string | undefined;
 }): Promise<CachedToken> {
   if (!cred.client_id || !cred.client_secret || !cred.refresh_token) {
     throw new Error("GOOGLE_APPLICATION_CREDENTIALS authorized_user is incomplete");
@@ -118,16 +115,14 @@ async function fromAuthorizedUser(cred: {
 
 async function fromFile(path: string): Promise<CachedToken> {
   const cred = JSON.parse(await readFile(path, "utf-8")) as {
-    type?: string;
-    client_email?: string;
-    private_key?: string;
-    client_id?: string;
-    client_secret?: string;
-    refresh_token?: string;
+    type?: string | undefined;
+    client_email?: string | undefined;
+    private_key?: string | undefined;
+    client_id?: string | undefined;
+    client_secret?: string | undefined;
+    refresh_token?: string | undefined;
   };
-  return cred.type === "service_account"
-    ? fromServiceAccount(cred)
-    : fromAuthorizedUser(cred);
+  return cred.type === "service_account" ? fromServiceAccount(cred) : fromAuthorizedUser(cred);
 }
 
 async function fromMetadata(): Promise<CachedToken> {
@@ -136,7 +131,10 @@ async function fromMetadata(): Promise<CachedToken> {
     signal: AbortSignal.timeout(1000),
   });
   if (!res.ok) throw new Error(`metadata token failed (${res.status})`);
-  const json = (await res.json()) as { access_token?: string; expires_in?: number };
+  const json = (await res.json()) as {
+    access_token?: string | undefined;
+    expires_in?: number | undefined;
+  };
   if (!json.access_token) throw new Error("metadata returned no access_token");
   return {
     token: json.access_token,

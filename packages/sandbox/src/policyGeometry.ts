@@ -1,27 +1,7 @@
-// OS-level sandboxing for tool execution. Two layers driven by one
-// SandboxConfig: process layer (bash via sandbox-exec/bwrap/WSL) and tool
-// layer (assertPathAllowed validates paths before I/O). Pure Node;
-// dependency-free; never throws from detection.
-
-import { realpath } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
-import type { SandboxConfig } from "@codepilot/contracts/permissions.js";
-import { filterSpuriousWritablePaths } from "@codepilot/paths/deliveryRoots.js";
-import { projectStatePath } from "@codepilot/paths/projectState.js";
-import { detectSandboxBackend, slirp4netnsPath } from "./backend.js";
+import { dirname, isAbsolute, resolve } from "node:path";
 import { assertPathAllowed } from "./pathEnforcement.js";
-import { isUnder, join2, normPath } from "./pathUtils.js";
-import { parseShell } from "./shellParse.js";
-import {
-  type DangerCheck,
-  type PathCheckResult,
-  type ResolvedSandbox,
-  SANDBOX_PROMPT_EXTRA_ROOTS_CAP,
-  type SandboxBackend,
-  type SandboxMode,
-} from "@codepilot/contracts/sandbox.js";
-
+import { isUnder, normPath } from "./pathUtils.js";
+import { type ResolvedSandbox } from "@codepilot/contracts/sandbox.js";
 
 /**
  * Directory to grant when the user allows a write outside the sandbox: the
@@ -34,11 +14,7 @@ export function writableRootForTarget(inputPath: string, cwd: string): string {
 }
 
 /** True when `inputPath` resolves outside every writable root (write would fail). */
-export function isWriteOutsideSandbox(
-  inputPath: string,
-  policy: ResolvedSandbox,
-  cwd: string,
-): boolean {
+export function isWriteOutsideSandbox(inputPath: string, policy: ResolvedSandbox, cwd: string): boolean {
   if (policy.mode === "off" || policy.mode === "read-only") return false;
   return !assertPathAllowed(inputPath, "write", policy, cwd).ok;
 }
@@ -48,11 +24,7 @@ export function isWriteOutsideSandbox(
  * Prefix check with platform-aware normalization (no symlink resolution — use
  * the async guard).
  */
-export function isInsideWorkingSet(
-  inputPath: string,
-  cwd: string,
-  roots: readonly string[],
-): boolean {
+export function isInsideWorkingSet(inputPath: string, cwd: string, roots: readonly string[]): boolean {
   const abs = isAbsolute(inputPath) ? resolve(inputPath) : resolve(cwd, inputPath);
   if (isUnder(abs, cwd)) return true;
   for (const r of roots) {

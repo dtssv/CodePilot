@@ -73,9 +73,7 @@ describe("extractReplayTurns", () => {
 
   it("extracts assistant messages with tool_use blocks", () => {
     const toolCall = toolUseBlock("tc1", "read_file", { path: "/tmp/x" });
-    const events: Event[] = [
-      assistantMessage("a1", [{ type: "text", text: "Reading file" }, toolCall]),
-    ];
+    const events: Event[] = [assistantMessage("a1", [{ type: "text", text: "Reading file" }, toolCall])];
     const turns = extractReplayTurns(events);
     expect(turns).toHaveLength(1);
     expect(turns[0].textBlocks).toEqual(["Reading file"]);
@@ -83,21 +81,14 @@ describe("extractReplayTurns", () => {
   });
 
   it("skips user messages", () => {
-    const events: Event[] = [
-      userMessage("hi there"),
-      assistantMessage("a1", [{ type: "text", text: "response" }]),
-      userMessage("follow up"),
-    ];
+    const events: Event[] = [userMessage("hi there"), assistantMessage("a1", [{ type: "text", text: "response" }]), userMessage("follow up")];
     const turns = extractReplayTurns(events);
     expect(turns).toHaveLength(1);
     expect(turns[0].textBlocks).toEqual(["response"]);
   });
 
   it("skips empty assistant messages", () => {
-    const events: Event[] = [
-      assistantMessage("empty", []),
-      assistantMessage("a1", [{ type: "text", text: "real content" }]),
-    ];
+    const events: Event[] = [assistantMessage("empty", []), assistantMessage("a1", [{ type: "text", text: "real content" }])];
     const turns = extractReplayTurns(events);
     expect(turns).toHaveLength(1);
     expect(turns[0].textBlocks).toEqual(["real content"]);
@@ -130,12 +121,8 @@ describe("ReplayProvider", () => {
     const first = await collectStream(provider);
     const second = await collectStream(provider);
 
-    const firstText = first
-      .filter((e) => e.kind === "text_delta")
-      .map((e) => (e.kind === "text_delta" ? e.text : ""));
-    const secondText = second
-      .filter((e) => e.kind === "text_delta")
-      .map((e) => (e.kind === "text_delta" ? e.text : ""));
+    const firstText = first.filter((e) => e.kind === "text_delta").map((e) => (e.kind === "text_delta" ? e.text : ""));
+    const secondText = second.filter((e) => e.kind === "text_delta").map((e) => (e.kind === "text_delta" ? e.text : ""));
     expect(firstText).toEqual(["first"]);
     expect(secondText).toEqual(["second"]);
     expect(first[0]).toMatchObject({ messageId: "replay_0" });
@@ -170,23 +157,19 @@ describe("ReplayProvider", () => {
   });
 
   it("emits usage and done events", async () => {
-    const provider = providerFromEvents([
-      assistantMessage("a1", [{ type: "text", text: "hi" }]),
-    ]);
+    const provider = providerFromEvents([assistantMessage("a1", [{ type: "text", text: "hi" }])]);
     const events = await collectStream(provider);
     const usage = events.find((e) => e.kind === "usage");
     const done = events.find((e) => e.kind === "done");
     expect(usage).toEqual({ kind: "usage", usage: { input: 0, output: 0 } });
     expect(done).toEqual({ kind: "done", finishReason: "stop" });
- // usage and done come after all content events
+    // usage and done come after all content events
     expect(events[events.length - 2].kind).toBe("usage");
     expect(events[events.length - 1].kind).toBe("done");
   });
 
   it('emits "(replay transcript exhausted)" when cursor exceeds turns', async () => {
-    const provider = providerFromEvents([
-      assistantMessage("a1", [{ type: "text", text: "only turn" }]),
-    ]);
+    const provider = providerFromEvents([assistantMessage("a1", [{ type: "text", text: "only turn" }])]);
     await collectStream(provider); // consume the single turn
     const exhausted = await collectStream(provider);
     expect(exhausted).toEqual([
@@ -201,16 +184,12 @@ describe("ReplayProvider", () => {
   });
 
   it("reset() allows re-replaying", async () => {
-    const provider = providerFromEvents([
-      assistantMessage("a1", [{ type: "text", text: "again" }]),
-    ]);
+    const provider = providerFromEvents([assistantMessage("a1", [{ type: "text", text: "again" }])]);
     await collectStream(provider);
     provider.reset();
     const events = await collectStream(provider);
     const deltas = events.filter((e) => e.kind === "text_delta");
-    expect(deltas).toEqual([
-      { kind: "text_delta", messageId: "replay_0", text: "again" },
-    ]);
+    expect(deltas).toEqual([{ kind: "text_delta", messageId: "replay_0", text: "again" }]);
   });
 
   it("turnCount() returns correct count", () => {
@@ -225,9 +204,7 @@ describe("ReplayProvider", () => {
   });
 
   it("handles malformed JSONL lines gracefully", async () => {
-    const good = JSON.stringify(
-      assistantMessage("a1", [{ type: "text", text: "survives" }])
-    );
+    const good = JSON.stringify(assistantMessage("a1", [{ type: "text", text: "survives" }]));
     const jsonl = [
       good,
       "{not valid json",
@@ -240,23 +217,17 @@ describe("ReplayProvider", () => {
     expect(provider.turnCount()).toBe(2);
     const events = await collectStream(provider);
     const deltas = events.filter((e) => e.kind === "text_delta");
-    expect(deltas).toEqual([
-      { kind: "text_delta", messageId: "replay_0", text: "survives" },
-    ]);
+    expect(deltas).toEqual([{ kind: "text_delta", messageId: "replay_0", text: "survives" }]);
   });
 
   it('finishReason is "tool_use" when turn has tool calls, "stop" otherwise', async () => {
     const provider = providerFromEvents([
       assistantMessage("a1", [toolUseBlock("tc1", "bash", { command: "ls" })]),
       assistantMessage("a2", [{ type: "text", text: "plain text" }]),
-      assistantMessage("a3", [
-        { type: "text", text: "mixed" },
-        toolUseBlock("tc2", "read_file", { path: "/x" }),
-      ]),
+      assistantMessage("a3", [{ type: "text", text: "mixed" }, toolUseBlock("tc2", "read_file", { path: "/x" })]),
     ]);
 
-    const doneOf = (events: StreamEvent[]) =>
-      events.find((e) => e.kind === "done");
+    const doneOf = (events: StreamEvent[]) => events.find((e) => e.kind === "done");
 
     expect(doneOf(await collectStream(provider))).toEqual({
       kind: "done",
@@ -273,13 +244,14 @@ describe("ReplayProvider", () => {
   });
 
   it("rejects auxiliary calls explicitly", async () => {
-    const provider = providerFromEvents([
-      assistantMessage("a1", [{ type: "text", text: "main" }]),
-    ]);
+    const provider = providerFromEvents([assistantMessage("a1", [{ type: "text", text: "main" }])]);
     const events: StreamEvent[] = [];
     for await (const e of provider.stream({ ...STREAM_OPTS, auxiliary: true })) events.push(e);
     expect(events).toEqual([
-      { kind: "error", message: "keyless replay does not model auxiliary host model calls" },
+      {
+        kind: "error",
+        message: "keyless replay does not model auxiliary host model calls",
+      },
     ]);
   });
 

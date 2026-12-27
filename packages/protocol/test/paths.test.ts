@@ -3,11 +3,18 @@ import { normalizeInputPath, parseReference, looksLikeWorkspacePath } from "../s
 
 describe("parseReference", () => {
   it("splits a path with a line anchor (grep's file:line form)", () => {
-    expect(parseReference("src/foo.ts:42")).toEqual({ path: "src/foo.ts", line: 42 });
+    expect(parseReference("src/foo.ts:42")).toEqual({
+      path: "src/foo.ts",
+      line: 42,
+    });
   });
 
   it("splits a path with line:column", () => {
-    expect(parseReference("src/foo.ts:42:7")).toEqual({ path: "src/foo.ts", line: 42, column: 7 });
+    expect(parseReference("src/foo.ts:42:7")).toEqual({
+      path: "src/foo.ts",
+      line: 42,
+      column: 7,
+    });
   });
 
   it("strips the anchor from a bare filename with an extension", () => {
@@ -20,7 +27,9 @@ describe("parseReference", () => {
   });
 
   it("does not mis-split a non-path host:port", () => {
-    expect(parseReference("localhost:8080")).toEqual({ path: "localhost:8080" });
+    expect(parseReference("localhost:8080")).toEqual({
+      path: "localhost:8080",
+    });
   });
 
   it("does not mis-split a bare line:col with no path head", () => {
@@ -33,7 +42,10 @@ describe("parseReference", () => {
   });
 
   it("trims surrounding whitespace", () => {
-    expect(parseReference("  src/foo.ts:42  ")).toEqual({ path: "src/foo.ts", line: 42 });
+    expect(parseReference("  src/foo.ts:42  ")).toEqual({
+      path: "src/foo.ts",
+      line: 42,
+    });
   });
 
   it("splits a comma-separated line list", () => {
@@ -45,7 +57,11 @@ describe("parseReference", () => {
   });
 
   it("splits a hyphen line range", () => {
-    expect(parseReference("src/foo.ts:4-19")).toEqual({ path: "src/foo.ts", line: 4, endLine: 19 });
+    expect(parseReference("src/foo.ts:4-19")).toEqual({
+      path: "src/foo.ts",
+      line: 4,
+      endLine: 19,
+    });
     expect(parseReference("src/foo.ts:4-19,42")).toEqual({
       path: "src/foo.ts",
       line: 4,
@@ -55,8 +71,12 @@ describe("parseReference", () => {
 
   it("keeps a name ending in digits when it has no extension", () => {
     // `logs/report-2024` must not become `logs/report` + line 2024.
-    expect(parseReference("logs/report-2024")).toEqual({ path: "logs/report-2024" });
-    expect(parseReference("logs/report:2024,2025")).toEqual({ path: "logs/report:2024,2025" });
+    expect(parseReference("logs/report-2024")).toEqual({
+      path: "logs/report-2024",
+    });
+    expect(parseReference("logs/report:2024,2025")).toEqual({
+      path: "logs/report:2024,2025",
+    });
   });
 });
 

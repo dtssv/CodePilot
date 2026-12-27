@@ -2,13 +2,7 @@ import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  pruneEmptyTierDirs,
-  resolveSessionDir,
-  scanSessionsDirSync,
-  sessionDateParts,
-  tieredSessionDir,
-} from "@codepilot/session-store/paths.js";
+import { pruneEmptyTierDirs, resolveSessionDir, scanSessionsDirSync, sessionDateParts, tieredSessionDir } from "@codepilot/session-store/paths.js";
 
 function freshRoot(): string {
   return mkdtempSync(join(tmpdir(), "codepilot-tiered-"));
@@ -19,7 +13,11 @@ const TIMESTAMPED = "2026-05-21T07-30-00-000Z_ab12cd34";
 
 describe("sessionDateParts", () => {
   it("extracts the date from a standard generated id", () => {
-    expect(sessionDateParts(TIMESTAMPED)).toEqual({ y: "2026", m: "05", d: "21" });
+    expect(sessionDateParts(TIMESTAMPED)).toEqual({
+      y: "2026",
+      m: "05",
+      d: "21",
+    });
   });
 
   it("returns null for caller-chosen ids without an ISO prefix", () => {
@@ -80,8 +78,14 @@ describe("scanSessionsDirSync", () => {
     const entries = scanSessionsDirSync(root);
     const byId = new Map(entries.map((e) => [e.id, e]));
     expect(byId.size).toBe(3);
-    expect(byId.get("legacy-flat")).toMatchObject({ cold: false, layered: false });
-    expect(byId.get("legacy-cold")).toMatchObject({ cold: true, layered: false });
+    expect(byId.get("legacy-flat")).toMatchObject({
+      cold: false,
+      layered: false,
+    });
+    expect(byId.get("legacy-cold")).toMatchObject({
+      cold: true,
+      layered: false,
+    });
     expect(byId.get(TIMESTAMPED)).toMatchObject({
       cold: false,
       layered: true,

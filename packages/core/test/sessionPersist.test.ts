@@ -7,19 +7,43 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { Event } from "../src/types.js";
 import { sessionPersistEvent } from "@codepilot/session-store/append.js";
-import type { PersistHost } from "../src/session/session-rehydrate.js";
-import { sessionPath } from "../src/session/session-utils.js";
+import type { PersistHost } from "@codepilot/session/sessionRehydrate.js";
+import { sessionPath } from "@codepilot/session/sessionUtils.js";
 
 function fakeHost(id: string): PersistHost {
-  return {
+  const host: Record<string, unknown> = {
     id,
     cwd: "/tmp",
     readOnly: false,
     gitBranchCache: "main",
-    persisted: [],
+    persisted: [] as Event[],
     lastPersistedLinkId: "prev-link",
     eventSink: undefined,
-  } as unknown as PersistHost;
+  };
+  host.setGitBranchCache = (value: unknown) => {
+    host.gitBranchCache = value;
+  };
+  host.setNodeSeq = (value: unknown) => {
+    host.nodeSeq = value;
+  };
+  host.setLastPersistedLinkId = (value: unknown) => {
+    host.lastPersistedLinkId = value;
+  };
+  host.setTreeLeafNodeId = (value: unknown) => {
+    host.treeLeafNodeId = value;
+  };
+  host.appendPersisted = (event: Event) => {
+    (host.persisted as Event[]).push(event);
+  };
+  host.removePersistedEvent = (event: Event) => {
+    const persisted = host.persisted as Event[];
+    const idx = persisted.lastIndexOf(event);
+    if (idx >= 0) persisted.splice(idx, 1);
+  };
+  host.appendAllPersisted = () => {};
+  host.appendEvent = () => {};
+  host.notify = () => {};
+  return host as unknown as PersistHost;
 }
 
 describe("sessionPersistEvent rollback", () => {

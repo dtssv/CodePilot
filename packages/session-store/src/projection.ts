@@ -59,16 +59,7 @@ export interface SessionProjection {
 
 /** Transient rows skipped when judging what the log "ends with" — aligned
  * with the web UI skip set so resume affordances agree across clients. */
-const TRANSIENT_TAIL_TYPES = new Set([
-  "status",
-  "usage",
-  "activity",
-  "mode",
-  "model",
-  "request",
-  "doom_loop",
-  "pin",
-]);
+const TRANSIENT_TAIL_TYPES = new Set(["status", "usage", "activity", "mode", "model", "request", "doom_loop", "pin", "context_injection"]);
 
 /** Fold the event log into the session projection. Pure: same events in,
  * same projection out, no clocks, no io. */
@@ -103,20 +94,26 @@ export function foldSessionProjection(events: readonly Event[]): SessionProjecti
     } else if (e.type === "compaction") {
       compactionCount += 1;
       compactionLastIndex = i;
-      compactionLastLevel = (e as { level?: string }).level;
+      compactionLastLevel = (e as { level?: string | undefined }).level;
     }
     // Tool-call pairing reads both envelope shapes: standalone rows and
     // blocks embedded in assistant messages.
     if (e.type === "tool_call") {
       callIds.add(e.id);
     } else if (e.type === "tool_result") {
-      registerResult((e as { toolCallId?: string }).toolCallId);
+      registerResult((e as { toolCallId?: string | undefined }).toolCallId);
     } else if (e.type === "message" && e.role === "assistant" && Array.isArray(e.content)) {
-      for (const b of e.content as { type?: string; id?: string }[]) {
+      for (const b of e.content as {
+        type?: string | undefined;
+        id?: string | undefined;
+      }[]) {
         if (b.type === "tool_use" && typeof b.id === "string") callIds.add(b.id);
       }
     } else if (e.type === "message" && Array.isArray(e.content)) {
-      for (const b of e.content as { type?: string; toolCallId?: string }[]) {
+      for (const b of e.content as {
+        type?: string | undefined;
+        toolCallId?: string | undefined;
+      }[]) {
         if (b.type === "tool_result") registerResult(b.toolCallId);
       }
     }

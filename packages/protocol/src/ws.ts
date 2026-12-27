@@ -3,15 +3,9 @@
  * in ws{Transport,Server,Upgrade,Static}.ts; exact original export surface.
  */
 
-export {
-  WebSocketTransport,
-} from "./wsTransport.js";
-export type {
-  WebSocketBackpressureOptions,
-} from "./wsTransport.js";
-export {
-  startWebSocketServer,
-} from "./wsServer.js";
+export { WebSocketTransport } from "./wsTransport.js";
+export type { WebSocketBackpressureOptions } from "./wsTransport.js";
+export { startWebSocketServer } from "./wsServer.js";
 export type {
   WebSocketServerHandle,
   WebSocketServerOptions,
@@ -25,6 +19,4 @@ export type {
   AuthorizeUpgradeVerdict,
   UpgradeVerdict,
 } from "./wsUpgrade.js";
-export {
-  withHostConnectSrc,
-} from "./wsStatic.js";
+export { withHostConnectSrc } from "./wsStatic.js";

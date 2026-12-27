@@ -17,33 +17,51 @@ type ArtifactStoreLike = {
   size(ref: string): Promise<number | null>;
 };
 
-export type StoreWriteHost = {
+export interface StoreWriteHostPart1 {
   id: string;
   cwd: string;
   coreVersion: string;
   readOnly: boolean;
-  forkedFrom?: ForkOrigin;
+  forkedFrom?: ForkOrigin | undefined;
   gitBranchCache: string | undefined;
-  persisted: Event[];
-  allPersisted?: Event[];
-  treeLeafNodeId?: string;
-  nodeSeq?: number;
+  setGitBranchCache(value: string | undefined): void;
+  persisted: readonly Event[];
+  allPersisted?: readonly Event[] | undefined;
+  appendPersisted(event: Event): void;
+  removePersistedEvent(event: Event): void;
+  appendAllPersisted(event: Event): void;
+  appendEvent(event: Event): void;
+  treeLeafNodeId?: string | undefined;
+  setTreeLeafNodeId(value: string | undefined): void;
+  nodeSeq?: number | undefined;
+  setNodeSeq(value: number): void;
   lastPersistedLinkId: string | undefined;
-  _persistQueue?: Promise<void>;
-  _insertionGate?: Promise<void>;
-  _deferredLines?: string[];
-  _flushClaimed?: boolean;
-  _materialized?: boolean;
+  setLastPersistedLinkId(value: string | undefined): void;
+}
+
+export interface StoreWriteHostPart2 {
+  _persistQueue?: Promise<void> | undefined;
+  _insertionGate?: Promise<void> | undefined;
+  _deferredLines?: string[] | undefined;
+  _flushClaimed?: boolean | undefined;
+  _materialized?: boolean | undefined;
+  /** Set when a failed append could not be truncated back; further writes refuse. */
+  _persistHalted?: boolean | undefined;
+  /** True once the halt has been reported on the event stream. */
+  _persistHaltReported?: boolean | undefined;
   artifacts: ArtifactStoreLike;
   eventSink: BoundedSinkQueue | undefined;
-  events: Event[];
+  events: readonly Event[];
   notify(e: Event): void;
-};
+}
+
+export type StoreWriteHost = StoreWriteHostPart1 & StoreWriteHostPart2;
 
 export type StoreReadHost = {
   id: string;
   readOnly: boolean;
   tornTailRepairs: number;
+  setTornTailRepairs(value: number): void;
   artifacts: ArtifactStoreLike;
 };
 
@@ -53,6 +71,7 @@ export type ImageStoreHost = {
 };
 
 export type ContentReplacementHost = ImageStoreHost & {
-  events: Event[];
+  events: readonly Event[];
+  appendEvent(e: Event): void;
   notify(e: Event): void;
 };

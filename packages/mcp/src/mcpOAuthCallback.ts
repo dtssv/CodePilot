@@ -9,10 +9,21 @@ export function startRedirectListener(
   port: number,
   expectedState: string,
   timeoutMs = 5 * 60_000,
-): { server: Server; waitForCode: Promise<{ code: string; state: string }> } {
-  let resolveFn: ((v: { code: string; state: string }) => void) | null = null;
+): {
+  server: Server;
+  waitForCode: Promise<{
+    code: string;
+    state: string;
+    iss?: string | undefined;
+  }>;
+} {
+  let resolveFn: ((v: { code: string; state: string; iss?: string | undefined }) => void) | null = null;
   let rejectFn: ((e: Error) => void) | null = null;
-  const waitForCode = new Promise<{ code: string; state: string }>((resolve, reject) => {
+  const waitForCode = new Promise<{
+    code: string;
+    state: string;
+    iss?: string | undefined;
+  }>((resolve, reject) => {
     resolveFn = resolve;
     rejectFn = reject;
   });
@@ -21,16 +32,13 @@ export function startRedirectListener(
     const u = new URL(req.url ?? "/", "http://127.0.0.1");
     const code = u.searchParams.get("code");
     const state = u.searchParams.get("state");
+    const iss = u.searchParams.get("iss") ?? undefined;
     const err = u.searchParams.get("error");
 
     if (err) {
       const desc = u.searchParams.get("error_description") ?? "";
       res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(
-        `<h1>Authorization failed</h1><p>${escapeHtml(err)}${
-          desc ? `: ${escapeHtml(desc)}` : ""
-        }</p><p>You can close this tab.</p>`,
-      );
+      res.end(`<h1>Authorization failed</h1><p>${escapeHtml(err)}${desc ? `: ${escapeHtml(desc)}` : ""}</p><p>You can close this tab.</p>`);
       rejectFn?.(new Error(`OAuth provider returned error: ${err} ${desc}`));
       return;
     }
@@ -49,10 +57,8 @@ export function startRedirectListener(
     }
 
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-    res.end(
-      "<h1>Authorized</h1><p>You can close this tab and return to CodePilot.</p>",
-    );
-    resolveFn?.({ code, state: state ?? "" });
+    res.end("<h1>Authorized</h1><p>You can close this tab and return to CodePilot.</p>");
+    resolveFn?.({ code, state: state ?? "", ...(iss ? { iss } : {}) });
   });
 
   server.listen(port, "127.0.0.1");
@@ -62,11 +68,11 @@ export function startRedirectListener(
     try {
       server.close();
     } catch {
- /* ignore */
+      /* ignore */
     }
   }, timeoutMs);
 
- // Clean up the timeout once the promise settles; handle rejection in the
+  // Clean up the timeout once the promise settles; handle rejection in the
   // cleanup chain so callback errors do not become a second unhandled rejection.
   void waitForCode.then(
     () => clearTimeout(timeout),
@@ -77,11 +83,7 @@ export function startRedirectListener(
 }
 
 function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
 // ---------------------------------------------------------------------------

@@ -3,12 +3,7 @@
 // by the server so the model can read it with the normal file tools.
 
 import type { ImageAttachment, PromptFile } from "@codepilot/core";
-import {
-  ACCEPTED_IMAGE_TYPES,
-  imageDataUrl,
-  readImageFile,
-  type PendingImage,
-} from "./images.js";
+import { ACCEPTED_IMAGE_TYPES, imageDataUrl, readImageFile, type PendingImage } from "./images.js";
 
 export { ACCEPTED_IMAGE_TYPES, imageDataUrl, type PendingImage };
 
@@ -23,9 +18,7 @@ export interface PendingFile {
   bytes: number;
 }
 
-export type PendingAttachment =
-  | ({ kind: "image" } & PendingImage)
-  | ({ kind: "file" } & PendingFile);
+export type PendingAttachment = ({ kind: "image" } & PendingImage) | ({ kind: "file" } & PendingFile);
 
 export function filesFromList(list: FileList | null | undefined): File[] {
   return Array.from(list ?? []);
@@ -41,9 +34,7 @@ export async function readAttachment(file: File): Promise<PendingAttachment> {
     return { kind: "image", ...img };
   }
   if (file.size > MAX_FILE_BYTES) {
-    throw new Error(
-      `${file.size.toLocaleString()} bytes exceeds the ${MAX_FILE_BYTES.toLocaleString()}-byte limit`,
-    );
+    throw new Error(`${file.size.toLocaleString()} bytes exceeds the ${MAX_FILE_BYTES.toLocaleString()}-byte limit`);
   }
   const base64 = await blobBase64(file);
   return {

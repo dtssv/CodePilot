@@ -2,9 +2,40 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "outDir": "dist",
-    "rootDir": "src"
+    "rootDir": "src",
+    "composite": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
   },
-  "include": [
-    "src/**/*"
+  "include": ["src/**/*"],
+  "references": [
+    {
+      "path": "../context"
+    },
+    {
+      "path": "../contracts"
+    },
+    {
+      "path": "../hooks"
+    },
+    {
+      "path": "../jsonstream"
+    },
+    {
+      "path": "../kernel"
+    },
+    {
+      "path": "../permissions"
+    },
+    {
+      "path": "../providers"
+    },
+    {
+      "path": "../telemetry"
+    }
   ]
 }

@@ -24,11 +24,17 @@
 			"!!**/.gradle/**",
 			"!!**/coverage/**",
 			"!!**/pr.diff",
-			"!!**/*.vsix"
+			"!!**/*.vsix",
+      "!!**/*.golden.json",
+      "!!**/test/golden/**",
+      "!!**/src/*Seed.ts"
 		]
 	},
 	"formatter": {
-		"enabled": false
+		"enabled": true,
+		"indentStyle": "space",
+		"indentWidth": 2,
+    "lineWidth": 160
 	},
 	"linter": {
 		"enabled": true,

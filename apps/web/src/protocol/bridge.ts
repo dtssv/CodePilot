@@ -38,7 +38,11 @@ export type HostToUi =
       /** Extension-persisted prefs (survives dual-webview localStorage split). */
       prefs?: HostUiPrefs;
     }
-  | { type: "host/engine"; state: "starting" | "ready" | "stopped"; error?: string }
+  | {
+      type: "host/engine";
+      state: "starting" | "ready" | "stopped";
+      error?: string;
+    }
   | { type: "host/theme"; theme: "light" | "dark" }
   /** Push prefs from another webview / extension globalState. */
   | { type: "host/prefs"; prefs: HostUiPrefs }
@@ -105,7 +109,7 @@ export class HostBridge {
         try {
           this.deliver(JSON.parse(json));
         } catch {
- /* malformed host message */
+          /* malformed host message */
         }
       };
     }
@@ -167,7 +171,7 @@ export function detectHostKind(): HostKind | null {
     const host = new URLSearchParams(window.location.search).get("host");
     if (host === "idea" || host === "vscode") return host;
   } catch {
- /* no location */
+    /* no location */
   }
   if (typeof window.__codepilotHostPost === "function") return "idea";
   return null;
@@ -198,7 +202,10 @@ export class BridgeTransport implements RpcTransport {
 
   write(line: string): void {
     if (this.ended) throw new Error("engine stopped");
-    this.bridge.post({ type: "rpc", line: line.endsWith("\n") ? line.slice(0, -1) : line });
+    this.bridge.post({
+      type: "rpc",
+      line: line.endsWith("\n") ? line.slice(0, -1) : line,
+    });
   }
 
   readLine(): Promise<string | null> {
@@ -247,7 +254,11 @@ export function bridgeOpener(bridge: HostBridge): TransportOpener {
     bridge.post({ type: "ready" });
     await ready;
     const transport = new BridgeTransport(bridge);
-    return { transport, close: () => transport.close(), onClose: (l) => transport.onClose(l) };
+    return {
+      transport,
+      close: () => transport.close(),
+      onClose: (l) => transport.onClose(l),
+    };
   };
 }
 

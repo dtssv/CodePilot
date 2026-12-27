@@ -26,10 +26,10 @@ import type { Event } from "@codepilot/contracts/events.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
 import type { ReviewEvidence } from "@codepilot/permissions/permissionClassifier.js";
 import { getTracer } from "@codepilot/telemetry/telemetry.js";
-import { filterToolsByMode } from "@codepilot/toolkernel/modes.js";
-import { streamingPermissionPrecheckField } from "@codepilot/toolkernel/permissionDomain.js";
-import type { AgentDeps } from "@codepilot/agentkernel/types.js";
-import { resolveToolPermission, type ToolPermissionOutcome } from "../agent-toolPermission.js";
+import { filterToolsByMode } from "@codepilot/kernel/modes.js";
+import { streamingPermissionPrecheckField } from "@codepilot/kernel/permissionDomain.js";
+import type { AgentDeps } from "@codepilot/kernel/agentTypes.js";
+import { resolveToolPermission, type ToolPermissionOutcome } from "../agentToolPermission.js";
 
 interface PrecheckState {
   parser: StreamingJsonParser;
@@ -97,7 +97,7 @@ export class InputPrepermission {
       }
     }
     if (st.fired) return;
-    let events;
+    let events: ReturnType<typeof st.parser.append>;
     try {
       events = st.parser.append(partialJson);
     } catch {
@@ -133,7 +133,12 @@ export class InputPrepermission {
     // Only asks carry latency worth hiding. Allow/deny decisions are instant
     // at seal either way; firing the full resolution for them buys nothing.
     if (deps.permissions.preflightDetailed(tool, effectiveInput).decision !== "ask") return;
-    const tc: ToolUseBlock = { type: "tool_use", id: callId, name: toolName, input: effectiveInput };
+    const tc: ToolUseBlock = {
+      type: "tool_use",
+      id: callId,
+      name: toolName,
+      input: effectiveInput,
+    };
     const tracer = getTracer();
     const promise = resolveToolPermission({
       tc,

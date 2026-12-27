@@ -11,14 +11,14 @@ function parseExaResults(text: string): SearchHit[] {
     const title = /^Title:\s*(.+)$/m.exec(block)?.[1]?.trim();
     const published = /^Published:\s*(.+)$/m.exec(block)?.[1]?.trim();
     const content = /^(?:Highlights|Text):\s*\n?([\s\S]*)$/m.exec(block)?.[1]?.trim();
-    const snippet = [published && published !== "N/A" ? `Published: ${published}` : "", content ?? ""]
-      .filter(Boolean)
-      .join("\n");
-    return [{
-      title: title && title !== "N/A" ? title : url,
-      url,
-      snippet: clipSearchSnippet(snippet),
-    }];
+    const snippet = [published && published !== "N/A" ? `Published: ${published}` : "", content ?? ""].filter(Boolean).join("\n");
+    return [
+      {
+        title: title && title !== "N/A" ? title : url,
+        url,
+        snippet: clipSearchSnippet(snippet),
+      },
+    ];
   });
 }
 
@@ -27,18 +27,25 @@ function parseExaResults(text: string): SearchHit[] {
 export async function exaSearch(
   query: string,
   max: number,
-  backend: { apiKey?: string; endpoint?: string },
+  backend: { apiKey?: string | undefined; endpoint?: string | undefined },
   locale: SearchLocale,
   signal: AbortSignal,
 ): Promise<SearchHit[]> {
   const result = await callMcpTool(
     backend.endpoint ?? EXA_ENDPOINT,
     "web_search_exa",
-    { query, objective: searchObjective(query, locale), numResults: Math.min(max, 20) },
+    {
+      query,
+      objective: searchObjective(query, locale),
+      numResults: Math.min(max, 20),
+    },
     signal,
     backend.apiKey ? { "x-api-key": backend.apiKey } : {},
   );
   const text = mcpTextContent(result);
-  if (!text) throw new SearchProviderError("Exa returned no text search results", { status: 502 });
+  if (!text)
+    throw new SearchProviderError("Exa returned no text search results", {
+      status: 502,
+    });
   return parseExaResults(text).slice(0, max);
 }

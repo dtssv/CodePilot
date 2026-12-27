@@ -6,9 +6,9 @@ export interface SubagentRunSkeleton {
   index: number;
   objective: string;
   state: "running" | "ok" | "failed" | "interrupted";
-  runSeq?: number;
-  sessionId?: string;
-  background?: boolean;
+  runSeq?: number | undefined;
+  sessionId?: string | undefined;
+  background?: boolean | undefined;
 }
 
 export interface SubagentRunProjectionAdapter<Run extends SubagentRunSkeleton> {

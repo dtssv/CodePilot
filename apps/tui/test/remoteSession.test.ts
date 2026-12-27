@@ -162,7 +162,6 @@ describe("RemoteSession auto-reconnect", () => {
   });
 });
 
-
 describe("RemoteSession wire-backed domain faces", () => {
   let server: WebSocketServerHandle;
 
@@ -181,14 +180,22 @@ describe("RemoteSession wire-backed domain faces", () => {
   });
 
   it("lifecycle.reload round-trips to the server instead of degrading", async () => {
-    const remote = await RemoteSession.connect({ url: server.url, cwd: process.cwd(), ...noopBridges });
+    const remote = await RemoteSession.connect({
+      url: server.url,
+      cwd: process.cwd(),
+      ...noopBridges,
+    });
     const report = await remote.lifecycle.reload();
     expect(typeof report).toBe("object");
     await remote.lifecycle.dispose();
   });
 
   it("history.undo delegates to the wire — failures are server answers, not degrades", async () => {
-    const remote = await RemoteSession.connect({ url: server.url, cwd: process.cwd(), ...noopBridges });
+    const remote = await RemoteSession.connect({
+      url: server.url,
+      cwd: process.cwd(),
+      ...noopBridges,
+    });
     const outcome = await remote.history.undo().then(
       (r) => ({ ok: true as const, r }),
       (e: unknown) => ({ ok: false as const, e }),
@@ -200,7 +207,11 @@ describe("RemoteSession wire-backed domain faces", () => {
   });
 
   it("history.rewindConversation delegates to the wire", async () => {
-    const remote = await RemoteSession.connect({ url: server.url, cwd: process.cwd(), ...noopBridges });
+    const remote = await RemoteSession.connect({
+      url: server.url,
+      cwd: process.cwd(),
+      ...noopBridges,
+    });
     const outcome = await remote.history.rewindConversation().then(
       (r) => ({ ok: true as const, r }),
       (e: unknown) => ({ ok: false as const, e }),
@@ -212,10 +223,12 @@ describe("RemoteSession wire-backed domain faces", () => {
   });
 
   it("history.editContext delegates to the wire and surfaces the server rejection", async () => {
-    const remote = await RemoteSession.connect({ url: server.url, cwd: process.cwd(), ...noopBridges });
-    await expect(remote.history.editContext("no-such-target", null)).rejects.toThrow(
-      /^(?!.*not supported on a remote session).+$/,
-    );
+    const remote = await RemoteSession.connect({
+      url: server.url,
+      cwd: process.cwd(),
+      ...noopBridges,
+    });
+    await expect(remote.history.editContext("no-such-target", null)).rejects.toThrow(/^(?!.*not supported on a remote session).+$/);
     await remote.lifecycle.dispose();
   });
 });

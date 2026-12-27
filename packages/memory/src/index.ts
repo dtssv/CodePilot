@@ -6,3 +6,4 @@ export * from "./autoMemory.js";
 export * from "./memory.js";
 export * from "./memoryConsolidation.js";
 export * from "./memoryRecall.js";
+export * from "./memoryUsage.js";

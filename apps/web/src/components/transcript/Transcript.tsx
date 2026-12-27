@@ -1,19 +1,25 @@
+// biome-ignore-all lint/suspicious/noArrayIndexKey: positional rendered rows have no stable id; index preserves display order
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n.js";
 import { stepTools, type Block, endsInError, formatTokens, groupRows, reconcileBlocks, type TurnPart } from "../../state/selectors.js";
 import { stripThinking } from "../../state/stripThinking.js";
 import { Markdown } from "../Markdown.js";
-import { EditUserMessageContext, ForkUserMessageContext, InsertCodeContext, OpenDiffContext, MediaImageFetchContext, OpenPathContext, ResolvePathContext, SubagentContext, TranscriptSearchContext, UndoUserMessageContext } from "./contexts.js";
-import { SubagentStateIcon } from "./icons.js";
 import {
-  ActivityRow,
-  CopyButton,
-  MessageView,
-  MiscRow,
-  ReasoningBlock,
-  SteerChip,
-  ThinkingRow,
-} from "./MessageViews.js";
+  EditUserMessageContext,
+  ForkUserMessageContext,
+  InsertCodeContext,
+  OpenDiffContext,
+  MediaImageFetchContext,
+  OpenPathContext,
+  ResolvePathContext,
+  SubagentContext,
+  TranscriptSearchContext,
+  UndoUserMessageContext,
+} from "./contexts.js";
+import { SubagentStateIcon } from "./icons.js";
+import { ActivityRow, CopyButton, MessageView, MiscRow, ReasoningBlock, SteerChip, ThinkingRow } from "./MessageViews.js";
+import { permissionDeferredWhileTypingCopy } from "@codepilot/ui-kit";
+import { useComposerTypingBusy } from "./composerTyping.js";
 import { PermissionCard } from "./PermissionCard.js";
 import { PlanCard, PlanMarker } from "./Plan.js";
 import { QuestionCard } from "./QuestionCard.js";
@@ -23,17 +29,16 @@ import { TrackRow } from "./Track.js";
 import type { Density, SubagentNav, TranscriptProps } from "./types.js";
 import {
   TRANSCRIPT_BACKFILL_BLOCKS,
+  TRANSCRIPT_BLOCK_ESTIMATE_PX,
+  TRANSCRIPT_MOUNTED_CAP,
   TRANSCRIPT_REVEAL_PX,
   TRANSCRIPT_TAIL_BLOCKS,
   pinnedStartKeyAfterPrepend,
-  transcriptWindowStart,
+  transcriptWindowAfterScrollDown,
+  transcriptWindowRange,
 } from "./transcriptWindow.js";
 
-function captureTranscriptAnchor(
-  el: HTMLElement,
-  root: HTMLElement | null,
-  slot: { current: { key: string; offset: number } | null },
-): void {
+function captureTranscriptAnchor(el: HTMLElement, root: HTMLElement | null, slot: { current: { key: string; offset: number } | null }): void {
   if (!root || slot.current) return;
   const top = el.getBoundingClientRect().top;
   for (const node of root.querySelectorAll<HTMLElement>("[data-block-key]")) {
@@ -48,6 +53,198 @@ function captureTranscriptAnchor(
 
 function escapeBlockKey(key: string): string {
   return typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(key) : key.replace(/"/g, "");
+}
+
+function blockSearchText(block: Block): string {
+  if (block.kind === "message") return block.msg.text;
+  if (block.kind === "assistant_turn") {
+    return block.parts
+      .map((part) => {
+        if (part.kind === "message" || part.kind === "steer") return part.msg.text;
+        if (part.kind === "steps") {
+          return stepTools(part)
+            .map((tool) => `${tool.name} ${tool.result ?? ""}`)
+            .join("\n");
+        }
+        return "";
+      })
+      .join("\n");
+  }
+  return "";
+}
+
+type TurnUsage = {
+  input: number;
+  output: number;
+  cache: number;
+  costUSD: number;
+};
+
+// Per-turn consumption for the footer whisper: cost and model ride the
+// message's own action row. Usage rows carry one provider request each — a
+// turn can hold several — so accumulate lane-wise. Buckets close at the next
+// user message; a user turn whose reply produced no usage rows forms no
+// bucket, keeping bucket order aligned with the assistant_turn blocks that
+// actually render.
+function computeTurnUsages(rows: TranscriptProps["rows"]): TurnUsage[] {
+  const buckets: TurnUsage[] = [];
+  let open: TurnUsage | null = null;
+  let sawAssistant = false;
+  const close = () => {
+    if (open && sawAssistant) buckets.push(open);
+    open = null;
+    sawAssistant = false;
+  };
+  for (const r of rows) {
+    if (r.kind === "message" && r.msg.role === "user") {
+      close();
+    } else if (r.kind === "message" && r.msg.role === "assistant") {
+      sawAssistant = true;
+    } else if (r.kind === "usage") {
+      if (!open) open = { input: 0, output: 0, cache: 0, costUSD: 0 };
+      const u = r.usage;
+      open.input += u.input ?? 0;
+      open.output += u.output ?? 0;
+      open.cache += (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
+      open.costUSD += u.costUSD ?? 0;
+    }
+  }
+  close();
+  return buckets;
+}
+
+function useTranscriptWindow({
+  blocks,
+  scrollContainerRef,
+  rootRef,
+  revealAll,
+}: {
+  blocks: Block[];
+  scrollContainerRef?: React.RefObject<HTMLDivElement | null> | undefined;
+  rootRef: React.RefObject<HTMLDivElement | null>;
+  revealAll: boolean;
+}): { start: number; end: number } {
+  const search = useContext(TranscriptSearchContext);
+  // Search and print still walk the row model, but the mounted DOM stays
+  // inside TRANSCRIPT_MOUNTED_CAP so a long session cannot grow without bound.
+  const searchQuery = search?.query?.trim() ?? "";
+  const [revealStartKey, setRevealStartKey] = useState<string | null>(null);
+  const pendingAnchor = useRef<{ key: string; offset: number } | null>(null);
+  const pinned = useRef(false);
+  const prevKeys = useRef<string[]>([]);
+  const prevStart = useRef(0);
+  useEffect(() => {
+    setRevealStartKey(null);
+    pinned.current = false;
+    prevKeys.current = [];
+    prevStart.current = 0;
+  }, []);
+  const blockKeys = blocks.map((block) => block.key);
+  const prependPin = pinnedStartKeyAfterPrepend(prevKeys.current, blockKeys, prevStart.current, revealStartKey, pinned.current);
+  const startKey = revealStartKey ?? prependPin;
+  const searchAnchor = searchQuery
+    ? (blocks.find((block) => {
+        const hay = blockSearchText(block);
+        return search?.caseSensitive ? hay.includes(searchQuery) : hay.toLowerCase().includes(searchQuery.toLowerCase());
+      })?.key ?? startKey)
+    : startKey;
+  const range = transcriptWindowRange(blockKeys, searchAnchor, TRANSCRIPT_TAIL_BLOCKS, TRANSCRIPT_MOUNTED_CAP);
+  const start = range.start;
+  const end = range.end;
+  if (
+    !revealAll &&
+    pinned.current &&
+    scrollContainerRef?.current &&
+    (start < prevStart.current || (prevKeys.current[0] !== undefined && blockKeys[0] !== prevKeys.current[0]))
+  ) {
+    captureTranscriptAnchor(scrollContainerRef.current, rootRef.current, pendingAnchor);
+  }
+  useEffect(() => {
+    const el = scrollContainerRef?.current;
+    if (!el || revealAll) return;
+    const onScroll = (): void => {
+      const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+      pinned.current = fromBottom >= 80;
+      if (fromBottom < 80) {
+        if (revealStartKey) setRevealStartKey(null);
+        return;
+      }
+      if (el.scrollTop <= TRANSCRIPT_REVEAL_PX && start > 0) {
+        const next = Math.max(0, start - TRANSCRIPT_BACKFILL_BLOCKS);
+        const key = blocks[next]?.key;
+        if (!key || key === revealStartKey) return;
+        captureTranscriptAnchor(el, rootRef.current, pendingAnchor);
+        setRevealStartKey(key);
+        return;
+      }
+      if (fromBottom <= TRANSCRIPT_REVEAL_PX && end < blocks.length) {
+        const next = transcriptWindowAfterScrollDown(blockKeys, start, TRANSCRIPT_MOUNTED_CAP);
+        const key = blocks[next.start]?.key;
+        if (!key || key === revealStartKey) return;
+        captureTranscriptAnchor(el, rootRef.current, pendingAnchor);
+        setRevealStartKey(next.end >= blocks.length ? null : key);
+      }
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [scrollContainerRef, blocks, start, end, revealStartKey, blockKeys, revealAll, rootRef.current]);
+  useLayoutEffect(() => {
+    prevKeys.current = blocks.map((block) => block.key);
+    prevStart.current = start;
+    if (prependPin && prependPin !== revealStartKey) setRevealStartKey(prependPin);
+    const el = scrollContainerRef?.current;
+    const anchor = pendingAnchor.current;
+    if (el && anchor && rootRef.current) {
+      const node = rootRef.current.querySelector<HTMLElement>(`[data-block-key="${escapeBlockKey(anchor.key)}"]`);
+      if (node) {
+        const offset = node.getBoundingClientRect().top - el.getBoundingClientRect().top;
+        el.scrollTop += offset - anchor.offset;
+      }
+      pendingAnchor.current = null;
+    }
+    if (!el || revealAll) return;
+    if (el.scrollHeight <= el.clientHeight + 8 && start > 0) {
+      const key = blocks[Math.max(0, start - TRANSCRIPT_BACKFILL_BLOCKS)]?.key;
+      if (key) setRevealStartKey(key);
+    }
+  }, [blocks, start, prependPin, revealStartKey, scrollContainerRef, rootRef, revealAll]);
+  return { start, end };
+}
+
+function PendingPermissions({
+  permissions,
+  permission,
+  composerTyping,
+  onDecide,
+}: {
+  permissions: TranscriptProps["permissions"];
+  permission: TranscriptProps["permission"];
+  composerTyping: boolean;
+  onDecide: TranscriptProps["onDecide"];
+}): React.ReactElement {
+  const pendingPermissions = permissions ?? (permission ? [permission] : []);
+  if (pendingPermissions.length > 0 && composerTyping) {
+    return (
+      <div className="rounded-sm border border-[var(--color-warn)]/30 bg-[var(--color-warn-dim)] px-3 py-2 text-[12px] text-[var(--color-warn)]">
+        {t(permissionDeferredWhileTypingCopy())}
+      </div>
+    );
+  }
+  return (
+    <>
+      {pendingPermissions.length > 1 ? (
+        <div className="rounded-sm border border-[var(--color-warn)]/30 bg-[var(--color-warn-dim)] px-3 py-2 text-[12px] text-[var(--color-warn)]">
+          {t("$COUNT approvals are pending; approve each one independently — approved work can start immediately").replace(
+            "$COUNT",
+            String(pendingPermissions.length),
+          )}
+        </div>
+      ) : null}
+      {pendingPermissions.map((req, index) => (
+        <PermissionCard key={req.requestId} req={req} onDecide={onDecide} autoFocus={index === 0} />
+      ))}
+    </>
+  );
 }
 
 export function Transcript(props: TranscriptProps): React.ReactElement {
@@ -77,9 +274,7 @@ export function Transcript(props: TranscriptProps): React.ReactElement {
   const savedScroll = useRef<Map<string, number>>(new Map());
   const prevKey = useRef<string>(`${sessionScope}:main`);
   const skipRestore = useRef(false);
-  const viewKey = viewing
-    ? `${sessionScope}:${viewing.toolCallId}:${viewing.index}`
-    : `${sessionScope}:main`;
+  const viewKey = viewing ? `${sessionScope}:${viewing.toolCallId}:${viewing.index}` : `${sessionScope}:main`;
   // Leave any sub-agent drill-down when the session changes. Sticky scroll
   // owns landing at the bottom — do not restore a previous view's offset.
   useEffect(() => {
@@ -122,19 +317,19 @@ export function Transcript(props: TranscriptProps): React.ReactElement {
       <OpenPathContext.Provider value={props.onOpenPath}>
         <OpenDiffContext.Provider value={props.onOpenDiff}>
           <MediaImageFetchContext.Provider value={props.fetchWorkspaceImage}>
-          <ResolvePathContext.Provider value={props.resolveWorkspacePath}>
-          <InsertCodeContext.Provider value={props.onInsertCode}>
-            <ForkUserMessageContext.Provider value={props.onForkUserMessage}>
-            <EditUserMessageContext.Provider value={props.onEditUserMessage}>
-            <UndoUserMessageContext.Provider value={undoAnchor}>
-            <SubagentContext.Provider value={nav}>
-              <MainTranscript {...props} />
-            </SubagentContext.Provider>
-            </UndoUserMessageContext.Provider>
-            </EditUserMessageContext.Provider>
-            </ForkUserMessageContext.Provider>
-          </InsertCodeContext.Provider>
-          </ResolvePathContext.Provider>
+            <ResolvePathContext.Provider value={props.resolveWorkspacePath}>
+              <InsertCodeContext.Provider value={props.onInsertCode}>
+                <ForkUserMessageContext.Provider value={props.onForkUserMessage}>
+                  <EditUserMessageContext.Provider value={props.onEditUserMessage}>
+                    <UndoUserMessageContext.Provider value={undoAnchor}>
+                      <SubagentContext.Provider value={nav}>
+                        <MainTranscript {...props} />
+                      </SubagentContext.Provider>
+                    </UndoUserMessageContext.Provider>
+                  </EditUserMessageContext.Provider>
+                </ForkUserMessageContext.Provider>
+              </InsertCodeContext.Provider>
+            </ResolvePathContext.Provider>
           </MediaImageFetchContext.Provider>
         </OpenDiffContext.Provider>
       </OpenPathContext.Provider>
@@ -143,38 +338,38 @@ export function Transcript(props: TranscriptProps): React.ReactElement {
   return (
     <OpenPathContext.Provider value={props.onOpenPath}>
       <OpenDiffContext.Provider value={props.onOpenDiff}>
-      <MediaImageFetchContext.Provider value={props.fetchWorkspaceImage}>
-      <ResolvePathContext.Provider value={props.resolveWorkspacePath}>
-      <div className="flex flex-col gap-3">
-        <div className="sticky top-0 z-10 flex items-center gap-2 rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-3 py-2 text-[12px]">
-          <button
-            type="button"
-            onClick={back}
-            className="shrink-0 rounded-sm px-1.5 py-0.5 font-medium text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
-          >
-            ← {t("Back to main task")}
-          </button>
-          <SubagentStateIcon state={run.state} />
-          <span className="min-w-0 truncate text-[var(--color-ink)]" title={run.objective}>
-            {t("Subtask")} {subagentTag(viewing!.toolCallId, run)}: {run.objective}
-          </span>
-          {(run.view.usage.input > 0 || run.view.usage.output > 0) && (
-            <span className="ml-auto shrink-0 text-[11px] text-[var(--color-ink-faint)]">
-              {formatTokens(run.view.usage.input)} / {formatTokens(run.view.usage.output)} {t("tokens")}
-            </span>
-          )}
-        </div>
-        <Transcript
-          {...props}
-          rows={run.view.rows}
-          status={run.state === "running" ? "thinking" : "idle"}
-          activity={run.view.activity}
-          subagents={run.view.subagents}
-          planInline
-        />
-      </div>
-      </ResolvePathContext.Provider>
-      </MediaImageFetchContext.Provider>
+        <MediaImageFetchContext.Provider value={props.fetchWorkspaceImage}>
+          <ResolvePathContext.Provider value={props.resolveWorkspacePath}>
+            <div className="flex flex-col gap-3">
+              <div className="sticky top-0 z-10 flex items-center gap-2 rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-3 py-2 text-[12px]">
+                <button
+                  type="button"
+                  onClick={back}
+                  className="shrink-0 rounded-sm px-1.5 py-0.5 font-medium text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
+                >
+                  ← {t("Back to main task")}
+                </button>
+                <SubagentStateIcon state={run.state} />
+                <span className="min-w-0 truncate text-[var(--color-ink)]" title={run.objective}>
+                  {t("Subtask")} {subagentTag(viewing!.toolCallId, run)}: {run.objective}
+                </span>
+                {(run.view.usage.input > 0 || run.view.usage.output > 0) && (
+                  <span className="ml-auto shrink-0 text-[11px] text-[var(--color-ink-faint)]">
+                    {formatTokens(run.view.usage.input)} / {formatTokens(run.view.usage.output)} {t("tokens")}
+                  </span>
+                )}
+              </div>
+              <Transcript
+                {...props}
+                rows={run.view.rows}
+                status={run.state === "running" ? "thinking" : "idle"}
+                activity={run.view.activity}
+                subagents={run.view.subagents}
+                planInline
+              />
+            </div>
+          </ResolvePathContext.Provider>
+        </MediaImageFetchContext.Provider>
       </OpenDiffContext.Provider>
     </OpenPathContext.Provider>
   );
@@ -194,165 +389,86 @@ function MainTranscript({
   onAnswer,
   onRetry,
   onAddToChat,
-  sessionId,
   scrollContainerRef,
   revealAll: revealAllProp,
 }: TranscriptProps): React.ReactElement {
+  const composerTyping = useComposerTypingBusy();
   // Grouping is O(rows); memoize so it only recomputes when the rows array
   // identity changes, not on every status/activity re-render during streaming.
   // The reconciliation pass then preserves block object identity for every
   // block whose inputs are unchanged — during streaming that is everything
   // except the live tail — so memoized block renderers skip the stable prefix
   // instead of re-rendering the whole transcript per commit.
-  const blocksRef = useRef<{ rows: Parameters<typeof groupRows>[0]; blocks: Block[] } | null>(null);
+  const blocksRef = useRef<{
+    rows: Parameters<typeof groupRows>[0];
+    blocks: Block[];
+  } | null>(null);
   const blocks = useMemo(() => {
     const grouped = reconcileBlocks(blocksRef.current?.blocks, groupRows(rows));
     blocksRef.current = { rows, blocks: grouped };
     return grouped;
   }, [rows]);
- // Per-turn consumption for the footer whisper: cost and model ride the
- // message's own action row. Usage rows carry one provider
- // request each — a turn can hold several — so accumulate lane-wise. Buckets
- // close at the next user message; a user turn whose reply produced no usage
- // rows forms no bucket, keeping bucket order aligned with the assistant_turn
- // blocks that actually render.
-  const turnUsages = useMemo(() => {
-    const buckets: Array<{ input: number; output: number; cache: number; costUSD: number }> = [];
-    let open: { input: number; output: number; cache: number; costUSD: number } | null = null;
-    let sawAssistant = false;
-    const close = () => {
-      if (open && sawAssistant) buckets.push(open);
-      open = null;
-      sawAssistant = false;
-    };
-    for (const r of rows) {
-      if (r.kind === "message" && r.msg.role === "user") {
-        close();
-      } else if (r.kind === "message" && r.msg.role === "assistant") {
-        sawAssistant = true;
-      } else if (r.kind === "usage") {
-        if (!open) open = { input: 0, output: 0, cache: 0, costUSD: 0 };
-        const u = r.usage;
-        open.input += u.input ?? 0;
-        open.output += u.output ?? 0;
-        open.cache += (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
-        open.costUSD += u.costUSD ?? 0;
-      }
-    }
-    close();
-    return buckets;
-  }, [rows]);
+  // Per-turn consumption for the footer whisper: cost and model ride the
+  // message's own action row.
+  const turnUsages = useMemo(() => computeTurnUsages(rows), [rows]);
   const rootRef = useRef<HTMLDivElement>(null);
-  const search = useContext(TranscriptSearchContext);
-  const revealAll = revealAllProp === true || Boolean(search?.query);
-  const [revealStartKey, setRevealStartKey] = useState<string | null>(null);
-  const pendingAnchor = useRef<{ key: string; offset: number } | null>(null);
-  const pinned = useRef(false);
-  const prevKeys = useRef<string[]>([]);
-  const prevStart = useRef(0);
-  useEffect(() => {
-    setRevealStartKey(null);
-    pinned.current = false;
-    prevKeys.current = [];
-    prevStart.current = 0;
-  }, [sessionId]);
-  const blockKeys = blocks.map((block) => block.key);
-  const prependPin = pinnedStartKeyAfterPrepend(
-    prevKeys.current,
-    blockKeys,
-    prevStart.current,
-    revealStartKey,
-    pinned.current,
-  );
-  const startKey = revealStartKey ?? prependPin;
-  const start = revealAll ? 0 : transcriptWindowStart(blockKeys, startKey, TRANSCRIPT_TAIL_BLOCKS);
-  if (
-    !revealAll &&
-    pinned.current &&
-    scrollContainerRef?.current &&
-    (start < prevStart.current || (prevKeys.current[0] !== undefined && blockKeys[0] !== prevKeys.current[0]))
-  ) {
-    captureTranscriptAnchor(scrollContainerRef.current, rootRef.current, pendingAnchor);
-  }
-  useEffect(() => {
-    const el = scrollContainerRef?.current;
-    if (!el || revealAll) return;
-    const onScroll = (): void => {
-      pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight >= 80;
-      if (el.scrollTop > TRANSCRIPT_REVEAL_PX || start <= 0) return;
-      const next = Math.max(0, start - TRANSCRIPT_BACKFILL_BLOCKS);
-      const key = blocks[next]?.key;
-      if (!key || key === revealStartKey) return;
-      captureTranscriptAnchor(el, rootRef.current, pendingAnchor);
-      setRevealStartKey(key);
-    };
-    el.addEventListener("scroll", onScroll, { passive: true });
-    return () => el.removeEventListener("scroll", onScroll);
-  }, [scrollContainerRef, revealAll, blocks, start, revealStartKey]);
-  useLayoutEffect(() => {
-    prevKeys.current = blocks.map((block) => block.key);
-    prevStart.current = start;
-    if (prependPin && prependPin !== revealStartKey) setRevealStartKey(prependPin);
-    const el = scrollContainerRef?.current;
-    const anchor = pendingAnchor.current;
-    if (el && anchor && rootRef.current) {
-      const node = rootRef.current.querySelector<HTMLElement>(`[data-block-key="${escapeBlockKey(anchor.key)}"]`);
-      if (node) {
-        const offset = node.getBoundingClientRect().top - el.getBoundingClientRect().top;
-        el.scrollTop += offset - anchor.offset;
-      }
-      pendingAnchor.current = null;
-    }
-    if (!el || revealAll) return;
-    if (el.scrollHeight <= el.clientHeight + 8 && start > 0) {
-      const key = blocks[Math.max(0, start - TRANSCRIPT_BACKFILL_BLOCKS)]?.key;
-      if (key) setRevealStartKey(key);
-    }
-  }, [blocks, start, prependPin, revealStartKey, scrollContainerRef, revealAll]);
+  // Search and print still walk the row model, but the mounted DOM stays
+  // inside TRANSCRIPT_MOUNTED_CAP so a long session cannot grow without bound.
+  void revealAllProp;
+  const revealAll = false;
+  const { start, end } = useTranscriptWindow({
+    blocks,
+    scrollContainerRef,
+    rootRef,
+    revealAll,
+  });
   const busy = status !== "idle";
 
   const last = blocks[blocks.length - 1];
   const lastTurn = last?.kind === "assistant_turn" ? last : undefined;
-  const toolsRunning =
-    lastTurn?.parts.some((p) => p.kind === "steps" && stepTools(p).some((x) => x.status === "running")) ?? false;
-  const answerStreaming =
-    lastTurn?.parts.some((p) => p.kind === "message" && p.msg.streaming) ?? false;
-  const retrying =
-    lastTurn?.parts.some((p) => p.kind === "row" && p.row.kind === "retry") ?? false;
+  const toolsRunning = lastTurn?.parts.some((p) => p.kind === "steps" && stepTools(p).some((x) => x.status === "running")) ?? false;
+  const answerStreaming = lastTurn?.parts.some((p) => p.kind === "message" && p.msg.streaming) ?? false;
+  const retrying = lastTurn?.parts.some((p) => p.kind === "row" && p.row.kind === "retry") ?? false;
   // Server activity snapshots go quiet during long foreground commands and
   // provider-side generation, but the rows themselves carry the truth — a
   // running tool IS activity. Synthesize the snapshot locally so a five-minute
   // command never reads as dead air.
   const effectiveActivity = useMemo(() => {
     if (activity || !toolsRunning || !lastTurn) return activity;
-    const running = lastTurn.parts.flatMap((p) =>
-      p.kind === "steps" ? stepTools(p).filter((x) => x.status === "running") : [],
-    );
+    const running = lastTurn.parts.flatMap((p) => (p.kind === "steps" ? stepTools(p).filter((x) => x.status === "running") : []));
     if (running.length === 0) return activity;
     const since = Math.min(...running.map((x) => x.startedAt ?? Date.now()));
-    return { phase: "tools" as const, since, tools: running.map((x) => x.name) };
+    return {
+      phase: "tools" as const,
+      since,
+      tools: running.map((x) => x.name),
+    };
   }, [activity, toolsRunning, lastTurn]);
-  const showThinking =
-    status === "thinking" &&
-    !answerStreaming &&
-    !retrying &&
-    (!toolsRunning || effectiveActivity?.phase === "tools");
+  const showThinking = status === "thinking" && !answerStreaming && !retrying && (!toolsRunning || effectiveActivity?.phase === "tools");
   const canRetry = !busy && endsInError(rows);
- // Layouts pass onRetry as an inline arrow — a fresh identity per commit,
- // which would defeat the memoized block renderers below. Forwarding through
- // a ref keeps the identity stable across renders.
+  // Layouts pass onRetry as an inline arrow — a fresh identity per commit,
+  // which would defeat the memoized block renderers below. Forwarding through
+  // a ref keeps the identity stable across renders.
   const onRetryRef = useRef(onRetry);
   onRetryRef.current = onRetry;
   const stableRetry = useMemo(() => () => onRetryRef.current(), []);
 
   return (
-    <div ref={rootRef} className="cp-transcript relative flex flex-col">
+    <div
+      ref={rootRef}
+      className="cp-transcript relative flex flex-col"
+      role="log"
+      aria-label={t("Conversation")}
+      aria-live="polite"
+      aria-relevant="additions text"
+    >
+      {start > 0 && !revealAll ? <div aria-hidden="true" style={{ height: start * TRANSCRIPT_BLOCK_ESTIMATE_PX }} /> : null}
       {(() => {
         let turnOrdinal = -1;
         for (let i = 0; i < start; i++) {
           if (blocks[i]!.kind === "assistant_turn") turnOrdinal += 1;
         }
-        return blocks.slice(start).map((b, vis) => {
+        return blocks.slice(start, end).map((b, vis) => {
           const i = start + vis;
           if (b.kind === "assistant_turn") turnOrdinal += 1;
           const usage = b.kind === "assistant_turn" ? turnUsages[turnOrdinal] : undefined;
@@ -372,6 +488,14 @@ function MainTranscript({
           );
         });
       })()}
+      {end < blocks.length && !revealAll ? (
+        <div
+          aria-hidden="true"
+          style={{
+            height: (blocks.length - end) * TRANSCRIPT_BLOCK_ESTIMATE_PX,
+          }}
+        />
+      ) : null}
       {showThinking && (
         <TrackRow>
           <ActivityRow activity={effectiveActivity} plan={plan} />
@@ -382,24 +506,7 @@ function MainTranscript({
           <ThinkingRow label={t("Compacting context")} />
         </TrackRow>
       )}
-      {(() => {
-        const pendingPermissions = permissions ?? (permission ? [permission] : []);
-        return (
-          <>
-            {pendingPermissions.length > 1 ? (
-              <div className="rounded-sm border border-[var(--color-warn)]/30 bg-[var(--color-warn-dim)] px-3 py-2 text-[12px] text-[var(--color-warn)]">
-                {t("$COUNT approvals are pending; approve each one independently — approved work can start immediately").replace(
-                  "$COUNT",
-                  String(pendingPermissions.length),
-                )}
-              </div>
-            ) : null}
-            {pendingPermissions.map((req, index) => (
-              <PermissionCard key={req.requestId} req={req} onDecide={onDecide} autoFocus={index === 0} />
-            ))}
-          </>
-        );
-      })()}
+      <PendingPermissions permissions={permissions} permission={permission} composerTyping={composerTyping} onDecide={onDecide} />
       {question && <QuestionCard req={question} onAnswer={onAnswer} />}
       <SelectionActions rootRef={rootRef} onAddToChat={onAddToChat} />
     </div>
@@ -489,13 +596,9 @@ function AssistantTurnView({
             return (
               <TrackRow key={p.msg.id}>
                 <div className="py-0.5">
-                  {p.msg.reasoning ? (
-                    <ReasoningBlock text={p.msg.reasoning} streaming={p.msg.streaming ?? false} />
-                  ) : null}
+                  {p.msg.reasoning ? <ReasoningBlock text={p.msg.reasoning} streaming={p.msg.streaming ?? false} /> : null}
                   <Markdown text={p.msg.text} onOpenPath={onOpenPath} onInsertCode={onInsertCode} final={!p.msg.streaming} />
-                  {p.msg.streaming && (
-                    <span className="ml-0.5 inline-block h-4 w-1.5 animate-breathe rounded-sm bg-[var(--color-accent)] align-text-bottom" />
-                  )}
+                  {p.msg.streaming && <span className="ml-0.5 inline-block h-4 w-1.5 animate-breathe rounded-sm bg-[var(--color-accent)] align-text-bottom" />}
                 </div>
               </TrackRow>
             );
@@ -516,22 +619,17 @@ function AssistantTurnView({
           case "plan":
             return (
               <TrackRow key={`p-${i}`}>
-                <div className="py-0.5">
-                  {p.latest && planInline ? <PlanCard steps={p.steps} /> : <PlanMarker steps={p.steps} />}
-                </div>
+                <div className="py-0.5">{p.latest && planInline ? <PlanCard steps={p.steps} /> : <PlanMarker steps={p.steps} />}</div>
               </TrackRow>
             );
           case "row":
             return (
               <TrackRow key={`r-${p.row.kind}-${p.row.at}`}>
-                <MiscRow
-                  row={p.row}
-                  canRetry={canRetry && i === parts.length - 1}
-                  onRetry={onRetry}
-                />
+                <MiscRow row={p.row} canRetry={canRetry && i === parts.length - 1} onRetry={onRetry} />
               </TrackRow>
             );
         }
+        return null;
       })}
       {!streaming && (copyText || model) && (
         <TrackRow>

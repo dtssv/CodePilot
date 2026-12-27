@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { SUBAGENT_AUTHORITY_DISCLAIMER } from "@codepilot/subagent/outputScan.js";
-import { finalizeSubagentReport } from "@codepilot/subagent/subagentFinalize.js";
+import { SUBAGENT_AUTHORITY_DISCLAIMER } from "../src/outputScan.js";
+import { finalizeSubagentReport } from "../src/subagentFinalize.js";
 
 describe("finalizeSubagentReport", () => {
   it("prepends the authority disclaimer after all other annotations", async () => {

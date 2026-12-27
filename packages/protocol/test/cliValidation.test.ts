@@ -62,8 +62,15 @@ describe("cmdServeWeb validation arms", () => {
     // Loopback + no-auth is legitimate; the command proceeds past validation
     // into server startup. We cannot let it bind forever in a test, so we only
     // assert the refusal did NOT fire by checking stderr stays clean of it.
-    const probe = cmdServeWeb({ "no-auth": true, host: "127.0.0.1", port: "0" });
-    probe.then(() => undefined, () => undefined);
+    const probe = cmdServeWeb({
+      "no-auth": true,
+      host: "127.0.0.1",
+      port: "0",
+    });
+    probe.then(
+      () => undefined,
+      () => undefined,
+    );
     await new Promise((r) => setTimeout(r, 300));
     expect(captured.join("")).not.toContain("refusing --no-auth");
     process.emit("SIGTERM");

@@ -8,16 +8,12 @@
 // conflicts — never silently last-writer-wins.
 
 import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { promisify } from "node:util";
 
-import {
-  createWorktree,
-  snapshotWorktreeChanges,
-  type WorktreeHandle,
-} from "@codepilot/gitops/worktree.js";
+import { createWorktree, snapshotWorktreeChanges, type WorktreeHandle } from "@codepilot/platform/worktree.js";
 
 const execFileP = promisify(execFile);
 
@@ -34,7 +30,7 @@ interface MemberMergeInput {
   worktree: WorktreeHandle;
   /** HEAD after the member's snapshot commit. Absent → the member changed
    * nothing (or the snapshot failed and preservation already surfaced). */
-  commitSha?: string;
+  commitSha?: string | undefined;
 }
 
 type FileMergeResolution =
@@ -61,15 +57,15 @@ export interface TeamFileMergeResult {
   ok: boolean;
   /** The committed integration worktree — the team's file-level deliverable.
    * Only present when the merge ran. The caller owns cleanup. */
-  worktree?: WorktreeHandle;
-  commitSha?: string;
+  worktree?: WorktreeHandle | undefined;
+  commitSha?: string | undefined;
   /** `git diff --stat base..HEAD` of the integration commit — what the merged
    * deliverable contains relative to the base every member forked from. */
-  diffStat?: string;
+  diffStat?: string | undefined;
   outcomes: FileMergeOutcome[];
   conflicts: TeamMergeConflict[];
   notes: string[];
-  error?: string;
+  error?: string | undefined;
 }
 
 interface FileAction {
@@ -78,46 +74,58 @@ interface FileAction {
   sha: string;
 }
 
-async function git(
-  args: string[],
-  cwd: string,
-): Promise<{ stdout: string; code: number }> {
+async function git(args: string[], cwd: string): Promise<{ stdout: string; code: number }> {
   try {
-    const { stdout } = await execFileP("git", machineryGit(args), { cwd, timeout: GIT_TIMEOUT_MS });
+    const { stdout } = await execFileP("git", machineryGit(args), {
+      cwd,
+      timeout: GIT_TIMEOUT_MS,
+    });
     return { stdout, code: 0 };
   } catch (err) {
-    const e = err as { code?: number; stdout?: string };
-    return { stdout: e.stdout ?? "", code: typeof e.code === "number" ? e.code : 1 };
+    const e = err as { code?: number | undefined; stdout?: string | undefined };
+    return {
+      stdout: e.stdout ?? "",
+      code: typeof e.code === "number" ? e.code : 1,
+    };
   }
+}
+
+/** Parse `git diff --name-status -z` output into per-file actions. A status
+ * is followed by one path (A/M/D/T/U) or two paths for rename/copy
+ * (R###/C###). A rename is delete-old + add-new; a copy leaves the source in
+ * place and adds the destination. */
+export function parseNameStatusZ(stdout: string, memberName: string, memberSha: string): Map<string, FileAction> {
+  const out = new Map<string, FileAction>();
+  const tokens = stdout.split("\0");
+  for (let i = 0; i < tokens.length; ) {
+    const status = tokens[i++];
+    if (!status) continue;
+    if (status.startsWith("R") || status.startsWith("C")) {
+      const oldPath = tokens[i++];
+      const newPath = tokens[i++];
+      if (oldPath === undefined || newPath === undefined) break;
+      if (status.startsWith("R") && oldPath !== newPath) {
+        out.set(oldPath, { action: "deleted", member: memberName, sha: memberSha });
+      }
+      if (newPath) out.set(newPath, { action: "added", member: memberName, sha: memberSha });
+      continue;
+    }
+    const path = tokens[i++];
+    if (path === undefined) break;
+    if (!path) continue;
+    const action = status.startsWith("A") ? "added" : status.startsWith("D") ? "deleted" : "modified";
+    out.set(path, { action, member: memberName, sha: memberSha });
+  }
+  return out;
 }
 
 /** `git diff --name-status -z base..sha` parsed into per-file actions.
  * Runs in the integration worktree — every worktree of the repo shares one
  * object store, so member commits are visible here. */
-async function memberChangeSet(
-  cwd: string,
-  baseSha: string,
-  memberSha: string,
-  memberName: string,
-): Promise<Map<string, FileAction>> {
-  const out = new Map<string, FileAction>();
-  const { stdout, code } = await git(
-    ["diff", "--name-status", "-z", baseSha, memberSha],
-    cwd,
-  );
-  if (code !== 0) return out;
-  // -z format: status\0path\0status\0path… (renames have two paths; members
-  // are told not to rename and the teams layer treats rename as delete+add —
-  // here we simply take the path token that follows each status).
-  const tokens = stdout.split("\0").filter((t) => t.length > 0);
-  for (let i = 0; i + 1 < tokens.length; i += 2) {
-    const status = tokens[i]!;
-    const path = tokens[i + 1]!;
-    const action =
-      status.startsWith("A") ? "added" : status.startsWith("D") ? "deleted" : "modified";
-    out.set(path, { action, member: memberName, sha: memberSha });
-  }
-  return out;
+async function memberChangeSet(cwd: string, baseSha: string, memberSha: string, memberName: string): Promise<Map<string, FileAction>> {
+  const { stdout, code } = await git(["diff", "--name-status", "-z", baseSha, memberSha], cwd);
+  if (code !== 0) return new Map();
+  return parseNameStatusZ(stdout, memberName, memberSha);
 }
 
 /** Content of `path` at `sha`, or null when the file does not exist there. */
@@ -139,10 +147,7 @@ async function fileContentAt(cwd: string, sha: string, path: string): Promise<Bu
  * merged content plus whether conflict markers were needed, or null when the
  * merge could not run at all (binary / size / IO). Chained for >2 members:
  * each pass merges the next member's version into the accumulated result. */
-function threeWayMerge(
-  baseContent: Buffer,
-  versions: Array<{ member: string; content: Buffer }>,
-): { content: Buffer; conflicted: boolean } | null {
+function threeWayMerge(baseContent: Buffer, versions: Array<{ member: string; content: Buffer }>): { content: Buffer; conflicted: boolean } | null {
   const dir = mkdtempSync(join(tmpdir(), "cp-merge-file-"));
   try {
     const baseFile = join(dir, "base");
@@ -156,13 +161,7 @@ function threeWayMerge(
       // merge-file edits `current` in place; exit code = number of conflicts
       // (negative/255 on real failure). Labels name the member, so conflict
       // markers in the merged tree say WHO produced each side.
-      const r = execFileSync2("git", [
-        "merge-file",
-        "-L", versions[0]!.member,
-        "-L", "base",
-        "-L", versions[i]!.member,
-        curFile, baseFile, incFile,
-      ]);
+      const r = execFileSync2("git", ["merge-file", "-L", versions[0]!.member, "-L", "base", "-L", versions[i]!.member, curFile, baseFile, incFile]);
       if (r === null) return null; // could not run at all
       if (r > 0) conflicted = true;
       if (r < 0) return null;
@@ -176,13 +175,176 @@ function threeWayMerge(
 }
 
 import { execFileSync } from "node:child_process";
+
 function execFileSync2(cmd: string, args: string[]): number | null {
   try {
     execFileSync(cmd, args, { stdio: "pipe", timeout: GIT_TIMEOUT_MS });
     return 0;
   } catch (err) {
-    const status = (err as { status?: number }).status;
+    const status = (err as { status?: number | undefined }).status;
     return typeof status === "number" ? status : null;
+  }
+}
+
+/** Apply one file's per-member actions into the integration worktree,
+ * recording its outcome and any conflict. */
+async function applyFileActions(args: {
+  cwd: string;
+  baseSha: string;
+  path: string;
+  actions: FileAction[];
+  outcomes: FileMergeOutcome[];
+  conflicts: TeamMergeConflict[];
+  notes: string[];
+}): Promise<void> {
+  const { cwd, baseSha, path, actions, outcomes, conflicts, notes } = args;
+  const memberNames = actions.map((a) => a.member);
+
+  if (actions.length === 1) {
+    const a = actions[0]!;
+    if (a.action === "deleted") {
+      await git(["rm", "-q", "--ignore-unmatch", "--", path], cwd);
+    } else {
+      await git(["checkout", a.sha, "--", path], cwd);
+    }
+    outcomes.push({
+      path,
+      members: memberNames,
+      resolution: "single-member",
+    });
+    return;
+  }
+
+  // --- multi-member file ------------------------------------------
+  const deleters = actions.filter((a) => a.action === "deleted");
+  const editors = actions.filter((a) => a.action !== "deleted");
+  if (editors.length === 0) {
+    // Several members deleted the same file — they agree, no conflict.
+    await git(["rm", "-q", "--ignore-unmatch", "--", path], cwd);
+    outcomes.push({
+      path,
+      members: memberNames,
+      resolution: "single-member",
+    });
+    return;
+  }
+  if (deleters.length > 0) {
+    // Modify/delete (or add/delete) never auto-resolves: keep the edited
+    // content, record who wanted it gone.
+    const keeper = editors[0]!;
+    await git(["checkout", keeper.sha, "--", path], cwd);
+    outcomes.push({
+      path,
+      members: memberNames,
+      resolution: "conflict-modify-delete",
+    });
+    conflicts.push({
+      path,
+      members: memberNames,
+      resolution: "conflict-modify-delete",
+    });
+    return;
+  }
+
+  // Everyone edited (or added). Materialise each version and merge.
+  const baseContent = (await fileContentAt(cwd, baseSha, path)) ?? Buffer.alloc(0);
+  const versions: Array<{ member: string; content: Buffer }> = [];
+  let fetchFailed = false;
+  for (const a of actions) {
+    const content = await fileContentAt(cwd, a.sha, path);
+    if (content === null) {
+      fetchFailed = true;
+      break;
+    }
+    versions.push({ member: a.member, content });
+  }
+  if (fetchFailed) {
+    // Defensive: the diff said the file exists at that sha. Treat as a
+    // binary-grade conflict: keep the first member's version wholesale.
+    await git(["checkout", actions[0]!.sha, "--", path], cwd);
+    outcomes.push({
+      path,
+      members: memberNames,
+      resolution: "conflict-binary",
+    });
+    conflicts.push({
+      path,
+      members: memberNames,
+      resolution: "conflict-binary",
+    });
+    notes.push(`${path}: a member version could not be read; kept ${actions[0]!.member}'s version`);
+    return;
+  }
+
+  // Identical versions merge trivially — members agree.
+  const distinct = new Set(versions.map((v) => v.content.toString("base64")));
+  if (distinct.size === 1) {
+    await git(["checkout", actions[0]!.sha, "--", path], cwd);
+    outcomes.push({
+      path,
+      members: memberNames,
+      resolution: "single-member",
+    });
+    return;
+  }
+
+  // Binary content cannot be line-merged: git merge-file on raw bytes can
+  // still emit text conflict markers and corrupt the file. Detect NUL bytes
+  // (git's own binary heuristic window) and keep the first member's copy.
+  const binary = [baseContent, ...versions.map((v) => v.content)].some((buf) => buf.subarray(0, 8000).includes(0));
+  if (binary) {
+    await git(["checkout", actions[0]!.sha, "--", path], cwd);
+    outcomes.push({
+      path,
+      members: memberNames,
+      resolution: "conflict-binary",
+    });
+    conflicts.push({
+      path,
+      members: memberNames,
+      resolution: "conflict-binary",
+    });
+    notes.push(`${path}: binary content differs across members; kept ${actions[0]!.member}'s version`);
+    return;
+  }
+
+  const merged = threeWayMerge(baseContent, versions);
+  if (merged === null) {
+    await git(["checkout", actions[0]!.sha, "--", path], cwd);
+    outcomes.push({
+      path,
+      members: memberNames,
+      resolution: "conflict-binary",
+    });
+    conflicts.push({
+      path,
+      members: memberNames,
+      resolution: "conflict-binary",
+    });
+    notes.push(`${path}: binary or unmergeable; kept ${actions[0]!.member}'s version`);
+    return;
+  }
+  const targetFile = join(cwd, path);
+  mkdirSync(dirname(targetFile), { recursive: true });
+  writeFileSync(targetFile, merged.content);
+  await git(["add", "--", path], cwd);
+  if (merged.conflicted) {
+    outcomes.push({
+      path,
+      members: memberNames,
+      resolution: "conflict-markers",
+    });
+    conflicts.push({
+      path,
+      members: memberNames,
+      resolution: "conflict-markers",
+    });
+  } else {
+    outcomes.push({
+      path,
+      members: memberNames,
+      resolution: "auto-merged",
+    });
   }
 }
 
@@ -199,29 +361,54 @@ function execFileSync2(cmd: string, args: string[]): number | null {
  */
 export async function mergeMemberWorktrees(
   members: MemberMergeInput[],
-  opts: { cwd: string; baseSha?: string; label?: string },
+  opts: {
+    cwd: string;
+    baseSha?: string | undefined;
+    label?: string | undefined;
+  },
 ): Promise<TeamFileMergeResult> {
   const notes: string[] = [];
   const outcomes: FileMergeOutcome[] = [];
   const conflicts: TeamMergeConflict[] = [];
   const active = members.filter((m) => m.commitSha);
   if (active.length === 0) {
-    return { ok: true, outcomes, conflicts, notes: ["no member produced changes; nothing to merge"] };
+    return {
+      ok: true,
+      outcomes,
+      conflicts,
+      notes: ["no member produced changes; nothing to merge"],
+    };
   }
   const baseSha = opts.baseSha ?? active[0]!.worktree.baseSha;
   if (!baseSha) {
-    return { ok: false, outcomes, conflicts, notes, error: "no common base commit known — cannot merge" };
+    return {
+      ok: false,
+      outcomes,
+      conflicts,
+      notes,
+      error: "no common base commit known — cannot merge",
+    };
   }
 
-  const wt = await createWorktree({ cwd: opts.cwd, label: opts.label ?? "team-merge", baseRef: baseSha });
+  const wt = await createWorktree({
+    cwd: opts.cwd,
+    label: opts.label ?? "team-merge",
+    baseRef: baseSha,
+  });
   if (!wt.ok) {
-    return { ok: false, outcomes, conflicts, notes, error: `integration worktree: ${wt.message}` };
+    return {
+      ok: false,
+      outcomes,
+      conflicts,
+      notes,
+      error: `integration worktree: ${wt.message}`,
+    };
   }
   const target = wt.worktree;
   const cleanupOnFailure = async (): Promise<void> => {
     // The integration worktree contains only derived content (members keep
     // their own branches), so failure cleanup never destroys unique work.
-    const { removeWorktree } = await import("@codepilot/gitops/worktree.js");
+    const { removeWorktree } = await import("@codepilot/platform/worktree.js");
     await removeWorktree(target, { keepBranch: false }).catch(() => undefined);
   };
 
@@ -240,87 +427,15 @@ export async function mergeMemberWorktrees(
     // 2. Apply file by file in sorted order for deterministic output.
     const paths = [...perFile.keys()].sort();
     for (const path of paths) {
-      const actions = perFile.get(path)!;
-      const memberNames = actions.map((a) => a.member);
-
-      if (actions.length === 1) {
-        const a = actions[0]!;
-        if (a.action === "deleted") {
-          await git(["rm", "-q", "--ignore-unmatch", "--", path], target.path);
-        } else {
-          await git(["checkout", a.sha, "--", path], target.path);
-        }
-        outcomes.push({ path, members: memberNames, resolution: "single-member" });
-        continue;
-      }
-
-      // --- multi-member file ------------------------------------------
-      const deleters = actions.filter((a) => a.action === "deleted");
-      const editors = actions.filter((a) => a.action !== "deleted");
-      if (editors.length === 0) {
-        // Several members deleted the same file — they agree, no conflict.
-        await git(["rm", "-q", "--ignore-unmatch", "--", path], target.path);
-        outcomes.push({ path, members: memberNames, resolution: "single-member" });
-        continue;
-      }
-      if (deleters.length > 0) {
-        // Modify/delete (or add/delete) never auto-resolves: keep the edited
-        // content, record who wanted it gone.
-        const keeper = editors[0]!;
-        await git(["checkout", keeper.sha, "--", path], target.path);
-        outcomes.push({ path, members: memberNames, resolution: "conflict-modify-delete" });
-        conflicts.push({ path, members: memberNames, resolution: "conflict-modify-delete" });
-        continue;
-      }
-
-      // Everyone edited (or added). Materialise each version and merge.
-      const baseContent = (await fileContentAt(target.path, baseSha, path)) ?? Buffer.alloc(0);
-      const versions: Array<{ member: string; content: Buffer }> = [];
-      let fetchFailed = false;
-      for (const a of actions) {
-        const content = await fileContentAt(target.path, a.sha, path);
-        if (content === null) {
-          fetchFailed = true;
-          break;
-        }
-        versions.push({ member: a.member, content });
-      }
-      if (fetchFailed) {
-        // Defensive: the diff said the file exists at that sha. Treat as a
-        // binary-grade conflict: keep the first member's version wholesale.
-        await git(["checkout", actions[0]!.sha, "--", path], target.path);
-        outcomes.push({ path, members: memberNames, resolution: "conflict-binary" });
-        conflicts.push({ path, members: memberNames, resolution: "conflict-binary" });
-        notes.push(`${path}: a member version could not be read; kept ${actions[0]!.member}'s version`);
-        continue;
-      }
-
-      // Identical versions merge trivially — members agree.
-      const distinct = new Set(versions.map((v) => v.content.toString("base64")));
-      if (distinct.size === 1) {
-        await git(["checkout", actions[0]!.sha, "--", path], target.path);
-        outcomes.push({ path, members: memberNames, resolution: "single-member" });
-        continue;
-      }
-
-      const merged = threeWayMerge(baseContent, versions);
-      if (merged === null) {
-        await git(["checkout", actions[0]!.sha, "--", path], target.path);
-        outcomes.push({ path, members: memberNames, resolution: "conflict-binary" });
-        conflicts.push({ path, members: memberNames, resolution: "conflict-binary" });
-        notes.push(`${path}: binary or unmergeable; kept ${actions[0]!.member}'s version`);
-        continue;
-      }
-      const targetFile = join(target.path, path);
-      mkdirSync(dirname(targetFile), { recursive: true });
-      writeFileSync(targetFile, merged.content);
-      await git(["add", "--", path], target.path);
-      if (merged.conflicted) {
-        outcomes.push({ path, members: memberNames, resolution: "conflict-markers" });
-        conflicts.push({ path, members: memberNames, resolution: "conflict-markers" });
-      } else {
-        outcomes.push({ path, members: memberNames, resolution: "auto-merged" });
-      }
+      await applyFileActions({
+        cwd: target.path,
+        baseSha,
+        path,
+        actions: perFile.get(path)!,
+        outcomes,
+        conflicts,
+        notes,
+      });
     }
 
     // 3. Commit the integration tree (even when empty: the commit records the
@@ -333,9 +448,7 @@ export async function mergeMemberWorktrees(
       notes.push(`integration commit failed (${snapshot.error}); merged tree left in place`);
     }
     const headSha = snapshot.commitSha ?? (await git(["rev-parse", "HEAD"], target.path)).stdout.trim();
-    const diffStat = headSha
-      ? (await git(["diff", "--stat", baseSha, "HEAD"], target.path)).stdout.trim()
-      : "";
+    const diffStat = headSha ? (await git(["diff", "--stat", baseSha, "HEAD"], target.path)).stdout.trim() : "";
     return {
       ok: true,
       worktree: target,

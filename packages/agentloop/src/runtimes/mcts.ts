@@ -4,30 +4,24 @@
 
 import { randomUUID } from "node:crypto";
 import type { AgentDeps, AgentRunInput, AgentRunResult } from "@codepilot/agentloop/agent.js";
-import type {
-  AgentRuntime,
-  AgentRuntimeState,
-  RuntimeFactory,
-  RuntimeFactoryDeps,
-  RuntimeToolkit,
-} from "@codepilot/agentloop/runtime.js";
+import type { AgentRuntime, AgentRuntimeState, RuntimeFactory, RuntimeFactoryDeps, RuntimeToolkit } from "@codepilot/agentloop/runtime.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
-import { aborted, mergeRunResults, withPromptSuffix } from "./_shared.js";
+import { aborted, mergeRunResults, withPromptSuffix } from "./shared.js";
 
 export const MCTS_RUNTIME_NAME = "mcts";
 
 /** One explored approach. */
 export interface MctsCandidate {
   index: number;
- /** The angle the rollout was pushed toward. */
+  /** The angle the rollout was pushed toward. */
   angle: string;
- /** The approach the rollout produced. */
+  /** The approach the rollout produced. */
   text: string;
- /** Rubric score in [0, 10]; undefined when scoring failed. */
-  score?: number;
- /** One-line justification from the scoring pass. */
-  reason?: string;
+  /** Rubric score in [0, 10]; undefined when scoring failed. */
+  score?: number | undefined;
+  /** One-line justification from the scoring pass. */
+  reason?: string | undefined;
 }
 
 /** Distinct exploration angles, cycled when `candidates` exceeds the list. */
@@ -53,9 +47,7 @@ Task: ${task}
 }
 
 function scorePrompt(candidates: MctsCandidate[], task: string): string {
-  const list = candidates
-    .map((c) => `<candidate index="${c.index}" angle="${c.angle}">\n${c.text}\n</candidate>`)
-    .join("\n\n");
+  const list = candidates.map((c) => `<candidate index="${c.index}" angle="${c.angle}">\n${c.text}\n</candidate>`).join("\n\n");
   return `<mcts_runtime phase="simulate">
 Score each candidate approach to this task, from 0 (unusable) to 10 (ship it),
 on: correctness, fit with the existing codebase, risk, and effort.
@@ -71,9 +63,7 @@ Reply with ONLY a JSON array, no prose, no code fence:
 
 function exploitPrompt(winner: MctsCandidate, task: string): string {
   return `<mcts_runtime phase="exploit">
-You explored several approaches and selected this one${
-    winner.score !== undefined ? ` (score ${winner.score}/10)` : ""
-  }:
+You explored several approaches and selected this one${winner.score !== undefined ? ` (score ${winner.score}/10)` : ""}:
 
 ${winner.text}
 
@@ -85,8 +75,8 @@ Task: ${task}
 }
 
 /** Parse the scoring pass's JSON array. Tolerates code fences and prose. */
-export function parseScores(text: string): Map<number, { score: number; reason?: string }> {
-  const out = new Map<number, { score: number; reason?: string }>();
+export function parseScores(text: string): Map<number, { score: number; reason?: string | undefined }> {
+  const out = new Map<number, { score: number; reason?: string | undefined }>();
   const match = text.match(/\[[\s\S]*\]/);
   if (!match) return out;
   let parsed: unknown;
@@ -127,16 +117,10 @@ export function selectCandidate(candidates: MctsCandidate[]): MctsCandidate {
  * the exploit phase's history) because a run that silently discarded four of
  * five explored approaches is impossible to review after the fact.
  */
-export function selectionNote(
-  candidates: MctsCandidate[],
-  winner: MctsCandidate,
-): Event {
+export function selectionNote(candidates: MctsCandidate[], winner: MctsCandidate): Event {
   const rows = candidates
     .map(
-      (c) =>
-        `${c.index === winner.index ? "→" : " "} #${c.index} ` +
-        `score ${c.score ?? "n/a"}/10 — ${c.angle}` +
-        `${c.reason ? `\n     ${c.reason}` : ""}`,
+      (c) => `${c.index === winner.index ? "→" : " "} #${c.index} ` + `score ${c.score ?? "n/a"}/10 — ${c.angle}` + `${c.reason ? `\n     ${c.reason}` : ""}`,
     )
     .join("\n");
   return {
@@ -146,22 +130,20 @@ export function selectionNote(
     content: [
       {
         type: "text",
-        text:
-          `[mcts runtime] explored ${candidates.length} approaches, ` +
-          `selected #${winner.index}:\n${rows}`,
+        text: `[mcts runtime] explored ${candidates.length} approaches, ` + `selected #${winner.index}:\n${rows}`,
       },
     ],
   };
 }
 
 export interface MctsRuntimeOptions {
- /** How many approaches to explore. Clamped to 2–5. Default 3. */
-  candidates?: number;
- /** Mode for the read-only exploration rollouts. Default "plan". */
-  exploreMode?: Exclude<AgentMode, "agent">;
- /** Skip the exploit phase and return the selected approach as the answer.
- * Useful for "just tell me the options" usage. Default false. */
-  proposeOnly?: boolean;
+  /** How many approaches to explore. Clamped to 2–5. Default 3. */
+  candidates?: number | undefined;
+  /** Mode for the read-only exploration rollouts. Default "plan". */
+  exploreMode?: Exclude<AgentMode, "agent"> | undefined;
+  /** Skip the exploit phase and return the selected approach as the answer.
+   * Useful for "just tell me the options" usage. Default false. */
+  proposeOnly?: boolean | undefined;
 }
 
 function readOptions(deps: AgentDeps, fallback: MctsRuntimeOptions): MctsRuntimeOptions {
@@ -170,17 +152,15 @@ function readOptions(deps: AgentDeps, fallback: MctsRuntimeOptions): MctsRuntime
   const o = raw as Record<string, unknown>;
   return {
     candidates: typeof o.candidates === "number" ? o.candidates : fallback.candidates,
-    exploreMode:
-      o.exploreMode === "chat" || o.exploreMode === "plan" ? o.exploreMode : fallback.exploreMode,
-    proposeOnly:
-      typeof o.proposeOnly === "boolean" ? o.proposeOnly : fallback.proposeOnly,
+    exploreMode: o.exploreMode === "chat" || o.exploreMode === "plan" ? o.exploreMode : fallback.exploreMode,
+    proposeOnly: typeof o.proposeOnly === "boolean" ? o.proposeOnly : fallback.proposeOnly,
   };
 }
 
 export class MctsRuntime implements AgentRuntime {
   readonly name = MCTS_RUNTIME_NAME;
   private currentState: AgentRuntimeState = "idle";
- /** Candidates from the most recent prompt, for host introspection. */
+  /** Candidates from the most recent prompt, for host introspection. */
   private lastCandidates: MctsCandidate[] = [];
 
   constructor(
@@ -188,7 +168,7 @@ export class MctsRuntime implements AgentRuntime {
     private readonly defaults: MctsRuntimeOptions = {},
   ) {}
 
- /** The explored candidates of the last run, scored and in expansion order. */
+  /** The explored candidates of the last run, scored and in expansion order. */
   candidates(): readonly MctsCandidate[] {
     return this.lastCandidates;
   }
@@ -201,17 +181,21 @@ export class MctsRuntime implements AgentRuntime {
       const exploreMode = opts.exploreMode ?? "plan";
       const task = input.userText;
 
- // --- expand: N read-only rollouts -------------------------------
- // Sequential, not parallel: the rollouts share one provider, one rate
- // limit, and one permission channel, and a later rollout benefits from
- // nothing a concurrent one learns. Cancellation is checked between them.
+      // --- expand: N read-only rollouts -------------------------------
+      // Sequential, not parallel: the rollouts share one provider, one rate
+      // limit, and one permission channel, and a later rollout benefits from
+      // nothing a concurrent one learns. Cancellation is checked between them.
       const runs: AgentRunResult[] = [];
       const candidates: MctsCandidate[] = [];
       for (let i = 0; i < count; i++) {
         if (aborted(deps)) break;
         const angle = ANGLES[i % ANGLES.length]!;
         const run = await this.toolkit.runDefault(
-          { history: input.history, userText: explorePrompt(angle, task), images: input.images },
+          {
+            history: input.history,
+            userText: explorePrompt(angle, task),
+            images: input.images,
+          },
           { ...deps, agentMode: exploreMode },
         );
         runs.push(run);
@@ -219,23 +203,24 @@ export class MctsRuntime implements AgentRuntime {
       }
       this.lastCandidates = candidates;
       if (candidates.length === 0) {
-        return { events: runs.flatMap((r) => r.events), hadToolCalls: false, finalText: "" };
+        return {
+          events: runs.flatMap((r) => r.events),
+          hadToolCalls: false,
+          finalText: "",
+        };
       }
 
- // --- simulate: score the candidates -----------------------------
+      // --- simulate: score the candidates -----------------------------
       if (!aborted(deps)) {
         const scoring = await this.toolkit.runDefault(
           { history: [], userText: scorePrompt(candidates, task) },
           {
             ...deps,
             agentMode: "chat",
- // Scoring is a judgement call on text we already have; no tools,
- // and no transcript pollution from the rubric round-trip.
+            // Scoring is a judgement call on text we already have; no tools,
+            // and no transcript pollution from the rubric round-trip.
             onEvent: undefined,
-            systemPrompt: withPromptSuffix(
-              deps.systemPrompt,
-              "You are scoring candidate approaches. Reply with JSON only.",
-            ),
+            systemPrompt: withPromptSuffix(deps.systemPrompt, "You are scoring candidate approaches. Reply with JSON only."),
           },
         );
         const scores = parseScores(scoring.finalText);
@@ -248,20 +233,24 @@ export class MctsRuntime implements AgentRuntime {
         }
       }
 
- // --- select -----------------------------------------------------
+      // --- select -----------------------------------------------------
       const winner = selectCandidate(candidates);
       const selection = selectionNote(candidates, winner);
       runs.push({ events: [selection], hadToolCalls: false, finalText: "" });
       await deps.onEvent?.(selection);
 
- // --- exploit: do the work with the winning approach -------------
+      // --- exploit: do the work with the winning approach -------------
       if (opts.proposeOnly === true || aborted(deps)) {
         return { ...mergeRunResults(runs), finalText: winner.text };
       }
       const history = [...input.history, ...runs.flatMap((r) => r.events)];
       runs.push(
         await this.toolkit.runDefault(
-          { history, userText: exploitPrompt(winner, task), images: input.images },
+          {
+            history,
+            userText: exploitPrompt(winner, task),
+            images: input.images,
+          },
           deps,
         ),
       );
@@ -272,7 +261,7 @@ export class MctsRuntime implements AgentRuntime {
   }
 
   cancel(): void {
- // Cancellation flows through deps.signal, checked between phases.
+    // Cancellation flows through deps.signal, checked between phases.
   }
 
   state(): AgentRuntimeState {

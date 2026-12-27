@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { hasEmbeddedWeb, materializeEmbeddedWeb } from "../src/web-embed.js";
+import { hasEmbeddedWeb, materializeEmbeddedWeb } from "../src/webEmbed.js";
 
 describe("web-embed (source build)", () => {
   it("reports no embedded web and materializes nothing", () => {
@@ -15,7 +15,7 @@ describe("web-embed (source build)", () => {
 });
 
 // A standalone copy of the materialize logic exercising the real file I/O used
-// by the runtime, so the regression (cpSync cannot read Bun's virtual FS; use
+// by the runtime: cpSync cannot read Bun's virtual FS, so use
 // readFileSync/writeFileSync) stays covered against accidental reintroduction.
 function materialize(vfs: Record<string, string>): string | undefined {
   const entries = Object.entries(vfs);

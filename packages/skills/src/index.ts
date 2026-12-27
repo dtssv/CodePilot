@@ -6,6 +6,7 @@ export * from "./builtinCommands.js";
 export * from "./customAgents.js";
 export * from "./skillArchive.js";
 export * from "./skillParse.js";
+export * from "./skillPaths.js";
 export * from "./skills.js";
 export * from "./slashCommands.js";
 // The two discovery option types share a name across modules; resolve the

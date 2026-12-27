@@ -27,7 +27,10 @@ describe("/theme command parsing", () => {
   });
 
   it("sets a known palette directly", () => {
-    expect(runCommand("/theme nord", ctx)).toEqual({ kind: "set-theme", name: "nord" });
+    expect(runCommand("/theme nord", ctx)).toEqual({
+      kind: "set-theme",
+      name: "nord",
+    });
   });
 
   it("falls back to the picker for an unknown palette", () => {

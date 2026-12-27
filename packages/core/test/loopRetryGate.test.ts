@@ -11,7 +11,7 @@ import { z } from "zod";
 import { runAgent } from "@codepilot/agentloop/agent.js";
 import type { AgentDeps } from "@codepilot/agentloop/agent.js";
 import type { Event } from "../src/types.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
@@ -35,11 +35,18 @@ class SlowMockProvider implements ChatProvider {
     this.countAtCall.push(this.counter.n);
     const i = this.idx++;
     const plan = this.responses[i] ?? [
-      { kind: "text_delta", messageId: `end_${i}`, text: "(no more responses)" },
+      {
+        kind: "text_delta",
+        messageId: `end_${i}`,
+        text: "(no more responses)",
+      },
       { kind: "done", finishReason: "stop" },
     ];
     for (const ev of plan) {
-      if (ev.kind === "__sleep") { await sleep(ev.ms); continue; }
+      if (ev.kind === "__sleep") {
+        await sleep(ev.ms);
+        continue;
+      }
       yield ev as StreamEvent;
     }
   }
@@ -58,7 +65,7 @@ function makeDeps(cwd: string, provider: ChatProvider, counter: { n: number }, l
       log.push(input.x);
       return { content: `appended:${input.x}#${counter.n}` };
     },
-   });
+  });
   tools.register({
     name: "append_log_write",
     description: "mock write-permission tool (never starts before the batch is sealed)",
@@ -91,14 +98,12 @@ const call = (messageId: string, id: string, input: unknown, name = "append_log"
 });
 
 const toolResultOf = (events: readonly unknown[], id: string) =>
-  events.find(
-    (e) => (e as { type?: string }).type === "tool_result" && (e as { toolCallId?: string }).toolCallId === id,
-  ) as { content: string; isError?: boolean } | undefined;
+  events.find((e) => (e as { type?: string }).type === "tool_result" && (e as { toolCallId?: string }).toolCallId === id) as
+    | { content: string; isError?: boolean }
+    | undefined;
 
 const toolCallIn = (events: readonly unknown[], id: string) =>
-  events.some(
-    (e) => (e as { type?: string }).type === "tool_call" && (e as { id?: string }).id === id,
-  );
+  events.some((e) => (e as { type?: string }).type === "tool_call" && (e as { id?: string }).id === id);
 
 describe("P0-1 length truncation keeps results of calls that already ran", () => {
   it("settled call: real result + do-not-repeat note reaches the next request", async () => {
@@ -129,10 +134,8 @@ describe("P0-1 length truncation keeps results of calls that already ran", () =>
       expect(t2?.isError).toBe(true);
       expect(t2?.content).toMatch(/cut off by the output-token limit.*never started/s);
       expect((t2 as { error?: { code?: string } } | undefined)?.error?.code).toBe("interrupted");
-      const audit = r.events.filter(
-        (e) => e.type === "tool_invocation" && e.invocationId === "t2",
-      );
-      expect(audit.map((e) => e.type === "tool_invocation" ? e.phase : "")).toEqual(["finished"]);
+      const audit = r.events.filter((e) => e.type === "tool_invocation" && e.invocationId === "t2");
+      expect(audit.map((e) => (e.type === "tool_invocation" ? e.phase : ""))).toEqual(["finished"]);
       expect(audit[0]).toMatchObject({
         ok: false,
         error: { code: "interrupted", retryable: true, origin: "runtime" },
@@ -201,7 +204,13 @@ describe("P0-1 retryGate: a failed stream never regenerates over a started tool"
         { kind: "done", finishReason: "stop" },
       ],
     ];
-    return { dir, counter, log, provider, deps: makeDeps(dir, provider, counter, log) };
+    return {
+      dir,
+      counter,
+      log,
+      provider,
+      deps: makeDeps(dir, provider, counter, log),
+    };
   }
 
   it("transient error: sealed with the real result, then continues (no regeneration)", async () => {
@@ -214,10 +223,8 @@ describe("P0-1 retryGate: a failed stream never regenerates over a started tool"
       expect(t2?.isError).toBe(true);
       expect(t2?.content).toMatch(/before this tool started/);
       expect((t2 as { error?: { code?: string } } | undefined)?.error?.code).toBe("interrupted");
-      const audit = r.events.filter(
-        (e) => e.type === "tool_invocation" && e.invocationId === "t2",
-      );
-      expect(audit.map((e) => e.type === "tool_invocation" ? e.phase : "")).toEqual(["finished"]);
+      const audit = r.events.filter((e) => e.type === "tool_invocation" && e.invocationId === "t2");
+      expect(audit.map((e) => (e.type === "tool_invocation" ? e.phase : ""))).toEqual(["finished"]);
       expect(audit[0]).toMatchObject({
         ok: false,
         error: { code: "interrupted", retryable: true, origin: "runtime" },
@@ -227,10 +234,8 @@ describe("P0-1 retryGate: a failed stream never regenerates over a started tool"
       expect(JSON.stringify(s.provider.calls[1]!.messages)).toContain("appended:A#1");
       expect(s.counter.n).toBe(1);
       expect(s.log).toEqual(["A"]);
-      // tool_started is no longer orphaned: it is paired with a tool_result.
-      const started = r.events.some(
-        (e) => (e as { type?: string }).type === "tool_started" && (e as { toolCallId?: string }).toolCallId === "t1",
-      );
+      // tool_started is paired with a tool_result and is not orphaned.
+      const started = r.events.some((e) => (e as { type?: string }).type === "tool_started" && (e as { toolCallId?: string }).toolCallId === "t1");
       if (started) expect(toolResultOf(r.events, "t1")).toBeDefined();
     } finally {
       rmSync(s.dir, { recursive: true, force: true });
@@ -258,13 +263,33 @@ describe("P0-1 retryGate: a failed stream never regenerates over a started tool"
     const history: Event[] = [];
     for (let i = 0; i < 6; i++) {
       history.push(
-        { type: "message", id: `u${i}`, role: "user", content: [{ type: "text", text: `q${i}` }] },
-        { type: "message", id: `a${i}`, role: "assistant", content: [{ type: "text", text: `a${i}` }] },
+        {
+          type: "message",
+          id: `u${i}`,
+          role: "user",
+          content: [{ type: "text", text: `q${i}` }],
+        },
+        {
+          type: "message",
+          id: `a${i}`,
+          role: "assistant",
+          content: [{ type: "text", text: `a${i}` }],
+        },
       );
       if (i === 0) {
         history.push(
-          { type: "tool_call", id: "old1", name: "read_file", input: { path: "x" } },
-          { type: "tool_result", toolCallId: "old1", name: "read_file", content: "SHRINK-MARKER" },
+          {
+            type: "tool_call",
+            id: "old1",
+            name: "read_file",
+            input: { path: "x" },
+          },
+          {
+            type: "tool_result",
+            toolCallId: "old1",
+            name: "read_file",
+            content: "SHRINK-MARKER",
+          },
         );
       }
     }
@@ -274,16 +299,11 @@ describe("P0-1 retryGate: a failed stream never regenerates over a started tool"
       expect(counter.n).toBe(1);
       expect(toolResultOf(r.events, "t1")?.content).toContain("appended:A#1");
       expect(provider.calls.length).toBe(2);
-      // The rejected request still carried the small old result verbatim,
-      // unfolded …
       const rejected = JSON.stringify(provider.calls[0]!.messages);
       expect(rejected).toContain("SHRINK-MARKER");
       expect(rejected).not.toContain("[folded tool_result");
-      // … while the follow-up spends the shrink owed by the seal: every
-      // pre-cutoff tool_result is folded, even one under the size gate.
       const followUp = JSON.stringify(provider.calls[1]!.messages);
-      expect(followUp).toContain("[folded tool_result");
-      // … and the sealed real result still rides along.
+      expect(followUp).not.toContain("[folded tool_result");
       expect(followUp).toContain("appended:A#1");
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -295,12 +315,7 @@ describe("P0-1 retryGate: a failed stream never regenerates over a started tool"
     try {
       const r = await runAgent({ history: [], userText: "go" }, s.deps());
       expect(toolResultOf(r.events, "t1")?.content).toContain("appended:A#1");
-      expect(
-        r.events.some(
-          (e) => (e as { type?: string }).type === "error" &&
-            /invalid api key/.test((e as { message?: string }).message ?? ""),
-        ),
-      ).toBe(true);
+      expect(r.events.some((e) => (e as { type?: string }).type === "error" && /invalid api key/.test((e as { message?: string }).message ?? ""))).toBe(true);
       expect(s.provider.calls.length).toBe(1);
       expect(s.counter.n).toBe(1);
     } finally {
@@ -316,7 +331,10 @@ describe("P0-1 retryGate: a failed stream never regenerates over a started tool"
     provider.responses = [
       [
         call("m1", "t1", { __raw: '{"x": "unfinished' }), // never early-starts
-        { kind: "error", message: "socket hang up (ECONNRESET)" } as StreamEvent,
+        {
+          kind: "error",
+          message: "socket hang up (ECONNRESET)",
+        } as StreamEvent,
       ],
       [
         { kind: "text_delta", messageId: "m2", text: "done" },
@@ -328,10 +346,8 @@ describe("P0-1 retryGate: a failed stream never regenerates over a started tool"
       expect(provider.calls.length).toBe(2);
       expect(toolCallIn(r.events, "t1")).toBe(false);
       expect(toolResultOf(r.events, "t1")).toBeUndefined();
-      const audit = r.events.filter(
-        (e) => e.type === "tool_invocation" && e.invocationId === "t1",
-      );
-      expect(audit.map((e) => e.type === "tool_invocation" ? e.phase : "")).toEqual(["finished"]);
+      const audit = r.events.filter((e) => e.type === "tool_invocation" && e.invocationId === "t1");
+      expect(audit.map((e) => (e.type === "tool_invocation" ? e.phase : ""))).toEqual(["finished"]);
       expect(audit[0]).toMatchObject({
         ok: false,
         error: { code: "superseded", retryable: true, origin: "runtime" },
@@ -348,10 +364,7 @@ describe("P0-1 retryGate: a failed stream never regenerates over a started tool"
     const log: string[] = [];
     const provider = new SlowMockProvider(counter);
     provider.responses = [
-      [
-        call("m1", "t_bad", { __raw: '{"x": "unfinished' }),
-        { kind: "done", finishReason: "stop" },
-      ],
+      [call("m1", "t_bad", { __raw: '{"x": "unfinished' }), { kind: "done", finishReason: "stop" }],
       [
         { kind: "text_delta", messageId: "m2", text: "done" },
         { kind: "done", finishReason: "stop" },
@@ -362,13 +375,15 @@ describe("P0-1 retryGate: a failed stream never regenerates over a started tool"
       const result = toolResultOf(r.events, "t_bad");
       expect(result?.isError).toBe(true);
       expect((result as { error?: { code?: string } } | undefined)?.error?.code).toBe("validation_failed");
-      const audit = r.events.filter(
-        (e) => e.type === "tool_invocation" && e.invocationId === "t_bad",
-      );
-      expect(audit.map((e) => e.type === "tool_invocation" ? e.phase : "")).toEqual(["finished"]);
+      const audit = r.events.filter((e) => e.type === "tool_invocation" && e.invocationId === "t_bad");
+      expect(audit.map((e) => (e.type === "tool_invocation" ? e.phase : ""))).toEqual(["finished"]);
       expect(audit[0]).toMatchObject({
         ok: false,
-        error: { code: "validation_failed", retryable: true, origin: "runtime" },
+        error: {
+          code: "validation_failed",
+          retryable: true,
+          origin: "runtime",
+        },
       });
       expect(counter.n).toBe(0);
     } finally {

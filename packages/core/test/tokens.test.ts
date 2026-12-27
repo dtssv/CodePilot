@@ -29,14 +29,14 @@ describe("estimateTokens", () => {
 
   it("treats CJK characters as roughly one-per-token", () => {
     const t = estimateTokens("中文测试字符串");
- // 8 CJK chars → ~8 tokens.
+    // 8 CJK chars → ~8 tokens.
     expect(t).toBeGreaterThanOrEqual(7);
     expect(t).toBeLessThanOrEqual(10);
   });
 
   it("treats English words as ~0.75 tokens per word", () => {
     const t = estimateTokens("the quick brown fox jumps over the lazy dog");
- // 9 words * 0.75 ≈ 6.75 → ceil 7
+    // 9 words * 0.75 ≈ 6.75 → ceil 7
     expect(t).toBeGreaterThanOrEqual(6);
     expect(t).toBeLessThanOrEqual(9);
   });
@@ -44,7 +44,7 @@ describe("estimateTokens", () => {
   it("treats code-like punctuation as cheap", () => {
     const code = "const x = { a: 1, b: 2, c: 3 };";
     const t = estimateTokens(code);
- // 4 words + ~10 code chars / 3 ≈ 7.3 → ceil 8
+    // 4 words + ~10 code chars / 3 ≈ 7.3 → ceil 8
     expect(t).toBeGreaterThanOrEqual(4);
     expect(t).toBeLessThanOrEqual(15);
   });
@@ -115,7 +115,7 @@ describe("estimateMessagesTokens", () => {
       { role: "user", content: "hello" },
       { role: "assistant", content: "world" },
     ]);
- // 4 + hello(1) + 4 + world(1) = 10
+    // 4 + hello(1) + 4 + world(1) = 10
     expect(t).toBeGreaterThanOrEqual(8);
     expect(t).toBeLessThanOrEqual(15);
   });
@@ -134,9 +134,7 @@ describe("estimateMessagesTokens", () => {
   });
 
   it("prices an image through the single IMAGE_TOKEN_ESTIMATE source of truth", () => {
-    const textOnly = estimateMessagesTokens([
-      { role: "user", content: [{ type: "text", text: "hi" }] },
-    ]);
+    const textOnly = estimateMessagesTokens([{ role: "user", content: [{ type: "text", text: "hi" }] }]);
     const withImage = estimateMessagesTokens([
       {
         role: "user",
@@ -170,9 +168,7 @@ describe("image token single source of truth", () => {
       role: "user",
       content: [{ type: "text", text: "hi" }],
     };
-    const delta =
-      estimateEventTokens([event], estimateTokens) -
-      estimateEventTokens([base], estimateTokens);
+    const delta = estimateEventTokens([event], estimateTokens) - estimateEventTokens([base], estimateTokens);
     expect(delta).toBe(IMAGE_TOKEN_ESTIMATE);
   });
 });
@@ -190,11 +186,8 @@ describe("estimateObjectTokens", () => {
 
 describe("estimateEventsTokens", () => {
   it("sums per-event serialised token costs", () => {
-    const t = estimateEventsTokens(
-      [{ a: 1 }, { b: 2 }, { c: 3 }],
-      (e) => estimateTokens(JSON.stringify(e))
-    );
- // Each event serialises to 7 chars → 3 tokens (1 each, ceil 3).
+    const t = estimateEventsTokens([{ a: 1 }, { b: 2 }, { c: 3 }], (e) => estimateTokens(JSON.stringify(e)));
+    // Each event serialises to 7 chars → 3 tokens (1 each, ceil 3).
     expect(t).toBeGreaterThan(0);
     expect(t).toBeLessThan(20);
   });
@@ -202,15 +195,7 @@ describe("estimateEventsTokens", () => {
 
 describe("lookupContextWindow", () => {
   it("ignores model id and returns the 200k default", () => {
-    for (const id of [
-      "claude-sonnet-4-5",
-      "gpt-4o",
-      "gpt-4.1",
-      "deepseek-chat",
-      "glm-4-plus",
-      "kimi-k2",
-      "totally-unknown-xyz",
-    ]) {
+    for (const id of ["claude-sonnet-4-5", "gpt-4o", "gpt-4.1", "deepseek-chat", "glm-4-plus", "kimi-k2", "totally-unknown-xyz"]) {
       const w = lookupContextWindow(id);
       expect(w.contextWindow).toBe(200_000);
       expect(w.compactionThreshold).toBe(160_000);

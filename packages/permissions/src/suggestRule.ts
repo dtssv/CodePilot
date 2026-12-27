@@ -3,14 +3,15 @@
 // the exact path; else → bare tool name. Session-scoped; deny overrides.
 
 import type { ToolPermissionDescriptor } from "@codepilot/contracts/toolDescriptor.js";
-import { extractPrimaryArg, extractWritePaths, suggestBashRule } from "./bashRules.js";
+import { extractPrimaryArg, extractWritePaths, literalRule } from "./bashRules.js";
+import { bashGrantText } from "./bashView.js";
 import { domainRuleFor } from "./networkDomains.js";
 
 export function suggestPermissionRule(tool: ToolPermissionDescriptor, input?: unknown): string {
   if (tool.name === "bash") {
     const primary = extractPrimaryArg("bash", input);
     if (!primary) return "bash";
-    return suggestBashRule(primary);
+    return literalRule("bash", bashGrantText(primary));
   }
   // Network tools scope to the contacted host: `web_fetch(domain:docs.x.dev)`.
   // A search is approved as a capability instead — the bare tool rule covers
@@ -29,7 +30,7 @@ export function suggestPermissionRule(tool: ToolPermissionDescriptor, input?: un
   if (tool.permission === "write" || tool.permission === "read") {
     const paths = extractWritePaths(tool.name, input);
     const target = paths[0] ?? extractPrimaryArg(tool.name, input);
-    if (target) return `${tool.name}(${target.replaceAll("\\", "/")})`;
+    if (target) return literalRule(tool.name, target.replaceAll("\\", "/"));
   }
   return tool.name;
 }

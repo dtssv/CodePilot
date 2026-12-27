@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { AssistantBuffer, resolveRunFlags, safeJson, truncate } from "../src/cli/cliRunShared.js";
+import { AssistantBuffer, parseOutputSchema, resolveRunFlags, safeJson, truncate } from "../src/cli/cliRunShared.js";
 
 describe("resolveRunFlags", () => {
   it("--yolo flag forces yolo permission mode", () => {
@@ -45,6 +45,32 @@ describe("resolveRunFlags", () => {
   it("non-TTY default permission mode is auto-edit, never a deadlocking ask", () => {
     const out = resolveRunFlags({});
     expect(process.stdin.isTTY ? out.permissionMode === "ask" : out.permissionMode === "auto-edit").toBe(true);
+  });
+
+  it("--resume and --output-schema resolve onto the run flags", () => {
+    const out = resolveRunFlags({
+      resume: "sess_1",
+      "output-schema": '{"type":"object","properties":{"ok":{"type":"boolean"}}}',
+    });
+    expect(out.resume).toBe("sess_1");
+    expect(out.responseFormat).toEqual({
+      name: "output",
+      schema: { type: "object", properties: { ok: { type: "boolean" } } },
+    });
+  });
+});
+
+describe("parseOutputSchema", () => {
+  it("accepts a named envelope", () => {
+    expect(parseOutputSchema('{"name":"answer","schema":{"type":"string"},"strict":false}')).toEqual({
+      name: "answer",
+      schema: { type: "string" },
+      strict: false,
+    });
+  });
+
+  it("rejects non-JSON", () => {
+    expect(() => parseOutputSchema("not-json")).toThrow(/JSON/);
   });
 });
 

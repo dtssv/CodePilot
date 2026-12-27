@@ -42,10 +42,7 @@ export function createTeamSteerBroadcast(): TeamSteerBroadcast {
 /** Move every queued lane item into the broadcast fan-out. Returns how many
  * steers were forwarded — the detached child pumps its file lane with this on
  * a timer, and tests can drain deterministically. */
-export function drainTeamSteer(
-  lane: { items: Array<{ source: "user" | "system"; text: string }> },
-  broadcast: TeamSteerBroadcast,
-): number {
+export function drainTeamSteer(lane: { items: Array<{ source: "user" | "system"; text: string }> }, broadcast: TeamSteerBroadcast): number {
   const batch = lane.items.splice(0);
   for (const item of batch) broadcast.mailbox.items.push(item);
   return batch.length;

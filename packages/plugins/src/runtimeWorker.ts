@@ -1,10 +1,11 @@
 // Worker-process entry for isolated plugin runtimes. Loaded as a plain node
-// script (never bundled into the host binary): reads the module path from
-// argv, imports it, and serves prompt/cancel/state over process IPC. Everything
-// the runtime needs from the host crosses back as RPC — the worker never holds
-// a live host object.
+// script (never bundled into the host binary): imports the plugin module and
+// serves prompt/cancel/state over JSON lines on stdio (or Node IPC when the
+// host forked this process). Everything the runtime needs from the host
+// crosses back as RPC — the worker never holds a live host object.
 
 import { pathToFileURL } from "node:url";
+import { createInterface } from "node:readline";
 
 // `.ts` import specifiers: node>=23 strip-types mode resolves them directly in
 // source checkouts, `rewriteRelativeImportExtensions` rewrites them to `.js`
@@ -24,6 +25,7 @@ let nextId = 1;
 
 function send(msg: Record<string, unknown>): void {
   if (process.send) process.send(msg);
+  else process.stdout.write(`${JSON.stringify(msg)}\n`);
 }
 
 /** Call a host capability (toolkit function or deps callback). */
@@ -40,15 +42,17 @@ async function callFn(name: string, args: unknown[]): Promise<unknown> {
 }
 
 let runtime: {
-  prompt?: (input: unknown, deps: Record<string, unknown>) => Promise<unknown>;
-  stream?: (input: unknown, deps: Record<string, unknown>) => AsyncIterable<unknown>;
-  cancel?: () => void;
-  state?: () => unknown;
+  prompt?: ((input: unknown, deps: Record<string, unknown>) => Promise<unknown>) | undefined;
+  stream?: ((input: unknown, deps: Record<string, unknown>) => AsyncIterable<unknown>) | undefined;
+  cancel?: (() => void) | undefined;
+  state?: (() => unknown) | undefined;
 } | null = null;
 
 const localTools = new Map<string, (input: unknown, ctx: unknown) => Promise<unknown>>();
 let contextTransformImpl: ((view: unknown) => unknown) | null = null;
-let eventSinkImpl: { write: (line: unknown) => unknown } | null = null;
+let eventSinkImpl: {
+  write: (sessionId: unknown, line: unknown) => unknown;
+} | null = null;
 
 // The plugin's resolved userConfig, captured from the load message and
 // frozen: the worker may read but never mutate the operator's settings.
@@ -58,32 +62,48 @@ let userConfigValues: Readonly<Record<string, string | number | boolean>> = Obje
 // channel only ever sees declarative frames and events, so handler state
 // (which is arbitrary plugin code) stays inside the worker where it belongs.
 const panelHandlers = new Map<string, (event: unknown) => void>();
+/** Host registrations issued during factory create() / tool-module import.
+ * Load waits for these so the host observes tools, transforms, and sinks
+ * before `ready` resolves. */
+const loadSideEffects: Promise<unknown>[] = [];
+let loadPhase = true;
+
+function trackLoad(effect: Promise<unknown>): void {
+  if (loadPhase) loadSideEffects.push(effect);
+  else void effect.catch(() => {});
+}
 
 function makeToolkit() {
   return {
     version: 5 as const,
     ui: {
-      render: async (
-        frame: unknown,
-        opts?: { onEvent?: (event: unknown) => void },
-      ): Promise<string | null> => {
-        const panelId =
-          frame && typeof frame === "object" && typeof (frame as { panelId?: unknown }).panelId === "string"
-            ? (frame as { panelId: string }).panelId
-            : undefined;
-        const refusal = (await callHost("uiRender", { frame })) as string | null;
-        if (refusal === null && panelId && typeof opts?.onEvent === "function") {
-          panelHandlers.set(panelId, opts.onEvent);
-        } else if (refusal === null && panelId) {
-          panelHandlers.delete(panelId);
-        }
-        return refusal;
+      render: async (frame: unknown, opts?: { onEvent?: ((event: unknown) => void) | undefined }): Promise<string | null> => {
+        const run = (async () => {
+          const panelId =
+            frame && typeof frame === "object" && typeof (frame as { panelId?: unknown | undefined }).panelId === "string"
+              ? (frame as { panelId: string }).panelId
+              : undefined;
+          const refusal = (await callHost("uiRender", { frame })) as string | null;
+          if (refusal === null && panelId && typeof opts?.onEvent === "function") {
+            panelHandlers.set(panelId, opts.onEvent);
+          } else if (refusal === null && panelId) {
+            panelHandlers.delete(panelId);
+          }
+          return refusal;
+        })();
+        trackLoad(run);
+        return run;
       },
-      update: async (panelId: string, root: unknown): Promise<string | null> =>
-        (await callHost("uiUpdate", { panelId, root })) as string | null,
+      update: async (panelId: string, root: unknown): Promise<string | null> => {
+        const run = callHost("uiUpdate", { panelId, root }) as Promise<string | null>;
+        trackLoad(run);
+        return run;
+      },
       unrender: async (panelId: string): Promise<void> => {
         panelHandlers.delete(panelId);
-        await callHost("uiUnrender", { panelId });
+        const run = callHost("uiUnrender", { panelId }).then(() => undefined);
+        trackLoad(run);
+        await run;
       },
     },
     getUserConfig: () => userConfigValues,
@@ -91,24 +111,22 @@ function makeToolkit() {
       if (typeof def.execute === "function" && typeof def.name === "string") {
         localTools.set(def.name, def.execute as never);
       }
-      void callHost("registerTool", { def: { ...def, execute: undefined } }).catch(() => {});
+      trackLoad(callHost("registerTool", { def: { ...def, execute: undefined } }));
     },
     setContextTransform: (transform: unknown) => {
       if (typeof transform === "function") {
         contextTransformImpl = transform as (view: unknown) => unknown;
       }
-      void callHost("setContextTransform", {}).catch(() => {});
+      trackLoad(callHost("setContextTransform", {}));
     },
     registerEventSink: (sink: unknown) => {
-      if (sink && typeof (sink as { write?: unknown }).write === "function") {
+      if (sink && typeof (sink as { write?: unknown | undefined }).write === "function") {
         eventSinkImpl = sink as { write: (line: unknown) => unknown };
       }
-      void callHost("registerEventSink", {}).catch(() => {});
+      trackLoad(callHost("registerEventSink", {}));
     },
-    runDefault: (input: unknown, deps: Record<string, unknown>) =>
-      callHost("runDefault", { input, deps: facadeToWire(deps) }),
-    runTool: (call: unknown, deps: Record<string, unknown>, emit: unknown, mode: unknown) =>
-      callHost("runTool", { call, deps: facadeToWire(deps), mode }),
+    runDefault: (input: unknown, deps: Record<string, unknown>) => callHost("runDefault", { input, deps: facadeToWire(deps) }),
+    runTool: (call: unknown, deps: Record<string, unknown>, _emit: unknown, mode: unknown) => callHost("runTool", { call, deps: facadeToWire(deps), mode }),
     redactToolOutput: (content: unknown) => (typeof content === "string" ? redactSecrets(content) : content),
   };
 }
@@ -122,11 +140,7 @@ function collectToolDefs(mod: Record<string, unknown>): unknown[] {
   const isToolDefShape = (v: unknown): boolean => {
     if (!v || typeof v !== "object") return false;
     const o = v as Record<string, unknown>;
-    return (
-      typeof o.name === "string" &&
-      typeof o.description === "string" &&
-      typeof o.execute === "function"
-    );
+    return typeof o.name === "string" && typeof o.description === "string" && typeof o.execute === "function";
   };
   const push = (v: unknown): void => {
     if (isToolDefShape(v)) out.push(v);
@@ -148,17 +162,25 @@ async function handle(req: RpcRequest): Promise<void> {
   try {
     if (req.op === "load") {
       if (req.userConfig && typeof req.userConfig === "object") {
-        userConfigValues = Object.freeze({ ...(req.userConfig as Record<string, string | number | boolean>) });
+        userConfigValues = Object.freeze({
+          ...(req.userConfig as Record<string, string | number | boolean>),
+        });
       }
       const mod = (await import(pathToFileURL(req.modulePath as string).href)) as Record<string, unknown>;
       const factory = (mod.default ?? mod.factory ?? mod.runtimeFactory) as {
-        name?: string;
-        create: (deps: { toolkit: ReturnType<typeof makeToolkit> }) => unknown;
+        name?: string | undefined;
+        create: (deps: { toolkit: ReturnType<typeof makeToolkit>; cwd?: string | undefined }) => unknown;
       };
-      if (!factory || typeof factory.create !== "function") {
-        throw new Error("no runtime factory export");
+      if (!factory || typeof factory !== "object") {
+        throw new Error(`plugin runtime module must export a RuntimeFactory (default, "factory", or "runtimeFactory" export)`);
       }
-      runtime = factory.create({ toolkit: makeToolkit() }) as never;
+      if (typeof factory.create !== "function") {
+        throw new Error("runtime factory has no create(deps) function");
+      }
+      runtime = factory.create({
+        toolkit: makeToolkit(),
+        cwd: typeof req.cwd === "string" ? req.cwd : undefined,
+      }) as never;
       // Declarative tool contribution (manifest `contributes.tools`): each
       // declared module is imported here — inside the worker, so execution
       // stays in the same isolation context as the runtime — and its ToolDef
@@ -181,7 +203,16 @@ async function handle(req: RpcRequest): Promise<void> {
           toolkit.registerTool(def as never);
         }
       }
-      send({ kind: "result", id: req.id, ok: true, value: null });
+      await Promise.all(loadSideEffects);
+      loadPhase = false;
+      send({
+        kind: "result",
+        id: req.id,
+        ok: true,
+        value: {
+          factoryName: typeof factory.name === "string" ? factory.name : null,
+        },
+      });
       return;
     }
     if (!runtime) throw new Error("runtime not loaded");
@@ -199,7 +230,7 @@ async function handle(req: RpcRequest): Promise<void> {
       return;
     }
     if (req.op === "sinkEvent") {
-      if (eventSinkImpl) await eventSinkImpl.write(req.line);
+      if (eventSinkImpl) await eventSinkImpl.write(req.sessionId, req.line);
       send({ kind: "result", id: req.id, ok: true, value: null });
       return;
     }
@@ -227,12 +258,10 @@ async function handle(req: RpcRequest): Promise<void> {
       if (typeof runtime.stream !== "function") throw new Error("runtime has no stream()");
       const ac = new AbortController();
       const deps = buildDepsFacade(req.deps as WireDeps, callFn, req.hasSignal ? ac.signal : undefined);
-      let ret: unknown;
       for await (const event of runtime.stream(req.input, deps)) {
         send({ kind: "streamEvent", opId: req.id, event });
       }
-      ret = null;
-      send({ kind: "result", id: req.id, ok: true, value: ret });
+      send({ kind: "result", id: req.id, ok: true, value: null });
       return;
     }
     if (req.op === "cancel") {
@@ -241,16 +270,26 @@ async function handle(req: RpcRequest): Promise<void> {
       return;
     }
     if (req.op === "state") {
-      send({ kind: "result", id: req.id, ok: true, value: runtime.state?.() ?? "idle" });
+      send({
+        kind: "result",
+        id: req.id,
+        ok: true,
+        value: runtime.state?.() ?? "idle",
+      });
       return;
     }
     throw new Error(`unknown op ${req.op}`);
   } catch (err) {
-    send({ kind: "result", id: req.id, ok: false, error: (err as Error).message });
+    send({
+      kind: "result",
+      id: req.id,
+      ok: false,
+      error: (err as Error).message,
+    });
   }
 }
 
-process.on("message", (msg) => {
+function onHostMessage(msg: unknown): void {
   const m = msg as Record<string, unknown>;
   if (m.kind === "result") {
     const p = pending.get(m.id as number);
@@ -261,6 +300,20 @@ process.on("message", (msg) => {
     return;
   }
   if (m.kind === "op") void handle(m as never);
-});
+}
+
+if (typeof process.send === "function") {
+  process.on("message", onHostMessage);
+} else {
+  const lines = createInterface({ input: process.stdin });
+  lines.on("line", (line) => {
+    if (!line.trim()) return;
+    try {
+      onHostMessage(JSON.parse(line));
+    } catch {
+      /* ignore non-JSON host noise */
+    }
+  });
+}
 
 send({ kind: "ready" });

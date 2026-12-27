@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { bashKillTool } from "@codepilot/tools/bash_kill.js";
+import { bashKillTool } from "@codepilot/tools/bashKill.js";
 import { jobsDir } from "@codepilot/tools/bashJobs.js";
 
 const cleanups: Array<() => void> = [];
@@ -42,14 +42,18 @@ describe("bashKillTool terminal paths", () => {
 
   it("a finished job kill is an idempotent no-op carrying exit code and log tail", async () => {
     const cwd = tmpCwd();
-    fixtureJob(cwd, {
-      id: "job_done",
-      command: "echo hi",
+    fixtureJob(
       cwd,
-      status: "exited",
-      exitCode: 3,
-      ownerSessionId: "sess_1",
-    }, "line one\nline two\n");
+      {
+        id: "job_done",
+        command: "echo hi",
+        cwd,
+        status: "exited",
+        exitCode: 3,
+        ownerSessionId: "sess_1",
+      },
+      "line one\nline two\n",
+    );
     const out = await bashKillTool.execute({ job_id: "job_done" }, ctx(cwd));
     expect(out.isError).toBeUndefined();
     expect(out.content).toContain("already exited");

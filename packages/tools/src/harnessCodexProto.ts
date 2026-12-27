@@ -8,13 +8,13 @@ import readline from "node:readline";
 
 interface CodexProtocolOptions {
   /** Launch argv for the app-server. */
-  command?: string[];
+  command?: string[] | undefined;
   cwd: string;
   /** Child process environment (callers scrub secrets before passing). */
-  env?: NodeJS.ProcessEnv;
+  env?: NodeJS.ProcessEnv | undefined;
   /** Wall-clock budget for the whole turn. */
   timeoutMs: number;
-  signal?: AbortSignal;
+  signal?: AbortSignal | undefined;
 }
 
 interface CodexProtocolResult {
@@ -29,23 +29,21 @@ interface CodexProtocolResult {
 
 /** Minimal JSON-RPC-ish message shape on the wire. */
 interface WireMessage {
-  id?: number | string;
-  method?: string;
-  params?: unknown;
-  result?: unknown;
-  error?: { code?: number; message?: string };
+  id?: number | string | undefined;
+  method?: string | undefined;
+  params?: unknown | undefined;
+  result?: unknown | undefined;
+  error?: { code?: number | undefined; message?: string | undefined } | undefined;
 }
 
 /**
  * Drive one turn through the Codex app-server and return the final agent text.
  * Pure transport: the caller owns policy (opt-in gate, sandbox, secret scrub).
  */
-export async function runCodexAppServerTurn(
-  prompt: string,
-  opts: CodexProtocolOptions,
-): Promise<CodexProtocolResult> {
+export async function runCodexAppServerTurn(prompt: string, opts: CodexProtocolOptions): Promise<CodexProtocolResult> {
   const argv = opts.command && opts.command.length > 0 ? opts.command : ["codex", "app-server"];
-  const [bin, ...args] = argv;
+  const bin = argv[0] ?? "codex";
+  const args = argv.slice(1);
   const diagnostics: string[] = [];
 
   let child: ChildProcess;
@@ -75,7 +73,7 @@ export async function runCodexAppServerTurn(
 
     const send = (msg: WireMessage): void => {
       try {
-        child.stdin?.write(JSON.stringify(msg) + "\n");
+        child.stdin?.write(`${JSON.stringify(msg)}\n`);
       } catch {
         /* child may have exited; the close/error path settles */
       }
@@ -279,12 +277,7 @@ function handleNotification(
     const itemType = typeof item.type === "string" ? item.type : "";
     if (/agentmessage|assistant|message/i.test(itemType)) {
       const nested = item.message as Record<string, unknown> | undefined;
-      const text =
-        typeof item.text === "string"
-          ? item.text
-          : typeof nested?.text === "string"
-            ? (nested.text as string)
-            : "";
+      const text = typeof item.text === "string" ? item.text : typeof nested?.text === "string" ? (nested.text as string) : "";
       if (text) sink.setCompletedText(text);
     }
     return;

@@ -2,37 +2,14 @@
 // detection across member results, plus merge-strategy outcome assembly
 // (leader summary / voting / concat).
 
-import {
-  concatSummary,
-  conflictFooter,
-  parseVote,
-} from "./teamRender.js";
-import {
-  summaryPrompt,
-  VOTE_SCHEMA,
-  votePrompt,
-} from "./teamPrompts.js";
+import { concatSummary, conflictFooter, parseVote } from "./teamRender.js";
+import { summaryPrompt, VOTE_SCHEMA, votePrompt } from "./teamPrompts.js";
 import type { Event } from "@codepilot/contracts/events.js";
-import type {
-  SubagentRunResult,
-  SubagentRunSpec,
-} from "./subagentPrimitives.js";
-import type {
-  MergeStrategy,
-  TeamConflict,
-  TeamMemberResult,
-  TeamMemberSpec,
-  TeamRunDeps,
-  TeamSpec,
-} from "./teamSpec.js";
+import type { SubagentRunResult, SubagentRunSpec } from "./subagentPrimitives.js";
+import type { MergeStrategy, TeamConflict, TeamMemberResult, TeamMemberSpec, TeamRunDeps, TeamSpec } from "./teamSpec.js";
 
 /** Tools whose calls mean "this member wrote to a file". */
-const WRITE_TOOLS = new Set([
-  "write_file",
-  "edit_file",
-  "apply_patch",
-  "notebook_edit",
-]);
+const WRITE_TOOLS = new Set(["write_file", "edit_file", "apply_patch", "notebook_edit"]);
 
 /** Extract the target path from a write-tool call's input, if there is one. */
 export function writtenPath(toolName: string, input: unknown): string | null {
@@ -83,17 +60,8 @@ export async function mergeResults(
   ctx: MergeContext,
   deps: TeamRunDeps,
   cwd: string,
-  runSpec: (
-    m: TeamMemberSpec,
-    name: string,
-    objective: string,
-    cwd: string,
-    onEvent?: (e: Event) => void,
-  ) => SubagentRunSpec,
-  runMember: (
-    deps: TeamRunDeps,
-    spec: SubagentRunSpec,
-  ) => Promise<SubagentRunResult>,
+  runSpec: (m: TeamMemberSpec, name: string, objective: string, cwd: string, onEvent?: (e: Event) => void) => SubagentRunSpec,
+  runMember: (deps: TeamRunDeps, spec: SubagentRunSpec) => Promise<SubagentRunResult>,
 ): Promise<{ summary: string; strategy: MergeStrategy; notes: string[] }> {
   const notes: string[] = [];
   const concat = (): string => concatSummary(ctx.results, ctx.conflicts);
@@ -102,25 +70,19 @@ export async function mergeResults(
     return { summary: concat(), strategy: "concat", notes };
   }
 
- // Both remaining strategies need a member to run the merge pass. A leader
- // is the natural choice; without one we synthesise a read-only judge
- // rather than refusing, and record that we did.
-  const merger: TeamMemberSpec = ctx.hasLeader
-    ? ctx.spec.members[ctx.leaderIndex]!
-    : { role: "leader", agent_type: "explore" };
+  // Both remaining strategies need a member to run the merge pass. A leader
+  // is the natural choice; without one we synthesise a read-only judge
+  // rather than refusing, and record that we did.
+  const merger: TeamMemberSpec = ctx.hasLeader ? ctx.spec.members[ctx.leaderIndex]! : { role: "leader", agent_type: "explore" };
   const mergerName = ctx.hasLeader ? ctx.names[ctx.leaderIndex]! : "team-judge";
   if (!ctx.hasLeader) {
-    notes.push(
-      `merge_strategy "${strategy}" needs a leader; an implicit read-only ${mergerName} performed the merge`,
-    );
+    notes.push(`merge_strategy "${strategy}" needs a leader; an implicit read-only ${mergerName} performed the merge`);
   }
 
   if (strategy === "voting") {
     const usable = ctx.results.filter((r) => r.ok);
     if (usable.length < 2) {
-      notes.push(
-        `voting needs at least 2 successful members (got ${usable.length}); fell back to concat`,
-      );
+      notes.push(`voting needs at least 2 successful members (got ${usable.length}); fell back to concat`);
       return { summary: concat(), strategy: "concat", notes };
     }
     try {
@@ -134,13 +96,8 @@ export async function mergeResults(
         notes.push("vote result was unusable; fell back to concat");
         return { summary: concat(), strategy: "concat", notes };
       }
-      const agreed = (vote.agreedWith ?? []).filter((n) =>
-        usable.some((m) => m.name === n),
-      );
-      const header =
-        `Team vote: **${winner.name}** wins ` +
-        `(${agreed.length + 1}/${usable.length} in agreement).\n` +
-        `Rationale: ${vote.rationale}\n`;
+      const agreed = (vote.agreedWith ?? []).filter((n) => usable.some((m) => m.name === n));
+      const header = `Team vote: **${winner.name}** wins ` + `(${agreed.length + 1}/${usable.length} in agreement).\n` + `Rationale: ${vote.rationale}\n`;
       return {
         summary: `${header}\n${winner.conclusion}\n\n${conflictFooter(ctx.conflicts)}`.trim(),
         strategy: "voting",
@@ -152,22 +109,12 @@ export async function mergeResults(
     }
   }
 
- // leader_summary
+  // leader_summary
   try {
-    const r = await runMember(
-      deps,
-      runSpec(
-        merger,
-        mergerName,
-        summaryPrompt(ctx.objective, ctx.results, ctx.conflicts),
-        cwd,
-      ),
-    );
+    const r = await runMember(deps, runSpec(merger, mergerName, summaryPrompt(ctx.objective, ctx.results, ctx.conflicts), cwd));
     return { summary: r.conclusion, strategy: "leader_summary", notes };
   } catch (err) {
-    notes.push(
-      `leader summary failed (${(err as Error).message}); fell back to concat`,
-    );
+    notes.push(`leader summary failed (${(err as Error).message}); fell back to concat`);
     return { summary: concat(), strategy: "concat", notes };
   }
 }

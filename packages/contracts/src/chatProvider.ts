@@ -2,22 +2,18 @@
 // StreamEvent shape so that the agent loop can stay provider-agnostic.
 // Leaf module: pure types and pure helpers — zero runtime dependencies.
 
-import type {
-  ContentBlock,
-  ImageAttachment,
-  ToolUseBlock,
-  UsageInfo,
-} from "./blocks.js";
+import type { ContentBlock, ImageAttachment, ToolUseBlock, UsageInfo } from "./blocks.js";
 import type { ReasoningWire } from "./modelReasoning.js";
-import type { ReasoningEffort } from "./reasoningEffort.js";
 import type { ProviderFailureKind } from "./provider.js";
+import type { ReasoningEffort } from "./reasoningEffort.js";
+
 export type { ProviderFailureKind } from "./provider.js";
 
 /** Description of a single tool exposed to a provider. */
 export interface ProviderToolDef {
   name: string;
   description: string;
- /** Pre-serialised JSON Schema (object). */
+  /** Pre-serialised JSON Schema (object). */
   inputSchema: Record<string, unknown>;
 }
 
@@ -33,20 +29,35 @@ export type ProviderMessageContent =
       type: "tool_result";
       toolCallId: string;
       content: string;
-      isError?: boolean;
+      isError?: boolean | undefined;
       /** Tool (function) name — mirrors `ToolResultBlock.name`, which providers
        * keying responses by function name (Gemini) require. */
-      name?: string;
+      name?: string | undefined;
     }
   | { type: "image"; mediaType: string; base64: string }
+  // Audio attachments (e.g. MCP audio tool results). Providers translate to
+  // their native audio input where supported; dialects without audio input
+  // replace the block with an explicit omission text note so the model never
+  // believes it heard content that was dropped.
+  | { type: "audio"; mediaType: string; base64: string }
   // Non-image media (PDFs today). Providers translate to their native document
   // part; models without document support see an explicit omission note rather
   // than silence, so the model never believes it read a file it did not.
-  | { type: "document"; mediaType: string; base64: string; fileName?: string }
-  // Signed extended-thinking block. Only blocks carrying a provider-issued
-  // signature are replayed (Anthropic requires them back once tool results
-  // follow); unsigned reasoning from other providers stays transcript-only.
-  | { type: "reasoning"; text: string; signature?: string; id?: string };
+  | {
+      type: "document";
+      mediaType: string;
+      base64: string;
+      fileName?: string | undefined;
+    }
+  // Extended-thinking block. Signed blocks are replayed with their signature
+  // (Anthropic / Responses / Gemini thoughtSignature). Unsigned text is
+  // replayed on dialects that accept reasoning_content or thought parts.
+  | {
+      type: "reasoning";
+      text: string;
+      signature?: string | undefined;
+      id?: string | undefined;
+    };
 
 /** Internal accumulator the agent loop consumes while a model is streaming. */
 export interface AssistantAccumulator {
@@ -54,7 +65,7 @@ export interface AssistantAccumulator {
   text: string;
   toolCalls: ToolUseBlock[];
   usage: UsageInfo;
- /** True when the stream has completed (no further deltas). */
+  /** True when the stream has completed (no further deltas). */
   done: boolean;
 }
 
@@ -71,7 +82,7 @@ export interface InputFitResolution {
   /** Output tokens left after input and safety margin, before flooring. */
   availableOutputTokens: number;
   /** Output ceiling before input fitting when one was known. */
-  requestedMaxTokens?: number;
+  requestedMaxTokens?: number | undefined;
   /** Ceiling after input fitting. */
   effectiveMaxTokens: number;
   /** True when input pressure reduced the output ceiling. */
@@ -82,8 +93,8 @@ export interface InputFitResolution {
 export interface StreamChatOptions {
   model: string;
   messages: ProviderMessage[];
-  tools?: ProviderToolDef[];
-  systemPrompt?: string;
+  tools?: ProviderToolDef[] | undefined;
+  systemPrompt?: string | undefined;
   /**
    * Multi-block system prompt. When set, Anthropic sends
    * each non-empty part as its own system content block with `cache_control`,
@@ -92,86 +103,80 @@ export interface StreamChatOptions {
    * `systemPrompt`. Prefer this over a single concatenated string when both
    * staticPrefix and stableContext are available.
    */
-  systemPromptBlocks?: string[];
- /** Stable cache-affinity key (OpenAI `prompt_cache_key`). Routes requests
- * from the same session to the same cached prefix. Providers without an
- * explicit knob ignore it. */
-  promptCacheKey?: string;
-  signal?: AbortSignal;
+  systemPromptBlocks?: string[] | undefined;
+  /** Stable cache-affinity key (OpenAI `prompt_cache_key`). Routes requests
+   * from the same session to the same cached prefix. Providers without an
+   * explicit knob ignore it. */
+  promptCacheKey?: string | undefined;
+  signal?: AbortSignal | undefined;
   /** Caller-requested total output ceiling. Thinking, visible answer text,
    * and tool-call arguments all share this budget. */
-  maxTokens?: number;
+  maxTokens?: number | undefined;
   /** Model/provider hard output ceiling when known. This is constraint
    * metadata for adapter-side budget resolution, not a separate wire field. */
-  maxOutputTokens?: number;
- /** Input-side fit that produced `maxTokens`, when one was applied or
-  * evaluated. Diagnostic metadata only; adapters must not serialize this
-  * object itself into provider requests. */
-  inputFit?: InputFitResolution;
- /** Per-model transient-retry budgets resolved from model capabilities.
-  * Host-side control metadata: adapters use it to tune retry behavior and
-  * must never serialize it into provider requests. */
-  retryBudget?: import("./modelCapabilities.js").ModelRetryBudget;
- /** Model reasoning effort. Providers that support it
- * (OpenAI o-series, DeepSeek) pass this through; others ignore it. */
-  reasoningEffort?: ReasoningEffort;
- /** Extended-thinking token budget (Anthropic). When > 0 the Anthropic
-  * provider enables a `thinking` block with this budget and streams the
-  * model's reasoning as `thinking_delta` events. Other providers ignore it.
-  * Callers that only set `reasoningEffort` get a sensible budget derived
-  * from it (see `anthropic.ts`); setting this explicitly takes precedence. */
-  thinkingBudget?: number;
- /** How this model accepts the effort level, per the remote catalog
-  * (`model-reasoning.json`). Lets a provider send `reasoning_effort`, a token
-  * budget, or a plain toggle without hardcoding vendor rules. Omitted → the
-  * provider's built-in default behaviour. */
-  reasoningWire?: ReasoningWire;
- /**
-  * Provider-enforced structured output. OpenAI dialect emits
-  * `response_format: { type: "json_schema", ... }`; others ignore it.
-  * Some models reject it combined with tool-calling (single-shot only).
-  */
-  responseFormat?: {
-    /** Schema name (OpenAI requires one; `[a-zA-Z0-9_-]`). */
-    name: string;
-    /** Pre-serialised JSON Schema object the output must conform to. */
-    schema: Record<string, unknown>;
-    /** Reject outputs that don't strictly match (OpenAI `strict`). Default true. */
-    strict?: boolean;
-  };
- /** Host bookkeeping/model-assist call rather than the agent loop's next
-  * model step. Replay providers use this boundary to keep transcript-derived
-  * scripts aligned with loop-driving calls. */
-  auxiliary?: boolean;
- /** Called before each transport-level retry (429 / 5xx / network). */
-  onRetry?: (info: { attempt: number; maxAttempts?: number; delayMs: number; reason: string }) => void;
- /** Called with a rate-limit snapshot when a provider response carried
-  * rate-limit headers. Best-effort and observational (the session surfaces the
-  * latest snapshot into the status-line payload). */
-  onRateLimit?: (info: { requestsRemaining?: number; tokensRemaining?: number; resetsInSeconds?: number }) => void;
- /**
-  * Tool-call policy: `"auto"` (default) lets the model decide; `"none"`
-  * disables tool calls so the model MUST answer in text. Tool definitions
-  * are still sent (keeps the prompt cache prefix stable). Omitted ⇒ auto.
-  */
-  toolChoice?: "auto" | "none";
+  maxOutputTokens?: number | undefined;
+  /** Input-side fit that produced `maxTokens`, when one was applied or
+   * evaluated. Diagnostic metadata only; adapters must not serialize this
+   * object itself into provider requests. */
+  inputFit?: InputFitResolution | undefined;
+  /** Per-model transient-retry budgets resolved from model capabilities.
+   * Host-side control metadata: adapters use it to tune retry behavior and
+   * must never serialize it into provider requests. */
+  retryBudget?: import("./modelCapabilities.js").ModelRetryBudget | undefined;
+  /** Model reasoning effort. Providers that support it
+   * (OpenAI o-series, DeepSeek) pass this through; others ignore it. */
+  reasoningEffort?: ReasoningEffort | undefined;
+  /** Extended-thinking token budget (Anthropic). When > 0 the Anthropic
+   * provider enables a `thinking` block with this budget and streams the
+   * model's reasoning as `thinking_delta` events. Other providers ignore it.
+   * Callers that only set `reasoningEffort` get a sensible budget derived
+   * from it (see `anthropic.ts`); setting this explicitly takes precedence. */
+  thinkingBudget?: number | undefined;
+  /** How this model accepts the effort level, per the remote catalog
+   * (`model-reasoning.json`). Lets a provider send `reasoning_effort`, a token
+   * budget, or a plain toggle without hardcoding vendor rules. Omitted → the
+   * provider's built-in default behaviour. */
+  reasoningWire?: ReasoningWire | undefined;
   /**
-   * Provider-native server-side context management opt-in. Currently only the
-   * OpenAI Responses dialect binds it (`context_management` on the request);
-   * other dialects ignore it. When the server compacts, the stream carries
-   * `native_compaction` events whose items the session layer adopts as the
-   * replacement window verbatim — callers opting in MUST consume those events
-   * or local history drifts from what the provider actually saw.
+   * Provider-enforced structured output. OpenAI dialect emits
+   * `response_format: { type: "json_schema", ... }`; others ignore it.
+   * Some models reject it combined with tool-calling (single-shot only).
    */
-  contextManagement?: { type: "compaction"; compactThreshold?: number };
+  responseFormat?:
+    | {
+        /** Schema name (OpenAI requires one; `[a-zA-Z0-9_-]`). */
+        name: string;
+        /** Pre-serialised JSON Schema object the output must conform to. */
+        schema: Record<string, unknown>;
+        /** Reject outputs that don't strictly match (OpenAI `strict`). Default true. */
+        strict?: boolean | undefined;
+      }
+    | undefined;
+  /** Host bookkeeping/model-assist call rather than the agent loop's next
+   * model step. Replay providers use this boundary to keep transcript-derived
+   * scripts aligned with loop-driving calls. */
+  auxiliary?: boolean | undefined;
+  /** Called before each transport-level retry (429 / 5xx / network). */
+  onRetry?: ((info: { attempt: number; maxAttempts?: number | undefined; delayMs: number; reason: string }) => void) | undefined;
+  /** Called with a rate-limit snapshot when a provider response carried
+   * rate-limit headers. Best-effort and observational (the session surfaces the
+   * latest snapshot into the status-line payload). */
+  onRateLimit?:
+    | ((info: { requestsRemaining?: number | undefined; tokensRemaining?: number | undefined; resetsInSeconds?: number | undefined }) => void)
+    | undefined;
   /**
-   * Adopted server-compacted replacement window (Responses dialect): opaque
-   * provider-wire items that stand in for the first `coversMessages` entries
-   * of `messages`. The input builder emits them verbatim in place of the
-   * covered prefix — the window is the new stable cache prefix and must not
-   * be rewritten client-side. Only meaningful together with contextManagement.
+   * Tool-call policy: `"auto"` (default) lets the model decide; `"none"`
+   * disables tool calls so the model MUST answer in text. Tool definitions
+   * are still sent (keeps the prompt cache prefix stable). Omitted ⇒ auto.
    */
-  nativePrefix?: { coversMessages: number; items: unknown[] };
+  toolChoice?: "auto" | "none" | undefined;
+  /**
+   * Recorded server-compacted replacement window (Responses dialect) from an
+   * older request. Live turns never set this; reconstruction of a historical
+   * request still splices the recorded items so replay matches the bytes that
+   * were sent.
+   */
+  nativePrefix?: { coversMessages: number; items: unknown[] } | undefined;
 }
 
 export type StreamEvent =
@@ -180,7 +185,12 @@ export type StreamEvent =
   /** Seals the thinking block accumulated so far (text arrived via
    * `thinking_delta`) with its provider-issued signature, so the persisted
    * reasoning block can be replayed verbatim on later turns. */
-  | { kind: "thinking_block"; messageId: string; signature?: string; id?: string }
+  | {
+      kind: "thinking_block";
+      messageId: string;
+      signature?: string | undefined;
+      id?: string | undefined;
+    }
   | {
       kind: "tool_input_delta";
       messageId: string;
@@ -188,7 +198,7 @@ export type StreamEvent =
       partialJson: string;
       /** Block name as announced when the block opened — present whenever the
        * adapter knows it, so consumers can shape previews before the seal. */
-      toolName?: string;
+      toolName?: string | undefined;
     }
   | {
       kind: "tool_call";
@@ -197,7 +207,12 @@ export type StreamEvent =
     }
   | { kind: "usage"; usage: UsageInfo }
   | { kind: "done"; finishReason: string }
-  | { kind: "error"; message: string; retryAfterMs?: number; failureKind?: ProviderFailureKind }
+  | {
+      kind: "error";
+      message: string;
+      retryAfterMs?: number | undefined;
+      failureKind?: ProviderFailureKind | undefined;
+    }
   /** Emitted by the fallback chain the moment it gives up on one provider and
    * re-issues the request against the next — purely observational, so a host
    * can surface which provider served the turn and why it switched. Carries the
@@ -210,7 +225,11 @@ export type StreamEvent =
       reason: string;
       failureKind: string;
       /** Default model of the provider that took over the request. */
-      model?: string;
+      model?: string | undefined;
+      /** Model id on the original request, before the chain re-targeted it. */
+      requestedModel?: string | undefined;
+      /** Model id the backup provider actually received. */
+      actualModel?: string | undefined;
     }
   /** The capability wrapper rewrote or clamped part of the outbound request
    * because the declared model capabilities disallow it (e.g. image blocks on
@@ -221,16 +240,7 @@ export type StreamEvent =
       kind: "provider_capability_degraded";
       capability: string;
       detail: string;
-      model?: string;
-    }
-  /** A server-side compaction item from a provider-native context-management
-   * stream (OpenAI Responses `context_management`). `item` is the opaque
-   * provider payload — the session layer validates and adopts it as the
-   * replacement window; the agent loop itself treats it as observational. */
-  | {
-      kind: "native_compaction";
-      messageId: string;
-      item: Record<string, unknown>;
+      model?: string | undefined;
     };
 
 /** Which provider generation a prepared call binds: the primary model that
@@ -249,13 +259,13 @@ export interface PreparedProviderCall {
   /** Physical model id placed on the wire for this preparation. */
   readonly wireModel: string;
   /** Declared context window when configuration/catalog metadata provides one. */
-  readonly contextWindow?: number;
+  readonly contextWindow?: number | undefined;
   readonly defaults: {
-    readonly maxTokens?: number;
-    readonly maxOutputTokens?: number;
-    readonly reasoningEffort?: ReasoningEffort;
-    readonly thinkingBudget?: number;
-    readonly reasoningWire?: ReasoningWire;
+    readonly maxTokens?: number | undefined;
+    readonly maxOutputTokens?: number | undefined;
+    readonly reasoningEffort?: ReasoningEffort | undefined;
+    readonly thinkingBudget?: number | undefined;
+    readonly reasoningWire?: ReasoningWire | undefined;
   };
   /** Extra non-auth headers bound into the adapter at construction. */
   readonly headers: Readonly<Record<string, string>>;
@@ -265,13 +275,13 @@ export interface ChatProvider {
   readonly name: string;
   readonly defaultModel: string;
   readonly smallModel: string;
-  readonly maxRetries?: number;
+  readonly maxRetries?: number | undefined;
   stream(opts: StreamChatOptions): AsyncIterable<StreamEvent>;
- /**
-  * OPTIONAL native fill-in-the-middle completion. Returns middle text for a
-  * prefix+suffix in one call when the provider supports a FIM endpoint.
-  * Used ONLY by inline completion; callers fall back to chat otherwise.
-  */
+  /**
+   * OPTIONAL native fill-in-the-middle completion. Returns middle text for a
+   * prefix+suffix in one call when the provider supports a FIM endpoint.
+   * Used ONLY by inline completion; callers fall back to chat otherwise.
+   */
   fim?(opts: FimCompletionOptions): Promise<FimCompletionResult>;
   /**
    * OPTIONAL exact prompt token count via the provider's count-tokens API.
@@ -288,10 +298,10 @@ export interface ChatProvider {
 
 export interface CountTokensOptions {
   model: string;
-  systemPrompt?: string;
+  systemPrompt?: string | undefined;
   messages: ProviderMessage[];
-  tools?: ProviderToolDef[];
-  signal?: AbortSignal;
+  tools?: ProviderToolDef[] | undefined;
+  signal?: AbortSignal | undefined;
 }
 
 export interface CountTokensResult {
@@ -306,8 +316,8 @@ export interface FimCompletionOptions {
   /** Code after the cursor. */
   suffix: string;
   /** Soft cap on generated tokens. */
-  maxTokens?: number;
-  signal?: AbortSignal;
+  maxTokens?: number | undefined;
+  signal?: AbortSignal | undefined;
 }
 
 export interface FimCompletionResult {
@@ -324,9 +334,7 @@ export function renderContent(blocks: ContentBlock[]): string {
         return `[tool_use:${b.name}] ${JSON.stringify(b.input)}`;
       }
       if (b.type === "tool_result") {
-        return `[tool_result:${b.toolCallId}${b.isError ? " error" : ""}] ${
-          b.content
-        }`;
+        return `[tool_result:${b.toolCallId}${b.isError ? " error" : ""}] ${b.content}`;
       }
       return "";
     })
@@ -334,13 +342,14 @@ export function renderContent(blocks: ContentBlock[]): string {
 }
 
 /** Build a single user-content message that may include image attachments. */
-export function userMessage(
-  text: string,
-  images?: ImageAttachment[]
-): ProviderMessage {
+export function userMessage(text: string, images?: ImageAttachment[]): ProviderMessage {
   const content: ProviderMessageContent[] = [];
   for (const img of images ?? []) {
-    content.push({ type: "image", mediaType: img.mediaType, base64: img.base64 });
+    content.push({
+      type: "image",
+      mediaType: img.mediaType,
+      base64: img.base64,
+    });
   }
   content.push({ type: "text", text });
   return { role: "user", content };
@@ -351,10 +360,7 @@ export function userMessage(
  * by strict provider backends. Each provider supplies a `mergeInto(prev, cur)`
  * callback returning `true` when it absorbed `cur`. Inputs are shallow-cloned.
  */
-export function mergeAdjacentRoles<T>(
-  messages: readonly T[],
-  mergeInto: (prev: T, cur: T) => boolean,
-): T[] {
+export function mergeAdjacentRoles<T>(messages: readonly T[], mergeInto: (prev: T, cur: T) => boolean): T[] {
   const out: T[] = [];
   for (const m of messages) {
     const prev = out[out.length - 1];

@@ -42,10 +42,7 @@ const PluginRuntimeSchema = z.union([
 export const PluginPromptSectionSchema = z
   .strictObject({
     name: z.string().min(1),
-    order: z
-      .number()
-      .int()
-      .min(1000, "plugin prompt sections must order at 1000 or above — orders below 1000 are the reserved core policy zone"),
+    order: z.number().int().min(1000, "plugin prompt sections must order at 1000 or above — orders below 1000 are the reserved core policy zone"),
     text: z.string().optional(),
     dynamicModule: z.string().min(1).optional(),
     requires: z.array(z.string().min(1)).optional(),
@@ -72,13 +69,9 @@ export const PluginUserConfigFieldSchema = z
   .refine((f) => f.default === undefined || typeof f.default === f.type, {
     message: "default must match the declared type",
   })
-  .refine(
-    (f) =>
-      f.default === undefined ||
-      f.options === undefined ||
-      (typeof f.default === "string" && f.options.includes(f.default)),
-    { message: "default must be one of the declared options" },
-  );
+  .refine((f) => f.default === undefined || f.options === undefined || (typeof f.default === "string" && f.options.includes(f.default)), {
+    message: "default must be one of the declared options",
+  });
 
 export const PluginUserConfigSchema = z.record(
   z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/, "config keys must be identifiers"),
@@ -134,19 +127,20 @@ const PluginManifestSchema = z
  * (see parsePluginManifest), so the canonical typing is honest, not a cast
  * over a lie. */
 type ValidatedPluginManifest = Omit<z.infer<typeof PluginManifestSchema>, "mcpServers"> & {
-  mcpServers?: Record<string, import("@codepilot/contracts/config.js").McpServerConfig>;
+  mcpServers?: Record<string, import("@codepilot/contracts/config.js").McpServerConfig> | undefined;
 };
 
 /** Parse a manifest text strictly. Returns the manifest or a human-readable
  * reason — callers decide skip-vs-error, but the reason must never be silent. */
-export function parsePluginManifest(
-  text: string,
-): { ok: true; manifest: ValidatedPluginManifest } | { ok: false; reason: string } {
+export function parsePluginManifest(text: string): { ok: true; manifest: ValidatedPluginManifest } | { ok: false; reason: string } {
   let json: unknown;
   try {
     json = JSON.parse(text);
   } catch (err) {
-    return { ok: false, reason: `invalid JSON: ${err instanceof Error ? err.message : String(err)}` };
+    return {
+      ok: false,
+      reason: `invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
+    };
   }
   const parsed = PluginManifestSchema.safeParse(json);
   if (!parsed.success) {
@@ -162,7 +156,7 @@ export function parsePluginManifest(
   // is safe — zod already deep-cloned the input.
   if (parsed.data.mcpServers) {
     for (const entry of Object.values(parsed.data.mcpServers)) {
-      if ((entry as { type?: string }).type === "") delete (entry as { type?: string }).type;
+      if ((entry as { type?: string | undefined }).type === "") delete (entry as { type?: string | undefined }).type;
     }
   }
   return { ok: true, manifest: parsed.data as ValidatedPluginManifest };

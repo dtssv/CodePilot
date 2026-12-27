@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vitest";
-import {
-  assessSubagentOutcome,
-  detectDegenerateText,
-  detectRunawayRepetition,
-} from "../src/subagent/subagent.js";
+import { assessSubagentOutcome, detectDegenerateText, detectRunawayRepetition } from "@codepilot/session/subagent/subagent.js";
 import type { Event } from "../src/types.js";
 import { taskTool } from "@codepilot/subagent/task.js";
+import { resetTaskAdmission } from "./helpers/resetTaskAdmission.js";
 
 describe("assessSubagentOutcome", () => {
   it("marks provider errors with no text as failed and surfaces the message", () => {
@@ -44,10 +41,10 @@ describe("assessSubagentOutcome", () => {
     expect(r.conclusion).toMatch(/no final text/);
   });
 
-  // Regression: a sub-agent that produced only collapsed/garbage text with
-  // non-empty content must never be adopted as a successful conclusion.
+  // A sub-agent that produced only collapsed/garbage text with non-empty
+  // content must never be adopted as a successful conclusion.
   it("marks a degenerate decode-loop output as failed (incoherent garbage form)", () => {
-    const garbage = "我将先阅读所有目标文件。让我并行加载它们。`。" + "}`".repeat(16000);
+    const garbage = `我将先阅读所有目标文件。让我并行加载它们。\`。${"}`".repeat(16000)}`;
     const events: Event[] = [
       {
         type: "message",
@@ -66,7 +63,7 @@ describe("assessSubagentOutcome", () => {
   // detection disabled, a run that did real work (≥1 tool step) is not failed
   // for collapsing into a repeated unit.
   it("does not flag degenerate text when degeneration detection is disabled", () => {
-    const garbage = "result: " + "}`".repeat(16000);
+    const garbage = `result: ${"}`".repeat(16000)}`;
     const events: Event[] = [
       {
         type: "tool_call",
@@ -135,7 +132,12 @@ describe("assessSubagentOutcome", () => {
 
   it("accepts a conclusion once the run actually used a tool", () => {
     const events: Event[] = [
-      { type: "tool_call", id: "t1", name: "read_file", input: { path: "a.ts" } },
+      {
+        type: "tool_call",
+        id: "t1",
+        name: "read_file",
+        input: { path: "a.ts" },
+      },
       {
         type: "message",
         id: "a1",
@@ -219,7 +221,7 @@ describe("detectRunawayRepetition", () => {
       "folds old context to stay under the window. Compaction summarizes the " +
       "oldest turns while preserving the plan and the most recent exchanges. ";
     // ~1.8KB of varied prose — not periodic.
-    const text = Array.from({ length: 8 }, (_, i) => prose + `Note ${i}: distinct sentence number ${i * 7 + 3}. `).join("");
+    const text = Array.from({ length: 8 }, (_, i) => `${prose}Note ${i}: distinct sentence number ${i * 7 + 3}. `).join("");
     expect(detectRunawayRepetition(text)).toBeNull();
   });
 
@@ -289,7 +291,7 @@ describe("task tool soft-failure reporting", () => {
         };
       },
     };
-    tool._sem = undefined;
+    tool.admission = undefined;
     const r = await tool.execute(
       {
         tasks: [
@@ -310,14 +312,15 @@ describe("task tool soft-failure reporting", () => {
 describe("task tool scale guards", () => {
   it("refuses to spawn once depth reaches the default max (3)", async () => {
     const tool = taskTool;
-    tool.runner = { async run() { return { ok: true, steps: 1, conclusion: "done" }; } };
-    tool._sem = undefined;
-    tool._spawned = 0;
+    tool.runner = {
+      async run() {
+        return { ok: true, steps: 1, conclusion: "done" };
+      },
+    };
+    tool.admission = undefined;
+
     tool.maxDepth = undefined; // use default
-    const r = await tool.execute(
-      { objective: "x", agent_type: "explore" } as never,
-      { cwd: "/tmp", subagentDepth: 3 } as never,
-    );
+    const r = await tool.execute({ objective: "x", agent_type: "explore" } as never, { cwd: "/tmp", subagentDepth: 3 } as never);
     expect(r.isError).toBe(true);
     expect(r.content).toMatch(/depth 3 would exceed the max delegation depth/);
   });
@@ -326,10 +329,13 @@ describe("task tool scale guards", () => {
     const tool = taskTool;
     let runs = 0;
     tool.runner = {
-      async run() { runs++; return { ok: true, steps: 1, conclusion: "ok" }; },
+      async run() {
+        runs++;
+        return { ok: true, steps: 1, conclusion: "ok" };
+      },
     };
-    tool._sem = undefined;
-    tool._spawned = 0;
+    tool.admission = undefined;
+
     tool.maxDepth = 3;
     tool.maxThreads = 4;
     tool.maxTotal = 2; // cap at 2 total
@@ -344,39 +350,41 @@ describe("task tool scale guards", () => {
       { cwd: "/tmp", subagentDepth: 0 } as never,
     );
     expect(runs).toBe(2); // third was trimmed
-    expect(tool._spawned).toBe(2);
+    expect(tool.admission?.spawnedCount).toBe(2);
     expect(r.isError).toBeFalsy();
     // reset shared state for other tests
     tool.maxTotal = undefined;
-    tool._spawned = 0;
+    tool.admission = undefined;
   });
 
   it("refuses entirely once the total-spawn cap is already reached", async () => {
     const tool = taskTool;
-    tool.runner = { async run() { return { ok: true, steps: 1, conclusion: "ok" }; } };
-    tool._sem = undefined;
+    tool.runner = {
+      async run() {
+        return { ok: true, steps: 1, conclusion: "ok" };
+      },
+    };
     tool.maxTotal = 5;
-    tool._spawned = 5; // already at cap
-    const r = await tool.execute(
-      { objective: "x", agent_type: "explore" } as never,
-      { cwd: "/tmp", subagentDepth: 0 } as never,
-    );
+    resetTaskAdmission(tool, 5); // already at cap
+    const r = await tool.execute({ objective: "x", agent_type: "explore" } as never, { cwd: "/tmp", subagentDepth: 0 } as never);
     expect(r.isError).toBe(true);
     expect(r.content).toMatch(/already spawned 5 sub-agents/);
     tool.maxTotal = undefined;
-    tool._spawned = 0;
+    tool.admission = undefined;
   });
 
   it("counts a team roster against the total-spawn cap (refuses whole team when it would overflow)", async () => {
     const tool = taskTool;
     let runs = 0;
     tool.runner = {
-      async run() { runs++; return { ok: true, steps: 1, conclusion: "ok" }; },
+      async run() {
+        runs++;
+        return { ok: true, steps: 1, conclusion: "ok" };
+      },
     };
-    tool._sem = undefined;
     tool.maxDepth = 3;
     tool.maxTotal = 3;
-    tool._spawned = 2; // only 1 slot left; a 2-member team must not partially run
+    resetTaskAdmission(tool, 2); // only 1 slot left; a 2-member team must not partially run
     const r = await tool.execute(
       {
         objective: "reconcile",
@@ -390,21 +398,23 @@ describe("task tool scale guards", () => {
     expect(r.isError).toBe(true);
     expect(r.content).toMatch(/exceed the cap of 3/);
     expect(runs).toBe(0); // no member ran — team is atomic
-    expect(tool._spawned).toBe(2); // reservation rolled back, counter unchanged
+    expect(tool.admission?.spawnedCount).toBe(2); // reservation rolled back, counter unchanged
     tool.maxTotal = undefined;
-    tool._spawned = 0;
+    tool.admission = undefined;
   });
 
   it("counts a team roster against the total-spawn cap (allows and increments when it fits)", async () => {
     const tool = taskTool;
     tool.runner = {
-      async run() { return { ok: true, steps: 1, conclusion: "ok" }; },
+      async run() {
+        return { ok: true, steps: 1, conclusion: "ok" };
+      },
     };
-    tool._sem = undefined;
+    tool.admission = undefined;
     tool.maxDepth = 3;
     tool.maxThreads = 4;
     tool.maxTotal = 10;
-    tool._spawned = 0;
+
     const r = await tool.execute(
       {
         objective: "reconcile",
@@ -416,9 +426,9 @@ describe("task tool scale guards", () => {
       { cwd: "/tmp", subagentDepth: 0 } as never,
     );
     expect(r.isError).toBeFalsy();
-    expect(tool._spawned).toBe(2); // the 2-member roster counted against the cap
+    expect(tool.admission?.spawnedCount).toBe(2); // the 2-member roster counted against the cap
     tool.maxTotal = undefined;
-    tool._spawned = 0;
+    tool.admission = undefined;
   });
 
   it("retries a transient sub-agent failure once", async () => {
@@ -431,17 +441,13 @@ describe("task tool scale guards", () => {
         return { ok: true, steps: 2, conclusion: "recovered" };
       },
     };
-    tool._sem = undefined;
-    tool._spawned = 0;
+    tool.admission = undefined;
+
     tool.maxTotal = undefined;
-    const r = await tool.execute(
-      { objective: "x", agent_type: "explore" } as never,
-      { cwd: "/tmp", subagentDepth: 0 } as never,
-    );
+    const r = await tool.execute({ objective: "x", agent_type: "explore" } as never, { cwd: "/tmp", subagentDepth: 0 } as never);
     expect(attempts).toBe(2);
     expect(r.isError).toBeFalsy();
     expect(r.content).toMatch(/recovered/);
-    tool._spawned = 0;
   });
 
   it("does not retry a transient failure after the sub-agent already took tool steps", async () => {
@@ -453,16 +459,12 @@ describe("task tool scale guards", () => {
         return { ok: false, steps: 2, conclusion: "OpenAI 429: rate limit" };
       },
     };
-    tool._sem = undefined;
-    tool._spawned = 0;
+    tool.admission = undefined;
+
     tool.maxTotal = undefined;
-    const r = await tool.execute(
-      { objective: "x", agent_type: "explore" } as never,
-      { cwd: "/tmp", subagentDepth: 0 } as never,
-    );
+    const r = await tool.execute({ objective: "x", agent_type: "explore" } as never, { cwd: "/tmp", subagentDepth: 0 } as never);
     expect(attempts).toBe(1);
     expect(r.isError).toBe(true);
-    tool._spawned = 0;
   });
 
   it("does not retry a thrown transient failure at the orchestration layer", async () => {
@@ -474,15 +476,11 @@ describe("task tool scale guards", () => {
         throw new Error("network timeout");
       },
     };
-    tool._sem = undefined;
-    tool._spawned = 0;
+    tool.admission = undefined;
+
     tool.maxTotal = undefined;
-    const r = await tool.execute(
-      { objective: "x", agent_type: "explore" } as never,
-      { cwd: "/tmp", subagentDepth: 0 } as never,
-    );
+    const r = await tool.execute({ objective: "x", agent_type: "explore" } as never, { cwd: "/tmp", subagentDepth: 0 } as never);
     expect(attempts).toBe(1);
     expect(r.isError).toBe(true);
-    tool._spawned = 0;
   });
 });

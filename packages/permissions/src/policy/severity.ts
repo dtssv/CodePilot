@@ -1,0 +1,25 @@
+// Whether an ask may be answered by a classifier, or only by a person.
+
+import { isSandboxEscalation } from "../bashRules.js";
+import { bashEscalationHardFloorHit } from "../bashHardFloor.js";
+import { semanticPermissionRefinement } from "./refinement.js";
+import { type PolicyDecisionInput, type PolicyFacts, policyFacts } from "./request.js";
+import { restrictingRule, undecidableRule } from "./rules.js";
+import { scanSensitiveFloor } from "./sensitiveFloor.js";
+
+/** Independent of which step asked: an ask from a soft default is still hard
+ * when any hard condition coexists. */
+export function scanAskSeverity(req: PolicyDecisionInput, facts: PolicyFacts = policyFacts(req)): "hard" | "soft" {
+  const { view, writes } = facts;
+  if (scanSensitiveFloor(req, facts)) return "hard";
+  // Needs an explicit folder grant.
+  if (writes.some((path) => req.sandboxExpandFor?.(path))) return "hard";
+  if (restrictingRule(facts, "ask")) return "hard";
+  if (view) {
+    if (undecidableRule(req, view.parsed)) return "hard";
+    if (isSandboxEscalation(req.input) && !req.escalationGranted) return "hard";
+    if (bashEscalationHardFloorHit(view.source, view.cwd)) return "hard";
+  }
+  const semantic = semanticPermissionRefinement(req);
+  return semantic?.decision === "ask" && semantic.severity === "hard" ? "hard" : "soft";
+}

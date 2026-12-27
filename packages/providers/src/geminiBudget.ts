@@ -19,11 +19,7 @@ export const GEMINI_MIN_THINKING_BUDGET = 1;
  * emitted). Explicit budget wins; a 0/negative explicit budget disables.
  * The effort → budget table is shared with Anthropic (`reasoningWire.ts`).
  */
-export function resolveGeminiThinkingBudget(
-  thinkingBudget: number | undefined,
-  reasoningEffort: ReasoningEffort | undefined,
-  wire?: ReasoningWire,
-): number {
+export function resolveGeminiThinkingBudget(thinkingBudget: number | undefined, reasoningEffort: ReasoningEffort | undefined, wire?: ReasoningWire): number {
   if (typeof thinkingBudget === "number") {
     return thinkingBudget > 0 ? Math.floor(thinkingBudget) : 0;
   }
@@ -34,7 +30,7 @@ export function resolveGeminiThinkingBudget(
 export interface GeminiOutputBudgetResolution {
   /** Effective total output ceiling; undefined means the request remains
    * unbounded client-side and the provider/model default applies. */
-  maxTokens?: number;
+  maxTokens?: number | undefined;
   thinkingBudget: number;
   thinkingEnabled: boolean;
   maxTokensClampedToHardCap: boolean;
@@ -47,9 +43,7 @@ export interface GeminiOutputBudgetResolution {
 }
 
 function positiveInt(value: number | undefined): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value > 0
-    ? Math.floor(value)
-    : undefined;
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined;
 }
 
 /** Resolve Gemini's total output ceiling and thinking budget together. Unlike
@@ -59,11 +53,7 @@ function positiveInt(value: number | undefined): number | undefined {
 export function resolveGeminiOutputBudget(
   opts: Pick<StreamChatOptions, "maxTokens" | "maxOutputTokens" | "thinkingBudget" | "reasoningEffort" | "reasoningWire">,
 ): GeminiOutputBudgetResolution {
-  const requestedThinkingBudget = resolveGeminiThinkingBudget(
-    opts.thinkingBudget,
-    opts.reasoningEffort,
-    opts.reasoningWire,
-  );
+  const requestedThinkingBudget = resolveGeminiThinkingBudget(opts.thinkingBudget, opts.reasoningEffort, opts.reasoningWire);
   const requested = positiveInt(opts.maxTokens);
   const hardCap = positiveInt(opts.maxOutputTokens);
   let maxTokens = requested;

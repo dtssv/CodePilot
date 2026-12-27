@@ -12,16 +12,16 @@ export interface UsageTotals {
   output: number;
   cacheRead: number;
   cacheWrite: number;
-  costUSD?: number;
+  costUSD?: number | undefined;
 }
 
 export interface SubagentUsageRow {
-  parentToolCallId?: string;
-  subagentSessionId?: string;
-  agentType?: string;
-  model?: string;
-  teamRole?: string;
-  teamMember?: string;
+  parentToolCallId?: string | undefined;
+  subagentSessionId?: string | undefined;
+  agentType?: string | undefined;
+  model?: string | undefined;
+  teamRole?: string | undefined;
+  teamMember?: string | undefined;
   usage: UsageTotals;
   events: number;
 }
@@ -37,7 +37,7 @@ export interface SessionUsageSummary extends UsageTotals {
    * configured. Unlike the event-derived totals above, this is the
    * enforcement ledger itself: it already counts mid-flight spend of runs
    * that have not rolled up yet. */
-  treeBudget?: { budgetUsd: number; usd: number; exceeded: boolean };
+  treeBudget?: { budgetUsd: number; usd: number; exceeded: boolean } | undefined;
 }
 
 function emptyTotals(): UsageTotals {
@@ -77,7 +77,7 @@ export interface TreeCostLedgerPort {
 
 export interface AdoptedUsageHost {
   persistEvent(e: Event): unknown;
-  treeCostLedger?: TreeCostLedgerPort;
+  treeCostLedger?: TreeCostLedgerPort | undefined;
 }
 
 export function recordAdoptedUsage(
@@ -85,7 +85,7 @@ export function recordAdoptedUsage(
   info: {
     sessionId: string;
     usage: UsageInfo;
-    model?: string;
+    model?: string | undefined;
   },
 ): void {
   const event = {
@@ -103,11 +103,7 @@ export function recordAdoptedUsage(
 
 /** Seed the in-memory tree-cost ledger from mirrored history after a restart.
  * Without this the configured tree budget silently resets to zero on resume. */
-export function seedTreeCostLedger(
-  events: readonly Event[],
-  fallbackModel: string | undefined,
-  ledger: TreeCostLedgerPort | undefined,
-): void {
+export function seedTreeCostLedger(events: readonly Event[], fallbackModel: string | undefined, ledger: TreeCostLedgerPort | undefined): void {
   if (!ledger) return;
   const prior = foldSubagentTreeSpendUSD(events, fallbackModel);
   if (prior > 0) ledger.track(prior);
@@ -120,10 +116,7 @@ export function seedTreeCostLedger(
  * rollups land in the stream at completion, so rebuilt enforcement converges
  * on the same total the live ledger held before the restart. Runs interrupted
  * mid-flight never rolled up and are uncounted (under-count direction only). */
-export function foldSubagentTreeSpendUSD(
-  events: readonly Event[],
-  fallbackModel: string | undefined,
-): number {
+export function foldSubagentTreeSpendUSD(events: readonly Event[], fallbackModel: string | undefined): number {
   let usd = 0;
   for (const e of events) {
     if (e.type !== "usage") continue;
@@ -140,28 +133,25 @@ export function summarizeSessionUsageWithTreeBudget(
 ): SessionUsageSummary {
   const summary = summarizeSessionUsage(events, fallbackModel);
   return treeCostLedger
-    ? { ...summary, treeBudget: { budgetUsd: treeCostLedger.budgetUsd, usd: treeCostLedger.usd, exceeded: treeCostLedger.exceeded } }
+    ? {
+        ...summary,
+        treeBudget: {
+          budgetUsd: treeCostLedger.budgetUsd,
+          usd: treeCostLedger.usd,
+          exceeded: treeCostLedger.exceeded,
+        },
+      }
     : summary;
 }
 
 function attributionKey(a: UsageAttribution): string {
-  return [
-    a.parentToolCallId ?? "",
-    a.subagentSessionId ?? "",
-    a.agentType ?? "",
-    a.model ?? "",
-    a.teamRole ?? "",
-    a.teamMember ?? "",
-  ].join("\u0000");
+  return [a.parentToolCallId ?? "", a.subagentSessionId ?? "", a.agentType ?? "", a.model ?? "", a.teamRole ?? "", a.teamMember ?? ""].join("\u0000");
 }
 
 /** Sum top-level usage rows. Child rows nested inside `subagent` progress
  * wrappers are deliberately excluded: their terminal rollup is the parent
  * session's authoritative copy, and counting both would double-bill. */
-export function summarizeSessionUsage(
-  events: readonly Event[],
-  fallbackModel: string | undefined,
-): SessionUsageSummary {
+export function summarizeSessionUsage(events: readonly Event[], fallbackModel: string | undefined): SessionUsageSummary {
   const total = emptyTotals();
   const direct = emptyTotals();
   const subagents = emptyTotals();

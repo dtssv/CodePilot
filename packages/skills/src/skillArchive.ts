@@ -32,9 +32,7 @@ export async function assertNoEscapingSymlinks(dest: string): Promise<void> {
       if (entry.isSymbolicLink()) {
         const target = await realpath(p).catch(() => null);
         if (target !== null && target !== realDest && !target.startsWith(realDest + sep)) {
-          throw new Error(
-            `archive member "${p.slice(realDest.length + 1)}" links outside the extraction target`,
-          );
+          throw new Error(`archive member "${p.slice(realDest.length + 1)}" links outside the extraction target`);
         }
       } else if (entry.isDirectory()) {
         await walk(p);
@@ -46,24 +44,34 @@ export async function assertNoEscapingSymlinks(dest: string): Promise<void> {
 
 async function extractArchiveInner(archivePath: string, dest: string, kind: string): Promise<void> {
   if (kind === "zip") {
-    await execFileAsync("unzip", ["-o", "-q", archivePath, "-d", dest], { timeout: 120_000 });
+    await execFileAsync("unzip", ["-o", "-q", archivePath, "-d", dest], {
+      timeout: 120_000,
+    });
     return;
   }
   if (kind === "tgz") {
-    await execFileAsync("tar", ["-xzf", archivePath, "-C", dest], { timeout: 120_000 });
+    await execFileAsync("tar", ["-xzf", archivePath, "-C", dest], {
+      timeout: 120_000,
+    });
     return;
   }
   if (kind === "tar") {
-    await execFileAsync("tar", ["-xf", archivePath, "-C", dest], { timeout: 120_000 });
+    await execFileAsync("tar", ["-xf", archivePath, "-C", dest], {
+      timeout: 120_000,
+    });
     return;
   }
   if (kind === "7z") {
     for (const bin of ["7z", "7zz", "bsdtar"] as const) {
       try {
         if (bin === "bsdtar") {
-          await execFileAsync(bin, ["-xf", archivePath, "-C", dest], { timeout: 120_000 });
+          await execFileAsync(bin, ["-xf", archivePath, "-C", dest], {
+            timeout: 120_000,
+          });
         } else {
-          await execFileAsync(bin, ["x", `-o${dest}`, "-y", archivePath], { timeout: 120_000 });
+          await execFileAsync(bin, ["x", `-o${dest}`, "-y", archivePath], {
+            timeout: 120_000,
+          });
         }
         return;
       } catch {

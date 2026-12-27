@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildProvider, buildSmallProvider } from "../src/session/session-utils.js";
+import { buildProvider, buildSmallProvider } from "@codepilot/session/sessionUtils.js";
 import type { CodepilotConfig } from "../src/types.js";
 
 // Guards the shared provider factory that both the main session AND sub-agents
@@ -59,7 +59,6 @@ describe("buildProvider fallback chain", () => {
     expect(p.defaultModel).toBe("my-deploy");
   });
 });
-
 
 describe("buildSmallProvider", () => {
   it("uses smallModel as the provider default when configured", () => {

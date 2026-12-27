@@ -1,5 +1,6 @@
 {
   "name": "@codepilot/context",
+  "private": true,
   "version": "1.0.0",
   "description": "Context measurement and management: token estimation, cost/window resolution, compaction geometry, pruning/folding, summarization.",
   "type": "module",
@@ -12,8 +13,8 @@
       "import": "./dist/index.js"
     },
     "./branchSummary.js": {
-      "types": "./dist/branchSummary.d.ts",
       "source": "./src/branchSummary.ts",
+      "types": "./dist/branchSummary.d.ts",
       "default": "./dist/branchSummary.js"
     },
     "./budgetStats.js": {
@@ -30,16 +31,6 @@
       "source": "./src/cacheWarmer.ts",
       "types": "./dist/cacheWarmer.d.ts",
       "import": "./dist/cacheWarmer.js"
-    },
-    "./checkpoints.js": {
-      "types": "./dist/checkpoints.d.ts",
-      "source": "./src/checkpoints.ts",
-      "default": "./dist/checkpoints.js"
-    },
-    "./compactRun.js": {
-      "source": "./src/compactRun.ts",
-      "types": "./dist/compactRun.d.ts",
-      "import": "./dist/compactRun.js"
     },
     "./compaction.js": {
       "source": "./src/compaction.ts",
@@ -61,11 +52,6 @@
       "types": "./dist/fileLedger.d.ts",
       "import": "./dist/fileLedger.js"
     },
-    "./fold.js": {
-      "source": "./src/fold.ts",
-      "types": "./dist/fold.d.ts",
-      "import": "./dist/fold.js"
-    },
     "./geometry.js": {
       "source": "./src/geometry.ts",
       "types": "./dist/geometry.d.ts",
@@ -76,25 +62,15 @@
       "types": "./dist/handoffContract.d.ts",
       "import": "./dist/handoffContract.js"
     },
-    "./hardTrim.js": {
-      "source": "./src/hardTrim.ts",
-      "types": "./dist/hardTrim.d.ts",
-      "import": "./dist/hardTrim.js"
-    },
     "./package.json": "./package.json",
     "./planRender.js": {
       "source": "./src/planRender.ts",
       "types": "./dist/planRender.d.ts",
       "import": "./dist/planRender.js"
     },
-    "./prune.js": {
-      "source": "./src/prune.ts",
-      "types": "./dist/prune.d.ts",
-      "import": "./dist/prune.js"
-    },
     "./sessionTitle.js": {
-      "types": "./dist/sessionTitle.d.ts",
       "source": "./src/sessionTitle.ts",
+      "types": "./dist/sessionTitle.d.ts",
       "default": "./dist/sessionTitle.js"
     },
     "./stripThinking.js": {
@@ -106,11 +82,6 @@
       "source": "./src/summarize.ts",
       "types": "./dist/summarize.d.ts",
       "import": "./dist/summarize.js"
-    },
-    "./summaryPrompt.js": {
-      "source": "./src/summaryPrompt.ts",
-      "types": "./dist/summaryPrompt.d.ts",
-      "import": "./dist/summaryPrompt.js"
     },
     "./summarySerialize.js": {
       "source": "./src/summarySerialize.ts",
@@ -127,11 +98,6 @@
       "types": "./dist/tokens.d.ts",
       "import": "./dist/tokens.js"
     },
-    "./toolInput.js": {
-      "source": "./src/toolInput.ts",
-      "types": "./dist/toolInput.d.ts",
-      "import": "./dist/toolInput.js"
-    },
     "./transcriptLevels.js": {
       "source": "./src/transcriptLevels.ts",
       "types": "./dist/transcriptLevels.d.ts",
@@ -143,9 +109,14 @@
       "import": "./dist/transcriptView.js"
     },
     "./usageAccounting.js": {
-      "types": "./dist/usageAccounting.d.ts",
       "source": "./src/usageAccounting.ts",
+      "types": "./dist/usageAccounting.d.ts",
       "default": "./dist/usageAccounting.js"
+    },
+    "./cacheAttribution.js": {
+      "source": "./src/cacheAttribution.ts",
+      "types": "./dist/cacheAttribution.d.ts",
+      "import": "./dist/cacheAttribution.js"
     }
   },
   "files": [
@@ -155,11 +126,12 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@codepilot/contracts": "workspace:*",
-    "@codepilot/paths": "workspace:*",
+    "@codepilot/platform": "workspace:*",
     "@codepilot/providers": "workspace:*",
     "gpt-tokenizer": "^4.1.2",
     "@codepilot/session-store": "workspace:*"

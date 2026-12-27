@@ -22,7 +22,10 @@ describe("serializeForSummary", () => {
       content: [{ type: "text", text: "assistant body" }],
     };
     expect(serializeForSummary(assistant, undefined, 3)).toBe("");
-    const compaction = { type: "compaction", summary: "x".repeat(5000) } as Event;
+    const compaction = {
+      type: "compaction",
+      summary: "x".repeat(5000),
+    } as Event;
     expect(serializeForSummary(compaction, undefined, 4)).toBe("");
   });
 });

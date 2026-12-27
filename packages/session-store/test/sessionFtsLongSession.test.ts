@@ -14,14 +14,26 @@ function sessionLines(count: number, needleAt: number, needle: string): string {
   rows.push(JSON.stringify({ type: "cwd", cwd: "/tmp/project" }));
   for (let i = 0; i < count; i++) {
     const text = i === needleAt ? `unique token ${needle} deep in the transcript` : `ordinary turn ${i}`;
-    rows.push(JSON.stringify({
-      type: "message", id: `u${i}`, role: "user", content: [{ type: "text", text }], timestamp: i,
-    }));
-    rows.push(JSON.stringify({
-      type: "message", id: `a${i}`, role: "assistant", content: [{ type: "text", text: `reply ${i}` }], timestamp: i,
-    }));
+    rows.push(
+      JSON.stringify({
+        type: "message",
+        id: `u${i}`,
+        role: "user",
+        content: [{ type: "text", text }],
+        timestamp: i,
+      }),
+    );
+    rows.push(
+      JSON.stringify({
+        type: "message",
+        id: `a${i}`,
+        role: "assistant",
+        content: [{ type: "text", text: `reply ${i}` }],
+        timestamp: i,
+      }),
+    );
   }
-  return rows.join("\n") + "\n";
+  return `${rows.join("\n")}\n`;
 }
 
 describe("derivedIndex FTS long-session coverage", () => {

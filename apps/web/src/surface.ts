@@ -19,12 +19,7 @@ export type ThemePreference = Theme | "system";
 export type ThemeName = "default" | "nord" | "solarized" | "high-contrast";
 
 /** All selectable palettes, in display order. */
-export const THEME_NAMES: readonly ThemeName[] = [
-  "default",
-  "nord",
-  "solarized",
-  "high-contrast",
-] as const;
+export const THEME_NAMES: readonly ThemeName[] = ["default", "nord", "solarized", "high-contrast"] as const;
 
 const LAYOUT_KEY = "codepilot.layout";
 const THEME_KEY = "codepilot.theme";
@@ -33,14 +28,14 @@ const THEME_NAME_KEY = "codepilot.themeName";
 export interface Surface {
   layout: Layout;
   host: HostKind | null;
- /** Launched by the desktop app (Electron) rather than a browser tab. */
+  /** Launched by the desktop app (Electron) rather than a browser tab. */
   desktop: boolean;
- /** Phone QR remote-control session (`?remote=1`). */
+  /** Phone QR remote-control session (`?remote=1`). */
   remote: boolean;
- /** Connection given in the URL (`?ws=…&token=…&cwd=…`), stripped after read. */
+  /** Connection given in the URL (`?ws=…&token=…&cwd=…`), stripped after read. */
   autoConnect?: { url: string; token?: string; cwd: string };
- /** Workspaces authorized for a remote pairing (`?cwds=` JSON), for seeding the
-  * phone's workspace list. Empty on non-remote surfaces. */
+  /** Workspaces authorized for a remote pairing (`?cwds=` JSON), for seeding the
+   * phone's workspace list. Empty on non-remote surfaces. */
   remoteCwds?: string[];
 }
 
@@ -68,14 +63,14 @@ export function detectSurface(): Surface {
       cwd: params.get("cwd") ?? "",
     };
     remoteCwds = parseCwds(params.get("cwds"));
- // The token grants command execution: keep it out of history/bookmarks.
+    // The token grants command execution: keep it out of history/bookmarks.
     params.delete("token");
     params.delete("cwds");
     const qs = params.toString();
     try {
       window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
     } catch {
- /* not fatal */
+      /* not fatal */
     }
   }
   return { layout, host, desktop, remote, autoConnect, remoteCwds };
@@ -111,11 +106,7 @@ export function detectSystemTheme(host: HostKind | null, hostTheme?: Theme): The
   }
 }
 
-export function resolveTheme(
-  preference: ThemePreference,
-  host: HostKind | null,
-  hostTheme?: Theme,
-): Theme {
+export function resolveTheme(preference: ThemePreference, host: HostKind | null, hostTheme?: Theme): Theme {
   if (preference === "light" || preference === "dark") return preference;
   return detectSystemTheme(host, hostTheme);
 }
@@ -168,9 +159,7 @@ export function applyTheme(theme: Theme, _persist = false): void {
  * a pure client pref — never host-driven (a host only controls light/dark). */
 export function initialThemeName(): ThemeName {
   const saved = readStore(THEME_NAME_KEY);
-  return (THEME_NAMES as readonly string[]).includes(saved ?? "")
-    ? (saved as ThemeName)
-    : "default";
+  return (THEME_NAMES as readonly string[]).includes(saved ?? "") ? (saved as ThemeName) : "default";
 }
 
 /** Apply a named palette by setting `data-theme-name` on <html>. "default"
@@ -226,6 +215,6 @@ function writeStore(key: string, value: string): void {
   try {
     localStorage.setItem(key, value);
   } catch {
- /* private mode */
+    /* private mode */
   }
 }

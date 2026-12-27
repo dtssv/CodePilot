@@ -8,12 +8,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  loadPathRules,
-  partitionPathRules,
-  renderPathRules,
-  renderPullableRulesIndex,
-} from "../src/pathRules.js";
+import { loadPathRules, partitionPathRules, renderPathRules, renderPullableRulesIndex } from "../src/pathRules.js";
 
 function workspaceWith(rules: Record<string, string>): string {
   const root = mkdtempSync(join(tmpdir(), "pathrules-desc-"));
@@ -60,7 +55,7 @@ describe("description-only pull tier", () => {
     expect(index).toContain(".codepilot/rules/api-style.md");
   });
 
-  it("keeps a pathless rule without description always-on (no regression)", () => {
+  it("keeps a pathless rule without description always-on", () => {
     const cwd = workspaceWith({ "plain.md": "Always-on body.\n" });
     const { active, pullable } = partitionPathRules(loadPathRules(cwd), new Set());
     expect(active.map((r) => r.file)).toEqual(["plain.md"]);

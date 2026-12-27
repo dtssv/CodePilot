@@ -1,4 +1,7 @@
-export interface GitDiffResult { diff: string; truncated: boolean }
+export interface GitDiffResult {
+  diff: string;
+  truncated: boolean;
+}
 export interface GitDiffState extends GitDiffResult {
   path: string;
   staged: boolean;
@@ -22,13 +25,20 @@ export class GitDiffController {
       const result = await this.fetchDiff(path, staged);
       if (revision === this.revision) this.publish({ ...base, ...result, loading: false });
     } catch (error) {
-      if (revision === this.revision) this.publish({
-        ...base, loading: false,
-        error: error instanceof Error ? error.message : String(error),
-      });
+      if (revision === this.revision)
+        this.publish({
+          ...base,
+          loading: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
     }
   }
 
-  invalidate(): void { this.revision++; }
-  close(): void { this.invalidate(); this.publish(null); }
+  invalidate(): void {
+    this.revision++;
+  }
+  close(): void {
+    this.invalidate();
+    this.publish(null);
+  }
 }

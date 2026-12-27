@@ -19,11 +19,24 @@ describe("session/introspection/invocationLedger cold sessions", () => {
     mkdirSync(SESSIONS_DIR, { recursive: true });
     writeFileSync(
       join(SESSIONS_DIR, `${id}.jsonl`),
-      [
-        { type: "tool_call", id: "call_read", name: "read_file", input: { path: "secret.txt" } },
+      `${[
+        {
+          type: "tool_call",
+          id: "call_read",
+          name: "read_file",
+          input: { path: "secret.txt" },
+        },
         { type: "tool_started", toolCallId: "call_read", name: "read_file" },
-        { type: "tool_result", toolCallId: "call_read", name: "read_file", content: "ok", isError: false },
-      ].map((e) => JSON.stringify(e)).join("\n") + "\n",
+        {
+          type: "tool_result",
+          toolCallId: "call_read",
+          name: "read_file",
+          content: "ok",
+          isError: false,
+        },
+      ]
+        .map((e) => JSON.stringify(e))
+        .join("\n")}\n`,
       "utf-8",
     );
     const ctx = {

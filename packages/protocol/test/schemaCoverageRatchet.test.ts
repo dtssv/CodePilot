@@ -5,7 +5,7 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { METHOD_PARAM_SCHEMAS } from "../src/server/wireSchemas.js";
+import { EVENT_SCHEMAS, METHOD_PARAM_SCHEMAS, METHOD_RESULT_SCHEMAS } from "../src/server/wireSchemas.js";
 
 // Registrations were segmented out of server.ts —
 // the scan covers the composition shell plus every registration module.
@@ -44,11 +44,23 @@ function registeredMethods(): string[] {
   return [...out].sort();
 }
 
+function coreEventTags(): string[] {
+  const tags = new Set<string>();
+  for (const file of ["events.ts", "eventParts.ts", "usage.ts"]) {
+    const src = readFileSync(new URL(`../../contracts/src/${file}`, import.meta.url), "utf8");
+    for (const m of src.matchAll(/type: "([a-z_]+)"/g)) tags.add(m[1]!);
+  }
+  return [...tags].sort();
+}
+
 describe("schema coverage ratchet", () => {
   const methods = registeredMethods();
   const schemaKeys = Object.keys(METHOD_PARAM_SCHEMAS).sort();
+  const resultKeys = Object.keys(METHOD_RESULT_SCHEMAS).sort();
   const uncovered = methods.filter((x) => !schemaKeys.includes(x));
   const orphans = schemaKeys.filter((x) => !methods.includes(x));
+  const missingResults = methods.filter((x) => !resultKeys.includes(x));
+  const orphanResults = resultKeys.filter((x) => !methods.includes(x));
 
   it("scan finds the registrations", () => {
     expect(methods.length).toBeGreaterThan(150);
@@ -63,5 +75,23 @@ describe("schema coverage ratchet", () => {
     // method without a schema entry now fails this test: wire validation is
     // not optional for new RPC surface.
     expect(uncovered).toEqual([]);
+  });
+
+  it("full response coverage: every registered method has a result schema", () => {
+    expect(missingResults).toEqual([]);
+    expect(orphanResults).toEqual([]);
+  });
+
+  it("covers every core event tag with a concrete object schema", () => {
+    const tags = Object.keys(EVENT_SCHEMAS).sort();
+    expect(tags).toEqual(coreEventTags());
+    for (const [tag, schema] of Object.entries(EVENT_SCHEMAS)) {
+      expect(schema._def.typeName, tag).toBe("ZodObject");
+      const shape = (schema as unknown as { _def: { shape: () => Record<string, any> } })._def.shape();
+      expect(shape.type?._def?.value, tag).toBe(tag);
+    }
+    for (const [method, schema] of Object.entries(METHOD_RESULT_SCHEMAS)) {
+      expect((schema as any)._def.typeName, method).not.toBe("ZodCustom");
+    }
   });
 });

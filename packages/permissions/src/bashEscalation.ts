@@ -8,39 +8,49 @@
 //  - network denials retry with ONLY the network dimension widened — file
 //    system write/read fences stay enforced (smaller blast radius than a
 //    full jail drop);
+//  - read denials only arise under an explicitly configured strict read
+//    fence, so only its author can lift it: no mode or classifier may;
 //  - classifier errors/uncertainty fail closed;
 //  - every outcome is audit-emitted with its source.
 
-import { suggestBashRule } from "./bashRules.js";
+import type { SandboxEscalationScope } from "@codepilot/contracts/permissions.js";
+import type { SandboxDenialKind, SandboxNetworkWidening } from "@codepilot/contracts/sandbox.js";
 import { bashEscalationHardFloorHit } from "./bashHardFloor.js";
+import { literalRule } from "./bashRules.js";
+import { escalationScopeFor } from "./escalationScope.js";
 import type { PermissionClassifier } from "./permissionClassifier.js";
 import { buildClassificationInput } from "./permissionClassifier.js";
 import type { PermissionEngine } from "./permissionEngine.js";
 
-export type SandboxDenialKind = "network" | "write" | "other";
+export { describeSandboxEscalationScope, escalationScopeFor, escalationScopeFromInput, normalizeSandboxEscalationScope } from "./escalationScope.js";
 
 export interface EscalationVerdict {
   approved: boolean;
   source: "rule" | "policy" | "classifier" | "user" | "none";
-  reason?: string;
+  reason?: string | undefined;
+  /** Actual widening the verdict covers (network hosts/read/write paths). */
+  scope?: SandboxEscalationScope | undefined;
 }
 
 export interface EscalationEvalDeps {
   permissions: PermissionEngine;
-  escalationClassifier?: PermissionClassifier;
+  escalationClassifier?: PermissionClassifier | undefined;
   /** Interactive permission prompt channel — absent in headless/detached
-   * contexts, where an uncertain classifier must deny (fail closed). */
-  requestHuman?: (command: string, justification: string) => Promise<"allow" | "always" | "deny">;
+   * contexts, where an uncertain classifier must deny (fail closed). The
+   * third argument is the concrete widening scope so the approval card can
+   * render what changes instead of a blanket full-host warning. */
+  requestHuman?: ((command: string, justification: string, scope: SandboxEscalationScope) => Promise<"allow" | "always" | "deny">) | undefined;
   /** Review evidence for the classifier: user goal + recent tool activity. */
-  evidence?: { goal?: string; recentActivity?: string };
-  signal?: AbortSignal;
+  evidence?: { goal?: string | undefined; recentActivity?: string | undefined } | undefined;
+  signal?: AbortSignal | undefined;
 }
 
 const OUTPUT_EVIDENCE_CAP = 1_500;
 
 type EscalationMatrixFacts = {
   mode: string;
-  floorHit?: string;
+  denialKind: SandboxDenialKind;
+  floorHit?: string | undefined;
   humanReachable: boolean;
   classifierAvailable: boolean;
   useClassifier: boolean;
@@ -49,13 +59,26 @@ type EscalationMatrixFacts = {
 
 type EscalationMatrixArgs = {
   command: string;
-  floorHit?: string;
+  floorHit?: string | undefined;
   denialKind: SandboxDenialKind;
   outputEvidence: string;
   cwd: string;
   deps: EscalationEvalDeps;
   justification: string;
+  scope: SandboxEscalationScope;
+  networkWidening?: SandboxNetworkWidening | undefined;
 };
+
+function widenedCapability(kind: SandboxDenialKind, opts?: { networkWidening?: SandboxNetworkWidening | undefined; target?: string | undefined }): string {
+  if (kind === "network") {
+    if (opts?.networkWidening === "host-network") {
+      return `network access widened (raw network/ICMP${opts.target ? ` to ${opts.target}` : ""})`;
+    }
+    return "network access widened";
+  }
+  if (kind === "read") return "host reads reopened while writes stay jailed";
+  return "the jail dropped";
+}
 
 type EscalationMatrixRow = {
   id: string;
@@ -74,17 +97,41 @@ const SANDBOX_ESCALATION_ADJUDICATION_MATRIX: readonly EscalationMatrixRow[] = [
   {
     id: "session-escalation-rule",
     when: (f) => f.coveredByRule,
-    adjudicate: async () => ({ approved: true, source: "rule", reason: "prior escalation grant" }),
+    adjudicate: async () => ({
+      approved: true,
+      source: "rule",
+      reason: "prior escalation grant",
+    }),
+  },
+  {
+    id: "strict-read-human-only",
+    when: (f) => f.denialKind === "read",
+    adjudicate: async (args) =>
+      args.deps.requestHuman && args.deps.permissions.getMode() !== "dont-ask"
+        ? promptHuman(args.deps, args.command, args.justification, args.scope)
+        : {
+            approved: false,
+            source: "none",
+            reason: "strict reads are user-configured — human approval required",
+          },
   },
   {
     id: "yolo-ordinary-escalation",
     when: (f) => f.mode === "yolo" && !f.floorHit,
-    adjudicate: async () => ({ approved: true, source: "policy", reason: "yolo mode" }),
+    adjudicate: async () => ({
+      approved: true,
+      source: "policy",
+      reason: "yolo mode",
+    }),
   },
   {
     id: "hard-floor-dont-ask",
     when: (f) => Boolean(f.floorHit) && f.mode === "dont-ask",
-    adjudicate: async () => ({ approved: false, source: "none", reason: "dont-ask mode cannot vouch for a hard-floor escalation" }),
+    adjudicate: async () => ({
+      approved: false,
+      source: "none",
+      reason: "dont-ask mode cannot vouch for a hard-floor escalation",
+    }),
   },
   {
     id: "hard-floor-no-human",
@@ -98,7 +145,7 @@ const SANDBOX_ESCALATION_ADJUDICATION_MATRIX: readonly EscalationMatrixRow[] = [
   {
     id: "hard-floor-human",
     when: (f) => Boolean(f.floorHit),
-    adjudicate: async (args) => promptHuman(args.deps, args.command, args.justification),
+    adjudicate: async (args) => promptHuman(args.deps, args.command, args.justification, args.scope),
   },
   {
     id: "escalation-classifier",
@@ -108,17 +155,25 @@ const SANDBOX_ESCALATION_ADJUDICATION_MATRIX: readonly EscalationMatrixRow[] = [
         { name: "bash", permission: "execute" },
         args.command,
         args.cwd,
-        `SANDBOX ESCALATION (${args.denialKind} denial). Denial evidence from the jailed run:\n` +
-          args.outputEvidence.slice(-OUTPUT_EVIDENCE_CAP),
+        `SANDBOX ESCALATION (${args.denialKind} denial${args.networkWidening === "host-network" ? ", raw network" : ""}). Denial evidence from the jailed run:\n${args.outputEvidence.slice(-OUTPUT_EVIDENCE_CAP)}`,
         args.deps.evidence,
       );
       const verdict = await Promise.resolve()
         .then(() => args.deps.escalationClassifier!.classify(input, args.deps.signal))
         .catch(() => ({ decision: "uncertain" as const }));
       if (verdict.decision === "allow") return { approved: true, source: "classifier" };
-      if (verdict.decision === "deny") return { approved: false, source: "classifier", reason: verdict.reason };
+      if (verdict.decision === "deny")
+        return {
+          approved: false,
+          source: "classifier",
+          reason: verdict.reason,
+        };
       if (!args.deps.requestHuman) {
-        return { approved: false, source: "classifier", reason: "classifier uncertain — no human reachable" };
+        return {
+          approved: false,
+          source: "classifier",
+          reason: "classifier uncertain — no human reachable",
+        };
       }
       return undefined;
     },
@@ -135,12 +190,16 @@ const SANDBOX_ESCALATION_ADJUDICATION_MATRIX: readonly EscalationMatrixRow[] = [
   {
     id: "dont-ask-no-prompt",
     when: (f) => f.mode === "dont-ask",
-    adjudicate: async () => ({ approved: false, source: "none", reason: "dont-ask mode" }),
+    adjudicate: async () => ({
+      approved: false,
+      source: "none",
+      reason: "dont-ask mode",
+    }),
   },
   {
     id: "human-fallback",
     when: () => true,
-    adjudicate: async (args) => promptHuman(args.deps, args.command, args.justification),
+    adjudicate: async (args) => promptHuman(args.deps, args.command, args.justification, args.scope),
   },
 ];
 
@@ -153,16 +212,29 @@ export async function evaluateSandboxEscalation(args: {
   denialKind: SandboxDenialKind;
   outputEvidence: string;
   cwd: string;
+  /** Target the denial named (host for network, path for write). */
+  target?: string | undefined;
+  /** Additional hosts opened by a network widening (e.g. proxy refusals). */
+  hosts?: readonly string[] | undefined;
+  /** Network widening posture: proxy allowlist for HTTP hosts, or host
+   * network egress for one command when raw sockets/ICMP/DNS cannot use it. */
+  networkWidening?: SandboxNetworkWidening | undefined;
   deps: EscalationEvalDeps;
 }): Promise<EscalationVerdict> {
   const { command, denialKind, outputEvidence, cwd, deps } = args;
   const mode = deps.permissions.getMode();
   const floorHit = bashEscalationHardFloorHit(command, cwd);
+  const scope = escalationScopeFor(denialKind, {
+    ...(args.target !== undefined ? { target: args.target } : {}),
+    ...(args.hosts !== undefined ? { hosts: args.hosts } : {}),
+    ...(args.networkWidening !== undefined ? { networkWidening: args.networkWidening } : {}),
+  });
   const justification =
     `OS sandbox blocked this command (${denialKind} denial); ` +
-    `retrying with ${denialKind === "network" ? "network access widened" : "the jail dropped"} for this one command.`;
+    `retrying with ${widenedCapability(denialKind, { networkWidening: args.networkWidening, target: args.target })} for this one command.`;
   const facts: EscalationMatrixFacts = {
     mode,
+    denialKind,
     ...(floorHit ? { floorHit } : {}),
     humanReachable: Boolean(deps.requestHuman),
     classifierAvailable: Boolean(deps.escalationClassifier),
@@ -176,30 +248,43 @@ export async function evaluateSandboxEscalation(args: {
     cwd,
     deps,
     justification,
+    scope,
+    ...(args.networkWidening !== undefined ? { networkWidening: args.networkWidening } : {}),
     ...(floorHit ? { floorHit } : {}),
   };
   for (const row of SANDBOX_ESCALATION_ADJUDICATION_MATRIX) {
     if (!row.when(facts)) continue;
     const verdict = await row.adjudicate(matrixArgs);
-    if (verdict) return verdict;
+    if (verdict) return { ...verdict, scope };
   }
-  return { approved: false, source: "none", reason: "no escalation adjudication row matched" };
+  return {
+    approved: false,
+    source: "none",
+    reason: "no escalation adjudication row matched",
+    scope,
+  };
 }
 
-async function promptHuman(
-  deps: EscalationEvalDeps,
-  command: string,
-  justification: string,
-): Promise<EscalationVerdict> {
-  const answer = await deps.requestHuman!(command, justification);
+async function promptHuman(deps: EscalationEvalDeps, command: string, justification: string, scope: SandboxEscalationScope): Promise<EscalationVerdict> {
+  const answer = await deps.requestHuman!(command, justification, scope);
   if (answer === "deny") {
-    return { approved: false, source: "user", reason: "user denied escalation" };
+    return {
+      approved: false,
+      source: "user",
+      reason: "user denied escalation",
+      scope,
+    };
   }
   if (answer === "always") {
     // Same narrowing as the pre-execution path: exact command-line grant,
     // session-scoped, never persisted.
-    deps.permissions.addSessionEscalationRule(suggestBashRule(command));
-    return { approved: true, source: "user", reason: "user always (escalation)" };
+    deps.permissions.addSessionEscalationRule(literalRule("bash", command));
+    return {
+      approved: true,
+      source: "user",
+      reason: "user always (escalation)",
+      scope,
+    };
   }
-  return { approved: true, source: "user", reason: "user allow" };
+  return { approved: true, source: "user", reason: "user allow", scope };
 }

@@ -7,26 +7,19 @@
 // Topic/note bodies load on demand via `read_file` or query-time recall.
 // Toggle via `config.autoMemoryEnabled`.
 
-import { mkdir, readFile, writeFile, access, readdir, unlink, rm, stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { mkdir, readFile, writeFile, access, readdir, unlink, stat } from "node:fs/promises";
+import { join } from "node:path";
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
-import { projectHash } from "@codepilot/paths/projectState.js";
+import { projectHash } from "@codepilot/platform/projectState.js";
+import { recordMemoryWrite } from "./memoryUsage.js";
 
 export { projectHash };
 
 export type AutoMemoryCategory = "user" | "feedback" | "project" | "reference";
 
 /** Fixed taxonomy of topic files (filename without .md). Custom slugs map here. */
-export const MEMORY_TOPICS = [
-  "overview",
-  "architecture",
-  "standards",
-  "knowledge",
-  "user",
-  "feedback",
-  "reference",
-] as const;
+export const MEMORY_TOPICS = ["overview", "architecture", "standards", "knowledge", "user", "feedback", "reference"] as const;
 
 export const MEMORY_SUMMARY_NAME = "memory_summary.md";
 export const NOTES_DIRNAME = "notes";
@@ -54,18 +47,12 @@ export function capMemoryEntryBody(body: string): string {
     // bytes per character.
     out = out.slice(0, Math.max(0, out.length - 256));
   }
-  return (
-    out +
-    `\n\n[truncated — memory entry cap: ${MAX_MEMORY_ENTRY_LINES} lines / ` +
-    `${MAX_MEMORY_ENTRY_BYTES / 1024} KB; the full content was not stored]`
-  );
+  return `${out}\n\n[truncated — memory entry cap: ${MAX_MEMORY_ENTRY_LINES} lines / ${MAX_MEMORY_ENTRY_BYTES / 1024} KB; the full content was not stored]`;
 }
 /** Max bullets copied into memory_summary.md. */
 const MEMORY_SUMMARY_MAX_BULLETS = 20;
 
 const CANONICAL_TOPICS = new Set<string>(MEMORY_TOPICS);
-
-type MemoryTopic = (typeof MEMORY_TOPICS)[number] | (string & {});
 
 interface AutoMemoryNote {
   /** Stable id (hash of content + timestamp). */
@@ -80,18 +67,18 @@ interface AutoMemoryNote {
   /** ISO date the note was recorded. */
   date: string;
   /** Optional file:line the note relates to. */
-  source?: string;
+  source?: string | undefined;
 }
 
 export interface AutoMemoryConfig {
   /** Master toggle. Default true. */
   enabled: boolean;
   /** Override the memory root (defaults to ~/.codepilot/memory). */
-  rootDir?: string;
+  rootDir?: string | undefined;
   /** Max lines of MEMORY.md to load at session start (default 200). */
-  maxIndexLines?: number;
+  maxIndexLines?: number | undefined;
   /** Max bytes of MEMORY.md to load at session start (default 25KB). */
-  maxIndexBytes?: number;
+  maxIndexBytes?: number | undefined;
 }
 
 const DEFAULT_CONFIG: AutoMemoryConfig = {
@@ -115,13 +102,18 @@ export function withMemoryWriteLock<T>(key: string, fn: () => Promise<T>): Promi
   // Keep the chain tail even on failure so the next writer still serializes;
   // prune the map entry once this is the last link to avoid unbounded growth.
   memoryWriteChains.set(key, next);
-  void next.catch(() => undefined).finally(() => {
-    if (memoryWriteChains.get(key) === next) memoryWriteChains.delete(key);
-  });
+  void next
+    .catch(() => undefined)
+    .finally(() => {
+      if (memoryWriteChains.get(key) === next) memoryWriteChains.delete(key);
+    });
   return next;
 }
 
-
+/** Collapse whitespace so equivalent note bodies hash to the same write. */
+export function normalizeMemoryText(text: string): string {
+  return text.trim().replace(/\s+/g, " ");
+}
 
 /** The per-project progressive-memory directory. */
 export function autoMemoryDir(cwd: string, rootDir?: string): string {
@@ -146,23 +138,20 @@ export function sanitizeTopic(raw: string): string {
  */
 export function resolveMemoryTopic(opts: {
   scope: "project" | "user";
-  section?: string;
+  section?: string | undefined;
   title: string;
   content: string;
-  topic?: string;
-  category?: AutoMemoryCategory;
+  topic?: string | undefined;
+  category?: AutoMemoryCategory | undefined;
 }): { topic: string; category: AutoMemoryCategory } {
   if (opts.topic?.trim()) {
     const topic = clampToCanonicalTopic(opts.topic);
-    const category =
-      opts.category ??
-      (opts.scope === "user" ? "user" : categoryForTopic(topic, opts.title, opts.content));
+    const category = opts.category ?? (opts.scope === "user" ? "user" : categoryForTopic(topic, opts.title, opts.content));
     return { topic, category };
   }
   if (opts.scope === "user") {
     const category = opts.category ?? classifyNote(opts.title, opts.content);
-    const topic =
-      category === "feedback" ? "feedback" : category === "reference" ? "reference" : "user";
+    const topic = category === "feedback" ? "feedback" : category === "reference" ? "reference" : "user";
     return { topic, category: opts.category ?? category };
   }
   const sec = (opts.section ?? "").toLowerCase();
@@ -191,11 +180,7 @@ export function clampToCanonicalTopic(topic: string): string {
   return CANONICAL_TOPICS.has(s) ? s : "knowledge";
 }
 
-function topicForCategory(
-  category: AutoMemoryCategory,
-  title: string,
-  content: string,
-): string {
+function topicForCategory(category: AutoMemoryCategory, title: string, content: string): string {
   if (category === "user") return "user";
   if (category === "feedback") return "feedback";
   if (category === "reference") return "reference";
@@ -206,11 +191,7 @@ function topicForCategory(
   return "knowledge";
 }
 
-function categoryForTopic(
-  topic: string,
-  title: string,
-  content: string,
-): AutoMemoryCategory {
+function categoryForTopic(topic: string, title: string, content: string): AutoMemoryCategory {
   if (topic === "user") return "user";
   if (topic === "feedback") return "feedback";
   if (topic === "reference") return "reference";
@@ -225,10 +206,7 @@ export const INDEX_BULLET_MAX_CHARS = 150;
  * when present; otherwise dir + counts. Does **not** inject the full handbook
  * index or topic list every turn.
  */
-export async function loadAutoMemoryPromptStub(
-  cwd: string,
-  cfg: AutoMemoryConfig = DEFAULT_CONFIG,
-): Promise<string | undefined> {
+export async function loadAutoMemoryPromptStub(cwd: string, cfg: AutoMemoryConfig = DEFAULT_CONFIG): Promise<string | undefined> {
   if (cfg.enabled === false) return undefined;
   const dir = autoMemoryDir(cwd, cfg.rootDir);
   const topics = await listTopicFiles(dir).catch(() => [] as string[]);
@@ -246,10 +224,7 @@ export async function loadAutoMemoryPromptStub(
   if (!hasIndex && topics.length === 0 && notes.length === 0 && !summary) {
     return undefined;
   }
-  const lines: string[] = [
-    `dir: \`${dir}\``,
-    `topics: ${topics.length}/${MEMORY_TOPICS.length} · pending_notes: ${notes.length}/${MAX_AD_HOC_NOTES}`,
-  ];
+  const lines: string[] = [`dir: \`${dir}\``, `topics: ${topics.length}/${MEMORY_TOPICS.length} · pending_notes: ${notes.length}/${MAX_AD_HOC_NOTES}`];
   if (summary) {
     lines.push("", summary);
   } else {
@@ -266,10 +241,7 @@ export async function loadAutoMemoryPromptStub(
  * line/byte limits. Used by tooling / tests — **not** for the always-on
  * system prompt (see {@link loadAutoMemoryPromptStub}).
  */
-export async function loadAutoMemoryIndex(
-  cwd: string,
-  cfg: AutoMemoryConfig = DEFAULT_CONFIG,
-): Promise<string | undefined> {
+export async function loadAutoMemoryIndex(cwd: string, cfg: AutoMemoryConfig = DEFAULT_CONFIG): Promise<string | undefined> {
   if (cfg.enabled === false) return undefined;
   const dir = autoMemoryDir(cwd, cfg.rootDir);
   const indexPath = join(dir, "MEMORY.md");
@@ -286,21 +258,18 @@ export async function loadAutoMemoryIndex(
     if (bytes <= maxBytes) {
       const lines = text.split(/\r?\n/);
       if (lines.length <= maxLines) return text;
-      return (
-        lines.slice(0, maxLines).join("\n") +
-        `\n\n[...truncated, ${lines.length - maxLines} more lines in MEMORY.md]`
-      );
+      return `${lines.slice(0, maxLines).join("\n")}\n\n[...truncated, ${lines.length - maxLines} more lines in MEMORY.md]`;
     }
     const lines = text.split(/\r?\n/);
     const out: string[] = [];
     let total = 0;
     for (const l of lines) {
-      const sz = Buffer.byteLength(l + "\n", "utf-8");
+      const sz = Buffer.byteLength(`${l}\n`, "utf-8");
       if (total + sz > maxBytes) break;
       out.push(l);
       total += sz;
     }
-    return out.join("\n") + `\n\n[...truncated at ${maxBytes} bytes]`;
+    return `${out.join("\n")}\n\n[...truncated at ${maxBytes} bytes]`;
   } catch {
     return undefined;
   }
@@ -310,7 +279,7 @@ export async function loadAutoMemoryIndex(
 export function truncateIndexBullet(summary: string, max = INDEX_BULLET_MAX_CHARS): string {
   const oneLine = summary.replace(/\s+/g, " ").trim();
   if (oneLine.length <= max) return oneLine;
-  return oneLine.slice(0, Math.max(0, max - 1)).trimEnd() + "…";
+  return `${oneLine.slice(0, Math.max(0, max - 1)).trimEnd()}…`;
 }
 
 /** Strip any legacy absolute-path topic footer and append a thin Topics block. */
@@ -331,21 +300,13 @@ async function rewriteTopicFooter(indexText: string, dir: string): Promise<strin
     if (notes.length > 12) footer.push(`- … +${notes.length - 12} more`);
   }
   footer.push("");
-  return stripped + "\n" + footer.join("\n");
+  return `${stripped}\n${footer.join("\n")}`;
 }
 
 /** Canonical topic bodies at the memory root (excludes handbook/summary/notes). */
 async function listTopicFiles(dir: string): Promise<string[]> {
   const entries = await safeReaddir(dir);
-  return entries
-    .filter(
-      (f) =>
-        f.endsWith(".md") &&
-        f !== "MEMORY.md" &&
-        f !== MEMORY_SUMMARY_NAME &&
-        CANONICAL_TOPICS.has(f.replace(/\.md$/i, "")),
-    )
-    .sort();
+  return entries.filter((f) => f.endsWith(".md") && f !== "MEMORY.md" && f !== MEMORY_SUMMARY_NAME && CANONICAL_TOPICS.has(f.replace(/\.md$/i, ""))).sort();
 }
 
 /**
@@ -354,11 +315,7 @@ async function listTopicFiles(dir: string): Promise<string[]> {
  */
 export async function listRecallFiles(dir: string): Promise<string[]> {
   const entries = await safeReaddir(dir);
-  const rootBodies = entries
-    .filter(
-      (f) => f.endsWith(".md") && f !== "MEMORY.md" && f !== MEMORY_SUMMARY_NAME,
-    )
-    .map((f) => join(dir, f));
+  const rootBodies = entries.filter((f) => f.endsWith(".md") && f !== "MEMORY.md" && f !== MEMORY_SUMMARY_NAME).map((f) => join(dir, f));
   const notes = await listAdHocNoteFiles(dir);
   return [...rootBodies, ...notes.map((f) => join(dir, NOTES_DIRNAME, f))];
 }
@@ -377,9 +334,9 @@ async function listAdHocNoteFiles(dir: string): Promise<string[]> {
 export async function writeAutoMemoryNote(
   cwd: string,
   note: Omit<AutoMemoryNote, "id" | "date" | "topic"> & {
-    id?: string;
-    date?: string;
-    topic?: string;
+    id?: string | undefined;
+    date?: string | undefined;
+    topic?: string | undefined;
   },
   cfg: AutoMemoryConfig = DEFAULT_CONFIG,
 ): Promise<string> {
@@ -387,15 +344,8 @@ export async function writeAutoMemoryNote(
   const dir = autoMemoryDir(cwd, cfg.rootDir);
   await mkdir(dir, { recursive: true });
   const date = note.date ?? new Date().toISOString().slice(0, 10);
-  const topic = clampToCanonicalTopic(
-    note.topic ?? topicForCategory(note.category, note.summary, note.body),
-  );
-  const id =
-    note.id ??
-    createHash("sha1")
-      .update(`${topic}|${note.category}|${note.summary}|${date}`)
-      .digest("hex")
-      .slice(0, 12);
+  const topic = clampToCanonicalTopic(note.topic ?? topicForCategory(note.category, note.summary, note.body));
+  const id = note.id ?? createHash("sha1").update(`${topic}|${note.category}|${note.summary}|${date}`).digest("hex").slice(0, 12);
   const full: AutoMemoryNote = { ...note, id, date, topic };
   const topicPath = join(dir, `${topic}.md`);
   return withMemoryWriteLock(dir, async () => {
@@ -405,8 +355,13 @@ export async function writeAutoMemoryNote(
     if (existing.includes(bullet) || existing.includes(`- [${full.category}] ${full.summary}`)) {
       return id;
     }
-    const block = `\n${bullet}\n\n${capMemoryEntryBody(full.body.trim())}\n`;
+    const body = capMemoryEntryBody(full.body.trim());
+    if (existing && normalizeMemoryText(existing).includes(normalizeMemoryText(body))) {
+      return id;
+    }
+    const block = `\n${bullet}\n\n${body}\n`;
     await writeFile(topicPath, (existing + block).replace(/^\n+/, ""), "utf-8");
+    await recordMemoryWrite(dir, topicPath, date);
     await rebuildIndex(dir, cwd);
     return id;
   });
@@ -420,9 +375,9 @@ export async function writeAutoMemoryNote(
 export async function writeAdHocMemoryNote(
   cwd: string,
   note: Omit<AutoMemoryNote, "id" | "date" | "topic"> & {
-    id?: string;
-    date?: string;
-    topic?: string;
+    id?: string | undefined;
+    date?: string | undefined;
+    topic?: string | undefined;
   },
   cfg: AutoMemoryConfig = DEFAULT_CONFIG,
 ): Promise<string> {
@@ -431,31 +386,25 @@ export async function writeAdHocMemoryNote(
   const notesDir = join(dir, NOTES_DIRNAME);
   await mkdir(notesDir, { recursive: true });
   const date = note.date ?? new Date().toISOString().slice(0, 10);
-  const topic = clampToCanonicalTopic(
-    note.topic ?? topicForCategory(note.category, note.summary, note.body),
-  );
-  const id =
-    note.id ??
-    createHash("sha1")
-      .update(`note|${topic}|${note.category}|${note.summary}|${date}|${Date.now()}`)
-      .digest("hex")
-      .slice(0, 12);
+  const topic = clampToCanonicalTopic(note.topic ?? topicForCategory(note.category, note.summary, note.body));
+  const id = note.id ?? createHash("sha1").update(`note|${topic}|${note.category}|${note.summary}|${date}|${Date.now()}`).digest("hex").slice(0, 12);
   const hook = truncateIndexBullet(note.summary);
-  const fileName = `${date}-${id}.md`;
-  const body = [
-    `---`,
-    `id: ${id}`,
-    `category: ${note.category}`,
-    `topic: ${topic}`,
-    `date: ${date}`,
-    `summary: ${hook}`,
-    `---`,
-    "",
-    capMemoryEntryBody(note.body.trim()),
-    "",
-  ].join("\n");
+  const capped = capMemoryEntryBody(note.body.trim());
+  const needle = normalizeMemoryText(`${note.summary}\n${capped}`);
   return withMemoryWriteLock(dir, async () => {
-    await writeFile(join(notesDir, fileName), body, "utf-8");
+    for (const name of await listAdHocNoteFiles(dir)) {
+      const existing = await safeRead(join(notesDir, name));
+      const existingSummary = existing.match(/^summary:\s*(.+)$/m)?.[1] ?? "";
+      const existingBody = existing.replace(/^---[\s\S]*?---\s*/, "");
+      if (normalizeMemoryText(`${existingSummary}\n${existingBody}`) === needle) {
+        return existing.match(/^id:\s*(\S+)/m)?.[1] ?? name.replace(/\.md$/, "");
+      }
+    }
+    const fileName = `${date}-${id}.md`;
+    const notePath = join(notesDir, fileName);
+    const body = [`---`, `id: ${id}`, `category: ${note.category}`, `topic: ${topic}`, `date: ${date}`, `summary: ${hook}`, `---`, "", capped, ""].join("\n");
+    await writeFile(notePath, body, "utf-8");
+    await recordMemoryWrite(dir, notePath, date);
     await pruneAdHocNotes(notesDir);
     await rebuildIndex(dir, cwd);
     return id;
@@ -502,9 +451,7 @@ async function rebuildIndex(dir: string, cwd: string): Promise<void> {
       const rest = m[2]!;
       const parsed = rest.match(/^(.*?)( \(\d{4}-\d{2}-\d{2}\))( — .+)?$/);
       if (parsed) {
-        bullets.push(
-          `- [${m[1]}] ${truncateIndexBullet(parsed[1]!)}${parsed[2]}${parsed[3] ?? ""}`,
-        );
+        bullets.push(`- [${m[1]}] ${truncateIndexBullet(parsed[1]!)}${parsed[2]}${parsed[3] ?? ""}`);
       } else {
         bullets.push(`- [${m[1]}] ${truncateIndexBullet(rest)}`);
       }
@@ -516,21 +463,15 @@ async function rebuildIndex(dir: string, cwd: string): Promise<void> {
     const category = text.match(/^category:\s*(\w+)/m)?.[1]?.trim() ?? "project";
     const date = text.match(/^date:\s*([\d-]+)/m)?.[1]?.trim() ?? "";
     if (!summary) continue;
-    bullets.push(
-      `- [${category}] ${truncateIndexBullet(summary)}${date ? ` (${date})` : ""} — notes/${f}`,
-    );
+    bullets.push(`- [${category}] ${truncateIndexBullet(summary)}${date ? ` (${date})` : ""} — notes/${f}`);
   }
 
   const lines: string[] = [];
   lines.push(`# Progressive memory — ${cwd}`);
   lines.push("");
-  lines.push(
-    `_Project hash: ${projectHash(cwd)} · Updated: ${new Date().toISOString().slice(0, 10)}_`,
-  );
+  lines.push(`_Project hash: ${projectHash(cwd)} · Updated: ${new Date().toISOString().slice(0, 10)}_`);
   lines.push("");
-  lines.push(
-    "On-disk handbook index (bullets). Full bodies: topic files under Topics, or `notes/`.",
-  );
+  lines.push("On-disk handbook index (bullets). Full bodies: topic files under Topics, or `notes/`.");
   lines.push("");
   lines.push(...bullets);
   lines.push("");
@@ -545,9 +486,7 @@ async function rebuildIndex(dir: string, cwd: string): Promise<void> {
     lines.push("");
     lines.push("## Pending notes");
     lines.push("");
-    lines.push(
-      `_Inbox: \`${join(dir, NOTES_DIRNAME)}\` (${noteFiles.length}/${MAX_AD_HOC_NOTES})._`,
-    );
+    lines.push(`_Inbox: \`${join(dir, NOTES_DIRNAME)}\` (${noteFiles.length}/${MAX_AD_HOC_NOTES})._`);
     lines.push("");
     for (const f of noteFiles.slice(0, 12)) lines.push(`- notes/${f}`);
     if (noteFiles.length > 12) lines.push(`- … +${noteFiles.length - 12} more`);
@@ -557,18 +496,10 @@ async function rebuildIndex(dir: string, cwd: string): Promise<void> {
   await writeMemorySummary(dir, cwd, topicFiles, noteFiles, bullets);
 }
 
-async function writeMemorySummary(
-  dir: string,
-  cwd: string,
-  topicFiles: string[],
-  noteFiles: string[],
-  bullets: string[],
-): Promise<void> {
+async function writeMemorySummary(dir: string, cwd: string, topicFiles: string[], noteFiles: string[], bullets: string[]): Promise<void> {
   const topicNames = topicFiles.map((f) => f.replace(/\.md$/i, "")).join(", ") || "(none)";
   // Keep the always-on stub lean: names + counts, plus a few short hooks only.
-  const capped = bullets
-    .slice(-MEMORY_SUMMARY_MAX_BULLETS)
-    .map((b) => truncateIndexBullet(b.replace(/^- \[[a-z]+\] /, "").replace(/ — notes\/.+$/, ""), 80));
+  const capped = bullets.slice(-MEMORY_SUMMARY_MAX_BULLETS).map((b) => truncateIndexBullet(b.replace(/^- \[[a-z]+\] /, "").replace(/ — notes\/.+$/, ""), 80));
   const text = [
     `Topics: ${topicNames} · Pending notes: ${noteFiles.length}/${MAX_AD_HOC_NOTES}`,
     capped.length > 0 ? `Recent: ${capped.slice(0, 5).join(" · ")}` : null,
@@ -607,53 +538,5 @@ async function safeReaddir(dir: string): Promise<string[]> {
     return await readdir(dir);
   } catch {
     return [];
-  }
-}
-
-/**
- * Delete a single note by id. NOT yet implemented: the note `id` is never
- * written into the topic file, so there is no on-disk key to match. Returns
- * false and does not touch the index. Use {@link clearAutoMemory} to wipe a
- * project's notes wholesale.
- */
-async function deleteAutoMemoryNote(
-  _cwd: string,
-  _id: string,
-  _cfg: AutoMemoryConfig = DEFAULT_CONFIG,
-): Promise<boolean> {
-  return false;
-}
-
-/** True if auto memory exists for this project. */
-async function autoMemoryExists(
-  cwd: string,
-  cfg: AutoMemoryConfig = DEFAULT_CONFIG,
-): Promise<boolean> {
-  try {
-    await access(autoMemoryDir(cwd, cfg.rootDir));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Wipe all auto memory for a project (the `/memory clear` command). */
-async function clearAutoMemory(
-  cwd: string,
-  cfg: AutoMemoryConfig = DEFAULT_CONFIG,
-): Promise<void> {
-  const dir = autoMemoryDir(cwd, cfg.rootDir);
-  const entries = await safeReaddir(dir);
-  for (const f of entries) {
-    const p = join(dir, f);
-    try {
-      if (f === NOTES_DIRNAME) {
-        await rm(p, { recursive: true, force: true });
-      } else {
-        await unlink(p);
-      }
-    } catch {
-      /* ignore */
-    }
   }
 }

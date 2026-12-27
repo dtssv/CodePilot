@@ -38,25 +38,22 @@ export function loadHistory(path: string = defaultHistoryPath()): HistoryEntry[]
       const v = JSON.parse(t) as HistoryEntry;
       if (typeof v.text === "string" && v.text !== "") out.push(v);
     } catch {
- /* skip corrupt line */
+      /* skip corrupt line */
     }
   }
- // Oldest-first in file → reverse to newest-first; cap.
+  // Oldest-first in file → reverse to newest-first; cap.
   out.reverse();
   return out.slice(0, MAX_LOADED);
 }
 
 /** Append one entry. Best-effort: any I/O failure is swallowed — losing
  * history must never break the prompt loop. */
-export function appendHistory(
-  entry: HistoryEntry,
-  path: string = defaultHistoryPath(),
-): void {
+export function appendHistory(entry: HistoryEntry, path: string = defaultHistoryPath()): void {
   try {
     mkdirSync(join(path, ".."), { recursive: true });
-    appendFileSync(path, JSON.stringify(entry) + "\n", "utf-8");
+    appendFileSync(path, `${JSON.stringify(entry)}\n`, "utf-8");
   } catch {
- /* best-effort */
+    /* best-effort */
   }
 }
 
@@ -69,11 +66,11 @@ export function compactHistory(path: string = defaultHistoryPath()): void {
       .reverse() // oldest-first again for append-friendly files
       .map((e) => JSON.stringify(e))
       .join("\n");
-    const tmp = path + ".tmp";
-    writeFileSync(tmp, body === "" ? "" : body + "\n", "utf-8");
+    const tmp = `${path}.tmp`;
+    writeFileSync(tmp, body === "" ? "" : `${body}\n`, "utf-8");
     renameSync(tmp, path);
   } catch {
- /* best-effort */
+    /* best-effort */
   }
 }
 
@@ -82,11 +79,7 @@ export function compactHistory(path: string = defaultHistoryPath()): void {
  * substring-prefix first, then other substring, then subsequence, newest first
  * within each tier.
  */
-export function searchHistory(
-  entries: readonly HistoryEntry[],
-  query: string,
-  limit = 20,
-): HistoryEntry[] {
+export function searchHistory(entries: readonly HistoryEntry[], query: string, limit = 20): HistoryEntry[] {
   const q = query.trim().toLowerCase();
   if (q === "") return entries.slice(0, limit);
   const prefix: HistoryEntry[] = [];

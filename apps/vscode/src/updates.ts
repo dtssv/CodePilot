@@ -11,7 +11,6 @@ import { nls } from "./nls.js";
 const DEFAULT_REPO = "dtssv/CodePilot";
 const RELEASES_URL = "https://github.com/dtssv/CodePilot/releases";
 
-
 export interface ExtensionUpdateCheck {
   channel: "plugin";
   current: string;
@@ -20,10 +19,7 @@ export interface ExtensionUpdateCheck {
   releasesUrl: string;
 }
 
-export async function checkExtensionUpdate(
-  currentVersion: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<ExtensionUpdateCheck> {
+export async function checkExtensionUpdate(currentVersion: string, fetchImpl: typeof fetch = fetch): Promise<ExtensionUpdateCheck> {
   const repo = process.env.CODEPILOT_REPO ?? DEFAULT_REPO;
   const current = normalizeVersion(currentVersion);
   try {
@@ -34,7 +30,13 @@ export async function checkExtensionUpdate(
       },
     });
     if (!res.ok) {
-      return { channel: "plugin", current, latest: null, available: false, releasesUrl: RELEASES_URL };
+      return {
+        channel: "plugin",
+        current,
+        latest: null,
+        available: false,
+        releasesUrl: RELEASES_URL,
+      };
     }
     const json = (await res.json()) as { tag_name?: string };
     const latest = json.tag_name ? normalizeVersion(json.tag_name) : null;
@@ -46,15 +48,18 @@ export async function checkExtensionUpdate(
       releasesUrl: RELEASES_URL,
     };
   } catch {
-    return { channel: "plugin", current, latest: null, available: false, releasesUrl: RELEASES_URL };
+    return {
+      channel: "plugin",
+      current,
+      latest: null,
+      available: false,
+      releasesUrl: RELEASES_URL,
+    };
   }
 }
 
 /** Notify once if a newer extension release exists. Does not update the engine. */
-export async function notifyExtensionUpdateIfAvailable(
-  context: vscode.ExtensionContext,
-  fetchImpl?: typeof fetch,
-): Promise<void> {
+export async function notifyExtensionUpdateIfAvailable(context: vscode.ExtensionContext, fetchImpl?: typeof fetch): Promise<void> {
   const current = context.extension.packageJSON.version as string;
   const check = await checkExtensionUpdate(current, fetchImpl);
   if (!check.available || !check.latest) return;
@@ -73,10 +78,7 @@ export async function notifyExtensionUpdateIfAvailable(
   }
 }
 
-export async function runCheckUpdatesCommand(
-  context: vscode.ExtensionContext,
-  fetchImpl?: typeof fetch,
-): Promise<void> {
+export async function runCheckUpdatesCommand(context: vscode.ExtensionContext, fetchImpl?: typeof fetch): Promise<void> {
   const current = context.extension.packageJSON.version as string;
   await vscode.window.withProgress(
     {
@@ -88,11 +90,7 @@ export async function runCheckUpdatesCommand(
       const openReleases = nls("Open Releases");
       if (check.available && check.latest) {
         const choice = await vscode.window.showInformationMessage(
-          nls(
-            "Extension {0} → {1} available. Engine updates: use CodePilot Settings → Updates or `codepilot update`.",
-            check.current,
-            check.latest,
-          ),
+          nls("Extension {0} → {1} available. Engine updates: use CodePilot Settings → Updates or `codepilot update`.", check.current, check.latest),
           openReleases,
         );
         if (choice === openReleases) {
@@ -100,10 +98,7 @@ export async function runCheckUpdatesCommand(
         }
       } else {
         void vscode.window.showInformationMessage(
-          nls(
-            "CodePilot extension is up to date ({0}). Engine updates are checked separately in Settings → Updates.",
-            check.current,
-          ),
+          nls("CodePilot extension is up to date ({0}). Engine updates are checked separately in Settings → Updates.", check.current),
         );
       }
     },

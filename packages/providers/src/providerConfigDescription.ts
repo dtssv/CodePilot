@@ -5,19 +5,14 @@ import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
 
 /** Delegate configuration description through a transparent provider wrapper
  * while recording the wrapper in composition order. */
-export function describeWrappedProviderConfiguration(
-  provider: ChatProvider,
-  wrapper: string,
-): () => Record<string, unknown> {
+export function describeWrappedProviderConfiguration(provider: ChatProvider, wrapper: string): () => Record<string, unknown> {
   return () => {
     const inner = provider.describeConfiguration?.() ?? {
       provider: provider.name,
       defaultModel: provider.defaultModel,
       smallModel: provider.smallModel,
     };
-    const prior = Array.isArray(inner.wrappers)
-      ? inner.wrappers.filter((w): w is string => typeof w === "string")
-      : [];
+    const prior = Array.isArray(inner.wrappers) ? inner.wrappers.filter((w): w is string => typeof w === "string") : [];
     return { ...inner, wrappers: [...prior, wrapper] };
   };
 }

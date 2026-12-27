@@ -11,9 +11,9 @@
 // loads as empty = nothing trusted yet), never fail-open.
 
 import { createHash } from "node:crypto";
-import { HashTrustStore, stableStringify } from "@codepilot/trust/hashTrustStore.js";
-import { join } from "node:path";
 import { homedir } from "node:os";
+import { join } from "node:path";
+import { HashTrustStore, stableStringify } from "@codepilot/trust/hashTrustStore.js";
 
 /** Fallback trust-file path: `~/.codepilot/mcp-trust.json`. The Session passes a
  * per-project path instead (approval in one repo must not trust a same-named
@@ -23,10 +23,13 @@ export function defaultMcpTrustPath(): string {
 }
 
 /**
- * Hash the security-sensitive parts of a server config: what is executed and
- * with what. `disabled` and purely cosmetic fields do not change what the
- * server can do, so they are excluded — toggling `disabled` must not force
- * re-approval, but changing the command/args/env/url must.
+ * Hash the security-sensitive parts of a server config: what is executed, how
+ * it is reached, and with what credentials. `disabled` and purely cosmetic
+ * fields do not change what the server can do, so they are excluded — toggling
+ * `disabled` must not force re-approval, but changing the command/args/env/url,
+ * HTTP headers, OAuth client configuration, or sandbox/env injection must.
+ * Optional fields are folded in only when set so approvals recorded before a
+ * field existed stay valid.
  */
 export function mcpServerConfigHash(cfg: unknown): string {
   const c = (cfg && typeof cfg === "object" ? cfg : {}) as Record<string, unknown>;
@@ -36,10 +39,16 @@ export function mcpServerConfigHash(cfg: unknown): string {
     env: c.env ?? null,
     url: c.url ?? null,
     type: c.type ?? null,
-    // Only when set, so approvals recorded before the field existed stay valid.
+    ...(c.headers !== undefined ? { headers: c.headers } : {}),
+    ...(c.oauthClientId !== undefined ? { oauthClientId: c.oauthClientId } : {}),
+    ...(c.oauthClientSecret !== undefined ? { oauthClientSecret: c.oauthClientSecret } : {}),
+    ...(c.oauthScopes !== undefined ? { oauthScopes: c.oauthScopes } : {}),
+    ...(c.oauthClientMetadataUrl !== undefined ? { oauthClientMetadataUrl: c.oauthClientMetadataUrl } : {}),
     ...(c.envPassthrough ? { envPassthrough: c.envPassthrough } : {}),
     ...(c.inheritEnv !== undefined ? { inheritEnv: c.inheritEnv } : {}),
     ...(c.sandbox !== undefined ? { sandbox: c.sandbox } : {}),
+    ...(c.protocol !== undefined ? { protocol: c.protocol } : {}),
+    ...(c.timeoutMs !== undefined ? { timeoutMs: c.timeoutMs } : {}),
   };
   return createHash("sha256").update(stableStringify(sensitive)).digest("hex");
 }
@@ -72,9 +81,7 @@ function summarizeServer(cfg: Record<string, unknown>): string {
     return `${typ} · ${cfg.url}`;
   }
   const cmd = typeof cfg.command === "string" ? cfg.command : "";
-  const args = Array.isArray(cfg.args)
-    ? (cfg.args as unknown[]).filter((a): a is string => typeof a === "string")
-    : [];
+  const args = Array.isArray(cfg.args) ? (cfg.args as unknown[]).filter((a): a is string => typeof a === "string") : [];
   const line = [cmd, ...args].filter(Boolean).join(" ").trim();
   return line || (typeof cfg.type === "string" ? cfg.type : "stdio");
 }
@@ -105,8 +112,9 @@ export async function listProjectMcpServers(
 }
 
 /** Approve a project-sourced MCP server at its CURRENT effective config, so it
- * may launch. Records the config hash; a later command change re-closes the
- * gate. Throws if the server is not actually project-sourced (nothing to gate)
+ * may launch. Records the config hash; a later config change (command, URL,
+ * headers, credentials, …) re-closes the gate. Throws if the server is not
+ * actually project-sourced (nothing to gate)
  * so a caller cannot accidentally "approve" a user-level server into the store. */
 export async function approveProjectMcpServer(
   name: string,

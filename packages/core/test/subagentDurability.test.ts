@@ -9,9 +9,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 
-import { createSubagentRunner } from "../src/subagent/subagent.js";
+import { createSubagentRunner } from "@codepilot/session/subagent/subagent.js";
 import { SubagentStore } from "@codepilot/subagent/subagentStore.js";
-import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
 
 const tempHome = process.env.HOME ?? tmpdir();
@@ -22,9 +22,7 @@ function sse(payload: object): string {
   return `data: ${JSON.stringify(payload)}\n\n`;
 }
 
-async function fakeOpenAi(
-  decide: (call: number, body: string) => SseDecision,
-): Promise<{ server: Server; url: string; bodies: string[] }> {
+async function fakeOpenAi(decide: (call: number, body: string) => SseDecision): Promise<{ server: Server; url: string; bodies: string[] }> {
   const bodies: string[] = [];
   let call = 0;
   const server = createServer((req, res) => {
@@ -36,35 +34,41 @@ async function fakeOpenAi(
       res.writeHead(200, { "Content-Type": "text/event-stream" });
       if (decide(call, body) === "tool") {
         res.end(
-          sse({
+          `${sse({
             id: "tool",
             object: "chat.completion.chunk",
-            choices: [{
-              index: 0,
-              delta: {
-                role: "assistant",
-                tool_calls: [{
-                  index: 0,
-                  id: "tc_probe",
-                  type: "function",
-                  function: { name: "probe_durable", arguments: "{}" },
-                }],
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  role: "assistant",
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "tc_probe",
+                      type: "function",
+                      function: { name: "probe_durable", arguments: "{}" },
+                    },
+                  ],
+                },
+                finish_reason: "tool_calls",
               },
-              finish_reason: "tool_calls",
-            }],
-          }) + "data: [DONE]\n\n",
+            ],
+          })}data: [DONE]\n\n`,
         );
       } else {
         res.end(
-          sse({
+          `${sse({
             id: "final",
             object: "chat.completion.chunk",
-            choices: [{
-              index: 0,
-              delta: { role: "assistant", content: "### Findings\n- done" },
-              finish_reason: "stop",
-            }],
-          }) + "data: [DONE]\n\n",
+            choices: [
+              {
+                index: 0,
+                delta: { role: "assistant", content: "### Findings\n- done" },
+                finish_reason: "stop",
+              },
+            ],
+          })}data: [DONE]\n\n`,
         );
       }
     });
@@ -98,7 +102,7 @@ describe("sub-agent durable write-ahead transcript", () => {
   it("persists the initial input and tool_started before the tool body executes", async () => {
     const dir = mkdtempSync(join(tempHome, "subdur-"));
     dirs.push(dir);
-    const fake = await fakeOpenAi((call) => call === 1 ? "tool" : "final");
+    const fake = await fakeOpenAi((call) => (call === 1 ? "tool" : "final"));
     servers.push(fake.server);
     const seen = { initial: false, started: false, fileMissing: false };
     const registry = new ToolRegistry();
@@ -119,8 +123,11 @@ describe("sub-agent durable write-ahead transcript", () => {
       },
     });
     const runner = createSubagentRunner({
-
-      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
+      buildSystemPrompt: async () => ({
+        staticPrefix: "",
+        dynamicSuffix: "",
+        full: "",
+      }),
       cwd: dir,
       config: configFor(fake.url),
       model: "fake",
@@ -145,19 +152,24 @@ describe("sub-agent durable write-ahead transcript", () => {
     const fake = await fakeOpenAi(() => "final");
     servers.push(fake.server);
     const runner = createSubagentRunner({
-
-      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
+      buildSystemPrompt: async () => ({
+        staticPrefix: "",
+        dynamicSuffix: "",
+        full: "",
+      }),
       cwd: dir,
       config: configFor(fake.url),
       model: "fake",
       projectStateDir: () => dir,
       buildToolRegistry: () => new ToolRegistry(),
     });
-    await expect(runner.run({
-      objective: "must not start",
-      cwd: dir,
-      ownerId: "sub_blocked",
-    })).rejects.toThrow();
+    await expect(
+      runner.run({
+        objective: "must not start",
+        cwd: dir,
+        ownerId: "sub_blocked",
+      }),
+    ).rejects.toThrow();
     expect(fake.bodies).toHaveLength(0);
   }, 15_000);
 
@@ -176,20 +188,26 @@ describe("sub-agent durable write-ahead transcript", () => {
         type: "message",
         id: "a1",
         role: "assistant",
-        content: [{ type: "tool_use", id: "tc_write", name: "write_file", input: { path: "x" } }],
+        content: [
+          {
+            type: "tool_use",
+            id: "tc_write",
+            name: "write_file",
+            input: { path: "x" },
+          },
+        ],
       },
       { type: "tool_started", toolCallId: "tc_write", name: "write_file" },
     ];
-    writeFileSync(
-      join(dir, "subagents", "sub_crash_resume.jsonl"),
-      prior.map((e) => JSON.stringify(e)).join("\n") + "\n",
-      "utf8",
-    );
+    writeFileSync(join(dir, "subagents", "sub_crash_resume.jsonl"), `${prior.map((e) => JSON.stringify(e)).join("\n")}\n`, "utf8");
     const fake = await fakeOpenAi(() => "final");
     servers.push(fake.server);
     const runner = createSubagentRunner({
-
-      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
+      buildSystemPrompt: async () => ({
+        staticPrefix: "",
+        dynamicSuffix: "",
+        full: "",
+      }),
       cwd: dir,
       config: configFor(fake.url),
       model: "fake",
@@ -203,11 +221,18 @@ describe("sub-agent durable write-ahead transcript", () => {
       resumeSessionId: "sub_crash_resume",
     });
     const lines = readFileSync(join(dir, "subagents", "sub_crash_resume.jsonl"), "utf8")
-      .trim().split("\n").map((l) => JSON.parse(l) as { type?: string; error?: { code?: string }; content?: unknown[] });
+      .trim()
+      .split("\n")
+      .map(
+        (l) =>
+          JSON.parse(l) as {
+            type?: string;
+            error?: { code?: string };
+            content?: unknown[];
+          },
+      );
     const sealIndex = lines.findIndex((e) => e.type === "tool_result" && e.error?.code === "outcome_unknown");
-    const followupIndex = lines.findIndex((e) =>
-      e.type === "message" && JSON.stringify(e.content).includes("continue after crash"),
-    );
+    const followupIndex = lines.findIndex((e) => e.type === "message" && JSON.stringify(e.content).includes("continue after crash"));
     expect(sealIndex).toBeGreaterThanOrEqual(0);
     expect(followupIndex).toBeGreaterThan(sealIndex);
   }, 15_000);
@@ -216,16 +241,17 @@ describe("sub-agent durable write-ahead transcript", () => {
     const dir = mkdtempSync(join(tempHome, "subdur-store-"));
     dirs.push(dir);
     const store = new SubagentStore(dir);
-    await store.append("sub_control", { type: "tool_started", toolCallId: "c1", name: "write_file" } as never);
+    await store.append("sub_control", {
+      type: "tool_started",
+      toolCallId: "c1",
+      name: "write_file",
+    } as never);
     await store.append("sub_control", {
       type: "tool_invocation",
       invocationId: "c1",
       name: "write_file",
       phase: "started",
     } as never);
-    expect((await store.load("sub_control")).map((e) => e.type)).toEqual([
-      "tool_started",
-      "tool_invocation",
-    ]);
+    expect((await store.load("sub_control")).map((e) => e.type)).toEqual(["tool_started", "tool_invocation"]);
   });
 });

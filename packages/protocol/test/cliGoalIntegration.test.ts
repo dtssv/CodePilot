@@ -32,9 +32,20 @@ async function fakeOpenAiText(text: string): Promise<string> {
         sse({
           id: "final",
           object: "chat.completion.chunk",
-          choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: "stop" }],
+          choices: [
+            {
+              index: 0,
+              delta: { role: "assistant", content: text },
+              finish_reason: "stop",
+            },
+          ],
         }) +
-          sse({ id: "u", object: "chat.completion.chunk", choices: [], usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 } }) +
+          sse({
+            id: "u",
+            object: "chat.completion.chunk",
+            choices: [],
+            usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+          }) +
           "data: [DONE]\n\n",
       );
     });
@@ -71,8 +82,14 @@ const originalErr = process.stderr.write.bind(process.stderr);
 function capture(): { out: () => string; err: () => string } {
   const outChunks: string[] = [];
   const errChunks: string[] = [];
-  process.stdout.write = ((c: string | Uint8Array) => { outChunks.push(String(c)); return true; }) as never;
-  process.stderr.write = ((c: string | Uint8Array) => { errChunks.push(String(c)); return true; }) as never;
+  process.stdout.write = ((c: string | Uint8Array) => {
+    outChunks.push(String(c));
+    return true;
+  }) as never;
+  process.stderr.write = ((c: string | Uint8Array) => {
+    errChunks.push(String(c));
+    return true;
+  }) as never;
   return { out: () => outChunks.join(""), err: () => errChunks.join("") };
 }
 
@@ -88,7 +105,11 @@ describe("cmdGoal full path against a scripted endpoint", () => {
     const io = capture();
     let code: number;
     try {
-      code = await cmdGoal(["do the thing"], { json: true, cwd, "max-rounds": "2" });
+      code = await cmdGoal(["do the thing"], {
+        json: true,
+        cwd,
+        "max-rounds": "2",
+      });
     } finally {
       restore();
     }
@@ -105,12 +126,21 @@ describe("cmdGoal full path against a scripted endpoint", () => {
     const io = capture();
     let code: number;
     try {
-      code = await cmdGoal(["do the thing"], { json: true, cwd, "max-rounds": "2" });
+      code = await cmdGoal(["do the thing"], {
+        json: true,
+        cwd,
+        "max-rounds": "2",
+      });
     } finally {
       restore();
     }
     expect(code).toBe(0);
-    const types = io.out().trim().split("\n").filter(Boolean).map((l) => JSON.parse(l).type);
+    const types = io
+      .out()
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l).type);
     expect(types).toContain("round");
     expect(types[types.length - 1]).toBe("result");
   }, 30000);

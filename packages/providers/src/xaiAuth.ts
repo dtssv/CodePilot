@@ -24,7 +24,7 @@ interface XaiDeviceAuthorization {
   deviceCode: string;
   userCode: string;
   verificationUri: string;
-  verificationUriComplete?: string;
+  verificationUriComplete?: string | undefined;
   intervalSeconds: number;
   expiresInSeconds: number;
 }
@@ -73,7 +73,10 @@ async function postForm(url: string, fields: Record<string, string>, signal?: Ab
   try {
     response = await fetch(url, {
       method: "POST",
-      headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
+      headers: {
+        accept: "application/json",
+        "content-type": "application/x-www-form-urlencoded",
+      },
       body: new URLSearchParams(fields),
       signal: signal ?? null,
     });
@@ -112,8 +115,7 @@ export function parseXaiDeviceCode(body: JsonObject): XaiDeviceAuthorization {
     userCode: requiredString(body, "user_code"),
     verificationUri: validateVerificationUri(requiredString(body, "verification_uri")),
     ...(verificationUriComplete !== undefined ? { verificationUriComplete } : {}),
-    intervalSeconds:
-      typeof interval === "number" && Number.isFinite(interval) && interval > 0 ? interval : DEFAULT_POLL_INTERVAL_SECONDS,
+    intervalSeconds: typeof interval === "number" && Number.isFinite(interval) && interval > 0 ? interval : DEFAULT_POLL_INTERVAL_SECONDS,
     expiresInSeconds: positiveNumber(body, "expires_in"),
   };
 }
@@ -122,20 +124,17 @@ export function parseXaiDeviceCode(body: JsonObject): XaiDeviceAuthorization {
  * the previous one stays valid — and may omit expires_in entirely. */
 export function xaiCredentialFromTokenResponse(body: JsonObject, previousRefreshToken?: string): XaiCredential {
   const access = requiredString(body, "access_token");
-  const refresh =
-    body.refresh_token === undefined && previousRefreshToken
-      ? previousRefreshToken
-      : requiredString(body, "refresh_token");
+  const refresh = body.refresh_token === undefined && previousRefreshToken ? previousRefreshToken : requiredString(body, "refresh_token");
   const expiresInSeconds = body.expires_in === undefined ? DEFAULT_TOKEN_LIFETIME_SECONDS : positiveNumber(body, "expires_in");
-  return { access, refresh, expiresAt: Date.now() + expiresInSeconds * 1000 - REFRESH_SKEW_MS };
+  return {
+    access,
+    refresh,
+    expiresAt: Date.now() + expiresInSeconds * 1000 - REFRESH_SKEW_MS,
+  };
 }
 
 export async function startXaiDeviceAuthorization(signal?: AbortSignal): Promise<XaiDeviceAuthorization> {
-  const response = await postForm(
-    XAI_DEVICE_CODE_URL,
-    { client_id: XAI_CLIENT_ID, scope: XAI_SCOPE, referrer: "codepilot" },
-    signal,
-  );
+  const response = await postForm(XAI_DEVICE_CODE_URL, { client_id: XAI_CLIENT_ID, scope: XAI_SCOPE, referrer: "codepilot" }, signal);
   if (!response.ok) throw requestFailure("device authorization", response);
   return parseXaiDeviceCode(response.body);
 }
@@ -146,10 +145,7 @@ function sleep(ms: number): Promise<void> {
 
 /** Poll the device grant until the user authorizes, the code expires, or
  * the signal aborts. Honors slow_down back-pressure per RFC 8628. */
-export async function pollXaiDeviceAuthorization(
-  device: XaiDeviceAuthorization,
-  signal?: AbortSignal,
-): Promise<XaiCredential> {
+export async function pollXaiDeviceAuthorization(device: XaiDeviceAuthorization, signal?: AbortSignal): Promise<XaiCredential> {
   let interval = device.intervalSeconds;
   const deadline = Date.now() + device.expiresInSeconds * 1000;
   for (;;) {
@@ -188,7 +184,11 @@ export async function pollXaiDeviceAuthorization(
 export async function refreshXaiCredential(credential: XaiCredential, signal?: AbortSignal): Promise<XaiCredential> {
   const response = await postForm(
     XAI_TOKEN_URL,
-    { grant_type: "refresh_token", client_id: XAI_CLIENT_ID, refresh_token: credential.refresh },
+    {
+      grant_type: "refresh_token",
+      client_id: XAI_CLIENT_ID,
+      refresh_token: credential.refresh,
+    },
     signal,
   );
   if (!response.ok) throw requestFailure("token refresh", response);

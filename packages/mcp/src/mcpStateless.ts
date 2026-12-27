@@ -24,10 +24,7 @@ interface StatelessClientMeta {
  * object, keeping any `_meta` keys the caller set. Every request and
  * notification to a stateless server declares the revision, the client, and
  * its capabilities — that is what replaces the initialize handshake. */
-export function withStatelessMeta(
-  params: unknown,
-  meta: StatelessClientMeta,
-): Record<string, unknown> {
+export function withStatelessMeta(params: unknown, meta: StatelessClientMeta): Record<string, unknown> {
   const base = isObject(params) ? params : {};
   const existing = isObject(base._meta) ? base._meta : {};
   return {
@@ -44,12 +41,12 @@ export function withStatelessMeta(
 interface DiscoverResult {
   supportedVersions: string[];
   capabilities: {
-    tools?: { listChanged?: boolean };
-    resources?: unknown;
-    prompts?: unknown;
+    tools?: { listChanged?: boolean | undefined } | undefined;
+    resources?: unknown | undefined;
+    prompts?: unknown | undefined;
   };
-  instructions?: string;
-  serverInfo?: { name: string; version?: string };
+  instructions?: string | undefined;
+  serverInfo?: { name: string; version?: string | undefined } | undefined;
 }
 
 /** Validate a `server/discover` result (wire input). The server SHOULD name
@@ -72,7 +69,12 @@ export function validateDiscoverResult(value: unknown): DiscoverResult {
     capabilities: value.capabilities as DiscoverResult["capabilities"],
     ...(typeof value.instructions === "string" ? { instructions: value.instructions } : {}),
     ...(isObject(info) && typeof info.name === "string"
-      ? { serverInfo: { name: info.name, ...(typeof info.version === "string" ? { version: info.version } : {}) } }
+      ? {
+          serverInfo: {
+            name: info.name,
+            ...(typeof info.version === "string" ? { version: info.version } : {}),
+          },
+        }
       : {}),
   };
 }
@@ -82,10 +84,8 @@ export function validateDiscoverResult(value: unknown): DiscoverResult {
  * send. `unknown`: a JSON-RPC error answer without one (older servers reject
  * requests they do not know their own way). `undefined`: not a rejection at
  * all — a network failure or timeout, where probing makes no sense. */
-export function classifyInitializeRejection(
-  error: unknown,
-): "stateless" | "unknown" | undefined {
-  const code = (error as { code?: unknown })?.code;
+export function classifyInitializeRejection(error: unknown): "stateless" | "unknown" | undefined {
+  const code = (error as { code?: unknown | undefined })?.code;
   if (typeof code !== "number") return undefined;
   // JSON-RPC's own method-not-found means a pre-stateless server that simply
   // never heard of initialize's successors either way.
@@ -112,9 +112,7 @@ export class McpInitializeRejectedError extends Error {
 /** Read the `resultType` of a stateless result. Results without one are
  * complete; `input_required` means the server asks for input (elicitation or
  * sampling) before the call can finish. */
-export function readStatelessResultType(
-  value: unknown,
-): "complete" | "input_required" | "extension" {
+export function readStatelessResultType(value: unknown): "complete" | "input_required" | "extension" {
   if (!isObject(value)) return "complete";
   const rt = value.resultType;
   if (rt === undefined || rt === "complete") return "complete";

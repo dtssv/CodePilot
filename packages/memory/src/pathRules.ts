@@ -18,9 +18,10 @@
  * reused for paths.
  */
 
+import { projectTrust } from "@codepilot/trust/projectTrust.js";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { frontmatterLines, parseFlowList, stripQuotes } from "@codepilot/contracts/frontmatter.js";
+import { frontmatterLines, stripQuotes } from "@codepilot/contracts/frontmatter.js";
 
 export interface PathRule {
   /** File name the rule was loaded from (audit/debugging surface). */
@@ -33,7 +34,7 @@ export interface PathRule {
   /** Frontmatter `description` — present on a pathless rule, it tiers the
    * rule as pull-on-demand: the body stays out of the resident prompt and
    * the model reads the rule file when a task matches this description. */
-  description?: string;
+  description?: string | undefined;
 }
 
 /** Segment-aware glob matching for relative paths. `*` and `?` never cross
@@ -79,40 +80,121 @@ export function pathGlobMatch(pattern: string, relPath: string): boolean {
   }
 }
 
+export class PathRuleParseError extends Error {
+  constructor(
+    readonly file: string,
+    message: string,
+  ) {
+    super(`${file}: ${message}`);
+    this.name = "PathRuleParseError";
+  }
+}
+
+/** YAML flow list that honours quoted commas. Returns null when the value is
+ * not a closed `[...]` list. */
+function parseQuotedFlowList(value: string): string[] | null {
+  if (!value.startsWith("[") || !value.endsWith("]")) return null;
+  const inner = value.slice(1, -1).trim();
+  if (inner.length === 0) return [];
+  const items: string[] = [];
+  let current = "";
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < inner.length; i++) {
+    const c = inner[i]!;
+    if (quote) {
+      if (c === quote) quote = null;
+      else current += c;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      quote = c;
+      continue;
+    }
+    if (c === ",") {
+      const item = current.trim();
+      if (item.length > 0) items.push(item);
+      current = "";
+      continue;
+    }
+    current += c;
+  }
+  if (quote) return null;
+  const last = current.trim();
+  if (last.length > 0) items.push(last);
+  return items;
+}
+
+function parsePathsFrontmatter(file: string, fmLines: readonly string[]): string[] {
+  for (let i = 0; i < fmLines.length; i++) {
+    const raw = fmLines[i]!;
+    const match = /^paths\s*:\s*(.*)$/.exec(raw.trim());
+    if (!match) continue;
+    const value = match[1]!.trim();
+    if (value.length === 0) {
+      const items: string[] = [];
+      for (let j = i + 1; j < fmLines.length; j++) {
+        const next = fmLines[j]!;
+        if (next.trim() === "") continue;
+        const item = /^\s*-\s+(.+)$/.exec(next);
+        if (!item) break;
+        const glob = stripQuotes(item[1]!.trim());
+        if (glob.length === 0) {
+          throw new PathRuleParseError(file, "paths list contains an empty item");
+        }
+        items.push(glob);
+      }
+      if (items.length === 0) {
+        throw new PathRuleParseError(file, "paths list is empty or unparseable");
+      }
+      return items;
+    }
+    if (value.startsWith("[")) {
+      const flow = parseQuotedFlowList(value);
+      if (!flow || flow.length === 0) {
+        throw new PathRuleParseError(file, "paths flow list is unparseable");
+      }
+      return flow;
+    }
+    const single = stripQuotes(value);
+    if (single.length === 0) {
+      throw new PathRuleParseError(file, "paths value is empty");
+    }
+    return [single];
+  }
+  return [];
+}
+
 function parseRule(file: string, text: string): PathRule {
   const fmLines = frontmatterLines(text);
   if (!fmLines) return { file, paths: [], body: text.trim() };
-  let paths: string[] = [];
+  const paths = parsePathsFrontmatter(file, fmLines);
   let description: string | undefined;
   for (const line of fmLines) {
-    const pm = /^paths\s*:\s*(.+)$/.exec(line.trim());
-    if (pm) {
-      const list = parseFlowList(pm[1]!.trim());
-      if (list) {
-        paths = list;
-      } else {
-        const single = stripQuotes(pm[1]!.trim());
-        if (single) paths = [single];
-      }
-      continue;
-    }
     const dm = /^description\s*:\s*(.+)$/.exec(line.trim());
     if (dm) {
       const value = stripQuotes(dm[1]!.trim());
       if (value) description = value;
     }
   }
-  const body = text.split(/\r?\n/).slice(fmLines.length + 2).join("\n").trim();
-  return description === undefined
-    ? { file, paths, body }
-    : { file, paths, body, description };
+  const body = text
+    .split(/\r?\n/)
+    .slice(fmLines.length + 2)
+    .join("\n")
+    .trim();
+  return description === undefined ? { file, paths, body } : { file, paths, body, description };
+}
+
+export interface PathRuleLoad {
+  rules: PathRule[];
+  errors: string[];
 }
 
 /** Load every rule under `.codepilot/rules/`, sorted by file name so the
- * injected order is deterministic (byte-stable prompt assembly). Unreadable
- * or malformed files are skipped — a broken rule file must never break a
- * session, matching the fail-soft posture of the rest of memory loading. */
-export function loadPathRules(cwd: string): PathRule[] {
+ * injected order is deterministic (byte-stable prompt assembly). Rules instruct
+ * the agent, so an untrusted project has none. A `paths` parse failure skips
+ * that file and records an error — it must never become an always-on rule. */
+export function loadPathRulesDetailed(cwd: string, trusted = projectTrust(cwd).trusted): PathRuleLoad {
+  if (!trusted) return { rules: [], errors: [] };
   const dir = join(cwd, ".codepilot", "rules");
   let entries: string[];
   try {
@@ -120,19 +202,27 @@ export function loadPathRules(cwd: string): PathRule[] {
       .filter((f) => f.endsWith(".md"))
       .sort();
   } catch {
-    return [];
+    return { rules: [], errors: [] };
   }
   const rules: PathRule[] = [];
+  const errors: string[] = [];
   for (const entry of entries) {
     try {
       const text = readFileSync(join(dir, entry), "utf-8");
       const rule = parseRule(entry, text);
       if (rule.body.length > 0) rules.push(rule);
-    } catch {
-      /* malformed rules are skipped */
+    } catch (err) {
+      if (err instanceof PathRuleParseError) {
+        errors.push(err.message);
+      }
+      /* unreadable files are skipped */
     }
   }
-  return rules;
+  return { rules, errors };
+}
+
+export function loadPathRules(cwd: string, trusted = projectTrust(cwd).trusted): PathRule[] {
+  return loadPathRulesDetailed(cwd, trusted).rules;
 }
 
 /** Partition rules into those active for the touched-path set: always-on
@@ -186,9 +276,7 @@ export function extractTouchedPaths(input: unknown): string[] {
 /** Render the active rules for prompt injection: source file as a heading
  * so the model can cite (and the user can debug) where a rule came from. */
 export function renderPathRules(rules: readonly PathRule[]): string {
-  return rules
-    .map((rule) => `## ${rule.file.replace(/\.md$/, "")}\n${rule.body}`)
-    .join("\n\n");
+  return rules.map((rule) => `## ${rule.file.replace(/\.md$/, "")}\n${rule.body}`).join("\n\n");
 }
 
 /** Render the pull-on-demand index: one compact line per rule carrying the
@@ -197,12 +285,6 @@ export function renderPathRules(rules: readonly PathRule[]): string {
  * (this block is prompt text), not documentation. */
 export function renderPullableRulesIndex(rules: readonly PathRule[]): string {
   if (rules.length === 0) return "";
-  const lines = rules.map(
-    (rule) =>
-      `- ${rule.file.replace(/\.md$/, "")} (.codepilot/rules/${rule.file}): ${rule.description ?? ""}`,
-  );
-  return [
-    "On-demand project rules — when the task matches a rule's description, read that rule file first and follow it:",
-    ...lines,
-  ].join("\n");
+  const lines = rules.map((rule) => `- ${rule.file.replace(/\.md$/, "")} (.codepilot/rules/${rule.file}): ${rule.description ?? ""}`);
+  return ["On-demand project rules — when the task matches a rule's description, read that rule file first and follow it:", ...lines].join("\n");
 }

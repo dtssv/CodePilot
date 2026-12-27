@@ -11,7 +11,7 @@ import { type GatewayProtocol, type StreamEvent, type UsageInfo } from "@codepil
 
 export interface SseFrame {
   /** `event:` name; omitted for Chat, which uses bare `data:` frames. */
-  event?: string;
+  event?: string | undefined;
   data: string;
 }
 
@@ -86,14 +86,21 @@ function chatSerializer(): StreamSerializer {
                 index: toolIndex,
                 id: ev.toolCall.id,
                 type: "function",
-                function: { name: ev.toolCall.name, arguments: JSON.stringify(ev.toolCall.input ?? {}) },
+                function: {
+                  name: ev.toolCall.name,
+                  arguments: JSON.stringify(ev.toolCall.input ?? {}),
+                },
               },
             ],
           }),
         ];
       }
       if (ev.kind === "error") {
-        return [sse(undefined, { error: { message: ev.message, type: "upstream_error" } })];
+        return [
+          sse(undefined, {
+            error: { message: ev.message, type: "upstream_error" },
+          }),
+        ];
       }
       return [];
     },
@@ -216,7 +223,12 @@ function anthropicSerializer(): StreamSerializer {
             sse("content_block_start", {
               type: "content_block_start",
               index,
-              content_block: { type: "tool_use", id: ev.toolCallId, name: "", input: {} },
+              content_block: {
+                type: "tool_use",
+                id: ev.toolCallId,
+                name: "",
+                input: {},
+              },
             }),
           );
           index += 1;
@@ -243,7 +255,12 @@ function anthropicSerializer(): StreamSerializer {
             sse("content_block_start", {
               type: "content_block_start",
               index: bi,
-              content_block: { type: "tool_use", id: ev.toolCall.id, name: ev.toolCall.name, input: {} },
+              content_block: {
+                type: "tool_use",
+                id: ev.toolCall.id,
+                name: ev.toolCall.name,
+                input: {},
+              },
             }),
           );
           index = bi + 1;
@@ -252,7 +269,10 @@ function anthropicSerializer(): StreamSerializer {
           sse("content_block_delta", {
             type: "content_block_delta",
             index: bi,
-            delta: { type: "input_json_delta", partial_json: JSON.stringify(ev.toolCall.input ?? {}) },
+            delta: {
+              type: "input_json_delta",
+              partial_json: JSON.stringify(ev.toolCall.input ?? {}),
+            },
           }),
         );
         return out;
@@ -276,7 +296,12 @@ function anthropicSerializer(): StreamSerializer {
       const frames: SseFrame[] = [];
       if (openBlock !== undefined) {
         const closeIndex = openBlock === "tool_use" ? Math.max(0, index - 1) : index;
-        frames.push(sse("content_block_stop", { type: "content_block_stop", index: closeIndex }));
+        frames.push(
+          sse("content_block_stop", {
+            type: "content_block_stop",
+            index: closeIndex,
+          }),
+        );
       }
       frames.push(
         sse("message_delta", {
@@ -316,7 +341,13 @@ function responsesSerializer(): StreamSerializer {
         sse("response.created", {
           type: "response.created",
           sequence_number: seq++,
-          response: { id, object: "response", model, status: "in_progress", output: [] },
+          response: {
+            id,
+            object: "response",
+            model,
+            status: "in_progress",
+            output: [],
+          },
         }),
       ];
     },

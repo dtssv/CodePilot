@@ -1,15 +1,15 @@
-import { interpretDecision } from "./hooks-handlers.js";
+import { interpretDecision } from "./hooksHandlers.js";
 import { hookLabel, type PreHookResult, type UserPromptHookResult } from "./hookEvents.js";
 import { HookEventContext } from "./hookEventContext.js";
 
 export class HookGateEvents {
   constructor(private readonly ctx: HookEventContext) {}
 
- /**
- * Run UserPromptSubmit hooks. The first hook that returns a rewritten
- * prompt wins; subsequent hooks see the rewritten text. A blocking hook
- * stops the prompt from reaching the model.
- */
+  /**
+   * Run UserPromptSubmit hooks. The first hook that returns a rewritten
+   * prompt wins; subsequent hooks see the rewritten text. A blocking hook
+   * stops the prompt from reaching the model.
+   */
   async runUserPromptSubmit(prompt: string): Promise<UserPromptHookResult> {
     const warnings: string[] = [];
     let current = prompt;
@@ -24,9 +24,7 @@ export class HookGateEvents {
       if (decision.action === "block") {
         return {
           action: "block",
-          reason:
-            decision.reason ??
-            `blocked by UserPromptSubmit hook (${hookLabel(h)})`,
+          reason: decision.reason ?? `blocked by UserPromptSubmit hook (${hookLabel(h)})`,
           warnings,
         };
       }
@@ -41,21 +39,15 @@ export class HookGateEvents {
         current = rewritten;
       }
       if (r.code !== 0 && r.code !== null) {
-        warnings.push(
-          `UserPromptSubmit hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
-        );
+        warnings.push(`UserPromptSubmit hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`);
       }
-      if (r.timedOut)
-        warnings.push(`UserPromptSubmit hook "${hookLabel(h)}" timed out`);
+      if (r.timedOut) warnings.push(`UserPromptSubmit hook "${hookLabel(h)}" timed out`);
     }
     return { action: "allow", rewrittenPrompt: rewritten, warnings };
   }
 
- /** Run PreCompact hooks. A blocking hook stops compaction. */
-  async runPreCompact(
-    trigger: "manual" | "auto",
-    customInstructions?: string,
-  ): Promise<PreHookResult> {
+  /** Run PreCompact hooks. A blocking hook stops compaction. */
+  async runPreCompact(trigger: "manual" | "auto", customInstructions?: string): Promise<PreHookResult> {
     const warnings: string[] = [];
     const extra: string[] = [];
     for (const h of this.ctx.matching("PreCompact", trigger, { trigger })) {
@@ -69,8 +61,7 @@ export class HookGateEvents {
       if (decision.action === "block") {
         return {
           action: "block",
-          reason:
-            decision.reason ?? `blocked by PreCompact hook (${hookLabel(h)})`,
+          reason: decision.reason ?? `blocked by PreCompact hook (${hookLabel(h)})`,
           warnings,
         };
       }
@@ -85,9 +76,7 @@ export class HookGateEvents {
         if (trimmed.length > 0) extra.push(trimmed);
       }
       if (r.code !== 0 && r.code !== null) {
-        warnings.push(
-          `PreCompact hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
-        );
+        warnings.push(`PreCompact hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`);
       }
       if (r.timedOut) warnings.push(`PreCompact hook "${hookLabel(h)}" timed out`);
     }
@@ -97,15 +86,11 @@ export class HookGateEvents {
       additionalInstructions: extra.length > 0 ? extra.join("\n\n") : undefined,
     };
   }
- /**
+  /**
    * Run SubagentStop hooks (matcher: agent_type). First blocking hook wins
    * (exit 2 or `{"decision":"block","reason":"..."}`), same contract as Stop.
    */
-  async runSubagentStop(
-    agentType: string,
-    conclusion: string,
-    extra: Record<string, unknown> = {},
-  ): Promise<PreHookResult> {
+  async runSubagentStop(agentType: string, conclusion: string, extra: Record<string, unknown> = {}): Promise<PreHookResult> {
     const warnings: string[] = [];
     const payload = {
       agent_type: agentType,
@@ -126,17 +111,12 @@ export class HookGateEvents {
       if (decision.action === "block") {
         return {
           action: "block",
-          reason:
-            decision.reason ??
-            (r.stderr.trim() ||
-              `blocked by SubagentStop hook (${hookLabel(h)})`),
+          reason: decision.reason ?? (r.stderr.trim() || `blocked by SubagentStop hook (${hookLabel(h)})`),
           warnings,
         };
       }
       if (r.code !== 0 && r.code !== null && r.code !== 2) {
-        warnings.push(
-          `SubagentStop hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
-        );
+        warnings.push(`SubagentStop hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`);
       }
       if (r.timedOut) warnings.push(`SubagentStop hook timed out`);
     }
@@ -163,10 +143,7 @@ export class HookGateEvents {
       if (decision.action === "block") {
         return {
           action: "block",
-          reason:
-            decision.reason ??
-            (r.stderr.trim() ||
-              `blocked by Stop hook (${hookLabel(h)})`),
+          reason: decision.reason ?? (r.stderr.trim() || `blocked by Stop hook (${hookLabel(h)})`),
           warnings,
         };
       }
@@ -177,9 +154,7 @@ export class HookGateEvents {
         return { action: "block", reason, warnings };
       }
       if (r.code !== 0 && r.code !== null && r.code !== 2) {
-        warnings.push(
-          `Stop hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
-        );
+        warnings.push(`Stop hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`);
       }
       if (r.timedOut) warnings.push(`Stop hook timed out`);
     }
@@ -191,9 +166,11 @@ export class HookGateEvents {
    * name so policies can scope to model families. Failure direction:
    * fail-closed — refusing a switch is capability loss (the safe side),
    * and a policy gate that cannot run must never silently allow. */
-  async runModelSwitch(payload: { from: string; to: string; provider?: string }): Promise<PreHookResult> {
+  async runModelSwitch(payload: { from: string; to: string; provider?: string | undefined }): Promise<PreHookResult> {
     const warnings: string[] = [];
-    for (const h of this.ctx.matching("ModelSwitch", payload.to, { model: payload.to })) {
+    for (const h of this.ctx.matching("ModelSwitch", payload.to, {
+      model: payload.to,
+    })) {
       const r = await this.ctx.runner.runHook(h, {
         event: "ModelSwitch",
         from_model: payload.from,

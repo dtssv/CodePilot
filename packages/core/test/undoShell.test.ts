@@ -8,9 +8,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { createSession } from "../src/session/session.js";
+import { createSession } from "@codepilot/session/session.js";
 import { WorkspaceTracker } from "@codepilot/workspace/workspaceTracker.js";
-import { projectStatePath } from "@codepilot/paths/projectState.js";
+import { projectStatePath } from "@codepilot/platform/projectState.js";
 import type { Event } from "../src/types.js";
 
 const tempHome = process.env.HOME ?? tmpdir();
@@ -28,11 +28,18 @@ function fakeModel(command: string, tool = "bash", args: object = { command }): 
       if (calls === 1) {
         const toolCall = {
           role: "assistant",
-          tool_calls: [{ index: 0, id: "call_sh1", type: "function", function: { name: tool, arguments: JSON.stringify(args) } }],
+          tool_calls: [
+            {
+              index: 0,
+              id: "call_sh1",
+              type: "function",
+              function: { name: tool, arguments: JSON.stringify(args) },
+            },
+          ],
         };
-        res.end(chunk(toolCall, null) + chunk({}, "tool_calls") + "data: [DONE]\n\n");
+        res.end(`${chunk(toolCall, null) + chunk({}, "tool_calls")}data: [DONE]\n\n`);
       } else {
-        res.end(chunk({ role: "assistant", content: "done" }, null) + chunk({}, "stop") + "data: [DONE]\n\n");
+        res.end(`${chunk({ role: "assistant", content: "done" }, null) + chunk({}, "stop")}data: [DONE]\n\n`);
       }
     });
   });
@@ -74,7 +81,15 @@ describe("undo covers bash-made workspace changes", () => {
       config: {
         sandbox: { mode: "off" },
         permissionMode: "yolo",
-        providers: { fake: { provider: "openai", baseURL: url, apiKey: "x", model: "fake", models: ["fake"] } },
+        providers: {
+          fake: {
+            provider: "openai",
+            baseURL: url,
+            apiKey: "x",
+            model: "fake",
+            models: ["fake"],
+          },
+        },
       } as never,
     });
     await session.turns.prompt("rework the files");
@@ -92,9 +107,7 @@ describe("undo covers bash-made workspace changes", () => {
     // Gitignored output is outside the tracker's scope and left alone.
     expect(existsSync(p("build/out.txt"))).toBe(true);
 
-    const notice = [...session.history.getEvents()]
-      .reverse()
-      .find((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user");
+    const notice = [...session.history.getEvents()].reverse().find((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user");
     const text = notice?.content.map((b) => (b.type === "text" ? b.text : "")).join("") ?? "";
     expect(text).toContain("made by shell/MCP commands in that turn were reverted");
 
@@ -104,14 +117,24 @@ describe("undo covers bash-made workspace changes", () => {
     expect(existsSync(p("c.txt"))).toBe(false);
 
     // The user's own repository is untouched by the shadow snapshots.
-    const status = execFileSync("git", ["status", "--porcelain"], { cwd: workDir, encoding: "utf-8" });
+    const status = execFileSync("git", ["status", "--porcelain"], {
+      cwd: workDir,
+      encoding: "utf-8",
+    });
     expect(status).toContain(" M a.txt");
-    expect(execFileSync("git", ["stash", "list"], { cwd: workDir, encoding: "utf-8" })).toBe("");
+    expect(
+      execFileSync("git", ["stash", "list"], {
+        cwd: workDir,
+        encoding: "utf-8",
+      }),
+    ).toBe("");
   }, 30_000);
 
   it("runs no git at all for a turn that only reads", async () => {
     const dir = mkdtempSync(join(tempHome, "undo-readonly-"));
-    const { server, url: readUrl } = await fakeModel("", "read_file", { path: "a.txt" });
+    const { server, url: readUrl } = await fakeModel("", "read_file", {
+      path: "a.txt",
+    });
     try {
       execFileSync("git", ["init", "-q"], { cwd: dir });
       writeFileSync(join(dir, "a.txt"), "x\n");
@@ -121,7 +144,15 @@ describe("undo covers bash-made workspace changes", () => {
         config: {
           sandbox: { mode: "off" },
           permissionMode: "yolo",
-          providers: { fake: { provider: "openai", baseURL: readUrl, apiKey: "x", model: "fake", models: ["fake"] } },
+          providers: {
+            fake: {
+              provider: "openai",
+              baseURL: readUrl,
+              apiKey: "x",
+              model: "fake",
+              models: ["fake"],
+            },
+          },
         } as never,
       });
       await session.turns.prompt("look at a.txt");
@@ -159,7 +190,10 @@ describe("WorkspaceTracker", () => {
 
       const back = await t.changes(after, before);
       expect(back).toEqual(
-        expect.arrayContaining([{ path: "x.ts", inTarget: true }, { path: "y.ts", inTarget: false }]),
+        expect.arrayContaining([
+          { path: "x.ts", inTarget: true },
+          { path: "y.ts", inTarget: false },
+        ]),
       );
       expect(back).toHaveLength(2);
 
@@ -187,14 +221,21 @@ describe("WorkspaceTracker", () => {
       const v3 = (await t.capture())!;
       await t.pin([v1, v3]);
 
-      const shadow = { ...process.env, GIT_DIR: projectStatePath(dir, "shadow-git") };
+      const shadow = {
+        ...process.env,
+        GIT_DIR: projectStatePath(dir, "shadow-git"),
+      };
       // open() starts a background gc on this same GIT_DIR, and git refuses a
       // second concurrent one, so wait for that gc to release gc.pid.
       const gcNow = () => {
         const deadline = Date.now() + 20_000;
         for (;;) {
           try {
-            execFileSync("git", ["gc", "--quiet", "--prune=now"], { cwd: dir, env: shadow, stdio: ["ignore", "ignore", "pipe"] });
+            execFileSync("git", ["gc", "--quiet", "--prune=now"], {
+              cwd: dir,
+              env: shadow,
+              stdio: ["ignore", "ignore", "pipe"],
+            });
             return;
           } catch (err) {
             const stderr = String((err as { stderr?: Buffer }).stderr ?? "");
@@ -206,7 +247,11 @@ describe("WorkspaceTracker", () => {
       gcNow();
       const exists = (sha: string) => {
         try {
-          execFileSync("git", ["cat-file", "-e", sha], { cwd: dir, env: shadow, stdio: "ignore" });
+          execFileSync("git", ["cat-file", "-e", sha], {
+            cwd: dir,
+            env: shadow,
+            stdio: "ignore",
+          });
           return true;
         } catch {
           return false;

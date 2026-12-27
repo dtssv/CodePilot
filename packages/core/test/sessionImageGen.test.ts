@@ -3,14 +3,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createSession, Session } from "../src/session/session.js";
-import { imageGenTool } from "@codepilot/tools/image_gen.js";
+import { createSession, Session } from "@codepilot/session/session.js";
+import { imageGenTool } from "@codepilot/tools/imageGen.js";
 import type { SessionOptions } from "../src/types.js";
 import { listAdvertisedToolNames } from "@codepilot/agentloop/toolSelection.js";
-import { sessionPath } from "../src/session/session-utils.js";
-import { projectStateRoot } from "@codepilot/paths/projectState.js";
+import { sessionPath } from "@codepilot/session/sessionUtils.js";
+import { projectStateRoot } from "@codepilot/platform/projectState.js";
 import { ScriptedChatProvider } from "./helpers/sessionTestkit.js";
-import type { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import type { ToolRegistry } from "@codepilot/kernel/types.js";
 
 // image_gen config is per session (serve mode hosts many sessions in one
 // process; a shared module object would leak one session's key).
@@ -22,12 +22,21 @@ describe("image_gen per-session config", () => {
     const before = imageGenTool.config;
     const dirA = mkdtempSync(join(tempHome, "img-a-"));
     const dirB = mkdtempSync(join(tempHome, "img-b-"));
-    const cfg = (baseURL: string, apiKey: string) =>
-      ({ imageGen: { baseURL, apiKey } }) as unknown as NonNullable<SessionOptions["config"]>;
+    const cfg = (baseURL: string, apiKey: string) => ({ imageGen: { baseURL, apiKey } }) as unknown as NonNullable<SessionOptions["config"]>;
     try {
-      const a = await createSession({ cwd: dirA, config: cfg("https://img-a.example/v1", "key-a") });
-      const b = await createSession({ cwd: dirB, config: cfg("https://img-b.example/v1", "key-b") });
-      type Reg = { toolRegistry: { get(n: string): { config?: { baseURL?: string; apiKey?: string } } | undefined } };
+      const a = await createSession({
+        cwd: dirA,
+        config: cfg("https://img-a.example/v1", "key-a"),
+      });
+      const b = await createSession({
+        cwd: dirB,
+        config: cfg("https://img-b.example/v1", "key-b"),
+      });
+      type Reg = {
+        toolRegistry: {
+          get(n: string): { config?: { baseURL?: string; apiKey?: string } } | undefined;
+        };
+      };
       const tool = (s: unknown) => (s as Reg).toolRegistry.get("image_gen");
       expect(tool(a)).toBeDefined();
       expect(tool(b)).toBeDefined();
@@ -69,7 +78,9 @@ describe("image_gen wire exposure", () => {
       const registry = (session as unknown as Reg).toolRegistry;
       return {
         registry,
-        advertised: listAdvertisedToolNames(registry, "agent", { deferredWire: true }),
+        advertised: listAdvertisedToolNames(registry, "agent", {
+          deferredWire: true,
+        }),
       };
     } finally {
       await session.lifecycle.dispose().catch(() => undefined);
@@ -100,4 +111,3 @@ describe("image_gen wire exposure", () => {
     expect(disabled.advertised).not.toContain("video_gen");
   });
 });
-

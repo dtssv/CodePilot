@@ -1,4 +1,4 @@
-import { htmlToText } from "../../web_fetch.js";
+import { htmlToText } from "../../webFetch.js";
 import { clipSearchSnippet } from "./snippet.js";
 import { httpSearchError, type SearchHit, type SearchLocale } from "../types.js";
 
@@ -9,7 +9,7 @@ export const TAVILY_ENDPOINT = "https://api.tavily.com/search";
 export async function tavilySearch(
   query: string,
   max: number,
-  backend: { apiKey?: string; endpoint?: string },
+  backend: { apiKey?: string | undefined; endpoint?: string | undefined },
   locale: SearchLocale,
   signal: AbortSignal,
 ): Promise<SearchHit[]> {
@@ -28,15 +28,19 @@ export async function tavilySearch(
       "content-type": "application/json",
       "user-agent": "CodePilot",
       "x-client-name": "codepilot",
-      ...(backend.apiKey
-        ? { authorization: `Bearer ${backend.apiKey}` }
-        : { "x-tavily-access-mode": "keyless" }),
+      ...(backend.apiKey ? { authorization: `Bearer ${backend.apiKey}` } : { "x-tavily-access-mode": "keyless" }),
     },
     body: JSON.stringify(body),
   });
   if (!res.ok) throw httpSearchError(res);
   const json = (await res.json()) as {
-    results?: Array<{ title?: string; url?: string; content?: string }>;
+    results?:
+      | Array<{
+          title?: string | undefined;
+          url?: string | undefined;
+          content?: string | undefined;
+        }>
+      | undefined;
   };
   return (json.results ?? []).map((r) => ({
     title: htmlToText(r.title ?? ""),

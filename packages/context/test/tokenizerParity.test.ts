@@ -128,7 +128,8 @@ describe("heuristicTokens bitmap — differential parity with the branch-scan or
         if (pick < 0.4) s += String.fromCharCode(0x20 + Math.floor(rand() * 0x5f));
         else if (pick < 0.6) s += String.fromCharCode(0x4e00 + Math.floor(rand() * 0x300));
         else if (pick < 0.75) s += String.fromCharCode(0x3000 + Math.floor(rand() * 0x100));
-        else if (pick < 0.85) s += String.fromCharCode(0xd800 + Math.floor(rand() * 0x800)); // lone surrogates
+        else if (pick < 0.85)
+          s += String.fromCharCode(0xd800 + Math.floor(rand() * 0x800)); // lone surrogates
         else s += String.fromCharCode(Math.floor(rand() * 0x10000));
       }
       if (heuristicTokens(s) !== referenceTokens(s)) {

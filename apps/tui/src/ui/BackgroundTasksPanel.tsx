@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noArrayIndexKey: positional rendered rows have no stable id; index preserves display order
 /**
  * Full-screen background sub-agent task center. Shows durable + live jobs,
  * with explicit refresh/wait/interrupt controls.
@@ -5,14 +6,15 @@
  * Keyboard: ↑↓ j k select, PgUp PgDn jump, g/G first/last, r refresh,
  * w wait, x interrupt, Esc/q close.
  */
-import React from "react";
-import { Box, useInput } from "ink";
-import { Text } from "./safeText.js";
-import type { BackgroundSubagentJob } from "@codepilot/core";
 
+import type { BackgroundSubagentJob } from "@codepilot/core";
+import { Box, useInput } from "ink";
+import React from "react";
+import { t } from "../i18n.js";
 import { isEscape } from "./keys.js";
-import { color, glyph } from "./theme.js";
+import { Text } from "./safeText.js";
 import { truncateToWidth } from "./textWidth.js";
+import { color, glyph } from "./theme.js";
 
 const PAD = 2;
 const DETAIL_LINES = 10;
@@ -53,7 +55,9 @@ function Detail({ label, value, width }: { label: string; value: string; width: 
       <Box width={13} flexShrink={0}>
         <Text color={color.info}>{label}</Text>
       </Box>
-      <Text color={color.faint} wrap="truncate-end">{truncateToWidth(value, Math.max(4, width - 13))}</Text>
+      <Text color={color.faint} wrap="truncate-end">
+        {truncateToWidth(value, Math.max(4, width - 13))}
+      </Text>
     </Box>
   );
 }
@@ -147,27 +151,37 @@ export function BackgroundTasksPanel({
   const visible = jobs.slice(offset, offset + listHeight);
   const running = jobs.filter((j) => j.status === "running").length;
   const summary = selectedJob?.summary?.trim() ?? "";
-  const summaryLines = summary.split("\n").filter((l) => l.trim().length > 0).slice(0, 3);
+  const summaryLines = summary
+    .split("\n")
+    .filter((l) => l.trim().length > 0)
+    .slice(0, 3);
 
   return (
     <Box flexDirection="column" width={width} height={height} paddingX={PAD}>
       <Box marginTop={1} justifyContent="space-between">
-        <Text color={color.accent} bold>Background sub-agents</Text>
-        <Text color={color.faint}>{jobs.length} total · {running} running</Text>
+        <Text color={color.accent} bold>
+          {t("Background sub-agents")}
+        </Text>
+        <Text color={color.faint}>
+          {jobs.length} total · {running} running
+        </Text>
       </Box>
       <Text color={color.faint}>↑↓ select · r refresh · w wait · x interrupt · Esc close</Text>
       <Box flexDirection="column" marginTop={1} minHeight={listHeight}>
         {visible.length === 0 ? (
-          <Text color={color.faint}>No background sub-agents in this session.</Text>
-        ) : visible.map((job, i) => {
-          const idx = offset + i;
-          const active = idx === selected;
-          return (
-            <Text key={`${job.sessionId}:${job.runSeq ?? 0}`} inverse={active} color={active ? undefined : statusColor(job.status)}>
-              {active ? "› " : "  "}{statusIcon(job.status)} {line(job, inner - 4)}
-            </Text>
-          );
-        })}
+          <Text color={color.faint}>{t("No background sub-agents in this session.")}</Text>
+        ) : (
+          visible.map((job, i) => {
+            const idx = offset + i;
+            const active = idx === selected;
+            return (
+              <Text key={`${job.sessionId}:${job.runSeq ?? 0}`} inverse={active} color={active ? undefined : statusColor(job.status)}>
+                {active ? "› " : "  "}
+                {statusIcon(job.status)} {line(job, inner - 4)}
+              </Text>
+            );
+          })
+        )}
       </Box>
       <Box flexDirection="column" borderStyle="round" borderColor={color.edge} paddingX={1} marginTop={1}>
         {selectedJob ? (
@@ -181,7 +195,9 @@ export function BackgroundTasksPanel({
               <Box flexDirection="column" marginTop={1}>
                 <Text color={color.info}>summary</Text>
                 {summaryLines.map((l, i) => (
-                  <Text key={i} color={color.faint} wrap="truncate-end">{truncateToWidth(l, inner - 4)}</Text>
+                  <Text key={i} color={color.faint} wrap="truncate-end">
+                    {truncateToWidth(l, inner - 4)}
+                  </Text>
                 ))}
               </Box>
             ) : null}
@@ -190,7 +206,7 @@ export function BackgroundTasksPanel({
             ) : null}
           </>
         ) : (
-          <Text color={color.faint}>Nothing selected.</Text>
+          <Text color={color.faint}>{t("Nothing selected.")}</Text>
         )}
       </Box>
       {busy ? <Text color={color.info}>{busy}</Text> : null}

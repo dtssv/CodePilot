@@ -9,13 +9,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { Session } from "../src/session/session.js";
-import { sessionPath } from "../src/session/session-utils.js";
+import { Session } from "@codepilot/session/session.js";
+import { sessionPath } from "@codepilot/session/sessionUtils.js";
 import type { Event } from "../src/types.js";
-import {
-  readPersistedEvents,
-  ScriptedChatProvider,
-} from "./helpers/sessionTestkit.js";
+import { readPersistedEvents, ScriptedChatProvider } from "./helpers/sessionTestkit.js";
 import type { StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
 describe("server-computed error recovery hints", () => {
@@ -29,10 +26,7 @@ describe("server-computed error recovery hints", () => {
     dir = "";
   });
 
-  async function runFailingSession(
-    name: string,
-    script: StreamEvent[][],
-  ): Promise<Event[]> {
+  async function runFailingSession(name: string, script: StreamEvent[][]): Promise<Event[]> {
     dir = mkdtempSync(join(tmpdir(), `rechint-${name}-`));
     const id = `rechint_${name}_${Math.random().toString(16).slice(2)}`;
     const provider = new ScriptedChatProvider(script);
@@ -67,7 +61,10 @@ describe("server-computed error recovery hints", () => {
 
   it("an auth-failure error event carries the auth next step verbatim", async () => {
     const script: StreamEvent[][] = Array.from({ length: 8 }, () => [
-      { kind: "error", message: "openai error 401: invalid api key" } as StreamEvent,
+      {
+        kind: "error",
+        message: "openai error 401: invalid api key",
+      } as StreamEvent,
     ]);
     const events = await runFailingSession("auth", script);
     const errors = events.filter((e): e is Extract<Event, { type: "error" }> => e.type === "error");
@@ -78,9 +75,7 @@ describe("server-computed error recovery hints", () => {
   }, 30_000);
 
   it("an overloaded provider carries the transient next step, distinct from auth", async () => {
-    const script: StreamEvent[][] = Array.from({ length: 8 }, () => [
-      { kind: "error", message: "openai error 529: overloaded" } as StreamEvent,
-    ]);
+    const script: StreamEvent[][] = Array.from({ length: 8 }, () => [{ kind: "error", message: "openai error 529: overloaded" } as StreamEvent]);
     const events = await runFailingSession("overload", script);
     const errors = events.filter((e): e is Extract<Event, { type: "error" }> => e.type === "error");
     const err = errors.find((e) => e.message.includes("529"));

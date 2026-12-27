@@ -30,13 +30,20 @@ describe("artifact serving", () => {
     dirs.push(home);
     process.env.CODEPILOT_HOME = home;
     const store = new PublishStore();
-    const info = await store.create({ title: "t", files, ...(entry ? { entry } : {}) });
+    const info = await store.create({
+      title: "t",
+      files,
+      ...(entry ? { entry } : {}),
+    });
     const server = await serve();
     return { id: info.id, base: `http://127.0.0.1:${server.port}` };
   }
 
   it("serves the entry file at the trailing-slash URL with html mime and nosniff", async () => {
-    const { id, base } = await setup({ "index.html": "<h1>hello</h1>", "assets/app.js": "x" });
+    const { id, base } = await setup({
+      "index.html": "<h1>hello</h1>",
+      "assets/app.js": "x",
+    });
     const res = await fetch(`${base}/artifacts/${id}/`);
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
@@ -52,7 +59,10 @@ describe("artifact serving", () => {
   });
 
   it("serves nested asset files verbatim with their own mime types", async () => {
-    const { id, base } = await setup({ "index.html": "x", "assets/app.js": "console.log(1)" });
+    const { id, base } = await setup({
+      "index.html": "x",
+      "assets/app.js": "console.log(1)",
+    });
     const res = await fetch(`${base}/artifacts/${id}/assets/app.js`);
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("application/javascript; charset=utf-8");

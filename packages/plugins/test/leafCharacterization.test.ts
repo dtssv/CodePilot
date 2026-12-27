@@ -8,7 +8,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import { allowsCapability, untrustedPluginMessage } from "../src/gating.js";
 import { validatePluginToolDef } from "../src/toolDefValidation.js";
 import { pluginSensitiveTrusted, pluginDataPlaneCutOff, pluginPermissionReport } from "../src/capabilities.js";
-import { pluginContentHash } from "../src/plugins-trust.js";
+import { pluginContentHash } from "../src/pluginsTrust.js";
 import type { Plugin, PluginManifest, PluginTrustGate } from "../src/types.js";
 
 const dirs: string[] = [];
@@ -20,7 +20,11 @@ function makePlugin(manifest: Partial<PluginManifest>, source: "project" | "user
   const dir = mkdtempSync(join(tmpdir(), "cp-plugin-test-"));
   dirs.push(dir);
   writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest));
-  return { manifest: { name: "testplug", ...manifest } as PluginManifest, path: dir, source } as Plugin;
+  return {
+    manifest: { name: "testplug", ...manifest } as PluginManifest,
+    path: dir,
+    source,
+  } as Plugin;
 }
 
 function gate(behavior: { recorded?: string | null; trusted?: boolean }): PluginTrustGate {
@@ -31,7 +35,12 @@ function gate(behavior: { recorded?: string | null; trusted?: boolean }): Plugin
 }
 
 describe("toolDefValidation — provider wire constraints fail fast with attribution", () => {
-  const validDef = { name: "good_tool", description: "does things", parameters: { type: "object" }, execute: async () => "ok" };
+  const validDef = {
+    name: "good_tool",
+    description: "does things",
+    parameters: { type: "object" },
+    execute: async () => "ok",
+  };
 
   test("a well-formed definition produces zero problems", () => {
     expect(validatePluginToolDef(validDef as never, "p")).toEqual([]);
@@ -46,7 +55,10 @@ describe("toolDefValidation — provider wire constraints fail fast with attribu
 
   test("wire-incompatible names are errors — spaces, dots, over-length", () => {
     for (const bad of ["has space", "has.dot", "x".repeat(65)]) {
-      const problems = validatePluginToolDef({ ...validDef, name: bad } as never);
+      const problems = validatePluginToolDef({
+        ...validDef,
+        name: bad,
+      } as never);
       expect(problems.some((p) => p.severity === "error" && p.message.includes("wire constraint"))).toBe(true);
     }
     // letters/digits/underscore/hyphen at exactly 64 chars pass
@@ -54,7 +66,10 @@ describe("toolDefValidation — provider wire constraints fail fast with attribu
   });
 
   test("a missing description is a warning, never an error — the tool stays registrable", () => {
-    const problems = validatePluginToolDef({ ...validDef, description: "" } as never);
+    const problems = validatePluginToolDef({
+      ...validDef,
+      description: "",
+    } as never);
     expect(problems.length).toBe(1);
     expect(problems[0]?.severity).toBe("warning");
   });
@@ -62,14 +77,19 @@ describe("toolDefValidation — provider wire constraints fail fast with attribu
   test("non-object parameters schema is an error; non-object type is a warning", () => {
     const arr = validatePluginToolDef({ ...validDef, parameters: [] } as never);
     expect(arr.some((p) => p.severity === "error")).toBe(true);
-    const wrongType = validatePluginToolDef({ ...validDef, parameters: { type: "array" } } as never);
+    const wrongType = validatePluginToolDef({
+      ...validDef,
+      parameters: { type: "array" },
+    } as never);
     expect(wrongType.some((p) => p.severity === "warning" && p.message.includes("top level"))).toBe(true);
     expect(wrongType.every((p) => p.severity !== "error")).toBe(true);
   });
 
   test("missing execute and unknown permission tiers are errors", () => {
     expect(validatePluginToolDef({ ...validDef, execute: undefined } as never).some((p) => p.severity === "error")).toBe(true);
-    expect(validatePluginToolDef({ ...validDef, permission: "admin" } as never).some((p) => p.severity === "error" && p.message.includes("permission tier"))).toBe(true);
+    expect(
+      validatePluginToolDef({ ...validDef, permission: "admin" } as never).some((p) => p.severity === "error" && p.message.includes("permission tier")),
+    ).toBe(true);
     for (const tier of ["read", "write", "execute", "network"]) {
       expect(validatePluginToolDef({ ...validDef, permission: tier } as never)).toEqual([]);
     }
@@ -84,7 +104,10 @@ describe("gating — capability permission matrix", () => {
   });
 
   test("declared permissions gate exactly — inclusion allows, exclusion denies", () => {
-    const m = { name: "x", permissions: ["hooks"] } as unknown as PluginManifest;
+    const m = {
+      name: "x",
+      permissions: ["hooks"],
+    } as unknown as PluginManifest;
     expect(allowsCapability(m, "hooks")).toBe(true);
     expect(allowsCapability(m, "mcp")).toBe(false);
   });
@@ -131,7 +154,11 @@ describe("capabilities — trust gate boundary", () => {
   });
 
   test("permission report: violations only when enforced, one per shipped capability", () => {
-    const p = makePlugin({ name: "x", hooks: { stop: "x.sh" }, permissions: ["mcp"] });
+    const p = makePlugin({
+      name: "x",
+      hooks: { stop: "x.sh" },
+      permissions: ["mcp"],
+    });
     const report = pluginPermissionReport(p);
     expect(report.enforced).toBe(true);
     expect(report.used).toEqual(["hooks"]);

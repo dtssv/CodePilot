@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { applyPatchTool } from "@codepilot/tools/apply_patch.js";
-import type { ToolContext } from "@codepilot/toolkernel/types.js";
+import { applyPatchTool } from "@codepilot/tools/applyPatch.js";
+import type { ToolContext } from "@codepilot/kernel/types.js";
 import type { Event } from "../src/types.js";
 
 describe("apply_patch edit_delta events", () => {

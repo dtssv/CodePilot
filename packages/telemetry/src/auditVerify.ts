@@ -19,7 +19,7 @@ interface AuditChainReport {
   torn: number;
   ok: boolean;
   /** 1-based line number of the first chain violation, when any. */
-  firstBreak?: { line: number; reason: string };
+  firstBreak?: { line: number; reason: string } | undefined;
 }
 
 /**
@@ -30,7 +30,7 @@ interface AuditChainReport {
  * verification on their own).
  */
 
-export async function verifyAuditChain(opts: { dir?: string } = {}): Promise<AuditChainReport[]> {
+export async function verifyAuditChain(opts: { dir?: string | undefined } = {}): Promise<AuditChainReport[]> {
   const dir = opts.dir ?? auditDir();
   if (!existsSync(dir)) return [];
   let files: string[];
@@ -41,7 +41,14 @@ export async function verifyAuditChain(opts: { dir?: string } = {}): Promise<Aud
   }
   const reports: AuditChainReport[] = [];
   for (const f of files) {
-    const report: AuditChainReport = { file: f, lines: 0, verified: 0, legacy: 0, torn: 0, ok: true };
+    const report: AuditChainReport = {
+      file: f,
+      lines: 0,
+      verified: 0,
+      legacy: 0,
+      torn: 0,
+      ok: true,
+    };
     let text: string;
     try {
       text = await readFile(join(dir, f), "utf-8");
@@ -72,13 +79,25 @@ export async function verifyAuditChain(opts: { dir?: string } = {}): Promise<Aud
       const body = { ...rec, chain: undefined } as AuditRecord;
       const expect = keyed ? hashRecordKeyed(chain, body, key) : hashRecord(chain, body);
       if (!keyed && sawKeyed) {
-        if (!report.firstBreak) report.firstBreak = { line: i + 1, reason: "scheme downgrade — bare chain after keyed records (forged tail)" };
+        if (!report.firstBreak)
+          report.firstBreak = {
+            line: i + 1,
+            reason: "scheme downgrade — bare chain after keyed records (forged tail)",
+          };
         report.ok = false;
       } else if (rec.seq !== expectSeq + 1) {
-        if (!report.firstBreak) report.firstBreak = { line: i + 1, reason: `seq ${rec.seq} follows ${expectSeq}` };
+        if (!report.firstBreak)
+          report.firstBreak = {
+            line: i + 1,
+            reason: `seq ${rec.seq} follows ${expectSeq}`,
+          };
         report.ok = false;
       } else if (rec.chain !== expect) {
-        if (!report.firstBreak) report.firstBreak = { line: i + 1, reason: "hash mismatch — record edited, reordered, or inserted" };
+        if (!report.firstBreak)
+          report.firstBreak = {
+            line: i + 1,
+            reason: "hash mismatch — record edited, reordered, or inserted",
+          };
         report.ok = false;
       } else {
         report.verified++;
@@ -98,13 +117,16 @@ export async function verifyAuditChain(opts: { dir?: string } = {}): Promise<Aud
  */
 
 export async function readAuditLog(
-  opts: { dir?: string; sessionId?: string; limit?: number } = {},
+  opts: { dir?: string | undefined; sessionId?: string | undefined; limit?: number | undefined } = {},
 ): Promise<AuditRecord[]> {
   const dir = opts.dir ?? auditDir();
   if (!existsSync(dir)) return [];
   let files: string[];
   try {
-    files = (await readdir(dir)).filter((f) => f.endsWith(".jsonl")).sort().reverse();
+    files = (await readdir(dir))
+      .filter((f) => f.endsWith(".jsonl"))
+      .sort()
+      .reverse();
   } catch {
     return [];
   }

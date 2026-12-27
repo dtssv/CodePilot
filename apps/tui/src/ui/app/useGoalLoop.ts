@@ -1,14 +1,17 @@
-// Goal-loop control: recording model-requested goal loops, starting them when
-// the session goes idle, and the manual /goal entry point.
+// Goal-loop control: the host owns pending model-requested loops and round
+// driving. The TUI only requests a manual /goal over RPC.
 
+import type { SessionPublic } from "@codepilot/core";
 import React from "react";
-import { GoalLoopDriver, type SessionPublic } from "@codepilot/core";
+import { tuiEngineRpc } from "../../engineRpc.js";
+import { t } from "../../i18n.js";
 import type { SessionController } from "../controller.js";
 import type { TuiAction } from "../stateCore.js";
 
 export interface GoalLoopCtx {
   controller: SessionController;
   cwd: string;
+  sessionId: string;
   dispatch: React.Dispatch<TuiAction>;
 }
 
@@ -17,61 +20,32 @@ export function useGoalLoop(ctx: GoalLoopCtx): {
   maybeStartGoalLoop: (sess: SessionPublic) => void;
   runGoal: (objective: string) => Promise<void>;
 } {
-  const { controller, cwd, dispatch } = ctx;
-  const driverRef = React.useRef<GoalLoopDriver | null>(null);
-  if (!driverRef.current) {
-    driverRef.current = new GoalLoopDriver({
-      onAccepted: (_sid, objective) =>
-        dispatch({ type: "set-notice", text: `Goal loop requested: ${objective}` }),
-      onComplete: (_sid, r) =>
-        dispatch({
-          type: "set-notice",
-          text: `Goal ${r.status}${r.reason ? `: ${r.reason}` : ""}`,
-        }),
-      onError: (_sid, message) =>
-        dispatch({ type: "set-notice", text: `Goal failed: ${message}` }),
-    });
-  }
+  const { controller, cwd, sessionId, dispatch } = ctx;
 
- // Record a model-requested goal loop (from `start_goal`). Not started here:
- // Goal loops use explicit next-turn queueing, so we wait for the triggering turn
- // to settle. Returning true tells the tool the host accepted.
-  const recordPendingGoal = React.useCallback(
-    (sid: string, req: { objective: string; maxRounds?: number }): boolean => {
-      return driverRef.current!.record(sid, req);
-    },
-    [],
-  );
+  const recordPendingGoal = React.useCallback((_sid: string, _req: { objective: string; maxRounds?: number }): boolean => {
+    return true;
+  }, []);
 
-
- // consume it and drive rounds. The loop's own prompts produce more idle
- // On idle: if this session has a pending goal and no loop is already driving,
- // consume it and drive rounds. The loop's own prompts produce more idle
- // events, but `activeGoalLoops` guards re-entry so we drive one loop at a time.
-  const maybeStartGoalLoop = React.useCallback(
-    (sess: SessionPublic): void => {
-      driverRef.current!.maybeStart(sess);
-    },
-    [],
-  );
+  const maybeStartGoalLoop = React.useCallback((_sess: SessionPublic): void => {
+    // The protocol server drives pending goal rounds when the live session idles.
+  }, []);
 
   const runGoal = React.useCallback(
     async (objective: string) => {
       dispatch({ type: "set-notice", text: `Goal started: ${objective}` });
       try {
-        if (controller.kind === "remote") {
-          dispatch({ type: "set-notice", text: "Goals run in-process only — start the TUI with --local." });
+        if (controller.kind === "mock") {
+          const r = await controller.runGoal({ objective, cwd });
+          dispatch({
+            type: "set-notice",
+            text: `Goal ${r.status}${r.reason ? `: ${r.reason}` : ""}`,
+          });
           return;
         }
-        const r =
-          controller.kind === "mock"
-            ? await controller.runGoal({ objective, cwd })
-            : await controller.core
-            .runGoal({ objective, cwd }, controller.core.createSession)
-            .finally(() => controller.core.killAllJobs().catch(() => {}));
+        const accepted = await tuiEngineRpc().runGoal(sessionId, objective);
         dispatch({
           type: "set-notice",
-          text: `Goal ${r.status}${r.reason ? `: ${r.reason}` : ""}`,
+          text: accepted.running ? t("Goal running") : t("Goal queued until the current turn finishes"),
         });
       } catch (err: unknown) {
         dispatch({
@@ -80,7 +54,7 @@ export function useGoalLoop(ctx: GoalLoopCtx): {
         });
       }
     },
-    [controller, cwd],
+    [controller, cwd, dispatch, sessionId],
   );
   return { recordPendingGoal, maybeStartGoalLoop, runGoal };
 }

@@ -3,25 +3,18 @@
 // layer (assertPathAllowed validates paths before I/O). Pure Node;
 // dependency-free; never throws from detection.
 
-import { execFileSync, execFile } from "node:child_process";
-import { existsSync } from "node:fs";
-import { dirname } from "node:path";
-import { SANDBOX_CAPABILITIES } from "@codepilot/contracts/sandbox.js";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
-import { join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { dirname, join } from "node:path";
+import type { SandboxBackend, SandboxCapability, SandboxEnforcement, SandboxMissingCapability, SandboxUnavailable } from "@codepilot/contracts/sandbox.js";
+import { SANDBOX_CAPABILITIES } from "@codepilot/contracts/sandbox.js";
 // Circular by design and safe under ESM: policyResolve/wrap import detection
 // helpers from this module, but every binding here is dereferenced only at
 // probe call time — long after all three modules finished initializing.
 import { resolveSandbox } from "./policyResolve.js";
-import { winPathToWsl, wrapCommand } from "./wrap.js";
 import { probeWinAclConfinedSpawn } from "./winAcl.js";
-import type {
-  SandboxBackend,
-  SandboxCapability,
-  SandboxEnforcement,
-  SandboxUnavailable, SandboxMissingCapability } from "@codepilot/contracts/sandbox.js";
+import { winPathToWsl, wrapCommand } from "./wrap.js";
 
 /** Platform-specific guidance for restoring a working OS sandbox backend. */
 export function sandboxUnavailableHint(platform: NodeJS.Platform = process.platform): string {
@@ -29,24 +22,19 @@ export function sandboxUnavailableHint(platform: NodeJS.Platform = process.platf
     case "linux":
       return (
         "No OS sandbox backend found. Install bubblewrap (e.g. `apt install bubblewrap`), " +
-        "or a Landlock launcher, or set sandbox.mode=\"off\" / sandbox.fallback=\"allow-unsandboxed\"."
+        'or a Landlock launcher, or set sandbox.mode="off" / sandbox.fallback="allow-unsandboxed".'
       );
     case "win32":
       return (
-        "No OS sandbox backend found. CodePilot sandboxes Windows through WSL2 with bubblewrap: " +
-        "install WSL2 (`wsl --install`) and bubblewrap inside the default distro " +
-        "(`apt install bubblewrap`), or set sandbox.mode=\"off\" / sandbox.fallback=\"allow-unsandboxed\"."
+        "No OS sandbox backend found. CodePilot sandboxes Windows through WSL2 with bubblewrap " +
+        "(`wsl --install`, then `apt install bubblewrap` in the default distro) or the native " +
+        "restricted-token helper (codepilot-jobobject.exe); alternatively set " +
+        'sandbox.mode="off" / sandbox.fallback="allow-unsandboxed".'
       );
     case "darwin":
-      return (
-        "sandbox-exec (Seatbelt) was not found at /usr/bin/sandbox-exec. " +
-        "Set sandbox.mode=\"off\" or sandbox.fallback=\"allow-unsandboxed\" to override."
-      );
+      return "sandbox-exec (Seatbelt) was not found at /usr/bin/sandbox-exec. " + 'Set sandbox.mode="off" or sandbox.fallback="allow-unsandboxed" to override.';
     default:
-      return (
-        `No OS sandbox backend is available on this platform (${platform}). ` +
-        "Set sandbox.mode=\"off\" or sandbox.fallback=\"allow-unsandboxed\" to override."
-      );
+      return `No OS sandbox backend is available on this platform (${platform}). Set sandbox.mode="off" or sandbox.fallback="allow-unsandboxed" to override.`;
   }
 }
 
@@ -76,7 +64,7 @@ function probeWslBwrap(): boolean {
   }
 }
 
-let cachedLandlock: string | null | undefined ;
+let cachedLandlock: string | null | undefined;
 
 /** Resolve a Landlock launcher binary, or null when none is installed.
  * Landlock is a filesystem-only jail (no network namespace); used as a
@@ -87,12 +75,7 @@ export function landlockLauncherPath(): string | null {
     cachedLandlock = null;
     return cachedLandlock;
   }
-  for (const p of [
-    "/usr/bin/codepilot-landlock",
-    "/usr/local/bin/codepilot-landlock",
-    "/usr/bin/landlock-sandboxer",
-    "/usr/local/bin/landlock-sandboxer",
-  ]) {
+  for (const p of ["/usr/bin/codepilot-landlock", "/usr/local/bin/codepilot-landlock", "/usr/bin/landlock-sandboxer", "/usr/local/bin/landlock-sandboxer"]) {
     if (existsSync(p)) {
       cachedLandlock = p;
       return cachedLandlock;
@@ -114,8 +97,8 @@ export function jobObjectLauncherPath(): string | null {
     cachedJobObject = null;
     return cachedJobObject;
   }
- // Forward slashes: valid for every Windows file API, and the same string is
- // a real path on posix hosts — the probe stays testable off Windows.
+  // Forward slashes: valid for every Windows file API, and the same string is
+  // a real path on posix hosts — the probe stays testable off Windows.
   const home = process.env.USERPROFILE ?? "";
   for (const p of [
     // Binary-adjacent first: the helper travels in the same distribution unit
@@ -159,7 +142,10 @@ export function winAclNetProvisioned(helper: string): boolean {
   }
   let ok = false;
   try {
-    const r = spawnSync(helper, ["setup-probe"], { timeout: 10_000, stdio: "pipe" });
+    const r = spawnSync(helper, ["setup-probe"], {
+      timeout: 10_000,
+      stdio: "pipe",
+    });
     ok = r.status === 0;
   } catch {
     ok = false;
@@ -172,6 +158,16 @@ export function winAclNetProvisioned(helper: string): boolean {
 /** Test hook: drop the cached provisioning verdict. */
 export function resetWinAclNetProvisionedCache(): void {
   cachedNetProvisioned = undefined;
+}
+
+/** Whether the win32-acl backend can enforce network confinement on this
+ * machine. In production the helper must exist and its provisioning probe must
+ * pass; the test override answers on its own so capability tests stay
+ * portable without a helper binary. */
+export function winAclNetworkProvisioned(): boolean {
+  const helper = jobObjectLauncherPath();
+  if (netProvisionedOverride !== null) return winAclNetProvisioned(helper ?? "");
+  return !!helper && winAclNetProvisioned(helper);
 }
 
 /** The loopback span the WFP policy permanently exempts for sandbox proxies.
@@ -188,7 +184,7 @@ export interface LandlockLauncherCapabilityReport {
    * the functional `--probe` contract, or neither. */
   contract: "capabilities" | "probe" | "unverified";
   capabilities: SandboxCapability[];
-  probeResult?: string;
+  probeResult?: string | undefined;
 }
 
 const landlockCapabilityCache = new Map<string, LandlockLauncherCapabilityReport>();
@@ -198,7 +194,10 @@ function parseLandlockCapabilities(out: string): SandboxCapability[] | null {
     const trimmed = line.trim();
     if (!trimmed.startsWith("{")) continue;
     try {
-      const parsed = JSON.parse(trimmed) as { version?: unknown; capabilities?: unknown };
+      const parsed = JSON.parse(trimmed) as {
+        version?: unknown | undefined;
+        capabilities?: unknown | undefined;
+      };
       if (
         parsed &&
         typeof parsed === "object" &&
@@ -210,9 +209,7 @@ function parseLandlockCapabilities(out: string): SandboxCapability[] | null {
         // catalog are dropped at this boundary rather than carried as opaque
         // strings, so a typo'd or newer contract cannot claim enforcement
         // posture no consumer verified.
-        return (parsed.capabilities as string[]).filter((c): c is SandboxCapability =>
-          (SANDBOX_CAPABILITIES as readonly string[]).includes(c),
-        );
+        return (parsed.capabilities as string[]).filter((c): c is SandboxCapability => (SANDBOX_CAPABILITIES as readonly string[]).includes(c));
       }
     } catch {
       /* try the next line */
@@ -230,9 +227,7 @@ function parseLandlockCapabilities(out: string): SandboxCapability[] | null {
  * successful `--probe` functionally verifies basic filesystem confinement but
  * says nothing about read denial.
  */
-export function landlockLauncherCapabilities(
-  launcher: string | null = landlockLauncherPath(),
-): LandlockLauncherCapabilityReport | null {
+export function landlockLauncherCapabilities(launcher: string | null = landlockLauncherPath()): LandlockLauncherCapabilityReport | null {
   if (!launcher) return null;
   const cached = landlockCapabilityCache.get(launcher);
   if (cached) return cached;
@@ -281,15 +276,11 @@ export function landlockLauncherCapabilities(
   return report;
 }
 
-
 /** How a loopback egress proxy is enforced for a backend. Seatbelt and
  * bwrap+slirp force traffic through the proxy; Landlock and bwrap without
  * slirp cannot run proxy-mode commands; other backends only get cooperative
  * proxy environment variables. */
-export function proxyNetworkEnforcement(
-  backend: SandboxBackend,
-  opts?: { slirpAvailable?: boolean },
-): "enforced" | "best-effort" | "unavailable" {
+export function proxyNetworkEnforcement(backend: SandboxBackend, opts?: { slirpAvailable?: boolean | undefined }): "enforced" | "best-effort" | "unavailable" {
   const slirpAvailable = opts?.slirpAvailable ?? slirp4netnsPath() !== null;
   if (backend === "seatbelt" || (backend === "bwrap" && slirpAvailable)) return "enforced";
   if (backend === "bwrap" || backend === "landlock") return "unavailable";
@@ -321,8 +312,9 @@ let cachedBackendAt = 0;
 
 /** Probe the host for an available sandbox backend. Cached per process with
  * a {@link BACKEND_PROBE_TTL_MS} refresh — never permanent.
- * Linux: bwrap first, then Landlock fallback. Windows: WSL2 + bwrap.
- * No backend → "none" (fail-closed). */
+ * Linux: bwrap first, then Landlock fallback. Windows: WSL2 + bwrap, then
+ * the native restricted-token helper (win32-acl), then lifecycle-only
+ * win32-jobobject. No backend → "none" (fail-closed). */
 export function detectSandboxBackend(): SandboxBackend {
   if (cachedBackend) {
     const ttl = cachedBackend === "none" ? BACKEND_PROBE_NEGATIVE_TTL_MS : BACKEND_PROBE_TTL_MS;
@@ -330,20 +322,13 @@ export function detectSandboxBackend(): SandboxBackend {
   }
   if (process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec")) {
     cachedBackend = "seatbelt";
-  } else if (
-    process.platform === "linux" &&
-    (existsSync("/usr/bin/bwrap") || existsSync("/bin/bwrap") || existsSync("/usr/local/bin/bwrap"))
-  ) {
+  } else if (process.platform === "linux" && (existsSync("/usr/bin/bwrap") || existsSync("/bin/bwrap") || existsSync("/usr/local/bin/bwrap"))) {
     cachedBackend = "bwrap";
   } else if (process.platform === "linux" && landlockLauncherPath()) {
     cachedBackend = "landlock";
   } else if (probeWslBwrap()) {
     cachedBackend = "wsl-bwrap";
-  } else if (
-    process.platform === "win32" &&
-    jobObjectLauncherPath() &&
-    probeWinAclConfinedSpawn(jobObjectLauncherPath() as string)
-  ) {
+  } else if (process.platform === "win32" && jobObjectLauncherPath() && probeWinAclConfinedSpawn(jobObjectLauncherPath() as string)) {
     // Enforcement-strength ordering: wsl-bwrap confines network too, so it
     // keeps priority where WSL works; win32-acl strictly dominates bare
     // win32-jobobject (same job binding plus real write confinement).
@@ -375,9 +360,7 @@ const fsProbeCache = new Map<SandboxBackend, { at: number; enforces: boolean }>(
  * honest enforcement level is partial. Cost is a single short-lived spawn,
  * cached for the process lifetime — never a per-command tax.
  */
-export function probeFilesystemEnforcement(
-  backend: SandboxBackend = detectSandboxBackend(),
-): boolean {
+export function probeFilesystemEnforcement(backend: SandboxBackend = detectSandboxBackend()): boolean {
   if (backend === "none" || backend === "landlock" || backend === "win32-jobobject") {
     // Landlock/jobobject enforcement levels are already declared partial by
     // construction — the probe exists to test backends we would otherwise
@@ -479,13 +462,15 @@ export function probeFilesystemEnforcement(
         // broadly-readable objects pass), so a canary verdict would measure
         // the probe file's inheritance, not a backend guarantee. Write
         // containment is the honest evidence here too.
-        const readEscaped =
-          !translatesToWsl && !cmdDialect && canaryPlaced && `${run.stdout ?? ""}${run.stderr ?? ""}`.includes("read-escaped");
+        const readEscaped = !translatesToWsl && !cmdDialect && canaryPlaced && `${run.stdout ?? ""}${run.stderr ?? ""}`.includes("read-escaped");
         enforces = existsSync(insideFile) && !existsSync(outsideFile) && !readEscaped;
       }
     } finally {
       rmSync(base, { recursive: true, force: true });
-      rmSync(join(probeHome, `.cp-sbx-probe-${process.pid}`), { recursive: true, force: true });
+      rmSync(join(probeHome, `.cp-sbx-probe-${process.pid}`), {
+        recursive: true,
+        force: true,
+      });
     }
   } catch {
     enforces = false;
@@ -503,8 +488,12 @@ export function probeFilesystemEnforcement(
  */
 export function detectSandboxEnforcement(
   backend: SandboxBackend = detectSandboxBackend(),
-  opts?: { landlockPath?: string | null },
-): { backend: SandboxBackend; enforcement: SandboxEnforcement; missing: SandboxMissingCapability[] } {
+  opts?: { landlockPath?: string | null | undefined },
+): {
+  backend: SandboxBackend;
+  enforcement: SandboxEnforcement;
+  missing: SandboxMissingCapability[];
+} {
   if (backend === "none") {
     return {
       backend,
@@ -514,9 +503,7 @@ export function detectSandboxEnforcement(
   }
   if (backend === "landlock") {
     const missing: SandboxMissingCapability[] = ["network-namespace"];
-    const report = landlockLauncherCapabilities(
-      opts?.landlockPath !== undefined ? opts.landlockPath : landlockLauncherPath(),
-    );
+    const report = landlockLauncherCapabilities(opts?.landlockPath !== undefined ? opts.landlockPath : landlockLauncherPath());
     if (!report?.capabilities.includes("filesystem-write")) {
       missing.push("filesystem-write-unverified");
     }
@@ -544,12 +531,13 @@ export function detectSandboxEnforcement(
     // through the production wrap path. The network dimension is machine
     // state: a provisioned sandbox identity makes the WFP confinement real,
     // and its absence is what "network-namespace" means here.
-    const netMissing =
-      jobObjectLauncherPath() && winAclNetProvisioned(jobObjectLauncherPath() as string)
-        ? []
-        : ["network-namespace" as const];
+    const netMissing = winAclNetworkProvisioned() ? [] : ["network-namespace" as const];
     if (!probeFilesystemEnforcement(backend)) {
-      return { backend, enforcement: "partial", missing: ["filesystem-write-unverified", ...netMissing] };
+      return {
+        backend,
+        enforcement: "partial",
+        missing: ["filesystem-write-unverified", ...netMissing],
+      };
     }
     if (netMissing.length === 0) {
       return { backend, enforcement: "full", missing: [] };
@@ -560,12 +548,20 @@ export function detectSandboxEnforcement(
     // Network jail via --unshare-net works for network=off; proxy-through-
     // loopback needs slirp but that is reported via proxyEnforcement, not here.
     if (!probeFilesystemEnforcement(backend)) {
-      return { backend, enforcement: "partial", missing: ["filesystem-write-unverified"] };
+      return {
+        backend,
+        enforcement: "partial",
+        missing: ["filesystem-write-unverified"],
+      };
     }
     return { backend, enforcement: "full", missing: [] };
   }
   if (!probeFilesystemEnforcement(backend)) {
-    return { backend, enforcement: "partial", missing: ["filesystem-write-unverified"] };
+    return {
+      backend,
+      enforcement: "partial",
+      missing: ["filesystem-write-unverified"],
+    };
   }
   return { backend, enforcement: "full", missing: [] };
 }
@@ -579,6 +575,7 @@ export function resetSandboxBackendCache(): void {
   landlockCapabilityCache.clear();
   cachedJobObject = undefined;
   wslEnvCache = null;
+  fsProbeCache.clear();
 }
 
 // ---------------------------------------------------------------------------
@@ -644,18 +641,13 @@ export async function wslEnvironmentProbe(): Promise<WslEnvironmentProbe | null>
     let value: WslEnvironmentProbe | null = null;
     try {
       value = await new Promise<WslEnvironmentProbe | null>((resolveProbe) => {
-        execFile(
-          "wsl.exe",
-          ["-e", "/bin/sh", "-c", WSL_ENV_PROBE_SCRIPT],
-          { timeout: 15_000, encoding: "utf8" },
-          (err, stdout) => {
-            if (err) {
-              resolveProbe(null);
-              return;
-            }
-            resolveProbe(parseWslEnvironmentProbe(stdout));
-          },
-        );
+        execFile("wsl.exe", ["-e", "/bin/sh", "-c", WSL_ENV_PROBE_SCRIPT], { timeout: 15_000, encoding: "utf8" }, (err, stdout) => {
+          if (err) {
+            resolveProbe(null);
+            return;
+          }
+          resolveProbe(parseWslEnvironmentProbe(stdout));
+        });
       });
     } catch {
       value = null;
@@ -668,7 +660,7 @@ export async function wslEnvironmentProbe(): Promise<WslEnvironmentProbe | null>
   return wslEnvInFlight;
 }
 
-let cachedSlirp: string | null | undefined ;
+let cachedSlirp: string | null | undefined;
 
 /** Resolve the slirp4netns binary path, or null when it is not installed.
  * slirp4netns gives an `--unshare-net` namespace a userspace network stack so

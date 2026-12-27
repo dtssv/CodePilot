@@ -27,14 +27,27 @@ function fingerprintForIndex(events: readonly import("@codepilot/contracts/event
 }
 import type { Event } from "@codepilot/contracts/events.js";
 
-export type ReplayChunk =
-  | { kind: "text"; text: string }
-  | { kind: "tool_call"; id: string; name: string; input: unknown };
+export type ReplayChunk = { kind: "text"; text: string } | { kind: "tool_call"; id: string; name: string; input: unknown };
 
 export type ReplayScriptEntry =
-  | { kind: "chunks"; chunks: ReplayChunk[]; finishReason: string; inputFingerprint?: string }
-  | { kind: "throw"; chunks: ReplayChunk[]; error: string; failureKind?: string; inputFingerprint?: string }
-  | { kind: "hang"; chunks: ReplayChunk[]; inputFingerprint?: string };
+  | {
+      kind: "chunks";
+      chunks: ReplayChunk[];
+      finishReason: string;
+      inputFingerprint?: string | undefined;
+    }
+  | {
+      kind: "throw";
+      chunks: ReplayChunk[];
+      error: string;
+      failureKind?: string | undefined;
+      inputFingerprint?: string | undefined;
+    }
+  | {
+      kind: "hang";
+      chunks: ReplayChunk[];
+      inputFingerprint?: string | undefined;
+    };
 
 export interface ReplayScript {
   version: 1;
@@ -45,7 +58,7 @@ export interface ReplayScript {
  * (index-addressed), because partial edits to a chunk list are more fragile
  * than restating the call. */
 export interface ReplaySidecar {
-  overrides?: Record<number, ReplayScriptEntry>;
+  overrides?: Record<number, ReplayScriptEntry> | undefined;
 }
 
 function messageChunks(e: Extract<Event, { type: "message" }>): ReplayChunk[] {
@@ -53,7 +66,12 @@ function messageChunks(e: Extract<Event, { type: "message" }>): ReplayChunk[] {
   for (const b of e.content) {
     if (b.type === "text" && b.text.length > 0) chunks.push({ kind: "text", text: b.text });
     else if (b.type === "tool_use") {
-      chunks.push({ kind: "tool_call", id: b.id, name: b.name, input: (b as ToolUseBlock).input });
+      chunks.push({
+        kind: "tool_call",
+        id: b.id,
+        name: b.name,
+        input: (b as ToolUseBlock).input,
+      });
     }
   }
   return chunks;
@@ -74,7 +92,7 @@ function messageChunks(e: Extract<Event, { type: "message" }>): ReplayChunk[] {
  * - aborted outcome, or trailing admitted tool_calls no message ever sealed
  *   (crash mid-stream) → hang entry rebuilt from the admission rows.
  */
-export function deriveReplayScript(events: readonly Event[], opts?: { fingerprints?: boolean }): ReplayScript {
+export function deriveReplayScript(events: readonly Event[], opts?: { fingerprints?: boolean | undefined }): ReplayScript {
   const entries: ReplayScriptEntry[] = [];
   // Fingerprint support: the input of the provider call that produced an
   // entry is the conversation prefix BEFORE the event that evidences it.
@@ -91,7 +109,11 @@ export function deriveReplayScript(events: readonly Event[], opts?: { fingerprin
 
   const flushOrphans = (): void => {
     if (orphanCalls.length > 0 || sawAbort) {
-      entries.push({ kind: "hang", chunks: orphanCalls, ...(fp(events.length) ? { inputFingerprint: fp(events.length) } : {}) });
+      entries.push({
+        kind: "hang",
+        chunks: orphanCalls,
+        ...(fp(events.length) ? { inputFingerprint: fp(events.length) } : {}),
+      });
       orphanCalls = [];
       sawAbort = false;
     }
@@ -116,7 +138,12 @@ export function deriveReplayScript(events: readonly Event[], opts?: { fingerprin
       continue;
     }
     if (e.type === "tool_call") {
-      orphanCalls.push({ kind: "tool_call", id: e.id, name: e.name, input: e.input });
+      orphanCalls.push({
+        kind: "tool_call",
+        id: e.id,
+        name: e.name,
+        input: e.input,
+      });
       continue;
     }
     if (e.type === "message" && e.role === "assistant") {
@@ -129,7 +156,11 @@ export function deriveReplayScript(events: readonly Event[], opts?: { fingerprin
         // The abort path seals whatever partial content streamed before the
         // cancellation into an assistant message — but the provider call never
         // completed. Those chunks belong to the hang, not to a finished call.
-        entries.push({ kind: "hang", chunks, ...(fp(eventIndex) ? { inputFingerprint: fp(eventIndex) } : {}) });
+        entries.push({
+          kind: "hang",
+          chunks,
+          ...(fp(eventIndex) ? { inputFingerprint: fp(eventIndex) } : {}),
+        });
         orphanCalls = [];
         sawAbort = false;
         continue;
@@ -159,10 +190,7 @@ export function deriveReplayScript(events: readonly Event[], opts?: { fingerprin
 }
 
 /** Merge sidecar overrides over the derived script (whole-entry replacement). */
-export function applyReplayOverrides(
-  script: ReplayScript,
-  sidecar: ReplaySidecar | undefined,
-): ReplayScript {
+export function applyReplayOverrides(script: ReplayScript, sidecar: ReplaySidecar | undefined): ReplayScript {
   if (!sidecar?.overrides) return script;
   const entries = script.entries.slice();
   for (const [k, v] of Object.entries(sidecar.overrides)) {

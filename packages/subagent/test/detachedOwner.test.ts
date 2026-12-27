@@ -4,18 +4,12 @@
 // write once ownership is lost.
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
-import { appendFile } from "node:fs/promises";
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import {
-  claimDetachedOwnership,
-  readOwnerClaim,
-  releaseDetachedOwnership,
-  verifyDetachedOwnership,
-} from "@codepilot/subagent/detachedOwner.js";
+import { claimDetachedOwnership, readOwnerClaim, releaseDetachedOwnership, verifyDetachedOwnership } from "../src/detachedOwner.js";
 import { watchDetached } from "@codepilot/subagent/detachedSpawn.js";
 
 const cleanups: Array<() => void> = [];
@@ -36,7 +30,13 @@ function writeClaim(dir: string, pid: number, leaseId: string): void {
 function liveForeignPid(): Promise<number> {
   return new Promise((resolvePromise) => {
     const sleeper = spawn("sleep", ["30"], { stdio: "ignore" });
-    cleanups.push(() => { try { sleeper.kill(); } catch { /* reaped */ } });
+    cleanups.push(() => {
+      try {
+        sleeper.kill();
+      } catch {
+        /* reaped */
+      }
+    });
     resolvePromise(sleeper.pid ?? -1);
   });
 }
@@ -60,7 +60,9 @@ describe("detached owner fencing", () => {
     // plane exists to close.
     const helper = spawn(
       process.execPath,
-      ["-e", `
+      [
+        "-e",
+        `
         import("node:fs/promises").then(async (fs) => {
           // Minimal re-implementation of the claim probe: a live foreign
           // owner.json must stop adoption before any control write.
@@ -68,7 +70,8 @@ describe("detached owner fencing", () => {
           try { process.kill(claim.pid, 0); console.log("owner-alive"); }
           catch { console.log("owner-dead"); }
         });
-      `],
+      `,
+      ],
       { stdio: ["ignore", "pipe", "ignore"] },
     );
     const out = await new Promise<string>((resolvePromise) => {
@@ -140,7 +143,11 @@ describe("detached owner fencing", () => {
     writeFileSync(join(dir, "spec.json"), "{}");
     writeFileSync(mailboxPath, "");
     const leaseId = await claimDetachedOwnership(dir);
-    const watched = watchDetached({ pid: 999983, dir, fence: { leaseId: leaseId! } });
+    const watched = watchDetached({
+      pid: 999983,
+      dir,
+      fence: { leaseId: leaseId! },
+    });
     void watched.done.catch(() => undefined);
 
     await watched.steer("while-owner");

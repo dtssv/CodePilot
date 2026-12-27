@@ -5,7 +5,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { ProviderMessage, ProviderToolDef } from "@codepilot/contracts/chatProvider.js";
-import type { AgentDeps } from "@codepilot/agentkernel/types.js";
+import type { AgentDeps } from "@codepilot/kernel/agentTypes.js";
 import { streamOnce } from "../streamOnce.js";
 
 interface WarmOfferArgs {
@@ -39,18 +39,11 @@ export function offerCacheWarm(args: WarmOfferArgs): void {
         config: { ...deps.config, maxTokens: 1 },
       };
       // Drain the stream; a 1-token reply is enough to refresh the cache.
-      for await (const _ of streamOnce(
-        deps.provider,
-        warmDeps,
-        warmMessages,
-        warmTools,
-        `warm_${randomUUID()}`,
-        {
-          liveContext: warmContext,
-          trailingUser: warmWrapUp,
-          toolChoice: warmToolChoice,
-        },
-      )) {
+      for await (const _ of streamOnce(deps.provider, warmDeps, warmMessages, warmTools, `warm_${randomUUID()}`, {
+        liveContext: warmContext,
+        trailingUser: warmWrapUp,
+        toolChoice: warmToolChoice,
+      })) {
         if (signal.aborted) break;
       }
     },

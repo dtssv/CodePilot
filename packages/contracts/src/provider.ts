@@ -2,36 +2,23 @@
  * derived from it, and both the config zod enum (`config.ts`) and the
  * protocol's advertised `capabilities.providers` (`server.ts`) consume this
  * same array so the three can never drift apart. */
-export const PROVIDER_NAMES = [
-  "anthropic",
-  "openai",
-  "copilot",
-  "gemini",
-  "azure",
-  "bedrock",
-] as const;
+export const PROVIDER_NAMES = ["anthropic", "openai", "copilot", "gemini", "azure", "bedrock"] as const;
 
 export type ProviderName = (typeof PROVIDER_NAMES)[number];
 
 /** A backup provider tried when the primary fails transiently. */
 export interface ProviderFallbackConfig {
   provider: ProviderName;
-  baseURL?: string;
-  apiKey?: string;
-  model?: string;
+  baseURL?: string | undefined;
+  apiKey?: string | undefined;
+  model?: string | undefined;
 }
 
 /** Failure class for a single provider attempt: size rejections are recoverable
  * by shrinking, transient ones by retrying, fatal ones end the turn. Defined in
  * the types leaf because events and blocks reference it; the classifier
  * implementation lives in providers. */
-export type ProviderFailureKind =
-  | "payload_too_large"
-  | "context_overflow"
-  | "invalid_reasoning"
-  | "content_policy"
-  | "transient"
-  | "fatal";
+export type ProviderFailureKind = "payload_too_large" | "context_overflow" | "invalid_reasoning" | "content_policy" | "transient" | "fatal";
 
 /** Framed HTTP status as adapters embed it in error messages: a bare
  * three-digit status followed by a colon, at the start or after whitespace.
@@ -48,15 +35,7 @@ export const RETRYABLE_CLIENT_STATUS = new Set([408, 409, 425, 429]);
  * Lives in the types leaf because rendering layers classify user-facing
  * errors through the same vocabulary but cannot depend on provider
  * machinery. */
-export type ProviderFailoverKind =
-  | "auth"
-  | "invalid_request"
-  | "quota"
-  | "rate_limit"
-  | "overloaded"
-  | "server_5xx"
-  | "transport"
-  | "other";
+export type ProviderFailoverKind = "auth" | "invalid_request" | "quota" | "rate_limit" | "overloaded" | "server_5xx" | "transport" | "other";
 
 /** Phrasings for an exhausted account quota/credit, as opposed to a transient
  * per-minute rate limit. Checked before the generic rate-limit family so an
@@ -126,11 +105,11 @@ export function isTransientError(message: string): boolean {
       return false;
     }
   }
+  if (isCertificateFailure(message)) return false;
   return TRANSIENT_PATTERNS.some((re) => re.test(message));
 }
 
-const INVALID_THINKING_SIGNATURE =
-  /invalid signature in (?:a )?thinking block|thinking block[^.]*bound to a different conversation/i;
+const INVALID_THINKING_SIGNATURE = /invalid signature in (?:a )?thinking block|thinking block[^.]*bound to a different conversation/i;
 
 export function isInvalidThinkingSignatureError(message: string): boolean {
   return INVALID_THINKING_SIGNATURE.test(message);
@@ -157,11 +136,65 @@ const CONTEXT_PATTERNS: RegExp[] = [
   /reduce the length|input length|context window (?:exceeded|too)/i,
 ];
 
+/** OpenSSL / Node TLS codes that mean the peer certificate cannot be trusted.
+ * Retrying the same handshake cannot succeed; the user has to fix the clock,
+ * proxy CA, or trust store. */
+export const CERTIFICATE_ERROR_CODES = new Set([
+  "CERT_HAS_EXPIRED",
+  "CERT_NOT_YET_VALID",
+  "CERT_REVOKED",
+  "CERT_SIGNATURE_FAILURE",
+  "CERT_UNTRUSTED",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_GET_ISSUER_CERT",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+  "HOSTNAME_MISMATCH",
+]);
+
+export const CERTIFICATE_FIX_HINT = "TLS certificate verification failed — check the system clock, intercepting proxy CA, or NODE_EXTRA_CA_CERTS, then retry.";
+
+/** Walk `cause` and collect Node errno / OpenSSL codes. Fetch failures hide
+ * the real code on `cause` while `message` is only "fetch failed". */
+export function errorCauseCodes(error: unknown): string[] {
+  const codes: string[] = [];
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (current && typeof current === "object" && !seen.has(current)) {
+    seen.add(current);
+    const code = (current as { code?: unknown | undefined }).code;
+    if (typeof code === "string" && code.length > 0) codes.push(code);
+    current = (current as { cause?: unknown | undefined }).cause;
+  }
+  return codes;
+}
+
+export function isCertificateFailure(error: unknown): boolean {
+  if (errorCauseCodes(error).some((code) => CERTIFICATE_ERROR_CODES.has(code))) return true;
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  return (
+    [...CERTIFICATE_ERROR_CODES].some((code) => message.includes(code)) ||
+    /unable to verify the first certificate|certificate has expired|self[- ]signed certificate/i.test(message)
+  );
+}
+
+/** Render a thrown provider/transport error so classifiers can see `cause.code`.
+ * Fetch wrappers often stringify to only "fetch failed"; the OpenSSL code lives
+ * on the cause chain. */
+export function formatProviderError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  const codes = errorCauseCodes(error).filter((code) => !message.includes(code));
+  return codes.length > 0 ? `${message} ${codes.join(" ")}` : message;
+}
+
 /** Classify a provider error into the wire failure taxonomy. Lives beside
  * {@link ProviderFailureKind} so rendering layers that cannot depend on
  * provider machinery still classify through the same vocabulary the engine
  * uses — framed status is authoritative, phrasing families fill the gaps. */
 export function classifyProviderFailure(message: string): ProviderFailureKind {
+  if (isCertificateFailure(message)) return "fatal";
   const statusMatch = PROVIDER_STATUS_TOKEN.exec(message);
   const status = statusMatch ? Number(statusMatch[1]) : null;
   const hasContext = CONTEXT_PATTERNS.some((re) => re.test(message));
@@ -177,4 +210,17 @@ export function classifyProviderFailure(message: string): ProviderFailureKind {
   if (hasPayload) return "payload_too_large";
   if (isTransientError(message)) return "transient";
   return "fatal";
+}
+
+/** Classify a thrown transport/provider error, reading `cause.code` when the
+ * message is only the generic fetch wrapper. */
+export function classifyProviderError(error: unknown): ProviderFailureKind {
+  if (isCertificateFailure(error)) return "fatal";
+  const codes = errorCauseCodes(error);
+  if (codes.some((code) => /^(ECONNRESET|ETIMEDOUT|ECONNREFUSED|EPIPE|EAI_AGAIN|ENOTFOUND|UND_ERR)/.test(code))) {
+    return "transient";
+  }
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  const coded = codes.length > 0 ? `${message} ${codes.join(" ")}` : message;
+  return classifyProviderFailure(coded);
 }

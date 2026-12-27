@@ -5,15 +5,10 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appendFile, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
-import {
-  chainedAppend,
-  hashRecord,
-  isKeyedChain,
-  type AuditRecord,
-} from "@codepilot/telemetry/auditChain.js";
-import { verifyAuditChain } from "@codepilot/telemetry/auditVerify.js";
+import { chainedAppend, hashRecord, isKeyedChain, type AuditRecord } from "../src/auditChain.js";
+import { verifyAuditChain } from "../src/auditVerify.js";
 
 function rec(sessionId: string, message: string): AuditRecord {
   return { ts: new Date().toISOString(), sessionId, type: "error", message };
@@ -45,7 +40,10 @@ describe("keyed audit chain", () => {
     const file = await writeThree(dir);
     // Attacker edits line 2 and recomputes the tail with the PUBLIC unkeyed
     // hash — exactly what works against an unkeyed chain.
-    const lines = (await readFile(file, "utf-8")).trim().split("\n").map((l) => JSON.parse(l) as AuditRecord);
+    const lines = (await readFile(file, "utf-8"))
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as AuditRecord);
     lines[1]!.message = "forged";
     let chain = lines[0]!.chain!;
     let seq = lines[0]!.seq!;
@@ -56,7 +54,7 @@ describe("keyed audit chain", () => {
       r.chain = hashRecord(chain, { ...r, chain: undefined } as AuditRecord);
       chain = r.chain;
     }
-    await writeFile(file, lines.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    await writeFile(file, `${lines.map((r) => JSON.stringify(r)).join("\n")}\n`);
     const reports = await verifyAuditChain({ dir });
     expect(reports[0]!.ok).toBe(false);
     expect(reports[0]!.firstBreak?.reason).toContain("downgrade");

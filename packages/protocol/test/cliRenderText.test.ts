@@ -8,7 +8,12 @@ import { renderEventText, resolveGoalFlags, resolveRunFlags } from "../src/cli/c
 function mockStream() {
   let buf = "";
   return {
-    stream: { write(s: string) { buf += s; return true; } } as never,
+    stream: {
+      write(s: string) {
+        buf += s;
+        return true;
+      },
+    } as never,
     read: () => buf,
   };
 }
@@ -16,20 +21,34 @@ function mockStream() {
 describe("renderEventText plain stream", () => {
   it("message_delta text passes through raw", () => {
     const { stream, read } = mockStream();
-    renderEventText({ type: "message_delta", delta: { type: "text", text: "hello" } } as never, stream);
+    renderEventText(
+      {
+        type: "message_delta",
+        delta: { type: "text", text: "hello" },
+      } as never,
+      stream,
+    );
     expect(read()).toBe("hello");
   });
 
   it("assistant message renders text blocks unless skipped", () => {
     const { stream, read } = mockStream();
-    const ev = { type: "message", role: "assistant", content: [{ type: "text", text: "answer" }] };
+    const ev = {
+      type: "message",
+      role: "assistant",
+      content: [{ type: "text", text: "answer" }],
+    };
     renderEventText(ev as never, stream);
     expect(read()).toBe("answer");
   });
 
   it("skipMessageText suppresses assistant text", () => {
     const { stream, read } = mockStream();
-    const ev = { type: "message", role: "assistant", content: [{ type: "text", text: "answer" }] };
+    const ev = {
+      type: "message",
+      role: "assistant",
+      content: [{ type: "text", text: "answer" }],
+    };
     renderEventText(ev as never, stream, true);
     expect(read()).toBe("");
   });
@@ -48,7 +67,13 @@ describe("renderEventText plain stream", () => {
     renderEventText({ type: "usage", usage: { input: 10, output: 5 } } as never, a.stream);
     expect(a.read()).toBe("[usage] in=10 out=5\n");
     const b = mockStream();
-    renderEventText({ type: "usage", usage: { input: 10, output: 5, costUSD: 0.012345 } } as never, b.stream);
+    renderEventText(
+      {
+        type: "usage",
+        usage: { input: 10, output: 5, costUSD: 0.012345 },
+      } as never,
+      b.stream,
+    );
     expect(b.read()).toContain("cost=$0.0123");
   });
 
@@ -60,7 +85,16 @@ describe("renderEventText plain stream", () => {
 
   it("retry rounds the delay to whole seconds", () => {
     const { stream, read } = mockStream();
-    renderEventText({ type: "retry", attempt: 2, maxAttempts: 4, reason: "rate limit", delayMs: 1500 } as never, stream);
+    renderEventText(
+      {
+        type: "retry",
+        attempt: 2,
+        maxAttempts: 4,
+        reason: "rate limit",
+        delayMs: 1500,
+      } as never,
+      stream,
+    );
     expect(read()).toContain("[retry 2/4]");
     expect(read()).toContain("2s");
   });
@@ -78,46 +112,52 @@ describe("renderEventText plain stream", () => {
   });
 });
 
-  it("tool_call renders name and json input", () => {
-    const { stream, read } = mockStream();
-    renderEventText({ type: "tool_call", name: "bash", input: { command: "ls" } } as never, stream);
-    expect(read()).toContain("[tool:bash]");
-    expect(read()).toContain('"command":"ls"');
-  });
+it("tool_call renders name and json input", () => {
+  const { stream, read } = mockStream();
+  renderEventText({ type: "tool_call", name: "bash", input: { command: "ls" } } as never, stream);
+  expect(read()).toContain("[tool:bash]");
+  expect(read()).toContain('"command":"ls"');
+});
 
-  it("status renders its bracketed form", () => {
-    const { stream, read } = mockStream();
-    renderEventText({ type: "status", status: "thinking" } as never, stream);
-    expect(read()).toContain("[status:thinking]");
-  });
+it("status renders its bracketed form", () => {
+  const { stream, read } = mockStream();
+  renderEventText({ type: "status", status: "thinking" } as never, stream);
+  expect(read()).toContain("[status:thinking]");
+});
 
-  it("plan renders step id:status pairs", () => {
-    const { stream, read } = mockStream();
-    renderEventText(
-      { type: "plan", steps: [{ id: "1", status: "done" }, { id: "2", status: "pending" }] } as never,
-      stream,
-    );
-    expect(read()).toContain("1:done, 2:pending");
-  });
+it("plan renders step id:status pairs", () => {
+  const { stream, read } = mockStream();
+  renderEventText(
+    {
+      type: "plan",
+      steps: [
+        { id: "1", status: "done" },
+        { id: "2", status: "pending" },
+      ],
+    } as never,
+    stream,
+  );
+  expect(read()).toContain("1:done, 2:pending");
+});
 
-  it("non-micro-fold compaction uses the compaction label", () => {
-    const { stream, read } = mockStream();
-    renderEventText({ type: "compaction", kind: "auto", summary: "summarized" } as never, stream);
-    expect(read()).toContain("[compaction] summarized");
-  });
+it("non-micro-fold compaction uses the compaction label", () => {
+  const { stream, read } = mockStream();
+  renderEventText({ type: "compaction", kind: "auto", summary: "summarized" } as never, stream);
+  expect(read()).toContain("[compaction] summarized");
+});
 
-  it("team_message without kind falls back to msg", () => {
-    const { stream, read } = mockStream();
-    renderEventText({ type: "team_message", from: "a", to: "b", content: "hi" } as never, stream);
-    expect(read()).toContain("[team:msg]");
-  });
+it("team_message without kind falls back to msg", () => {
+  const { stream, read } = mockStream();
+  renderEventText({ type: "team_message", from: "a", to: "b", content: "hi" } as never, stream);
+  expect(read()).toContain("[team:msg]");
+});
 
-  it("tool_result success has no error marker", () => {
-    const { stream, read } = mockStream();
-    renderEventText({ type: "tool_result", isError: false, content: "ok" } as never, stream);
-    expect(read()).toContain("[result] ok");
-    expect(read()).not.toContain("error");
-  });
+it("tool_result success has no error marker", () => {
+  const { stream, read } = mockStream();
+  renderEventText({ type: "tool_result", isError: false, content: "ok" } as never, stream);
+  expect(read()).toContain("[result] ok");
+  expect(read()).not.toContain("error");
+});
 
 describe("resolveGoalFlags", () => {
   it("max-rounds and max-stalls parse numeric strings", () => {
@@ -138,7 +178,10 @@ describe("resolveGoalFlags", () => {
 
   it("interactive TTY sessions default to ask mode", () => {
     const desc = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
-    Object.defineProperty(process.stdin, "isTTY", { value: true, configurable: true });
+    Object.defineProperty(process.stdin, "isTTY", {
+      value: true,
+      configurable: true,
+    });
     try {
       expect(resolveRunFlags({}).permissionMode).toBe("ask");
     } finally {

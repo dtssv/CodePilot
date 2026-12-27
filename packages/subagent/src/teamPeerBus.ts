@@ -37,19 +37,6 @@ export function registerTeamPeer(teamId: string, name: string, ownerId: string, 
   roster.set(name, ownerId);
 }
 
-function unregisterTeamPeer(ownerId: string): void {
-  const entry = members.get(ownerId);
-  if (!entry) return;
-  members.delete(ownerId);
-  const roster = teams.get(entry.teamId);
-  if (roster) {
-    for (const [name, id] of roster) {
-      if (id === ownerId) roster.delete(name);
-    }
-    if (roster.size === 0) teams.delete(entry.teamId);
-  }
-}
-
 /** Drop every member of a team — team teardown after the parallel join. */
 export function unregisterTeam(teamId: string): void {
   const roster = teams.get(teamId);
@@ -60,7 +47,11 @@ export function unregisterTeam(teamId: string): void {
 
 type PeerSendResult =
   | { ok: true; from: string; to: string }
-  | { ok: false; reason: "not-a-team-member" | "unknown-peer" | "peer-unreachable"; detail: string };
+  | {
+      ok: false;
+      reason: "not-a-team-member" | "unknown-peer" | "peer-unreachable";
+      detail: string;
+    };
 
 /**
  * Route a peer message. The sender is resolved through `senderOwnerId` — the
@@ -70,7 +61,11 @@ type PeerSendResult =
 export function sendPeerMessage(senderOwnerId: string, toName: string, text: string): PeerSendResult {
   const sender = members.get(senderOwnerId);
   if (!sender) {
-    return { ok: false, reason: "not-a-team-member", detail: "this session is not a live team member" };
+    return {
+      ok: false,
+      reason: "not-a-team-member",
+      detail: "this session is not a live team member",
+    };
   }
   const roster = teams.get(sender.teamId);
   const targetId = roster?.get(toName);
@@ -84,9 +79,16 @@ export function sendPeerMessage(senderOwnerId: string, toName: string, text: str
   }
   const target = members.get(targetId);
   if (!target) {
-    return { ok: false, reason: "peer-unreachable", detail: `teammate "${toName}" is no longer live` };
+    return {
+      ok: false,
+      reason: "peer-unreachable",
+      detail: `teammate "${toName}" is no longer live`,
+    };
   }
-  target.mailbox.items.push({ source: "user", text: `[teammate ${sender.name}] ${text}` });
+  target.mailbox.items.push({
+    source: "user",
+    text: `[teammate ${sender.name}] ${text}`,
+  });
   return { ok: true, from: sender.name, to: toName };
 }
 

@@ -28,9 +28,9 @@ const MAX_DEPTH = 3;
 const MAX_RESULTS = 60;
 
 export interface ListOptions {
- /** Max entries to return. Defaults to 60. */
+  /** Max entries to return. Defaults to 60. */
   max?: number;
- /** Max directory depth to walk. Defaults to 3. */
+  /** Max directory depth to walk. Defaults to 3. */
   maxDepth?: number;
 }
 
@@ -38,18 +38,14 @@ export interface ListOptions {
  * Returns relative POSIX paths under `cwd` that start with `prefix`.
  * Directories end with `/`.
  */
-export function listFilesForCompletion(
-  cwd: string,
-  prefix: string,
-  opts: ListOptions = {},
-): string[] {
+export function listFilesForCompletion(cwd: string, prefix: string, opts: ListOptions = {}): string[] {
   const max = opts.max ?? MAX_RESULTS;
   const maxDepth = opts.maxDepth ?? MAX_DEPTH;
   const results: string[] = [];
 
- // Normalize the prefix: strip a leading "./" the user may have typed.
+  // Normalize the prefix: strip a leading "./" the user may have typed.
   const cleanPrefix = prefix.replace(/^\.\//, "");
- // The directory portion of the prefix tells us where to start scanning.
+  // The directory portion of the prefix tells us where to start scanning.
   const lastSlash = cleanPrefix.lastIndexOf("/");
   const startDir = lastSlash >= 0 ? cleanPrefix.slice(0, lastSlash) : "";
   const filePrefix = lastSlash >= 0 ? cleanPrefix.slice(lastSlash + 1) : cleanPrefix;
@@ -60,9 +56,9 @@ export function listFilesForCompletion(
   try {
     walk(absStart, baseRel, 0, filePrefix, results, max, maxDepth);
   } catch {
- // cwd may not exist or be unreadable; return whatever we have.
+    // cwd may not exist or be unreadable; return whatever we have.
   }
- // Sort: directories first, then files, alphabetically.
+  // Sort: directories first, then files, alphabetically.
   results.sort((a, b) => {
     const aDir = a.endsWith("/");
     const bDir = b.endsWith("/");
@@ -72,15 +68,7 @@ export function listFilesForCompletion(
   return results.slice(0, max);
 }
 
-function walk(
-  dir: string,
-  relBase: string,
-  depth: number,
-  prefix: string,
-  out: string[],
-  max: number,
-  maxDepth: number,
-): void {
+function walk(dir: string, relBase: string, depth: number, prefix: string, out: string[], max: number, maxDepth: number): void {
   if (out.length >= max) return;
   if (depth > maxDepth) return;
   let entries: string[];
@@ -103,8 +91,8 @@ function walk(
     }
     const rel = relBase.length === 0 ? name : `${relBase}/${name}`;
     if (isDir) {
-      out.push(rel + "/");
- // Recurse one level deeper to surface nested matches cheaply.
+      out.push(`${rel}/`);
+      // Recurse one level deeper to surface nested matches cheaply.
       walk(abs, rel, depth + 1, "", out, max, maxDepth);
     } else {
       out.push(rel);

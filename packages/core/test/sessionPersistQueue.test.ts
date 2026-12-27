@@ -6,7 +6,7 @@ import { readFileSync, rmSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Event } from "../src/types.js";
-import { sessionPath } from "../src/session/session-utils.js";
+import { sessionPath } from "@codepilot/session/sessionUtils.js";
 
 let failNextOpen = false;
 
@@ -14,35 +14,53 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   const orig = await importOriginal<typeof import("node:fs/promises")>();
   return {
     ...orig,
-    open: vi.fn(
-      async (
-        path: Parameters<typeof orig.open>[0],
-        flags?: string,
-        mode?: number,
-      ) => {
-        if (failNextOpen) {
-          failNextOpen = false;
-          throw new Error("injected write failure");
-        }
-        return orig.open(path, flags, mode);
-      },
-    ),
+    open: vi.fn(async (path: Parameters<typeof orig.open>[0], flags?: string, mode?: number) => {
+      if (failNextOpen) {
+        failNextOpen = false;
+        throw new Error("injected write failure");
+      }
+      return orig.open(path, flags, mode);
+    }),
   };
 });
 
 const { sessionPersistEvent } = await import("@codepilot/session-store/append.js");
-type PersistHost = import("../src/session/session-rehydrate.js").PersistHost;
+type PersistHost = import("@codepilot/session/sessionRehydrate.js").PersistHost;
 
 function fakeHost(id: string): PersistHost {
-  return {
+  const host: Record<string, unknown> = {
     id,
     cwd: "/tmp",
     readOnly: false,
     gitBranchCache: "main",
-    persisted: [],
+    persisted: [] as Event[],
     lastPersistedLinkId: undefined,
     eventSink: undefined,
-  } as unknown as PersistHost;
+  };
+  host.setGitBranchCache = (value: unknown) => {
+    host.gitBranchCache = value;
+  };
+  host.setNodeSeq = (value: unknown) => {
+    host.nodeSeq = value;
+  };
+  host.setLastPersistedLinkId = (value: unknown) => {
+    host.lastPersistedLinkId = value;
+  };
+  host.setTreeLeafNodeId = (value: unknown) => {
+    host.treeLeafNodeId = value;
+  };
+  host.appendPersisted = (event: Event) => {
+    (host.persisted as Event[]).push(event);
+  };
+  host.removePersistedEvent = (event: Event) => {
+    const persisted = host.persisted as Event[];
+    const idx = persisted.lastIndexOf(event);
+    if (idx >= 0) persisted.splice(idx, 1);
+  };
+  host.appendAllPersisted = () => {};
+  host.appendEvent = () => {};
+  host.notify = () => {};
+  return host as unknown as PersistHost;
 }
 
 function msg(id: string): Event {
@@ -105,7 +123,7 @@ describe("sessionPersistEvent write queue", () => {
     await later;
 
     // The failed event is spliced out; the later successful one stays, and the
-    // link head is NOT rewound past it (old pop() would have dropped "good").
+    // link head is NOT rewound past it; popping the head would drop "good".
     const persisted = host.persisted.map((e) => (e as { id?: string }).id);
     expect(persisted).toEqual(["good"]);
     expect(host.lastPersistedLinkId).toBe("good");

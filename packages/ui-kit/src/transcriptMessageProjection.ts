@@ -12,20 +12,11 @@ import {
   skeletonAt,
   writeSkeleton,
 } from "./transcriptRowOps.js";
-import type {
-  MessageSkeleton,
-  SkeletonRowContext,
-  ToolSkeleton,
-  TranscriptProjectionAdapter,
-} from "./transcriptProjectionTypes.js";
+import type { MessageSkeleton, SkeletonRowContext, ToolSkeleton, TranscriptProjectionAdapter } from "./transcriptProjectionTypes.js";
 import { createToolInputStream, feedToolInputStream } from "./toolInputStream.js";
 
 /** Earliest already-projected tool row named by this assistant message. */
-function firstToolIndexForMessage<R, P>(
-  rows: R[],
-  event: Extract<Event, { type: "message" }>,
-  adapter: TranscriptProjectionAdapter<R, P>,
-): number {
+function firstToolIndexForMessage<R, P>(rows: R[], event: Extract<Event, { type: "message" }>, adapter: TranscriptProjectionAdapter<R, P>): number {
   let first = -1;
   for (const use of toolUseBlocks(event.content)) {
     const index = findLastToolIndex(rows, use.id, adapter);
@@ -79,7 +70,7 @@ export function projectMessageDelta<R, P>(
 ): R[] {
   if (event.delta.type === "tool_input_json") return projectToolInputDelta(rows, event, adapter, context);
   if (event.delta.type !== "text" && event.delta.type !== "reasoning") return rows;
-  let next = prepareRows(rows, adapter, context.replay);
+  const next = prepareRows(rows, adapter, context.replay);
   const index = findLastMessageIndex(next, event.messageId, adapter);
   if (index >= 0) {
     const skeleton = skeletonAt(next, index, adapter);
@@ -87,7 +78,10 @@ export function projectMessageDelta<R, P>(
     const current = skeleton.message;
     const message: MessageSkeleton =
       event.delta.type === "reasoning"
-        ? { ...current, reasoning: (current.reasoning ?? "") + event.delta.text }
+        ? {
+            ...current,
+            reasoning: (current.reasoning ?? "") + event.delta.text,
+          }
         : { ...current, text: current.text + event.delta.text };
     return writeSkeleton(next, index, { kind: "message", message }, adapter, context);
   }
@@ -107,9 +101,9 @@ export function projectToolResultIntoRows<R, P>(
     toolCallId: string;
     name: string;
     content: string;
-    isError?: boolean;
-    artifactRef?: string;
-    images?: ImageAttachment[];
+    isError?: boolean | undefined;
+    artifactRef?: string | undefined;
+    images?: ImageAttachment[] | undefined;
   },
   adapter: TranscriptProjectionAdapter<R, P>,
   context: SkeletonRowContext<P, R>,
@@ -147,7 +141,11 @@ export function projectMessage<R, P>(
   event: Extract<Event, { type: "message" }>,
   adapter: TranscriptProjectionAdapter<R, P>,
   context: SkeletonRowContext<P, R>,
-): { rows: R[]; message?: MessageSkeleton; inlineTools: ToolSkeleton[] } {
+): {
+  rows: R[];
+  message?: MessageSkeleton | undefined;
+  inlineTools: ToolSkeleton[];
+} {
   let next = prepareRows(rows, adapter, context.replay);
   const text = event.displayAs ?? contentText(event.content);
   const reasoning = contentReasoning(event.content);
@@ -188,19 +186,15 @@ export function projectMessage<R, P>(
       };
       next = writeSkeleton(next, index, { kind: "message", message: merged }, adapter, context);
       projected = merged;
-    } else if (
-      text !== "" ||
-      reasoning !== "" ||
-      (event.images?.length ?? 0) > 0 ||
-      (event.files?.length ?? 0) > 0
-    ) {
+    } else if (text !== "" || reasoning !== "" || (event.images?.length ?? 0) > 0 || (event.files?.length ?? 0) > 0) {
       // Durable logs persist tool_call while the stream is open and the
       // assistant message only after it ends. Replay therefore sees the
       // tools first; place the message that produced them back in front.
       const insertAt = firstToolIndexForMessage(next, event, adapter);
-      next = insertAt >= 0
-        ? insertSkeleton(next, insertAt, { kind: "message", message: base }, adapter, context)
-        : appendSkeleton(next, { kind: "message", message: base }, adapter, context);
+      next =
+        insertAt >= 0
+          ? insertSkeleton(next, insertAt, { kind: "message", message: base }, adapter, context)
+          : appendSkeleton(next, { kind: "message", message: base }, adapter, context);
       projected = base;
     }
   }

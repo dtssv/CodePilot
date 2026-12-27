@@ -4,7 +4,7 @@
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import type { PlanStep } from "@codepilot/contracts/blocks.js";
-import type { ToolContext, ToolDef, ToolResult } from "@codepilot/toolkernel/types.js";
+import type { ToolContext, ToolDef, ToolResult } from "@codepilot/kernel/types.js";
 
 const stepSchema = z.object({
   id: z.string().optional(),
@@ -28,23 +28,10 @@ const schema = z.preprocess(
   },
   z
     .object({
-      action: z
-        .enum(["update", "done"])
-        .describe(
-          'Required. `"update"` replaces plan steps; `"done"` submits for approval.',
-        ),
-      steps: z
-        .array(stepSchema)
-        .optional()
-        .describe("Replacement plan steps (required for action=update). Titles must be non-empty and unique."),
-      explanation: z
-        .string()
-        .optional()
-        .describe("Optional one-line reason for this plan update — shown to the user when the plan changes shape."),
-      summary: z
-        .string()
-        .optional()
-        .describe("One-paragraph summary when submitting for approval (action=done)."),
+      action: z.enum(["update", "done"]).describe('Required. `"update"` replaces plan steps; `"done"` submits for approval.'),
+      steps: z.array(stepSchema).optional().describe("Replacement plan steps (required for action=update). Titles must be non-empty and unique."),
+      explanation: z.string().optional().describe("Optional one-line reason for this plan update — shown to the user when the plan changes shape."),
+      summary: z.string().optional().describe("One-paragraph summary when submitting for approval (action=done)."),
     })
     .superRefine((v, ctx) => {
       if (v.action === "update" && (!v.steps || v.steps.length === 0)) {
@@ -84,13 +71,10 @@ export type PlanToolWiring = {
   writePlan?: (summary: string | undefined, steps: PlanStep[]) => Promise<string>;
   currentPlan?: () => PlanStep[] | undefined;
   /** Wired by the session — `done` only exits plan mode when this is `"plan"`. */
-  currentMode?: () => "chat" | "plan" | "agent";
+  currentMode?: (() => "chat" | "plan" | "agent") | undefined;
 };
 
-function executePlanUpdate(
-  stepsIn: z.infer<typeof stepSchema>[],
-  explanation?: string,
-): ToolResult {
+function executePlanUpdate(stepsIn: z.infer<typeof stepSchema>[], explanation?: string): ToolResult {
   const steps: PlanStep[] = stepsIn.map((s) => ({
     id: s.id ?? `step_${randomUUID().slice(0, 8)}`,
     title: s.title,
@@ -123,11 +107,7 @@ function executePlanUpdate(
   };
 }
 
-async function executePlanDone(
-  input: { summary?: string },
-  _ctx: ToolContext,
-  wiring: PlanToolWiring,
-): Promise<ToolResult> {
+async function executePlanDone(input: { summary?: string | undefined }, _ctx: ToolContext, wiring: PlanToolWiring): Promise<ToolResult> {
   const mode = wiring.currentMode?.();
   // `done` means "submit design and leave plan mode". In agent/chat it is a
   // common misuse ("task finished") — archive the plan file if possible, but
@@ -185,7 +165,7 @@ export const planTool: PlanTool = {
   exposure: "direct",
   description:
     "Update or submit the structured plan. " +
-    "Example update: `{ \"action\": \"update\", \"steps\": [{ \"title\": \"…\", \"status\": \"in_progress\" }] }`. " +
+    'Example update: `{ "action": "update", "steps": [{ "title": "…", "status": "in_progress" }] }`. ' +
     "`action` is required (`update` | `done`) — never send `steps` alone. " +
     "When the plan changes shape (steps added/dropped/reordered), set `explanation` with the one-line reason. " +
     "`update` replaces the plan with `steps:[{id?, title, status}]` — pending|in_progress|completed; " +
@@ -202,7 +182,8 @@ export const planTool: PlanTool = {
   permissionDomain: { kind: "content" },
   // update rewrites shared plan state and done ends plan mode through the
   // user channel — control mutations that must not overlap peers.
-  concurrencySafe: () => false,
+  mayOverlap: () => false,
+  hasSideEffects: () => true,
   async execute(input, ctx) {
     if (input.action === "update") {
       return executePlanUpdate(input.steps!, input.explanation);

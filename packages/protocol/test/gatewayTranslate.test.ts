@@ -1,12 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { detectDialect, isDialect } from "../src/gateway/dialect.js";
-import {
-  GatewayBadRequest,
-  buildResponseBody,
-  createSerializer,
-  parseRequest,
-  renderFrame,
-} from "../src/gateway/translate.js";
+import { GatewayBadRequest, buildResponseBody, createSerializer, parseRequest, renderFrame } from "../src/gateway/translate.js";
 
 const H = (extra: Record<string, string> = {}) => ({ ...extra });
 
@@ -31,14 +25,15 @@ describe("detectDialect", () => {
   });
 
   it("treats a top-level input without messages as Responses", () => {
-    expect(
-      detectDialect({ body: { model: "m", input: "hello" }, headers: {} }),
-    ).toBe("openai-responses");
+    expect(detectDialect({ body: { model: "m", input: "hello" }, headers: {} })).toBe("openai-responses");
   });
 
   it("treats a top-level system as Anthropic", () => {
     expect(
-      detectDialect({ body: { model: "m", system: "you are", messages: [] }, headers: {} }),
+      detectDialect({
+        body: { model: "m", system: "you are", messages: [] },
+        headers: {},
+      }),
     ).toBe("anthropic");
   });
 
@@ -48,7 +43,10 @@ describe("detectDialect", () => {
         body: {
           model: "m",
           messages: [
-            { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "x", input: {} }] },
+            {
+              role: "assistant",
+              content: [{ type: "tool_use", id: "t1", name: "x", input: {} }],
+            },
           ],
         },
         headers: {},
@@ -73,7 +71,12 @@ describe("detectDialect", () => {
     const chat = {
       model: "m",
       messages: [{ role: "user", content: "hi" }],
-      tools: [{ type: "function", function: { name: "f", parameters: { type: "object" } } }],
+      tools: [
+        {
+          type: "function",
+          function: { name: "f", parameters: { type: "object" } },
+        },
+      ],
     };
     const responses = {
       model: "m",
@@ -97,7 +100,12 @@ describe("detectDialect", () => {
       detectDialect({
         body: {
           model: "m",
-          messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: "x" } }] }],
+          messages: [
+            {
+              role: "user",
+              content: [{ type: "image_url", image_url: { url: "x" } }],
+            },
+          ],
         },
         headers: {},
       }),
@@ -106,7 +114,10 @@ describe("detectDialect", () => {
       detectDialect({
         body: {
           model: "m",
-          messages: [{ role: "system", content: "sys" }, { role: "user", content: "hi" }],
+          messages: [
+            { role: "system", content: "sys" },
+            { role: "user", content: "hi" },
+          ],
         },
         headers: {},
       }),
@@ -115,9 +126,12 @@ describe("detectDialect", () => {
 
   it("falls back to headers, then to Chat", () => {
     const plain = { model: "m", messages: [{ role: "user", content: "hi" }] };
-    expect(detectDialect({ body: plain, headers: H({ "anthropic-version": "2023-06-01" }) })).toBe(
-      "anthropic",
-    );
+    expect(
+      detectDialect({
+        body: plain,
+        headers: H({ "anthropic-version": "2023-06-01" }),
+      }),
+    ).toBe("anthropic");
     expect(detectDialect({ body: plain, headers: H({ "x-api-key": "k" }) })).toBe("anthropic");
     expect(detectDialect({ body: plain, headers: {} })).toBe("openai-chat");
   });
@@ -155,7 +169,10 @@ describe("parseRequest", () => {
     const parsed = parseRequest("anthropic", {
       model: "m",
       messages: [
-        { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] },
+        {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }],
+        },
       ],
     });
     expect(parsed.messages[0]!.content[0]).toEqual({
@@ -172,13 +189,21 @@ describe("parseRequest", () => {
       messages: [
         { role: "system", content: "sys" },
         { role: "user", content: "hi" },
-        { role: "assistant", content: null, tool_calls: [{ id: "c1", function: { name: "f", arguments: '{"a":1}' } }] },
+        {
+          role: "assistant",
+          content: null,
+          tool_calls: [{ id: "c1", function: { name: "f", arguments: '{"a":1}' } }],
+        },
         { role: "tool", tool_call_id: "c1", content: "done" },
       ],
     });
     expect(parsed.system).toBe("sys");
     expect(parsed.messages.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
-    expect(parsed.messages[1]!.content[0]).toMatchObject({ type: "tool_use", id: "c1", name: "f" });
+    expect(parsed.messages[1]!.content[0]).toMatchObject({
+      type: "tool_use",
+      id: "c1",
+      name: "f",
+    });
     expect(parsed.messages[2]!.content[0]).toEqual({
       type: "tool_result",
       toolCallId: "c1",
@@ -192,15 +217,30 @@ describe("parseRequest", () => {
       instructions: "sys",
       input: [
         { role: "user", content: [{ type: "input_text", text: "hi" }] },
-        { type: "function_call", call_id: "c1", name: "f", arguments: '{"a":1}' },
+        {
+          type: "function_call",
+          call_id: "c1",
+          name: "f",
+          arguments: '{"a":1}',
+        },
         { type: "function_call_output", call_id: "c1", output: "done" },
       ],
       max_output_tokens: 32,
     });
     expect(parsed.system).toBe("sys");
-    expect(parsed.messages[0]!.content[0]).toEqual({ type: "text", text: "hi" });
-    expect(parsed.messages[1]!.content[0]).toMatchObject({ type: "tool_use", id: "c1", input: { a: 1 } });
-    expect(parsed.messages[2]!.content[0]).toMatchObject({ type: "tool_result", toolCallId: "c1" });
+    expect(parsed.messages[0]!.content[0]).toEqual({
+      type: "text",
+      text: "hi",
+    });
+    expect(parsed.messages[1]!.content[0]).toMatchObject({
+      type: "tool_use",
+      id: "c1",
+      input: { a: 1 },
+    });
+    expect(parsed.messages[2]!.content[0]).toMatchObject({
+      type: "tool_result",
+      toolCallId: "c1",
+    });
     expect(parsed.maxTokens).toBe(32);
   });
 
@@ -219,11 +259,7 @@ describe("stream serializers", () => {
 
   it("Chat emits bare data frames and a [DONE] terminator", () => {
     const s = createSerializer("openai-chat");
-    const frames = [
-      ...s.start("m"),
-      ...s.push({ kind: "text_delta", messageId: "x", text: "hi" }),
-      ...s.finish("stop", usage),
-    ];
+    const frames = [...s.start("m"), ...s.push({ kind: "text_delta", messageId: "x", text: "hi" }), ...s.finish("stop", usage)];
     for (const f of frames) expect(f.event).toBeUndefined();
     expect(frames.at(-1)!.data).toBe("[DONE]");
     const body = JSON.parse(frames[1]!.data);
@@ -236,11 +272,7 @@ describe("stream serializers", () => {
 
   it("Anthropic emits named frames in order and closes every block", () => {
     const s = createSerializer("anthropic");
-    const frames = [
-      ...s.start("m"),
-      ...s.push({ kind: "text_delta", messageId: "x", text: "hi" }),
-      ...s.finish("end_turn", usage),
-    ];
+    const frames = [...s.start("m"), ...s.push({ kind: "text_delta", messageId: "x", text: "hi" }), ...s.finish("end_turn", usage)];
     expect(frames.map((f) => f.event)).toEqual([
       "message_start",
       "content_block_start",
@@ -258,19 +290,23 @@ describe("stream serializers", () => {
     const s = createSerializer("anthropic");
     const frames = [
       ...s.start("m"),
-      ...s.push({ kind: "tool_call", messageId: "x", toolCall: { id: "t1", name: "f", input: { a: 1 } } }),
+      ...s.push({
+        kind: "tool_call",
+        messageId: "x",
+        toolCall: { id: "t1", name: "f", input: { a: 1 } },
+      }),
     ];
     const start = JSON.parse(frames[1]!.data);
-    expect(start.content_block).toMatchObject({ type: "tool_use", id: "t1", name: "f" });
+    expect(start.content_block).toMatchObject({
+      type: "tool_use",
+      id: "t1",
+      name: "f",
+    });
   });
 
   it("Responses emits response.* events", () => {
     const s = createSerializer("openai-responses");
-    const frames = [
-      ...s.start("m"),
-      ...s.push({ kind: "text_delta", messageId: "x", text: "hi" }),
-      ...s.finish("stop", usage),
-    ];
+    const frames = [...s.start("m"), ...s.push({ kind: "text_delta", messageId: "x", text: "hi" }), ...s.finish("stop", usage)];
     expect(frames[0]!.event).toBe("response.created");
     expect(frames[1]!.event).toBe("response.output_text.delta");
     expect(frames.at(-1)!.event).toBe("response.completed");
@@ -278,9 +314,7 @@ describe("stream serializers", () => {
 
   it("renders frames with an event line only when named", () => {
     expect(renderFrame({ data: "{}" })).toBe("data: {}\n\n");
-    expect(renderFrame({ event: "message_stop", data: "{}" })).toBe(
-      "event: message_stop\ndata: {}\n\n",
-    );
+    expect(renderFrame({ event: "message_stop", data: "{}" })).toBe("event: message_stop\ndata: {}\n\n");
   });
 
   it("Chat emits reasoning_content deltas for thinking_delta", () => {
@@ -316,13 +350,19 @@ describe("stream serializers", () => {
       "message_delta",
       "message_stop",
     ]);
-    expect(JSON.parse(frames[1]!.data)).toMatchObject({ index: 0, content_block: { type: "thinking" } });
+    expect(JSON.parse(frames[1]!.data)).toMatchObject({
+      index: 0,
+      content_block: { type: "thinking" },
+    });
     expect(JSON.parse(frames[2]!.data)).toMatchObject({
       index: 0,
       delta: { type: "thinking_delta", thinking: "ponder" },
     });
     expect(JSON.parse(frames[3]!.data)).toMatchObject({ index: 0 });
-    expect(JSON.parse(frames[4]!.data)).toMatchObject({ index: 1, content_block: { type: "text" } });
+    expect(JSON.parse(frames[4]!.data)).toMatchObject({
+      index: 1,
+      content_block: { type: "text" },
+    });
     expect(JSON.parse(frames[6]!.data)).toMatchObject({ index: 1 });
   });
 
@@ -335,16 +375,33 @@ describe("stream serializers", () => {
       ...s.finish("stop", usage),
     ];
     expect(frames[1]!.event).toBe("response.output_item.added");
-    expect(JSON.parse(frames[1]!.data)).toMatchObject({ output_index: 0, item: { type: "reasoning" } });
+    expect(JSON.parse(frames[1]!.data)).toMatchObject({
+      output_index: 0,
+      item: { type: "reasoning" },
+    });
     expect(frames[2]!.event).toBe("response.reasoning_summary_text.delta");
-    expect(JSON.parse(frames[2]!.data)).toMatchObject({ output_index: 0, delta: "plan" });
+    expect(JSON.parse(frames[2]!.data)).toMatchObject({
+      output_index: 0,
+      delta: "plan",
+    });
     expect(frames[3]!.event).toBe("response.output_text.delta");
-    expect(JSON.parse(frames[3]!.data)).toMatchObject({ output_index: 1, delta: "ok" });
+    expect(JSON.parse(frames[3]!.data)).toMatchObject({
+      output_index: 1,
+      delta: "ok",
+    });
   });
 
   it("preserves thinking in non-streaming response bodies across all dialects", () => {
-    const payload = { model: "m", text: "hi", thinking: "thought", toolCalls: [], finishReason: "stop" };
-    const anth = buildResponseBody("anthropic", payload) as { content: { type: string; thinking?: string }[] };
+    const payload = {
+      model: "m",
+      text: "hi",
+      thinking: "thought",
+      toolCalls: [],
+      finishReason: "stop",
+    };
+    const anth = buildResponseBody("anthropic", payload) as {
+      content: { type: string; thinking?: string }[];
+    };
     expect(anth.content[0]).toEqual({ type: "thinking", thinking: "thought" });
     const chat = buildResponseBody("openai-chat", payload) as {
       choices: { message: { reasoning_content?: string } }[];
@@ -353,7 +410,10 @@ describe("stream serializers", () => {
     const resp = buildResponseBody("openai-responses", payload) as {
       output: { type: string; summary?: { text: string }[] }[];
     };
-    expect(resp.output[0]).toMatchObject({ type: "reasoning", summary: [{ type: "summary_text", text: "thought" }] });
+    expect(resp.output[0]).toMatchObject({
+      type: "reasoning",
+      summary: [{ type: "summary_text", text: "thought" }],
+    });
   });
 
   it("parses inbound reasoning and thinking request parameters", () => {

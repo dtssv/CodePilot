@@ -5,14 +5,7 @@
 // - compatibility matrix: pinned behaviour for old/new client/server pairs
 
 import { describe, expect, it } from "vitest";
-import {
-  FEATURE_KEYS,
-  PROTOCOL_MINOR,
-  PROTOCOL_VERSION,
-  featureSupported,
-  missingFeatures,
-  negotiateProtocolVersion,
-} from "../src/rpc.js";
+import { FEATURE_KEYS, PROTOCOL_MINOR, PROTOCOL_VERSION, featureSupported, missingFeatures, negotiateProtocolVersion } from "../src/rpc.js";
 import { InitializeResultSchema } from "../src/server/wireSchemas.js";
 
 describe("initialize advertisement", () => {
@@ -34,8 +27,19 @@ describe("initialize advertisement", () => {
   it("every advertised feature key is part of the shared vocabulary", () => {
     // Guards the client/server shared vocabulary: a server advertising a key
     // the client helpers do not know would be a silent contract break.
-    const serverFeatures = ["task", "team", "teamIsolation", "backgroundSubagents", "goalLoops",
-      "hooks", "mcp", "inlineCompletion", "terminal", "workspaceWatch", "memoryWrite"];
+    const serverFeatures = [
+      "task",
+      "team",
+      "teamIsolation",
+      "backgroundSubagents",
+      "goalLoops",
+      "hooks",
+      "mcp",
+      "inlineCompletion",
+      "terminal",
+      "workspaceWatch",
+      "memoryWrite",
+    ];
     for (const f of serverFeatures) {
       expect(FEATURE_KEYS).toContain(f);
     }
@@ -52,7 +56,9 @@ describe("client-side capability gating", () => {
   });
 
   it("pre-WS11 server (no features map at all) → everything unsupported", () => {
-    const legacyInit = { capabilities: { tools: ["bash"], providers: [], modes: [] } };
+    const legacyInit = {
+      capabilities: { tools: ["bash"], providers: [], modes: [] },
+    };
     expect(featureSupported(legacyInit, "team")).toBe(false);
     expect(missingFeatures(legacyInit, ["team", "task"])).toEqual(["team", "task"]);
   });
@@ -98,7 +104,9 @@ describe("forward tolerance", () => {
     const parsed = InitializeResultSchema.parse({
       protocolVersion: 1,
       capabilities: {
-        tools: [], providers: [], modes: [],
+        tools: [],
+        providers: [],
+        modes: [],
         futureFieldClientDoesNotKnow: { nested: true },
       },
       serverFutureField: "anything",
@@ -110,7 +118,9 @@ describe("forward tolerance", () => {
   it("unknown feature keys in the map are ignored by gating (not errors)", () => {
     // Newer server advertising a feature this client never heard of: the
     // client simply never gates on it — and known keys still work.
-    const init = { capabilities: { features: { team: true, futureFeature2042: true } } };
+    const init = {
+      capabilities: { features: { team: true, futureFeature2042: true } },
+    };
     expect(featureSupported(init, "team")).toBe(true);
     expect(missingFeatures(init, FEATURE_KEYS).includes("team")).toBe(false);
   });
@@ -120,9 +130,17 @@ describe("compatibility matrix (pinned semantics)", () => {
   // Rows: [client major, server accepts?] — the integer-major scheme rejects
   // any version outside [MIN, MAX]; additive minor never gates.
   const rows: Array<{ client: number; accepted: boolean; note: string }> = [
-    { client: PROTOCOL_VERSION, accepted: true, note: "same-major client always negotiates" },
+    {
+      client: PROTOCOL_VERSION,
+      accepted: true,
+      note: "same-major client always negotiates",
+    },
     { client: 0, accepted: false, note: "pre-1 client is outside the window" },
-    { client: 2, accepted: false, note: "next-major client must wait for a server window" },
+    {
+      client: 2,
+      accepted: false,
+      note: "next-major client must wait for a server window",
+    },
   ];
   for (const row of rows) {
     it(`client v${row.client}: ${row.note}`, () => {
@@ -135,7 +153,11 @@ describe("compatibility matrix (pinned semantics)", () => {
     // features map: the client can enumerate exactly what it cannot use.
     const oldServerInit = {
       protocolVersion: 1,
-      capabilities: { tools: ["bash"], providers: ["openai"], modes: ["agent"] },
+      capabilities: {
+        tools: ["bash"],
+        providers: ["openai"],
+        modes: ["agent"],
+      },
     };
     const missing = missingFeatures(oldServerInit, ["team", "backgroundSubagents"]);
     expect(missing).toEqual(["team", "backgroundSubagents"]);
@@ -149,7 +171,9 @@ describe("compatibility matrix (pinned semantics)", () => {
       protocolVersion: 1,
       protocolMinor: PROTOCOL_MINOR,
       capabilities: {
-        tools: ["bash"], providers: [], modes: [],
+        tools: ["bash"],
+        providers: [],
+        modes: [],
         features: { team: true },
       },
     };
@@ -230,11 +254,14 @@ describe("bidirectional negotiation", () => {
       clientCapabilities: undefined as unknown,
       initialized: false,
     };
-    const result = await handleInitialize(ctx as never, {
-      protocolVersion: PROTOCOL_VERSION,
-      clientInfo: { name: "test", version: "0" },
-      ...params,
-    } as never);
+    const result = await handleInitialize(
+      ctx as never,
+      {
+        protocolVersion: PROTOCOL_VERSION,
+        clientInfo: { name: "test", version: "0" },
+        ...params,
+      } as never,
+    );
     return { result, ctx };
   }
 
@@ -244,9 +271,9 @@ describe("bidirectional negotiation", () => {
   });
 
   it("requiredFeatures the server lacks fails the handshake naming every missing key", async () => {
-    await expect(
-      initWith({ requiredFeatures: ["task", "telepathy", "timeTravel"] }, { task: true }),
-    ).rejects.toThrow(/missing required capabilities: telepathy, timeTravel/);
+    await expect(initWith({ requiredFeatures: ["task", "telepathy", "timeTravel"] }, { task: true })).rejects.toThrow(
+      /missing required capabilities: telepathy, timeTravel/,
+    );
   });
 
   it("absent requiredFeatures imposes no constraint", async () => {
@@ -255,7 +282,9 @@ describe("bidirectional negotiation", () => {
   });
 
   it("clientCapabilities land on the connection context for server-side narrowing", async () => {
-    const { ctx } = await initWith({ clientCapabilities: { interactivePrompts: false } });
+    const { ctx } = await initWith({
+      clientCapabilities: { interactivePrompts: false },
+    });
     expect((ctx as { clientCapabilities: Record<string, boolean> }).clientCapabilities).toEqual({
       interactivePrompts: false,
     });

@@ -35,7 +35,9 @@ describe("bang wire behavior", () => {
   it("`!!` output never reaches the wire", async () => {
     h = await bootHarness([{ text: "first" }, { text: "second" }]);
     await h.prompt("turn one");
-    await h.session.turns.runUserBash("echo ghost-output", { excludeFromContext: true });
+    await h.session.turns.runUserBash("echo ghost-output", {
+      excludeFromContext: true,
+    });
     await h.prompt("turn two");
     const wire = wireText(h.provider.calls[1]!);
     expect(wire).not.toContain("ghost-output");
@@ -46,7 +48,14 @@ describe("bang wire behavior", () => {
     // The model's first reply invokes a slow shell command; the user runs a
     // fast shell command that finishes while the tool is still executing.
     h = await bootHarness([
-      { toolCalls: [{ name: "bash", input: { command: "sleep 1; echo slow-tool-output" } }] },
+      {
+        toolCalls: [
+          {
+            name: "bash",
+            input: { command: "sleep 1; echo slow-tool-output" },
+          },
+        ],
+      },
       { text: "tool done" },
     ]);
     const turnDone = h.prompt("run the slow tool");
@@ -72,7 +81,9 @@ describe("bang wire behavior", () => {
 
   it("deferred output still rides the following turn's wire", async () => {
     h = await bootHarness([
-      { toolCalls: [{ name: "bash", input: { command: "sleep 1; echo slow" } }] },
+      {
+        toolCalls: [{ name: "bash", input: { command: "sleep 1; echo slow" } }],
+      },
       { text: "done" },
       { text: "third" },
     ]);

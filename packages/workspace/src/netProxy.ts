@@ -20,11 +20,11 @@ interface NetProxyPolicy {
    * so the proxy cannot be used as a deputy against internal services. Hosts
    * written as IP literals or `localhost` are taken as explicit local intent
    * regardless — no DNS ambiguity exists in those forms. */
-  allowLocal?: boolean;
+  allowLocal?: boolean | undefined;
   /** Allowed destination ports. Default [80, 443]. */
-  allowPorts?: number[];
+  allowPorts?: number[] | undefined;
   /** Record refused hosts (for surfacing to the model). Default true. */
-  denyLog?: boolean;
+  denyLog?: boolean | undefined;
 }
 
 export interface NetProxyMitm {
@@ -34,7 +34,7 @@ export interface NetProxyMitm {
   rules: CredentialInjection[];
   /** Extra trust roots for upstream verification (e.g. enterprise inspection
    * roots). Default: the system/bundled store. */
-  upstreamCa?: string;
+  upstreamCa?: string | undefined;
 }
 
 /** Compile a host glob ("*.example.com", "example.com") to a matcher. */
@@ -60,7 +60,10 @@ export function parseAuthority(authority: string, defaultPort: number): { host: 
   if (v6) return { host: v6[1]!, port: v6[2] ? Number(v6[2]) : defaultPort };
   const idx = authority.lastIndexOf(":");
   if (idx > 0 && /^\d+$/.test(authority.slice(idx + 1))) {
-    return { host: authority.slice(0, idx), port: Number(authority.slice(idx + 1)) };
+    return {
+      host: authority.slice(0, idx),
+      port: Number(authority.slice(idx + 1)),
+    };
   }
   return { host: authority, port: defaultPort };
 }
@@ -70,11 +73,11 @@ export function parseAuthority(authority: string, defaultPort: number): { host: 
 export interface NetProxyEvent {
   kind: "refusal" | "tunnel" | "secret_failure";
   host: string;
-  port?: number;
-  header?: string;
-  source?: "env" | "command";
-  attempts?: number;
-  failures?: number;
+  port?: number | undefined;
+  header?: string | undefined;
+  source?: "env" | "command" | undefined;
+  attempts?: number | undefined;
+  failures?: number | undefined;
 }
 
 export interface RunningNetProxy {
@@ -85,8 +88,131 @@ export interface RunningNetProxy {
   /** Running secret-resolution counters; absent when no injection rules are
    * configured. Failure rate is failures/attempts. */
   secretStats(): SecretResolverStats | undefined;
+  /** Replace the live allowlist. The listen port stays put so the jail's
+   * proxy rule does not have to be rebuilt mid-session. */
+  setAllow(hosts: readonly string[]): void;
   /** Stop the proxy and release the port. */
   close(): Promise<void>;
+}
+
+/** Plain HTTP forward-proxy request handler (absolute-form URLs). */
+function createProxyHttpHandler(args: {
+  permit: (host: string, port: number) => boolean;
+  refuse: (host: string, port?: number) => void;
+  explicitLocal: (host: string) => boolean;
+  lookup: ReturnType<typeof makeValidatingLookup>;
+}): (req: IncomingMessage, res: ServerResponse) => void {
+  const { permit, refuse, explicitLocal, lookup } = args;
+  return (req, res) => {
+    let target: URL;
+    try {
+      target = new URL(req.url ?? "");
+    } catch {
+      res.writeHead(400).end("bad proxy request");
+      return;
+    }
+    const port = target.port ? Number(target.port) : 80;
+    if (!permit(target.hostname, port)) {
+      refuse(target.hostname, port);
+      res.writeHead(403).end(`host not allowed: ${target.hostname}`);
+      return;
+    }
+    const headers: Record<string, string | string[]> = {
+      ...(req.headers as Record<string, string | string[]>),
+    };
+    stripHopByHop(headers);
+    const upstream = httpRequest(
+      {
+        host: target.hostname,
+        port,
+        lookup: explicitLocal(target.hostname) ? undefined : (lookup as never),
+        method: req.method,
+        path: target.pathname + target.search,
+        headers,
+      },
+      (up) => {
+        const responseHeaders: Record<string, string | string[]> = {
+          ...(up.headers as Record<string, string | string[]>),
+        };
+        stripHopByHop(responseHeaders);
+        res.writeHead(up.statusCode ?? 502, responseHeaders);
+        up.pipe(res);
+      },
+    );
+    upstream.on("error", () => {
+      if (!res.headersSent) res.writeHead(502);
+      res.end();
+    });
+    req.pipe(upstream);
+  };
+}
+
+/** HTTPS (and any TLS) via CONNECT: allow/deny then blind-tunnel bytes, or
+ * broker the connection when MITM credential injection matches the host. */
+function attachProxyConnectHandler(
+  server: Server,
+  args: {
+    mitm: NetProxyMitm | undefined;
+    permit: (host: string, port: number) => boolean;
+    refuse: (host: string, port?: number) => void;
+    emit: (e: NetProxyEvent) => void;
+    explicitLocal: (host: string) => boolean;
+    lookup: ReturnType<typeof makeValidatingLookup>;
+    resolver: ReturnType<typeof createSecretResolver>;
+    tunnels: Set<Socket>;
+  },
+): void {
+  const { mitm, permit, refuse, emit, explicitLocal, lookup, resolver, tunnels } = args;
+  server.on("connect", (req: IncomingMessage, clientSocket: Socket, head: Buffer) => {
+    tunnels.add(clientSocket);
+    clientSocket.on("close", () => tunnels.delete(clientSocket));
+    const { host, port } = parseAuthority(req.url ?? "", 443);
+    if (!permit(host, port)) {
+      refuse(host, port);
+      clientSocket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
+      clientSocket.destroy();
+      return;
+    }
+    const rules = mitm ? matchingInjections(mitm.rules, host) : [];
+    if (mitm && rules.length > 0) {
+      // Brokered host: terminate TLS and relay decrypted traffic with the
+      // configured headers injected. Failure to establish the tunnel closes
+      // the connection outright — never fall back to blind-tunneling, or the
+      // client would face certificate errors it cannot diagnose.
+      emit({ kind: "tunnel", host, port });
+      clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      void startMitmTunnel({
+        clientSocket,
+        head,
+        host,
+        port,
+        ca: mitm.ca,
+        rules,
+        upstreamCa: mitm.upstreamCa,
+        resolver,
+      }).catch(() => clientSocket.destroy());
+      return;
+    }
+    const upstream = netConnect(
+      {
+        port,
+        host,
+        lookup: explicitLocal(host) ? undefined : (lookup as never),
+      },
+      () => {
+        clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        if (head && head.length) upstream.write(head);
+        upstream.pipe(clientSocket);
+        clientSocket.pipe(upstream);
+      },
+    );
+    const kill = () => {
+      upstream.destroy();
+      clientSocket.destroy();
+    };
+    upstream.on("error", kill);
+    clientSocket.on("error", kill);
+  });
 }
 
 /**
@@ -98,10 +224,10 @@ export function startNetProxy(
   mitm?: NetProxyMitm,
   opts?: {
     /** Test seam: replace the system resolver beneath validation. */
-    baseLookup?: typeof dnsLookupCb;
+    baseLookup?: typeof dnsLookupCb | undefined;
     /** Audit seam: control evidence (refusals, brokered tunnels, secret
      * failures). Invoked synchronously; must not throw into the proxy. */
-    onEvent?: (e: NetProxyEvent) => void;
+    onEvent?: ((e: NetProxyEvent) => void) | undefined;
     /** Restrict the listen port to this inclusive span instead of the
      * ephemeral pool. The WFP loopback complement for the Windows sandbox
      * account permanently exempts exactly one span — a proxy bound outside it
@@ -109,7 +235,7 @@ export function startNetProxy(
      * total egress loss rather than an allowlist. When the span is exhausted
      * the start fails rather than binding outside it, because reachable but
      * unenforceable is worse than absent. */
-    portRange?: { low: number; high: number };
+    portRange?: { low: number; high: number } | undefined;
   },
 ): Promise<RunningNetProxy> {
   const emit = (e: NetProxyEvent): void => {
@@ -131,7 +257,7 @@ export function startNetProxy(
       failures: stats.failures,
     });
   });
-  const allowed = hostMatcher(policy.allow ?? []);
+  let allowed = hostMatcher(policy.allow ?? []);
   const ports = new Set(policy.allowPorts && policy.allowPorts.length > 0 ? policy.allowPorts : [80, 443]);
   const denyLog = policy.denyLog ?? true;
   const refusals: string[] = [];
@@ -147,93 +273,18 @@ export function startNetProxy(
   // Hosts written as IP literals or `localhost` carry no DNS ambiguity — the
   // operator sees exactly what is admitted, so the validating lookup is not
   // needed for them; the literal blocklist check below still applies.
-  const explicitLocal = (host: string): boolean =>
-    host.replace(/\.$/, "").toLowerCase() === "localhost" || isLiteralIpHost(host);
+  const explicitLocal = (host: string): boolean => host.replace(/\.$/, "").toLowerCase() === "localhost" || isLiteralIpHost(host);
   const permit = (host: string, port: number): boolean => allowed(host) && ports.has(port);
 
   // Plain HTTP: proxy requests arrive with an absolute-form URL.
-  const onHttp = (req: IncomingMessage, res: ServerResponse) => {
-    let target: URL;
-    try {
-      target = new URL(req.url ?? "");
-    } catch {
-      res.writeHead(400).end("bad proxy request");
-      return;
-    }
-    const port = target.port ? Number(target.port) : 80;
-    if (!permit(target.hostname, port)) {
-      refuse(target.hostname, port);
-      res.writeHead(403).end(`host not allowed: ${target.hostname}`);
-      return;
-    }
-    const headers: Record<string, string | string[]> = { ...(req.headers as Record<string, string | string[]>) };
-    stripHopByHop(headers);
-    const upstream = httpRequest(
-      {
-        host: target.hostname,
-        port,
-        lookup: explicitLocal(target.hostname) ? undefined : (lookup as never),
-        method: req.method,
-        path: target.pathname + target.search,
-        headers,
-      },
-      (up) => {
-        const responseHeaders: Record<string, string | string[]> = { ...(up.headers as Record<string, string | string[]>) };
-        stripHopByHop(responseHeaders);
-        res.writeHead(up.statusCode ?? 502, responseHeaders);
-        up.pipe(res);
-      },
-    );
-    upstream.on("error", () => {
-      if (!res.headersSent) res.writeHead(502);
-      res.end();
-    });
-    req.pipe(upstream);
-  };
+  const onHttp = createProxyHttpHandler({ permit, refuse, explicitLocal, lookup });
 
   const server: Server = createServer(onHttp);
   // Upgraded CONNECT sockets leave node's connection tracking, so neither
   // close() nor closeAllConnections() reaps them — own their lifecycle
   // explicitly or shutdown hangs on live tunnels.
   const tunnels = new Set<Socket>();
-
-  // HTTPS (and any TLS) via CONNECT: allow/deny then blind-tunnel bytes.
-  server.on("connect", (req: IncomingMessage, clientSocket: Socket, head: Buffer) => {
-    tunnels.add(clientSocket);
-    clientSocket.on("close", () => tunnels.delete(clientSocket));
-    const { host, port } = parseAuthority(req.url ?? "", 443);
-    if (!permit(host, port)) {
-      refuse(host, port);
-      clientSocket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
-      clientSocket.destroy();
-      return;
-    }
-    const rules = mitm ? matchingInjections(mitm.rules, host) : [];
-    if (mitm && rules.length > 0) {
-      // Brokered host: terminate TLS and relay decrypted traffic with the
-      // configured headers injected. Failure to establish the tunnel closes
-      // the connection outright — never fall back to blind-tunneling, or the
-      // client would face certificate errors it cannot diagnose.
-      emit({ kind: "tunnel", host, port });
-      clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-      void startMitmTunnel({ clientSocket, head, host, port, ca: mitm.ca, rules, upstreamCa: mitm.upstreamCa, resolver }).catch(() =>
-        clientSocket.destroy(),
-      );
-      return;
-    }
-    const upstream = netConnect({ port, host, lookup: explicitLocal(host) ? undefined : (lookup as never) }, () => {
-      clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-      if (head && head.length) upstream.write(head);
-      upstream.pipe(clientSocket);
-      clientSocket.pipe(upstream);
-    });
-    const kill = () => {
-      upstream.destroy();
-      clientSocket.destroy();
-    };
-    upstream.on("error", kill);
-    clientSocket.on("error", kill);
-  });
+  attachProxyConnectHandler(server, { mitm, permit, refuse, emit, explicitLocal, lookup, resolver, tunnels });
 
   return new Promise((resolve, reject) => {
     const range = opts?.portRange;
@@ -250,10 +301,17 @@ export function startNetProxy(
         get refusals() {
           return refusals;
         },
+        setAllow(hosts) {
+          allowed = hostMatcher([...hosts]);
+        },
         secretStats: () => (mitm && mitm.rules.length > 0 ? resolver.stats() : undefined),
         close: () =>
           new Promise<void>((done) => {
-            (server as unknown as { closeAllConnections?: () => void }).closeAllConnections?.();
+            (
+              server as unknown as {
+                closeAllConnections?: (() => void) | undefined;
+              }
+            ).closeAllConnections?.();
             for (const socket of tunnels) socket.destroy();
             server.close(() => done());
           }),
@@ -275,11 +333,7 @@ export function startNetProxy(
         return;
       }
       settled = true;
-      reject(
-        range && err.code === "EADDRINUSE"
-          ? new Error(`no free loopback port in sandbox proxy span ${range.low}-${range.high}`)
-          : err,
-      );
+      reject(range && err.code === "EADDRINUSE" ? new Error(`no free loopback port in sandbox proxy span ${range.low}-${range.high}`) : err);
     });
     server.once("listening", finish);
     tryListen();

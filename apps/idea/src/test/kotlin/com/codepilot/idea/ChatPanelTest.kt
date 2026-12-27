@@ -1,5 +1,6 @@
 package com.codepilot.idea
 
+import com.google.gson.JsonParser
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -84,6 +85,19 @@ class ChatPanelPermissionDetailTest {
         )
         assertTrue(out.contains("bash"), out)
     }
+
+    @Test
+    fun `permission detail names the requesting plugin`() {
+        val out = ChatPanel.buildPermissionDetail(
+            toolName = "fmt_file",
+            reason = "needs approval",
+            input = "{}",
+            profileSummary = emptyList(),
+            profileWarnings = emptyList(),
+            pluginName = "fmt",
+        )
+        assertTrue(out.contains("fmt"), out)
+    }
 }
 
 class ChatPanelErrorHintTest {
@@ -111,5 +125,99 @@ class ChatPanelErrorHintTest {
         val out = ChatPanel.buildErrorHtml("<b>bad</b>", "<i>hint</i>")
         assertFalse(out.contains("<b>bad</b>"), out)
         assertFalse(out.contains("<i>hint</i>"), out)
+    }
+}
+
+class ChatPanelPermissionConsistencyTest {
+
+    @Test
+    fun `permission detail carries the provenance trigger line`() {
+        val out = ChatPanel.buildPermissionDetail(
+            toolName = "bash",
+            reason = "needs approval",
+            input = "{}",
+            profileSummary = emptyList(),
+            profileWarnings = emptyList(),
+            provenance = PermissionProvenance("ask-rule", "Bash(npm test)", "project"),
+        )
+        assertTrue(out.contains("asked by project-config rule \"Bash(npm test)\" (applies in this project)"), out)
+    }
+
+    @Test
+    fun `policy provenance reads as a requirement`() {
+        val out = ChatPanel.buildPermissionDetail(
+            toolName = "bash",
+            reason = "",
+            input = "{}",
+            profileSummary = emptyList(),
+            profileWarnings = emptyList(),
+            provenance = PermissionProvenance("ask-rule", "Bash(curl *)", "policy"),
+        )
+        assertTrue(out.contains("required by your organization's policy — rule \"Bash(curl *)\""), out)
+    }
+
+    @Test
+    fun `floor provenance explains the protected boundary`() {
+        val out = ChatPanel.buildPermissionDetail(
+            toolName = "write_file",
+            reason = "",
+            input = "{}",
+            profileSummary = emptyList(),
+            profileWarnings = emptyList(),
+            provenance = PermissionProvenance("sensitive-floor", "git-metadata"),
+        )
+        assertTrue(out.contains("asked because the target is inside repository metadata"), out)
+    }
+
+    @Test
+    fun `permission detail carries always proposal consequences and trigger command`() {
+        val out = ChatPanel.buildPermissionDetail(
+            toolName = "bash",
+            reason = "",
+            input = "{}",
+            profileSummary = emptyList(),
+            profileWarnings = emptyList(),
+            alwaysProposal = PermissionAlwaysProposal(
+                rules = listOf("bash(npm test --watch)"),
+                exact = true,
+                triggers = listOf("npm test --watch"),
+                why = "execution-altering flag",
+            ),
+        )
+        assertTrue(out.contains("Triggered by: npm test --watch"), out)
+        assertTrue(out.contains("Always grants: npm test --watch (exact line only)"), out)
+        assertTrue(out.contains("Always this session grants these rules for this session only"), out)
+        assertTrue(out.contains("Always (project) saves them to this project's config"), out)
+        assertTrue(out.contains("Always (global) saves them to the global user config"), out)
+    }
+
+    @Test
+    fun `permission detail marks a sandbox escalation request`() {
+        val out = ChatPanel.buildPermissionDetail(
+            toolName = "bash",
+            reason = "sandbox escalation",
+            input = "{}",
+            profileSummary = emptyList(),
+            profileWarnings = emptyList(),
+            sandboxEscalation = true,
+        )
+        assertTrue(out.contains("Sandbox permission request"), out)
+    }
+
+    @Test
+    fun `parses provenance and always proposal from the permission request wire shape`() {
+        val provenance = ChatPanel.parsePermissionProvenance(
+            JsonParser.parseString("""{"kind":"ask-rule","detail":"Bash(ls)","ruleScope":"session"}"""),
+        )
+        assertEquals(PermissionProvenance("ask-rule", "Bash(ls)", "session"), provenance)
+        val proposal = ChatPanel.parseAlwaysProposal(
+            JsonParser.parseString(
+                """{"rules":["bash(ls)","bash(pwd)"],"exact":false,"triggers":["ls","pwd"],"why":"compound command"}""",
+            ),
+        )
+        assertEquals(listOf("bash(ls)", "bash(pwd)"), proposal?.rules)
+        assertEquals(listOf("ls", "pwd"), proposal?.triggers)
+        assertEquals("compound command", proposal?.why)
+        assertFalse(proposal?.exact ?: true)
     }
 }

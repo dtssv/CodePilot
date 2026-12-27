@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { createSession, getSessionsDir } from "../src/session/session.js";
+import { createSession } from "@codepilot/session/session.js";
 import type { Event } from "../src/types.js";
 
 const tempHome = process.env.HOME ?? tmpdir();
@@ -20,11 +20,7 @@ function fakeModel(): Promise<{ server: Server; url: string }> {
       res.writeHead(200, { "Content-Type": "text/event-stream" });
       const chunk = (delta: object, finish: string | null): string =>
         `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
-      res.end(
-        chunk({ role: "assistant", content: "ok done with this task." }, null) +
-          chunk({}, "stop") +
-          "data: [DONE]\n\n",
-      );
+      res.end(`${chunk({ role: "assistant", content: "ok done with this task." }, null) + chunk({}, "stop")}data: [DONE]\n\n`);
     });
   });
   return new Promise((done) =>
@@ -57,7 +53,13 @@ describe("clearWorkingContext (task boundary)", () => {
       config: {
         sandbox: { mode: "off" },
         providers: {
-          fake: { provider: "openai", baseURL: url, apiKey: "x", model: "fake", models: ["fake"] },
+          fake: {
+            provider: "openai",
+            baseURL: url,
+            apiKey: "x",
+            model: "fake",
+            models: ["fake"],
+          },
         },
       } as never,
     });
@@ -81,27 +83,17 @@ describe("clearWorkingContext (task boundary)", () => {
     const after = session.history.getEvents();
     // Live context no longer contains task A's assistant turn verbatim.
     const hasOldAssistant = after.some(
-      (e) =>
-        e.type === "message" &&
-        e.role === "assistant" &&
-        e.content.some((b) => b.type === "text" && b.text.includes("ok done with this task")),
+      (e) => e.type === "message" && e.role === "assistant" && e.content.some((b) => b.type === "text" && b.text.includes("ok done with this task")),
     );
     expect(hasOldAssistant).toBe(false);
     // A boundary marker is present as the clean-slate anchor.
-    const hasBoundary = after.some(
-      (e) =>
-        e.type === "message" &&
-        e.content.some((b) => b.type === "text" && b.text.includes("[task boundary]")),
-    );
+    const hasBoundary = after.some((e) => e.type === "message" && e.content.some((b) => b.type === "text" && b.text.includes("[task boundary]")));
     expect(hasBoundary).toBe(true);
 
     // Full history is still retained for the UI / resume (not lost).
     const history = session.history.getHistory();
     const keptOld = history.some(
-      (e: Event) =>
-        e.type === "message" &&
-        e.role === "user" &&
-        e.content.some((b) => b.type === "text" && b.text.includes("do task A")),
+      (e: Event) => e.type === "message" && e.role === "user" && e.content.some((b) => b.type === "text" && b.text.includes("do task A")),
     );
     expect(keptOld).toBe(true);
   });

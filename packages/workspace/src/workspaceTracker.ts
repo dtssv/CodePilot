@@ -20,8 +20,8 @@ import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, parse, resolve, sep } from "node:path";
-import { projectStatePath } from "@codepilot/paths/projectState.js";
-import { toPosixPath } from "@codepilot/paths/posixPath.js";
+import { projectStatePath } from "@codepilot/platform/projectState.js";
+import { toPosixPath } from "@codepilot/platform/posixPath.js";
 
 const GIT_TIMEOUT_MS = 20_000;
 const GITLINK_MODE = "160000";
@@ -56,12 +56,17 @@ function cleanGitEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
-function run(args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; input?: string }): Promise<string> {
+function run(args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; input?: string | undefined }): Promise<string> {
   return new Promise((done, fail) => {
     const child = execFile(
       "git",
       args,
-      { cwd: opts.cwd, env: opts.env, timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 },
+      {
+        cwd: opts.cwd,
+        env: opts.env,
+        timeout: GIT_TIMEOUT_MS,
+        maxBuffer: 64 * 1024 * 1024,
+      },
       (err, stdout) => (err ? fail(err) : done(stdout)),
     );
     if (opts.input !== undefined) child.stdin?.end(opts.input);
@@ -73,7 +78,13 @@ function runBytes(args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv })
     execFile(
       "git",
       args,
-      { cwd: opts.cwd, env: opts.env, timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, encoding: "buffer" },
+      {
+        cwd: opts.cwd,
+        env: opts.env,
+        timeout: GIT_TIMEOUT_MS,
+        maxBuffer: 64 * 1024 * 1024,
+        encoding: "buffer",
+      },
       (err, stdout) => (err ? fail(err) : done(stdout as Buffer)),
     );
   });
@@ -149,7 +160,11 @@ export class WorkspaceTracker {
       if (!existsSync(join(gitDir, "HEAD"))) {
         await mkdir(gitDir, { recursive: true });
         await run(["init", "-q"], { cwd: top, env });
-        for (const [k, v] of [["core.autocrlf", "false"], ["gc.auto", "0"], ["core.quotepath", "false"]]) {
+        for (const [k, v] of [
+          ["core.autocrlf", "false"],
+          ["gc.auto", "0"],
+          ["core.quotepath", "false"],
+        ]) {
           await run(["config", k!, v!], { cwd: top, env });
         }
       }
@@ -176,7 +191,12 @@ export class WorkspaceTracker {
     const prefix = `${REF_ROOT}/${this.sid}/`;
     try {
       const have = new Set(
-        (await run(["for-each-ref", "--format=%(refname)", prefix], { cwd: this.top, env: this.env }))
+        (
+          await run(["for-each-ref", "--format=%(refname)", prefix], {
+            cwd: this.top,
+            env: this.env,
+          })
+        )
           .split("\n")
           .filter(Boolean)
           .map((r) => r.slice(prefix.length)),
@@ -186,7 +206,11 @@ export class WorkspaceTracker {
         ...[...have].filter((t) => !want.has(t)).map((t) => `delete ${prefix}${t}`),
       ];
       if (ops.length > 0) {
-        await run(["update-ref", "--stdin"], { cwd: this.top, env: this.env, input: `${ops.join("\n")}\n` });
+        await run(["update-ref", "--stdin"], {
+          cwd: this.top,
+          env: this.env,
+          input: `${ops.join("\n")}\n`,
+        });
       }
     } catch {
       /* unpinned trees just become collectable */
@@ -201,7 +225,10 @@ export class WorkspaceTracker {
   async capture(): Promise<string | null> {
     if (this.disabled) return null;
     try {
-      await run(["add", "-A", "--", this.scope || "."], { cwd: this.top, env: this.env });
+      await run(["add", "-A", "--", this.scope || "."], {
+        cwd: this.top,
+        env: this.env,
+      });
       return (await run(["write-tree"], { cwd: this.top, env: this.env })).trim() || null;
     } catch {
       this.disabled = true;
@@ -234,7 +261,10 @@ export class WorkspaceTracker {
   async readPath(tree: string, cwdRel: string): Promise<Buffer | null> {
     if (this.disabled) return null;
     try {
-      return await runBytes(["show", `${tree}:${this.toTop(cwdRel)}`], { cwd: this.top, env: this.env });
+      return await runBytes(["show", `${tree}:${this.toTop(cwdRel)}`], {
+        cwd: this.top,
+        env: this.env,
+      });
     } catch {
       return null;
     }
@@ -325,11 +355,13 @@ async function maintain(gitDir: string, top: string, env: NodeJS.ProcessEnv): Pr
       }
     }
     for (const sid of stale) {
-      const refs = (await run(["for-each-ref", "--format=%(refname)", `${REF_ROOT}/${sid}/`], { cwd: top, env }))
-        .split("\n")
-        .filter(Boolean);
+      const refs = (await run(["for-each-ref", "--format=%(refname)", `${REF_ROOT}/${sid}/`], { cwd: top, env })).split("\n").filter(Boolean);
       if (refs.length > 0) {
-        await run(["update-ref", "--stdin"], { cwd: top, env, input: refs.map((r) => `delete ${r}\n`).join("") });
+        await run(["update-ref", "--stdin"], {
+          cwd: top,
+          env,
+          input: refs.map((r) => `delete ${r}\n`).join(""),
+        });
       }
     }
     await run(["gc", "--quiet", "--prune=7.days.ago"], { cwd: top, env });

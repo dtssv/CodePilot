@@ -1,33 +1,46 @@
-import {
-  createSession,
-  defaultAgentFactory,
-  type CodepilotConfig,
-  type Event,
-  type StepPolicy,
-} from "@codepilot/core";
+import { createSession, defaultAgentFactory, type CodepilotConfig, type Event, type StepPolicy } from "@codepilot/core";
 import type { EvalTask } from "../plan.js";
 import type { HostRunner, RunnerPartialResult } from "./types.js";
 import { estimateCostUsd, type EvalUsage, type ModelPricing, type TranscriptEvent } from "../types.js";
 
-/**
- * Host runner backed by an in-process `Session` from `@codepilot/core`.
- */
-export class SessionHostRunner implements HostRunner {
-  readonly kind = "session";
+type EvalSession = Awaited<ReturnType<typeof createSession>>;
 
+/**
+ * A run whose last request failed at the provider says nothing about the
+ * agent. An oversized prompt does: keeping it within the limits is the agent's
+ * job.
+ */
+function providerFailure(events: readonly Event[]): string | null {
+  const last = events.flatMap((e) => (e.type === "request" ? [e] : [])).at(-1);
+  if (!last || last.ok) return null;
+  if (last.failureKind === "context_overflow" || last.failureKind === "payload_too_large") return null;
+  const error = events.flatMap((e) => (e.type === "error" ? [e] : [])).at(-1);
+  return error?.message ?? `provider request failed (${last.failureKind ?? "unknown"})`;
+}
+
+/** Plays a task's prompts, in order, through one in-process session. */
+export class SessionHostRunner implements HostRunner {
   constructor(
-    private readonly createSessionFn: (workspaceDir: string, task: EvalTask) => Promise<{
-      runPrompt: (prompt: string, cwd: string) => Promise<RunnerPartialResult>;
-      dispose: () => Promise<void>;
-    }>,
+    readonly kind: string,
+    private readonly open: (workspaceDir: string, task: EvalTask) => Promise<EvalSession>,
+    private readonly pricing?: ModelPricing,
   ) {}
 
   async run(task: EvalTask, workspaceDir: string): Promise<RunnerPartialResult> {
-    const session = await this.createSessionFn(workspaceDir, task);
+    const session = await this.open(workspaceDir, task);
     try {
-      return await session.runPrompt(task.prompt, workspaceDir);
+      const started = Date.now();
+      for (const prompt of task.prompts) await session.turns.prompt(prompt);
+      const durationMs = Date.now() - started;
+      const events = session.history.getEvents();
+      const failure = providerFailure(events);
+      if (failure) throw new Error(failure);
+      return {
+        transcript: mapSessionEvents(events),
+        usage: { ...usageFromEvents(events, this.pricing), durationMs },
+      };
     } finally {
-      await session.dispose();
+      await session.lifecycle.dispose();
     }
   }
 }
@@ -109,10 +122,18 @@ export function mapSessionEvents(events: readonly Event[]): TranscriptEvent[] {
         .map((b) => (b.type === "text" ? b.text : ""))
         .filter(Boolean)
         .join("\n");
-      if (text) out.push({ role: e.role === "assistant" ? "assistant" : "user", content: text });
+      if (text)
+        out.push({
+          role: e.role === "assistant" ? "assistant" : "user",
+          content: text,
+        });
       for (const b of e.content) {
         if (b.type === "tool_use") {
-          out.push({ role: "tool", toolName: b.name, content: JSON.stringify(b.input ?? {}) });
+          out.push({
+            role: "tool",
+            toolName: b.name,
+            content: JSON.stringify(b.input ?? {}),
+          });
         }
       }
     } else if (e.type === "tool_result") {
@@ -123,7 +144,7 @@ export function mapSessionEvents(events: readonly Event[]): TranscriptEvent[] {
         ...(e.isError ? { error: e.content } : {}),
       });
     } else if (e.type === "compaction") {
-      out.push({ role: "system", content: `compaction: ${e.summary}` });
+      out.push({ role: "system", content: e.summary, compaction: true });
     } else if (e.type === "error") {
       out.push({ role: "system", error: e.message });
     }
@@ -141,41 +162,36 @@ export function createLiveSessionHostRunner(opts: LiveSessionRunnerOptions = {})
   const apiKey = opts.apiKey ?? process.env.LLM_API_KEY;
   const baseURL = opts.baseURL ?? process.env.LLM_BASE_URL;
 
-  return new SessionHostRunner(async (workspaceDir, task) => {
-    const config: CodepilotConfig = {
-      ...opts.config,
-      provider: provider as CodepilotConfig["provider"],
-      ...(model ? { model } : {}),
-      ...(apiKey ? { apiKey } : {}),
-      ...(baseURL ? { baseURL } : {}),
-      permissionMode: task.category === "permission-deny" ? "ask" : "yolo",
-      permissions:
-        task.category === "permission-deny"
-          ? { deny: ["bash(rm *)", "bash(sudo *)"] }
-          : opts.config?.permissions,
-    };
-    const session = await createSession({
-      cwd: workspaceDir,
-      config,
-      model,
-      ...(opts.policies
-        ? { agentFactory: (factoryOpts: Parameters<typeof defaultAgentFactory>[0]) => defaultAgentFactory({ ...factoryOpts, policies: opts.policies }) }
-        : {}),
-    });
-    return {
-      async runPrompt(prompt: string) {
-        const started = Date.now();
-        await session.turns.prompt(prompt);
-        const events = session.history.getEvents();
-        const transcript = mapSessionEvents(events);
-        return {
-          transcript,
-          usage: { ...usageFromEvents(events, opts.pricing), durationMs: Date.now() - started },
-        };
-      },
-      async dispose() {
-        await session.lifecycle.dispose();
-      },
-    };
-  });
+  return new SessionHostRunner(
+    "session",
+    (workspaceDir, task) => {
+      const config: CodepilotConfig = {
+        permissionMode: "yolo",
+        ...opts.config,
+        ...task.config,
+        ...(provider ? { provider: provider as NonNullable<CodepilotConfig["provider"]> } : {}),
+        ...(model ? { model } : {}),
+        ...(apiKey ? { apiKey } : {}),
+        ...(baseURL ? { baseURL } : {}),
+      };
+      return createSession({
+        cwd: workspaceDir,
+        config,
+        ...(model ? { model } : {}),
+        ...(opts.policies
+          ? (() => {
+              const policies = opts.policies;
+              return {
+                agentFactory: (factoryOpts: Parameters<typeof defaultAgentFactory>[0]) =>
+                  defaultAgentFactory({
+                    ...factoryOpts,
+                    ...(policies ? { policies } : {}),
+                  }),
+              };
+            })()
+          : {}),
+      });
+    },
+    opts.pricing,
+  );
 }

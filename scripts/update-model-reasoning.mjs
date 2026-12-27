@@ -19,8 +19,9 @@
  */
 import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const ROOT = new URL("..", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const AUTHORITY = join(ROOT, "catalog", "model-reasoning.json");
 const SEED = join(ROOT, "packages", "core", "catalog", "model-reasoning.json");
 const TS = join(ROOT, "packages", "providers", "src", "modelReasoning.ts");

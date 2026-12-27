@@ -4,15 +4,7 @@ import { parseBlocks } from "../src/ui/Markdown.js";
 
 describe("Markdown fenced-code parsing", () => {
   it("renders a normal closed fence and the markdown that follows it", () => {
-    const md = [
-      "```bash",
-      "echo hi",
-      "```",
-      "## After",
-      "| a | b |",
-      "| --- | --- |",
-      "| 1 | 2 |",
-    ].join("\n");
+    const md = ["```bash", "echo hi", "```", "## After", "| a | b |", "| --- | --- |", "| 1 | 2 |"].join("\n");
     const kinds = parseBlocks(md).map((b) => b.kind);
     expect(kinds).toContain("code");
     expect(kinds).toContain("heading");
@@ -20,20 +12,10 @@ describe("Markdown fenced-code parsing", () => {
   });
 
   it("does not swallow following content when the body contains a ```lang line", () => {
-    // The real bug: a code block whose body has an info-bearing fence line
-    // must still close at the first BARE closer, so the heading + table after
-    // it render as markdown instead of being absorbed into one code block.
-    const md = [
-      "```bash",
-      "echo hi",
-      "```python",
-      "print(1)",
-      "```",
-      "## After",
-      "| a | b |",
-      "| --- | --- |",
-      "| 1 | 2 |",
-    ].join("\n");
+    // A code block whose body has an info-bearing fence line must still close
+    // at the first bare closer, so the heading and table after it render as
+    // markdown instead of being absorbed into one code block.
+    const md = ["```bash", "echo hi", "```python", "print(1)", "```", "## After", "| a | b |", "| --- | --- |", "| 1 | 2 |"].join("\n");
     const blocks = parseBlocks(md);
     const kinds = blocks.map((b) => b.kind);
     expect(kinds).toContain("heading");

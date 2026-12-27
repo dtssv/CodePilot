@@ -13,7 +13,7 @@ export {
   serveInfoWsUrl,
   shouldReplaceDaemonByBuildTime,
   type ServeInfo,
-} from "./serve-info.js";
+} from "./serveInfo.js";
 export { buildInfoPayload } from "./buildInfo.js";
 export {
   discoverOrSpawnDaemon,

@@ -3,10 +3,8 @@ import type { MarketplaceEntry } from "./types.js";
 
 /** Signed-catalog loader port. Catalog fetching/verification is owned by the
  * host composition layer; the marketplace declares only what it needs. */
-let catalogLoader: (<T>(kind: string, opts?: { force?: boolean }) => Promise<{ data: T }>) | undefined;
-export function registerPluginCatalogLoader(
-  fn: <T>(kind: string, opts?: { force?: boolean }) => Promise<{ data: T }>,
-): void {
+let catalogLoader: (<T>(kind: string, opts?: { force?: boolean | undefined }) => Promise<{ data: T }>) | undefined;
+export function registerPluginCatalogLoader(fn: <T>(kind: string, opts?: { force?: boolean | undefined }) => Promise<{ data: T }>): void {
   catalogLoader = fn as typeof catalogLoader;
 }
 
@@ -18,7 +16,10 @@ export function registerPluginCatalogLoader(
  */
 export async function fetchMarketplaceIndex(url: string): Promise<MarketplaceEntry[]> {
   const res = await fetch(url, {
-    headers: { Accept: "application/json", "User-Agent": "CodePilot-plugins/1" },
+    headers: {
+      Accept: "application/json",
+      "User-Agent": "CodePilot-plugins/1",
+    },
     signal: AbortSignal.timeout(12_000),
   });
   if (!res.ok) {
@@ -35,7 +36,7 @@ export async function fetchMarketplaceIndex(url: string): Promise<MarketplaceEnt
 function coercePluginIndex(data: unknown): MarketplaceEntry[] {
   const rows = Array.isArray(data)
     ? data
-    : Array.isArray((data as { plugins?: unknown })?.plugins)
+    : Array.isArray((data as { plugins?: unknown | undefined })?.plugins)
       ? (data as { plugins: unknown[] }).plugins
       : null;
   if (!rows) throw new Error("marketplace index is not an array or { plugins: [] }");
@@ -60,10 +61,10 @@ function coercePluginIndex(data: unknown): MarketplaceEntry[] {
  * offline seed (degrades to the shipped list on failure). Pass
  * `{ force: true }` to refresh today.
  */
-export async function listPluginMarket(opts?: { force?: boolean }): Promise<MarketplaceEntry[]> {
+export async function listPluginMarket(opts?: { force?: boolean | undefined }): Promise<MarketplaceEntry[]> {
   try {
     if (!catalogLoader) throw new Error("catalog loader not wired");
-    const { data } = await catalogLoader<{ plugins?: unknown }>("plugins", opts);
+    const { data } = await catalogLoader<{ plugins?: unknown | undefined }>("plugins", opts);
     const entries = coercePluginIndex(data);
     // A compiled binary has no catalog/ directory: when neither cache nor
     // remote produced entries, the inlined seed is the marketplace of last
@@ -79,17 +80,10 @@ export async function listPluginMarket(opts?: { force?: boolean }): Promise<Mark
  * Search the marketplace index for entries matching a query. Matches
  * against name, description, and tags (case-insensitive substring).
  */
-export function searchMarketplace(
-  index: MarketplaceEntry[],
-  query: string
-): MarketplaceEntry[] {
+export function searchMarketplace(index: MarketplaceEntry[], query: string): MarketplaceEntry[] {
   const q = query.toLowerCase();
   return index.filter((e) => {
-    return (
-      e.name.toLowerCase().includes(q) ||
-      e.description.toLowerCase().includes(q) ||
-      (e.tags ?? []).some((t) => t.toLowerCase().includes(q))
-    );
+    return e.name.toLowerCase().includes(q) || e.description.toLowerCase().includes(q) || (e.tags ?? []).some((t) => t.toLowerCase().includes(q));
   });
 }
 

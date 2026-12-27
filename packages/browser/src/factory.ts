@@ -1,6 +1,6 @@
 import type { BrowserConfig } from "@codepilot/contracts/browser.js";
-import { createDesktopBackend, type DesktopBackendChannel } from "./backend-desktop.js";
-import { createPlaywrightBackend, resolveBrowserExecutable } from "./backend-playwright.js";
+import { createDesktopBackend, type DesktopBackendChannel } from "./backendDesktop.js";
+import { createPlaywrightBackend, resolveBrowserExecutable } from "./backendPlaywright.js";
 import { BrowserError } from "./errors.js";
 import type { BrowserBackend } from "./types.js";
 
@@ -17,15 +17,15 @@ export interface DefaultBackendFactoryOptions {
  * controlled Chromium otherwise. The factory is lazy — nothing launches until
  * the first browser operation — and a missing browser binary fails with
  * guidance, never an implicit download. */
-export function createDefaultBackendFactory(
-  config: BrowserConfig,
-  options?: DefaultBackendFactoryOptions,
-): () => Promise<BrowserBackend> {
+export function createDefaultBackendFactory(config: BrowserConfig, options?: DefaultBackendFactoryOptions): () => Promise<BrowserBackend> {
   return async () => {
     const preference = config.backend ?? "auto";
     const channel = options?.desktopChannel?.();
     if ((preference === "auto" || preference === "desktop") && channel) {
-      return createDesktopBackend({ channel });
+      return createDesktopBackend({
+        channel,
+        allowLocal: config.allowLocal === true,
+      });
     }
     if (preference === "desktop") {
       throw new BrowserError(
@@ -34,7 +34,9 @@ export function createDefaultBackendFactory(
           "Open the browser panel in the desktop app, or use backend 'auto'/'playwright'.",
       );
     }
-    const executablePath = resolveBrowserExecutable({ executablePath: config.executablePath });
+    const executablePath = resolveBrowserExecutable({
+      executablePath: config.executablePath,
+    });
     if (!executablePath) {
       throw new BrowserError(
         "unsupported",
@@ -47,6 +49,7 @@ export function createDefaultBackendFactory(
       executablePath,
       headless: config.headless ?? true,
       extensions: config.extensions,
+      allowLocal: config.allowLocal === true,
     });
   };
 }
