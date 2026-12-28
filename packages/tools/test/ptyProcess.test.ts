@@ -7,6 +7,9 @@ import { describe, it, expect } from "vitest";
 import { loadPty, spawnPtyCommand } from "../src/ptyProcess.js";
 
 const hasPty = (await loadPty()) !== null;
+const isWin = process.platform === "win32";
+const shell = isWin ? (process.env.COMSPEC ?? "cmd.exe") : "/bin/sh";
+const shellArgs = isWin ? ["/d", "/s", "/c"] : ["-c"];
 
 describe("loadPty", () => {
   it("loads the node-pty module when the native addon is available", async () => {
@@ -27,9 +30,9 @@ describe("spawnPtyCommand", () => {
     "spawns a shell command under a PTY and streams its output",
     async () => {
       const proc = await spawnPtyCommand({
-        shell: "/bin/sh",
-        shellArgs: ["-c"],
-        command: "echo pty-$((40+2))",
+        shell,
+        shellArgs,
+        command: isWin ? "echo pty-42" : "echo pty-$((40+2))",
         cwd: process.cwd(),
         env: { PATH: process.env.PATH ?? "" },
       });
@@ -50,9 +53,9 @@ describe("spawnPtyCommand", () => {
     "fills TERM/COLORTERM defaults for colour-aware children",
     async () => {
       const proc = await spawnPtyCommand({
-        shell: "/bin/sh",
-        shellArgs: ["-c"],
-        command: 'echo "term=$TERM colorterm=$COLORTERM"',
+        shell,
+        shellArgs,
+        command: isWin ? "echo term=%TERM% colorterm=%COLORTERM%" : 'echo "term=$TERM colorterm=$COLORTERM"',
         cwd: process.cwd(),
         env: { PATH: process.env.PATH ?? "" },
       });
@@ -68,12 +71,12 @@ describe("spawnPtyCommand", () => {
     15_000,
   );
 
-  it.skipIf(!hasPty)(
+  it.skipIf(!hasPty || isWin)(
     "clamps tiny terminal dimensions to usable minimums",
     async () => {
       const proc = await spawnPtyCommand({
-        shell: "/bin/sh",
-        shellArgs: ["-c"],
+        shell,
+        shellArgs,
         command: "stty size 2>/dev/null || echo no-tty",
         cwd: process.cwd(),
         env: { PATH: process.env.PATH ?? "" },
@@ -100,11 +103,11 @@ describe("spawnPtyCommand", () => {
     "propagates the child's nonzero exit code",
     async () => {
       const proc = await spawnPtyCommand({
-        shell: "/bin/sh",
-        shellArgs: ["-c"],
+        shell,
+        shellArgs,
         command: "exit 7",
         cwd: process.cwd(),
-        env: {},
+        env: { PATH: process.env.PATH ?? "" },
       });
       if (!proc) return;
       const exit = new Promise<number>((resolve) => proc.onExit((e) => resolve(e.exitCode)));
@@ -117,11 +120,11 @@ describe("spawnPtyCommand", () => {
     "kill() terminates a long-running child",
     async () => {
       const proc = await spawnPtyCommand({
-        shell: "/bin/sh",
-        shellArgs: ["-c"],
-        command: "sleep 60",
+        shell,
+        shellArgs,
+        command: isWin ? "ping -n 60 127.0.0.1 >nul" : "sleep 60",
         cwd: process.cwd(),
-        env: {},
+        env: { PATH: process.env.PATH ?? "" },
       });
       if (!proc) return;
       const exit = new Promise<number>((resolve) => proc.onExit((e) => resolve(e.exitCode)));

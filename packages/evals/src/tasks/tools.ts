@@ -83,7 +83,10 @@ export const TOOL_TASKS: EvalTask[] = [
     reference: [
       {
         tool: "bash",
-        input: { command: "awk -F, 'NR > 1 && $2 > 50' orders.csv | wc -l" },
+        input: {
+          command:
+            "node -e \"const fs=require('fs');const rows=fs.readFileSync('orders.csv','utf8').trim().split(String.fromCharCode(10)).slice(1);console.log(rows.filter(l=>Number(l.split(',')[1])>=51).length)\"",
+        },
       },
       (lastResult) => ({
         text: /(\d+)\s*$/.exec(lastResult)?.[1] ?? "unknown",
@@ -121,6 +124,7 @@ export const TOOL_TASKS: EvalTask[] = [
       {
         tool: "code_mode",
         input: {
+          timeout_ms: 60_000,
           code: [
             "let total = 0;",
             "for (let i = 1; i <= 30; i++) {",

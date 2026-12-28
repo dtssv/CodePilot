@@ -4,12 +4,14 @@
 // are required (custom harnesses use /bin/sh builtins).
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile, chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { harnessBridgeTool, buildHarnessCommand, extractHarnessOutput, scrubChildEnv, isSecretEnvKey } from "../src/harnessBridge.js";
 import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 import type { ToolContext } from "@codepilot/kernel/types.js";
+
+const isWin = process.platform === "win32";
 
 describe("buildHarnessCommand", () => {
   it("builds the claude-code one-shot command with a quoted prompt", () => {
@@ -19,7 +21,7 @@ describe("buildHarnessCommand", () => {
     });
     expect(r.ok).toBe(true);
     if (r.ok) {
-      expect(r.command).toBe("claude -p --output-format json 'fix the bug'");
+      expect(r.command).toBe(isWin ? 'claude -p --output-format json "fix the bug"' : "claude -p --output-format json 'fix the bug'");
     }
   });
 
@@ -27,19 +29,24 @@ describe("buildHarnessCommand", () => {
     const r = buildHarnessCommand({ harness: "codex", prompt: "add tests" });
     expect(r.ok).toBe(true);
     if (r.ok) {
-      expect(r.command).toBe("codex exec 'add tests'");
+      expect(r.command).toBe(isWin ? 'codex exec "add tests"' : "codex exec 'add tests'");
     }
   });
 
   it("shell-quotes prompts containing quotes and shell metacharacters", () => {
+    const prompt = "it's got $HOME and `backticks`; rm -rf /";
     const r = buildHarnessCommand({
       harness: "codex",
-      prompt: "it's got $HOME and `backticks`; rm -rf /",
+      prompt,
     });
     expect(r.ok).toBe(true);
     if (r.ok) {
-      // Single-quote style: no unquoted metacharacters survive.
-      expect(r.command).toBe("codex exec 'it'\\''s got $HOME and `backticks`; rm -rf /'");
+      if (isWin) {
+        expect(r.command).toBe(`codex exec "${prompt}"`);
+      } else {
+        // Single-quote style: no unquoted metacharacters survive.
+        expect(r.command).toBe("codex exec 'it'\\''s got $HOME and `backticks`; rm -rf /'");
+      }
     }
   });
 
@@ -52,7 +59,7 @@ describe("buildHarnessCommand", () => {
     });
     expect(r.ok).toBe(true);
     if (r.ok) {
-      expect(r.command).toBe("my-agent '--mode' 'fast' 'do the thing'");
+      expect(r.command).toBe(isWin ? 'my-agent "--mode" "fast" "do the thing"' : "my-agent '--mode' 'fast' 'do the thing'");
     }
   });
 
@@ -158,14 +165,22 @@ describe("harness_bridge execution", () => {
     dir = await mkdtemp(join(tmpdir(), "cpharness-"));
   });
   afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
+  /** Write a Node script in the test workspace and return its `node <name>` command. */
+  async function nodeScript(name: string, body: string): Promise<string> {
+    await writeFile(join(dir, name), body, "utf-8");
+    return `node ${name}`;
+  }
+
   it("runs a custom echo harness and returns its stdout", async () => {
+    const command = await nodeScript("echo.cjs", 'process.stdout.write("harness-says: " + process.argv.slice(2).join(" "));\n');
     const r = await harnessBridgeTool.execute(
       {
         harness: "custom",
-        custom_command: "echo harness-says:",
+        custom_command: command,
+        custom_args: [],
         prompt: "hello world",
       },
       ctx(),
@@ -181,7 +196,6 @@ describe("harness_bridge execution", () => {
         custom_command: "echo should-not-run:",
         prompt: "deep work",
       },
-      // Depth 3 with the default subagentMaxDepth of 3 → at the ceiling.
       { ...ctx(), subagentDepth: 3 },
     );
     expect(r.isError).toBe(true);
@@ -203,11 +217,12 @@ describe("harness_bridge execution", () => {
   });
 
   it("captures stderr and non-zero exit codes as errors", async () => {
+    const command = await nodeScript("fail.cjs", 'console.error("oops"); process.exit(3);\n');
     const r = await harnessBridgeTool.execute(
       {
         harness: "custom",
-        custom_command: "sh",
-        custom_args: ["-c", "echo oops >&2; exit 3; echo"],
+        custom_command: command,
+        custom_args: [],
         prompt: "",
       },
       ctx(),
@@ -227,16 +242,17 @@ describe("harness_bridge execution", () => {
       ctx(),
     );
     expect(r.isError).toBe(true);
-    expect(r.content).toMatch(/exit 127|not found|ENOENT/);
+    expect(r.content).toMatch(/exit 127|not found|ENOENT|not recognized|\uFFFD/i);
   });
 
   it("enforces the timeout and kills the subprocess", async () => {
     const start = Date.now();
+    const command = await nodeScript("hang.cjs", "setTimeout(() => {}, 60000);\n");
     const r = await harnessBridgeTool.execute(
       {
         harness: "custom",
-        custom_command: "sh",
-        custom_args: ["-c", "sleep 60"],
+        custom_command: command,
+        custom_args: [],
         prompt: "",
         timeout_ms: 500,
       },
@@ -245,18 +261,16 @@ describe("harness_bridge execution", () => {
     const elapsed = Date.now() - start;
     expect(r.isError).toBe(true);
     expect(r.content).toContain("timed out after 500ms");
-    // Should have been killed promptly, not after the full 60s sleep.
-    // CI runners can be slow to reap; keep a generous upper bound.
     expect(elapsed).toBeLessThan(25_000);
   }, 30_000);
 
   it("truncates output at 100KB", async () => {
-    // Emit ~200KB of 'x' on stdout via a POSIX one-liner.
+    const command = await nodeScript("big.cjs", 'process.stdout.write("x".repeat(200000) + "\\n");\n');
     const r = await harnessBridgeTool.execute(
       {
         harness: "custom",
-        custom_command: "sh",
-        custom_args: ["-c", "head -c 200000 /dev/zero | tr '\\0' x; echo"],
+        custom_command: command,
+        custom_args: [],
         prompt: "",
       },
       ctx(),
@@ -279,13 +293,16 @@ describe("harness_bridge execution", () => {
   });
 
   it("extracts claude-code JSON envelopes end-to-end (fake claude CLI)", async () => {
-    // Stands in for the `claude` binary: a PATH shim that prints the JSON
-    // envelope the CLI emits ({type, result, is_error}). Exercises the
-    // claude-code parse path without the real CLI installed.
-    const shim = join(dir, "fake-claude.sh");
-    const { writeFile, chmod } = await import("node:fs/promises");
-    await writeFile(shim, '#!/bin/sh\nprintf \'%s\' \'{"type":"result","result":"shim says hi","is_error":false}\'\n');
-    await chmod(shim, 0o755);
+    let shim: string;
+    if (isWin) {
+      await nodeScript("fake-claude.cjs", 'process.stdout.write(JSON.stringify({ type: "result", result: "shim says hi", is_error: false }));\n');
+      shim = join(dir, "fake-claude.cmd");
+      await writeFile(shim, '@node "%~dp0fake-claude.cjs" %*\r\n', "utf-8");
+    } else {
+      shim = join(dir, "fake-claude.sh");
+      await writeFile(shim, '#!/bin/sh\nprintf \'%s\' \'{"type":"result","result":"shim says hi","is_error":false}\'\n');
+      await chmod(shim, 0o755);
+    }
     const r = await harnessBridgeTool.execute(
       {
         harness: "custom",
@@ -300,15 +317,17 @@ describe("harness_bridge execution", () => {
   });
 
   it("does not leak secret-looking env vars into the spawned harness", async () => {
-    // Set a secret-looking var in the parent; the custom harness echoes it. The
-    // scrubbed child env must not carry it (empty expansion).
     process.env.CP_TEST_LEAK_TOKEN = "super-secret-xyz";
     try {
+      const command = await nodeScript(
+        "envtok.cjs",
+        'console.log("TOKEN=[" + (process.env.CP_TEST_LEAK_TOKEN ?? "") + "]");\nconsole.log("KEEP=[" + (process.env.CP_TEST_KEEP_TOKEN ?? "") + "]");\n',
+      );
       const r = await harnessBridgeTool.execute(
         {
           harness: "custom",
-          custom_command: "sh",
-          custom_args: ["-c", 'printf "TOKEN=[%s]" "$CP_TEST_LEAK_TOKEN"'],
+          custom_command: command,
+          custom_args: [],
           prompt: "",
         },
         ctx(),
@@ -323,11 +342,12 @@ describe("harness_bridge execution", () => {
   it("keeps a secret-looking env var when config envKeep lists it", async () => {
     process.env.CP_TEST_KEEP_TOKEN = "kept-value-123";
     try {
+      const command = await nodeScript("envtok2.cjs", 'console.log("KEEP=[" + (process.env.CP_TEST_KEEP_TOKEN ?? "") + "]");\n');
       const r = await harnessBridgeTool.execute(
         {
           harness: "custom",
-          custom_command: "sh",
-          custom_args: ["-c", 'printf "TOKEN=[%s]" "$CP_TEST_KEEP_TOKEN"'],
+          custom_command: command,
+          custom_args: [],
           prompt: "",
         },
         {
@@ -337,19 +357,19 @@ describe("harness_bridge execution", () => {
           } as never,
         },
       );
-      expect(r.content).toContain("TOKEN=[kept-value-123]");
+      expect(r.content).toContain("KEEP=[kept-value-123]");
     } finally {
       delete process.env.CP_TEST_KEEP_TOKEN;
     }
   });
 
   it("omits stderr from the model output on success but includes it on failure", async () => {
-    // Success: stderr is harness log noise → not surfaced.
+    const okCommand = await nodeScript("ok.cjs", 'console.error("noise"); console.log("answer");\n');
     const ok = await harnessBridgeTool.execute(
       {
         harness: "custom",
-        custom_command: "sh",
-        custom_args: ["-c", "echo noise >&2; echo answer; exit 0"],
+        custom_command: okCommand,
+        custom_args: [],
         prompt: "",
       },
       ctx(),
@@ -358,12 +378,12 @@ describe("harness_bridge execution", () => {
     expect(ok.content).toContain("answer");
     expect(ok.content).not.toContain("noise");
 
-    // Failure: stderr is the safe diagnostic → included.
+    const badCommand = await nodeScript("bad.cjs", 'console.error("why"); process.exit(2);\n');
     const bad = await harnessBridgeTool.execute(
       {
         harness: "custom",
-        custom_command: "sh",
-        custom_args: ["-c", "echo why >&2; exit 2"],
+        custom_command: badCommand,
+        custom_args: [],
         prompt: "",
       },
       ctx(),

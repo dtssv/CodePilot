@@ -113,16 +113,18 @@ describe("startPluginWatcher", () => {
     const events: string[][] = [];
     const h = watch({
       roots: [root],
-      debounceMs: 100,
+      // Generous quiet window so slow CI filesystem-event delivery still lands
+      // inside one debounce period.
+      debounceMs: 250,
       onChange: (names) => events.push(names),
     });
     await h.ready;
     for (let i = 0; i < 5; i++) {
       writeFileSync(join(pluginDir, "runtime.mjs"), `export default { n: ${i} }\n`, "utf-8");
-      await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, 10));
     }
     await waitFor(() => events.length > 0);
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 500));
     expect(events.length).toBe(1);
   });
 

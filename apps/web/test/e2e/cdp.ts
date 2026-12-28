@@ -8,7 +8,7 @@
  * Chrome binary can be overridden with CP_CHROME (for CI on Linux).
  */
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -138,9 +138,15 @@ export async function launchChromePage(url: string): Promise<ChromePage> {
   );
 
   const cleanup = async (): Promise<void> => {
-    proc.kill("SIGKILL");
+    if (process.platform === "win32" && proc.pid) {
+      // Chrome's helper/renderer children keep the profile directory locked on
+      // Windows; kill the whole tree, not just the browser process.
+      spawnSync("taskkill", ["/pid", String(proc.pid), "/T", "/F"], { stdio: "ignore" });
+    } else {
+      proc.kill("SIGKILL");
+    }
     await new Promise((r) => setTimeout(r, 300));
-    rmSync(profile, { recursive: true, force: true });
+    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   };
 
   // Wait for the CDP HTTP endpoint, then create the page target.

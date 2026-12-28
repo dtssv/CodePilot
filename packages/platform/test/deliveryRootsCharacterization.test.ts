@@ -4,6 +4,7 @@
 // genuine roots must never be silently dropped.
 import { rmSync } from "node:fs";
 import { afterEach, describe, expect, test } from "vitest";
+import { resolve } from "node:path";
 import { isLikelySpuriousWritablePath, filterSpuriousWritablePaths, rootFromPathToken, normalizeRoot } from "../src/deliveryRoots.js";
 import { pathsFromPatchHeaders } from "../src/patchPaths.js";
 
@@ -67,9 +68,10 @@ describe("delivery roots — spurious vs genuine classification", () => {
 
 describe("rootFromPathToken / normalizeRoot — canonicalization", () => {
   test("trailing-slash and extension-less tokens resolve to themselves; file tokens to their dirname", () => {
-    expect(rootFromPathToken("/work/proj/", "/x")).toBe("/work/proj");
-    expect(rootFromPathToken("/work/proj/dir", "/x")).toBe("/work/proj/dir");
-    expect(rootFromPathToken("/work/proj/file.txt", "/x")).toBe("/work/proj");
+    const dir = resolve("/work/proj");
+    expect(rootFromPathToken("/work/proj/", "/x")).toBe(dir);
+    expect(rootFromPathToken("/work/proj/dir", "/x")).toBe(resolve(dir, "dir"));
+    expect(rootFromPathToken("/work/proj/file.txt", "/x")).toBe(dir);
   });
 
   test("urls and empty tokens yield null — never a writable root", () => {
@@ -78,12 +80,13 @@ describe("rootFromPathToken / normalizeRoot — canonicalization", () => {
   });
 
   test("relative tokens resolve against cwd; trailing punctuation is stripped", () => {
-    expect(rootFromPathToken("out/results.txt", "/work/proj")).toBe("/work/proj/out");
-    expect(rootFromPathToken("/work/proj/file.txt.", "/x")).toBe("/work/proj");
+    const cwd = resolve("/work/proj");
+    expect(rootFromPathToken("out/results.txt", cwd)).toBe(resolve(cwd, "out"));
+    expect(rootFromPathToken("/work/proj/file.txt.", "/x")).toBe(cwd);
   });
 
   test("normalizeRoot strips trailing separators but preserves the filesystem root", () => {
-    expect(normalizeRoot("/work/proj/")).toBe("/work/proj");
-    expect(normalizeRoot("/")).toBe("/");
+    expect(normalizeRoot(`${resolve("/work/proj")}/`)).toBe(resolve("/work/proj"));
+    expect(normalizeRoot("/")).toBe(resolve("/"));
   });
 });

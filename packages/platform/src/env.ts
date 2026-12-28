@@ -4,7 +4,7 @@
 
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, normalize, resolve } from "node:path";
 import { promisify } from "node:util";
 import { hostname, release, userInfo } from "node:os";
 
@@ -150,8 +150,9 @@ async function probeGitStatus(cwd: string): Promise<GitStatus | undefined> {
         timeout: 2000,
       }).catch(() => undefined),
     ]);
-    const root = toplevelR?.stdout.trim();
-    if (!root) return { inRepo: false };
+    const rawRoot = toplevelR?.stdout.trim();
+    if (!rawRoot) return { inRepo: false };
+    const root = process.platform === "win32" ? normalize(rawRoot) : rawRoot;
     const branch = branchR?.stdout.trim() || "HEAD";
     const logLines = (logR?.stdout ?? "").split("\n");
     const lastCommit = logLines[0]?.trim() || undefined;

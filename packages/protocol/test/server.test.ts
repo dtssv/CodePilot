@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { deflateSync } from "node:zlib";
 import { PermissionRequestParamsSchema } from "../src/server/wireTypes.js";
+import { removeTempTree } from "./tempTree.js";
 
 // --- Mock @codepilot/core per the headless API ---------------------------------
 type Listener = (e: unknown) => void;
@@ -2562,7 +2563,7 @@ describe("server / protocol handlers", () => {
       staged: true,
     })) as { diff: string };
     expect(staged.diff).toContain("+after");
-    rmSync(root, { recursive: true, force: true });
+    removeTempTree(root);
   });
 
   it("workspace/watch pushes debounced change notifications and is torn down", async () => {

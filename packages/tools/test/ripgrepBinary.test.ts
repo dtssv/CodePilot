@@ -64,7 +64,15 @@ describe("ripgrep binary resolution", () => {
     writeFileSync(join(dir, "b.ts"), "const other = 2;\n");
     let systemRg: string | undefined;
     try {
-      systemRg = execFileSync("which", ["rg"], { encoding: "utf-8" }).trim();
+      if (process.platform === "win32") {
+        const where = execFileSync("where.exe", ["rg"], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] });
+        systemRg = where
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .find((p) => p.length > 0 && existsSync(p));
+      } else {
+        systemRg = execFileSync("which", ["rg"], { encoding: "utf-8" }).trim();
+      }
     } catch {
       systemRg = undefined;
     }

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { discoverPlugins, mergePluginConfig, loadPluginRuntimes } from "@codepilot/plugins/plugins.js";
 import { RuntimeRegistry } from "@codepilot/agentloop/runtime.js";
 import { ALWAYS_TRUSTING_GATE } from "@codepilot/plugins/pluginsTrust.js";
+import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
 
 let base: string;
 let projPlugins: string;
@@ -46,7 +47,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(base, { recursive: true, force: true }));
 
-describe("loadPluginRuntimes", () => {
+describe.skipIf(!isolatedWorkerSandboxAvailable)("loadPluginRuntimes", () => {
   it("loads and registers a factory from a plugin module", async () => {
     writePlugin(
       projPlugins,

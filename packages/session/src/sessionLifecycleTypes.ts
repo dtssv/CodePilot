@@ -66,6 +66,8 @@ export interface LifecycleHostPart2 {
   pluginState: import("./pluginState.js").PluginState;
   artifacts: ArtifactStore;
   sandboxResolution: ResolvedSandbox;
+  /** Per-turn undo state; teardown waits for tracker background maintenance. */
+  undoState: { tracker(): import("@codepilot/workspace/workspaceTracker.js").WorkspaceTracker | null | undefined };
 }
 
 export interface LifecycleHostPart3 {

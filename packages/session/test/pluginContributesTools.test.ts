@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { discoverPlugins, loadPluginRuntimes } from "@codepilot/plugins/plugins.js";
 import { RuntimeRegistry } from "@codepilot/agentloop/runtime.js";
 import { ALWAYS_TRUSTING_GATE } from "@codepilot/plugins/pluginsTrust.js";
+import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
 
 let base: string;
 let projPlugins: string;
@@ -74,7 +75,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(base, { recursive: true, force: true }));
 
-describe("contributes.tools declarative channel", () => {
+describe.skipIf(!isolatedWorkerSandboxAvailable)("contributes.tools declarative channel", () => {
   it("registers tool defs exported by declared modules (in-process path)", async () => {
     writePlugin(
       projPlugins,

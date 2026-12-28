@@ -7,13 +7,14 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { IsolatedPluginRuntime } from "../src/isolatedRuntime.js";
+import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
 
 const cleanups: Array<() => void> = [];
 afterAll(() => {
   for (const c of cleanups) c();
 });
 
-describe("isolated stream bridge", () => {
+describe.skipIf(!isolatedWorkerSandboxAvailable)("isolated stream bridge", () => {
   it("worker-produced events arrive incrementally, ordered, complete", async () => {
     const dir = mkdtempSync(join(tmpdir(), "cp-isostream-"));
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }));

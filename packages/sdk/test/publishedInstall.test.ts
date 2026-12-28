@@ -2,17 +2,57 @@
 // must work without the monorepo on NODE_PATH.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
+/** Remove a temp tree, clearing read-only git object files on Windows first. */
+function removeTempTree(path: string): void {
+  try {
+    rmSync(path, { recursive: true, force: true });
+    return;
+  } catch {
+    /* fall through */
+  }
+  const clear = (p: string): void => {
+    let st: ReturnType<typeof lstatSync> | undefined;
+    try {
+      st = lstatSync(p);
+    } catch {
+      return;
+    }
+    if (st.isDirectory()) {
+      try {
+        chmodSync(p, 0o700);
+      } catch {
+        /* ignore */
+      }
+      let entries: string[] = [];
+      try {
+        entries = readdirSync(p);
+      } catch {
+        /* ignore */
+      }
+      for (const e of entries) clear(join(p, e));
+    } else {
+      try {
+        chmodSync(p, 0o600);
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+  clear(path);
+  rmSync(path, { recursive: true, force: true });
+}
+
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const dirs: string[] = [];
 
 afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs.splice(0)) removeTempTree(d);
 });
 
 function packSdk(): string {
@@ -37,11 +77,21 @@ describe("published SDK empty-project install", () => {
     const project = mkdtempSync(join(tmpdir(), "cp-sdk-empty-"));
     dirs.push(project);
     writeFileSync(join(project, "package.json"), JSON.stringify({ name: "sdk-consumer", private: true, type: "module" }));
-    const install = spawnSync("npm", ["install", tarball, "--ignore-scripts"], {
-      cwd: project,
-      encoding: "utf8",
-    });
-    expect(install.status, install.stderr || install.stdout).toBe(0);
+    // Windows exposes npm only as a .cmd shim, which spawn cannot execute
+    // without a shell; invoke npm's JS entry point through node instead.
+    const npmCli = join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
+    const install =
+      process.platform === "win32" && existsSync(npmCli)
+        ? spawnSync(process.execPath, [npmCli, "install", tarball, "--ignore-scripts"], {
+            cwd: project,
+            encoding: "utf8",
+          })
+        : spawnSync("npm", ["install", tarball, "--ignore-scripts"], {
+            cwd: project,
+            encoding: "utf8",
+            shell: process.platform === "win32",
+          });
+    expect(install.status, install.stderr || install.stdout || (install.error ? String(install.error) : "")).toBe(0);
     expect(existsSync(join(project, "node_modules", "@codepilot", "sdk", "dist", "index.js"))).toBe(true);
 
     const home = mkdtempSync(join(tmpdir(), "cp-sdk-home-"));
@@ -180,5 +230,5 @@ console.log("ok");
     expect(run.status, run.stderr || run.stdout).toBe(0);
     expect(run.stdout).toContain("ok");
     expect(readFileSync(join(work, "approved.txt"), "utf8")).toBe("yes");
-  }, 180_000);
+  }, 300_000);
 });

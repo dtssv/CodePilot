@@ -1,9 +1,10 @@
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
-import { existsSync, mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createWorktree, mergeWorktree, removeWorktree, snapshotWorktreeChanges } from "@codepilot/platform/worktree.js";
+import { removeTempTree } from "./tempTree.js";
 
 function initRepo(dir: string): void {
   const env = {
@@ -22,6 +23,7 @@ function initRepo(dir: string): void {
   git(["init", "-q", "-b", "main"]);
   git(["config", "user.name", "test"]);
   git(["config", "user.email", "test@test"]);
+  git(["config", "core.autocrlf", "false"]);
   writeFileSync(join(dir, "README.md"), "# test\n");
   git(["add", "README.md"]);
   git(["commit", "-q", "-m", "init"]);
@@ -38,7 +40,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(tmp, { recursive: true, force: true });
+  removeTempTree(tmp);
 });
 
 describe("mergeWorktree", () => {

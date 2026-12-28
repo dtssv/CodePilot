@@ -6,6 +6,7 @@
 // own permissionMode) gives the sub-agent a fresh engine.
 
 import { describe, expect, it } from "vitest";
+import { resolve } from "node:path";
 import { resolveSubagentPermissions, resolveWorktreeRoots } from "../src/subagent/subagent.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
@@ -83,8 +84,8 @@ describe("resolveSubagentPermissions", () => {
 // sandbox blocks its writes once the worktree isn't under the OS tmpdir and
 // (b) its own edits read as out-of-delivery-root friction.
 describe("resolveWorktreeRoots", () => {
-  const parentCwd = "/repo/project";
-  const worktree = "/elsewhere/cp-worktree-xyz/project";
+  const parentCwd = resolve("/repo/project");
+  const worktree = resolve("/elsewhere/cp-worktree-xyz/project");
 
   it("adds the worktree as a writable root without widening the parent policy", () => {
     const base = resolveSandbox({ mode: "workspace-write" }, parentCwd);
@@ -125,7 +126,7 @@ describe("resolveWorktreeRoots", () => {
     // covered by defaultTempWritableRoots, so the explicit root is what makes
     // a worker's writes to its own checkout land.
     const base = resolveSandbox({ mode: "workspace-write" }, parentCwd);
-    const nonTemp = "/var/lib/agent-worktrees/wt-1/project";
+    const nonTemp = resolve("/var/lib/agent-worktrees/wt-1/project");
     const { sandbox } = resolveWorktreeRoots({
       worktreePath: nonTemp,
       baseSandbox: base,

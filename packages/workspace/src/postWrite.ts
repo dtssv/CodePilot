@@ -5,7 +5,7 @@
 // server failure never fails the edit; it only shapes the note appended to
 // the tool result.
 
-import { execFile } from "node:child_process";
+import { exec, execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { dirname, extname, relative } from "node:path";
@@ -51,6 +51,11 @@ const MAX_ERRORS_PER_FILE = 20;
 
 const errorKey = (d: Diagnostic): string => `${d.source ?? ""}|${d.code ?? ""}|${d.message}`;
 
+function quoteWindowsCommandArg(arg: string): string {
+  if (arg.length > 0 && !/[\s"&|<>^()%!]/u.test(arg)) return arg;
+  return `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/g, "$1$1")}"`;
+}
+
 function runFormatter(entry: FormatterEntry, file: string, ctx: PostWriteContext): Promise<string | null> {
   const argv = entry.command.map((a) => a.split("$FILE").join(file));
   let bin = argv[0]!;
@@ -63,27 +68,31 @@ function runFormatter(entry: FormatterEntry, file: string, ctx: PostWriteContext
     }
   }
   return new Promise((resolveRun) => {
-    execFile(
-      bin,
-      args,
-      {
-        cwd: ctx.cwd,
-        env: { ...process.env, PATH: lspPath(ctx.cwd), ...entry.environment },
-        timeout: FORMATTER_TIMEOUT_MS,
-        maxBuffer: 1024 * 1024,
-        windowsHide: true,
-        shell: process.platform === "win32",
-        ...(ctx.signal ? { signal: ctx.signal } : {}),
-      },
-      (err, _stdout, stderr) => {
-        if (!err) return resolveRun(null);
-        const detail =
-          String(stderr || err.message)
-            .trim()
-            .split("\n")[0] ?? "";
-        resolveRun(detail.slice(0, 200) || "failed");
-      },
-    );
+    const opts = {
+      cwd: ctx.cwd,
+      env: { ...process.env, PATH: lspPath(ctx.cwd), ...entry.environment },
+      timeout: FORMATTER_TIMEOUT_MS,
+      maxBuffer: 1024 * 1024,
+      windowsHide: true,
+      ...(ctx.signal ? { signal: ctx.signal } : {}),
+    };
+    const onDone = (err: Error | null, _stdout: string, stderr: string) => {
+      if (!err) return resolveRun(null);
+      const detail =
+        String(stderr || err.message)
+          .trim()
+          .split(/\r?\n/)[0] ?? "";
+      resolveRun(detail.slice(0, 200) || "failed");
+    };
+    if (process.platform === "win32") {
+      // cmd.exe needs a single properly quoted command line: passing an argv
+      // array through a shell mangles quoted arguments (e.g. a Node path with
+      // spaces) and breaks `.cmd` formatter shims.
+      const line = [bin, ...args].map(quoteWindowsCommandArg).join(" ");
+      exec(line, opts, onDone);
+    } else {
+      execFile(bin, args, opts, onDone);
+    }
   });
 }
 

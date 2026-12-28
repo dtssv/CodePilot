@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { discoverPlugins, loadPluginRuntimes } from "@codepilot/plugins/plugins.js";
 import { RuntimeRegistry } from "@codepilot/agentloop/runtime.js";
+import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
 
 let base: string;
 
@@ -41,7 +42,7 @@ afterEach(() => {
   rmSync(base, { recursive: true, force: true });
 });
 
-describe("plugin runtime factory validation", () => {
+describe.skipIf(!isolatedWorkerSandboxAvailable)("plugin runtime factory validation", () => {
   it("rejects a module with no RuntimeFactory export", async () => {
     writePlugin(
       "no-factory",

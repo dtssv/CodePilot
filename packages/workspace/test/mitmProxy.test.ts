@@ -254,7 +254,16 @@ describe("credential-injecting MITM proxy", () => {
     const counterFile = join(workDir, "cmd-count");
     writeFileSync(counterFile, "0");
     // Each invocation bumps the counter; caching must keep it at 1 across requests.
-    const command = `n=$(cat ${counterFile}); echo $((n+1)) > ${counterFile}; echo cmd-secret`;
+    const counterScript = join(workDir, "bump-counter.mjs");
+    writeFileSync(
+      counterScript,
+      `import { readFileSync, writeFileSync } from "node:fs";\n` +
+        `const file = ${JSON.stringify(counterFile)};\n` +
+        `writeFileSync(file, String(Number(readFileSync(file, "utf8")) + 1));\n` +
+        `console.log("cmd-secret");\n`,
+    );
+    const quote = (p: string) => (/\s/.test(p) ? `"${p}"` : p);
+    const command = `${quote(process.execPath)} ${quote(counterScript)}`;
     const cmdProxy = await startNetProxy(
       { allow: ["localhost"], allowPorts: [upstreamPort], denyLog: false },
       {

@@ -66,9 +66,10 @@ export function runCommandHook(
     // cmd.exe) or, worse, executes the bare command with no confinement at all.
     const shell = wrappedShell ?? (process.platform === "win32" ? (process.env.COMSPEC ?? "cmd.exe") : "/bin/sh");
     const args = wrappedShell !== undefined ? (wrappedShellArgs ?? []) : process.platform === "win32" ? ["/d", "/s", "/c"] : ["-c"];
+    const useCmdShell = wrappedShell === undefined && process.platform === "win32" && /(?:^|[\\/])cmd(?:\.exe)?$/i.test(shell);
     let child: import("node:child_process").ChildProcessWithoutNullStreams;
     try {
-      child = spawn(shell, [...args, effectiveCommand], {
+      const spawnOptions = {
         cwd,
         detached: process.platform !== "win32",
         // Hooks run user-authored shell with the session's full network reach;
@@ -79,8 +80,9 @@ export function runCommandHook(
           excludeSecrets: true,
           passthrough: envPassthrough,
         }),
-        stdio: ["pipe", "pipe", "pipe"],
-      });
+        stdio: ["pipe", "pipe", "pipe"] as ["pipe", "pipe", "pipe"],
+      };
+      child = useCmdShell ? spawn(effectiveCommand, { ...spawnOptions, shell }) : spawn(shell, [...args, effectiveCommand], spawnOptions);
     } catch (err) {
       resolve({
         code: 1,

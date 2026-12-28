@@ -5,7 +5,7 @@ let report: OfflineEvalReport;
 
 beforeAll(async () => {
   report = await runOfflineEvaluations();
-}, 240_000);
+}, 600_000);
 
 describe("offline deterministic evaluation report", () => {
   it("skill/path-trigger corpus reaches full precision/recall through real Session file operations", () => {

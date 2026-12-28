@@ -7,10 +7,11 @@
 import { getUserConfigPath } from "@codepilot/platform/configPaths.js";
 import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { removeTempTree } from "./tempTree.js";
 
 import { adoptDetachedSubagents } from "../src/detachedAdopt.js";
 import { spawnDetachedSubagent } from "../src/detachedSpawn.js";
@@ -54,7 +55,7 @@ function _writeSpecFixture(stateDir: string, sessionId: string, parentSessionId:
 
 function stateRoot(): string {
   const dir = mkdtempSync(join(tmpdir(), "cp-adopt-"));
-  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  cleanups.push(() => removeTempTree(dir));
   return dir;
 }
 
@@ -231,7 +232,7 @@ describe("adoptDetachedSubagents", () => {
 
       // A second live daemon owns this child: overwrite the claim with a live
       // foreign pid (a real sleeper stands in for the other daemon).
-      const foreignDaemon = spawn("sleep", ["30"], { stdio: "ignore" });
+      const foreignDaemon = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
       cleanups.push(() => {
         try {
           foreignDaemon.kill();

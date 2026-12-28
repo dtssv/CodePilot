@@ -15,6 +15,7 @@ import type { SubagentRunResult, SubagentRunSpec } from "@codepilot/subagent/tas
 import { parseNameStatusZ } from "../src/teamMerge.js";
 import { runTeam } from "@codepilot/subagent/teams.js";
 import { afterEach, describe, expect, it } from "vitest";
+import { removeTempTree } from "./tempTree.js";
 
 function initRepo(): string {
   const repo = mkdtempSync(join(tmpdir(), "team-iso-"));
@@ -32,6 +33,7 @@ function initRepo(): string {
   git(["init", "-q", "-b", "main"]);
   git(["config", "user.name", "test"]);
   git(["config", "user.email", "test@test"]);
+  git(["config", "core.autocrlf", "false"]);
   writeFileSync(join(repo, "shared.txt"), "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\n", "utf8");
   git(["add", "-A"]);
   git(["commit", "-q", "-m", "init"]);
@@ -72,7 +74,7 @@ function writingRunner(
 describe("team per-member isolation (WS9 acceptance)", () => {
   let repo = "";
   afterEach(() => {
-    if (repo) rmSync(repo, { recursive: true, force: true });
+    if (repo) removeTempTree(repo);
     repo = "";
   });
 

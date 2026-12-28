@@ -39,7 +39,7 @@ describe("oauth credential persistence mechanics (via the kimi veneer)", () => {
     const s = setup();
     s.save({ access: "a", refresh: "r", expiresAt: 1 });
     const mode = statSync(join(home, "kimi-oauth.json")).mode & 0o777;
-    expect(mode).toBe(0o600);
+    if (process.platform !== "win32") expect(mode).toBe(0o600);
     expect(readFileSync(join(home, "kimi-oauth.json"), "utf-8")).not.toContain('"access"');
   });
 

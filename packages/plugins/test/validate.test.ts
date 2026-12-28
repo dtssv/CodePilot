@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { formatValidationReport, validatePlugin, validatePluginLoad } from "../src/validate.js";
+import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
 import { parsePluginManifest } from "../src/manifestSchema.js";
 
 let dir = "";
@@ -240,7 +241,7 @@ describe("validatePlugin", () => {
   });
 });
 
-describe("validatePluginLoad", () => {
+describe.skipIf(!isolatedWorkerSandboxAvailable)("validatePluginLoad", () => {
   function manifestWithRuntime(): Record<string, unknown> {
     return baseManifest({
       runtime: { module: "./runtime.mjs", name: "probe" },

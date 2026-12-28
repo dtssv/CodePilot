@@ -5,10 +5,11 @@ import { describe, expect, it } from "vitest";
 import { join } from "node:path";
 
 import { IsolatedPluginRuntime } from "../src/isolatedRuntime.js";
+import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
 
 const EXAMPLE = join(__dirname, "../../../plugins/runtime-example/runtime.mjs");
 
-describe("isolated plugin runtime", () => {
+describe.skipIf(!isolatedWorkerSandboxAvailable)("isolated plugin runtime", () => {
   it("runs the reference runtime out-of-process with delegation intact", async () => {
     const hostCalls: string[] = [];
     const events: unknown[] = [];

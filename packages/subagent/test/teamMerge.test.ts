@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
+import { removeTempTree } from "./tempTree.js";
 
 import { createWorktree, removeWorktree, snapshotWorktreeChanges } from "@codepilot/platform/worktree.js";
 import { mergeMemberWorktrees } from "../src/teamMerge.js";
@@ -21,7 +22,7 @@ describe("mergeMemberWorktrees", () => {
 
   afterEach(async () => {
     for (const fn of cleanup.splice(0)) await fn().catch(() => undefined);
-    if (repo) rmSync(repo, { recursive: true, force: true });
+    if (repo) removeTempTree(repo);
     repo = "";
   });
 
@@ -31,6 +32,7 @@ describe("mergeMemberWorktrees", () => {
     git(["init", "-q", "-b", "main"], repo);
     git(["config", "user.email", "t@t"], repo);
     git(["config", "user.name", "t"], repo);
+    git(["config", "core.autocrlf", "false"], repo);
     writeFileSync(join(repo, "shared.txt"), "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\n", "utf8");
     writeFileSync(join(repo, "base-only.txt"), "untouched\n", "utf8");
     git(["add", "-A"], repo);

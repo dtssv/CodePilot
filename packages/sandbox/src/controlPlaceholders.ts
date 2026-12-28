@@ -43,7 +43,12 @@ export function ensureControlPlaceholders(paths: readonly string[]): void {
     if (kind === "dir") {
       mkdirSync(path);
     } else {
-      writeFileSync(path, FILE_PLACEHOLDER, { flag: "wx", mode: 0o444 });
+      // mode 0o444 maps to the Windows READ_ONLY attribute, which blocks the
+      // later unlink cleanup (and edits by the user); apply it on POSIX only.
+      writeFileSync(path, FILE_PLACEHOLDER, {
+        flag: "wx",
+        ...(process.platform === "win32" ? {} : { mode: 0o444 }),
+      });
     }
     const st = lstatSync(path);
     created.set(path, { kind, ino: st.ino, size: st.size });

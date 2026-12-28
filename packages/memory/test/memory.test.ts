@@ -30,7 +30,7 @@ describe("memory", () => {
     const sink = new FileMemorySink(dir, { autoMemory: false });
     const target = await sink.write("project", "Title", "Body content");
     expect(target).toBe(projectMemoryPath(dir));
-    expect(target.includes(".codepilot/projects/")).toBe(true);
+    expect(target).toContain(join(".codepilot", "projects"));
     expect(target.endsWith("MEMORY.md")).toBe(true);
     const text = readFileSync(target, "utf-8");
     expect(text).toContain("Title");

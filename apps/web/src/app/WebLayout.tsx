@@ -77,7 +77,7 @@ export function WebLayout({
     );
   }
 
-  const canPickWorkspace = !surface.remote && cp.client.canPickWorkspace();
+  const canPickWorkspace = !surface.remote && (!!window.codepilotDesktop || cp.client.canPickWorkspace());
 
   const paletteCommands = buildPaletteCommands({
     state,

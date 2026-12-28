@@ -13,6 +13,7 @@ import { loadPluginRuntimes } from "@codepilot/plugins/runtime.js";
 import { RuntimeRegistry } from "@codepilot/agentloop/runtime.js";
 import { ALWAYS_TRUSTING_GATE } from "@codepilot/plugins/pluginsTrust.js";
 import { PluginUiHost, type PluginUiLifecycleEvent } from "@codepilot/plugins/uiHost.js";
+import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
 
 const cleanups: Array<() => void> = [];
 afterAll(() => {
@@ -140,7 +141,7 @@ async function waitFor(cond: () => boolean, ms: number, label: string): Promise<
   }
 }
 
-describe("isolated plugin UI transport", () => {
+describe.skipIf(!isolatedWorkerSandboxAvailable)("isolated plugin UI transport", () => {
   it("frames cross IPC validated, and interaction events round-trip into worker code", async () => {
     const { dir, manifest } = plantUiPlugin(["runtime", "tools", "ui"]);
     const plugins = new Map([["uiplug", fakePlugin(dir, manifest)]]);

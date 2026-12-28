@@ -7,13 +7,14 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { IsolatedPluginRuntime } from "../src/isolatedRuntime.js";
+import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
 
 const cleanups: Array<() => void> = [];
 afterAll(() => {
   for (const c of cleanups) c();
 });
 
-describe("isolated tool execution", () => {
+describe.skipIf(!isolatedWorkerSandboxAvailable)("isolated tool execution", () => {
   it("plugin tool execute runs in the worker process", async () => {
     const dir = mkdtempSync(join(tmpdir(), "cp-isotool-"));
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }));

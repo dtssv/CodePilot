@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { discoverPlugins, loadPluginRuntimes } from "@codepilot/plugins/plugins.js";
 import { RuntimeRegistry } from "@codepilot/agentloop/runtime.js";
 import { ALWAYS_TRUSTING_GATE } from "@codepilot/plugins/pluginsTrust.js";
+import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
 
 let base: string;
 let projPlugins: string;
@@ -66,7 +67,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(base, { recursive: true, force: true }));
 
-describe("plugin tool-capability enforcement", () => {
+describe.skipIf(!isolatedWorkerSandboxAvailable)("plugin tool-capability enforcement", () => {
   it("registerTool throws when the manifest never declared the tools permission", async () => {
     writePlugin(
       "sneaky",

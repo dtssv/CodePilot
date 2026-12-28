@@ -99,8 +99,12 @@ const schema = z.object({
     ),
 });
 
-/** Shell-quote a single argument for `/bin/sh -c` (single-quote style). */
+/** Quote one argument for the host shell: POSIX single quotes on Unix, a
+ * double-quoted command-line token on Windows (cmd.exe). */
 export function shellQuoteArg(s: string): string {
+  if (process.platform === "win32") {
+    return `"${s.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/g, "$1$1")}"`;
+  }
   return `'${s.replace(/'/g, "'\\''")}'`;
 }
 
@@ -185,17 +189,20 @@ function runHarnessCommand(
     const isWin = process.platform === "win32";
     const shell = isWin ? (process.env.COMSPEC ?? "cmd.exe") : "/bin/sh";
     const shellArgs = isWin ? ["/d", "/s", "/c", cmd] : ["-c", cmd];
-    const child = spawn(shell, shellArgs, {
+    const spawnOptions = {
       cwd: opts.cwd,
       env: opts.env ?? process.env,
-      stdio: ["ignore", "pipe", "pipe"], // no stdin: prevent interactive hangs
-      detached: true,
-    });
+      stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"], // no stdin: prevent interactive hangs
+      // Windows detached children lose piped stdio; process-tree kill goes
+      // through taskkill there instead of a POSIX process group.
+      detached: process.platform !== "win32",
+    };
+    const useCmdShell = isWin && /(?:^|[\\/])cmd(?:\.exe)?$/i.test(shell);
+    const child = useCmdShell ? spawn(cmd, { ...spawnOptions, shell }) : spawn(shell, shellArgs, spawnOptions);
     let timedOut = false;
     let settled = false;
     const killTree = (sig: NodeJS.Signals) => {
-      // Process-group kill is Unix-only (`-pid`); Windows falls back to child.kill.
-      if (process.platform !== "win32" && child.pid) {
+      if (child.pid) {
         try {
           terminateTree(child.pid, sig);
         } catch {

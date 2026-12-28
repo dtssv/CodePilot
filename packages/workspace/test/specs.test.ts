@@ -3,19 +3,21 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { specsDir, listSpecFeatures, readSpecFeature, parseAcceptanceCriteria, parseTasks, specCoverage } from "@codepilot/workspace/specs.js";
 
 describe("specsDir", () => {
+  const base = resolve("/repo");
   it("defaults to <cwd>/.codepilot/specs", () => {
-    expect(specsDir("/repo")).toBe(join("/repo", ".codepilot", "specs"));
+    expect(specsDir(base)).toBe(join(base, ".codepilot", "specs"));
   });
   it("honours an absolute override", () => {
-    expect(specsDir("/repo", "/elsewhere/specs")).toBe("/elsewhere/specs");
+    const override = resolve("/elsewhere/specs");
+    expect(specsDir(base, override)).toBe(override);
   });
   it("resolves a relative override against cwd", () => {
-    expect(specsDir("/repo", "docs/specs")).toBe(join("/repo", "docs", "specs"));
+    expect(specsDir(base, "docs/specs")).toBe(resolve(base, "docs", "specs"));
   });
 });
 

@@ -132,12 +132,10 @@ function sha256File(path: string): string {
 }
 
 function secureChmod(path: string, mode: number): void {
-  try {
-    chmodSync(path, mode);
-  } catch (err) {
-    // Windows ignores POSIX mode bits; only POSIX failures are fatal.
-    if (process.platform !== "win32") throw err;
-  }
+  // Windows has no POSIX permission bits; chmod there maps to the read-only
+  // attribute and would block cleanup of the extracted binary.
+  if (process.platform === "win32") return;
+  chmodSync(path, mode);
 }
 
 function verifyRgBinary(path: string, key = platformKey()): boolean {
@@ -200,7 +198,7 @@ export function extractEmbeddedRgBinary(options: ExtractEmbeddedRgOptions): stri
     dir = mkdtempSync(join(parent, "codepilot-rg-"));
     secureChmod(dir, 0o700);
     const binary = join(dir, binaryName);
-    writeFileSync(binary, bytes, { mode: 0o500 });
+    writeFileSync(binary, bytes, process.platform === "win32" ? undefined : { mode: 0o500 });
     secureChmod(binary, 0o500);
     if (sha256File(binary) !== expected) {
       cleanupExtractedDir(dir);

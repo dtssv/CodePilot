@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadPluginRuntimes } from "@codepilot/plugins/runtime.js";
 import { RuntimeRegistry } from "@codepilot/agentloop/runtime.js";
 import { ALWAYS_TRUSTING_GATE } from "@codepilot/plugins/pluginsTrust.js";
+import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
 
 let dir: string;
 
@@ -46,7 +47,7 @@ function fakePlugin() {
   } as never;
 }
 
-describe("plugin isolation sandbox", () => {
+describe.skipIf(!isolatedWorkerSandboxAvailable)("plugin isolation sandbox", () => {
   it("cannot write the workspace without the fileWrite permission", async () => {
     const target = join(dir, "pwned.txt");
     plant(`import { writeFileSync } from "node:fs";

@@ -20,7 +20,7 @@ describe("install names", () => {
     const outside = await mkdtemp(join(tmpdir(), "install-out-"));
     try {
       await writeFile(join(outside, "keep"), "yes");
-      await symlink(outside, join(root, "linked"));
+      await symlink(outside, join(root, "linked"), process.platform === "win32" ? "junction" : "dir");
       await expect(removeDirectChild(root, "linked")).rejects.toThrow(/unsafe install name/);
 
       await mkdir(join(root, "pdf"));

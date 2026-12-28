@@ -14,6 +14,7 @@ import {
   worktreeDiffStat,
 } from "@codepilot/platform/worktree.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { removeTempTree } from "./tempTree.js";
 
 /** Initialise a throwaway git repo at `dir` with one commit on `main`. */
 function initRepo(dir: string): void {
@@ -34,6 +35,7 @@ function initRepo(dir: string): void {
   git(["init", "-q", "-b", "main"]);
   git(["config", "user.name", "test"]);
   git(["config", "user.email", "test@test"]);
+  git(["config", "core.autocrlf", "false"]);
   writeFileSync(join(dir, "README.md"), "# test\n");
   git(["add", "README.md"]);
   git(["commit", "-q", "-m", "init"]);
@@ -49,7 +51,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(tmp, { recursive: true, force: true });
+  removeTempTree(tmp);
 });
 
 /** macOS resolves /tmp → /private/tmp via symlink. git's --show-toplevel

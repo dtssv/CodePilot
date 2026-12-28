@@ -69,12 +69,20 @@ function maybeCrash(step: ColdStorageStep): void {
 }
 
 async function syncPath(path: string): Promise<void> {
-  const fh = await open(path, "r");
+  // Windows FlushFileBuffers needs a writable handle; fsync on a read-only
+  // handle fails EPERM. These are files this module just wrote.
+  const fh = await open(path, process.platform === "win32" ? "r+" : "r");
   try {
     await fh.sync();
   } finally {
     await fh.close();
   }
+}
+
+/** Windows cannot open a directory for fsync; the file syncs still run. */
+async function syncDir(path: string): Promise<void> {
+  if (process.platform === "win32") return;
+  await syncPath(path);
 }
 
 async function writeSynced(path: string, data: Buffer | string): Promise<void> {
@@ -107,7 +115,7 @@ export async function freezeSession(id: string): Promise<boolean> {
     maybeCrash("verified");
     await rename(tmp, cold);
     maybeCrash("replaced");
-    await syncPath(dirname(cold));
+    await syncDir(dirname(cold));
     maybeCrash("synced-dir");
     await unlink(live);
     maybeCrash("removed-source");
@@ -154,7 +162,7 @@ export async function thawSession(id: string): Promise<boolean> {
     maybeCrash("verified");
     await rename(tmp, live);
     maybeCrash("replaced");
-    await syncPath(dirname(live));
+    await syncDir(dirname(live));
     maybeCrash("synced-dir");
     await unlink(cold).catch(() => undefined);
     maybeCrash("removed-source");

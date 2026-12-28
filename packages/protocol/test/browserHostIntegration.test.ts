@@ -5,19 +5,20 @@
 // transport → command arrival at the attaching client, all in one piece.
 
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { Peer, PROTOCOL_VERSION, type RpcTransport } from "../src/rpc.js";
 import { registerServer } from "../src/server.js";
+import { removeTempTree } from "./tempTree.js";
 
 const dirs: string[] = [];
 const servers: Server[] = [];
 
 afterEach(async () => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs.splice(0)) removeTempTree(d);
   for (const s of servers.splice(0)) await new Promise((r) => s.close(r));
 });
 
@@ -237,7 +238,7 @@ describe("browserHost full-chain integration", () => {
       });
 
       // The reverse command arrives when the tool executes mid-turn.
-      const deadline = Date.now() + 15_000;
+      const deadline = Date.now() + 30_000;
       while (commands.length === 0 && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 50));
       }
@@ -255,7 +256,7 @@ describe("browserHost full-chain integration", () => {
       tp.closeAll();
       await Promise.allSettled([serverPeer.close(), client.close()]);
     }
-  }, 30_000);
+  }, 60_000);
 });
 
 describe("browserHost network event upstream integration", () => {

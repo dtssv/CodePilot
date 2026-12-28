@@ -479,6 +479,7 @@ class LspServer {
 
   async stop(): Promise<void> {
     if (!this.proc) return;
+    const proc = this.proc;
     try {
       // A server that never answers `shutdown` must not hang session close.
       await Promise.race([this.request("shutdown", null).catch(() => undefined), new Promise((r) => setTimeout(r, 1000).unref())]);
@@ -487,9 +488,21 @@ class LspServer {
       /* ignore */
     }
     try {
-      this.proc.kill("SIGTERM");
+      proc.kill("SIGTERM");
     } catch {
       /* ignore */
+    }
+    // Wait briefly for the process to exit so its cwd/handles are released
+    // before callers clean up the workspace (Windows locks them until exit).
+    if (proc.exitCode === null && proc.signalCode === null) {
+      await new Promise<void>((done) => {
+        const timer = setTimeout(done, 2000);
+        timer.unref();
+        proc.once("exit", () => {
+          clearTimeout(timer);
+          done();
+        });
+      });
     }
     this.proc = null;
     this.initialized = null;

@@ -3,7 +3,7 @@
 // interleaving, byte-exact UTF-8 truncation, and binary-output elision.
 // Pure subprocess layer — no tool schema, permissions, or artifact logic.
 
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 import { modelShellEnv, type ShellEnvOptions } from "@codepilot/sandbox/sandbox.js";
@@ -55,6 +55,30 @@ export function defaultShell(): string {
 
 export function defaultShellArgs(): string[] {
   return process.platform === "win32" ? ["/d", "/s", "/c"] : ["-c"];
+}
+
+function isWindowsCmdShell(shell: string, shellArgs: readonly string[]): boolean {
+  return (
+    process.platform === "win32" &&
+    /(?:^|[\\/])cmd(?:\.exe)?$/i.test(shell) &&
+    shellArgs.length === 3 &&
+    shellArgs[0] === "/d" &&
+    shellArgs[1] === "/s" &&
+    shellArgs[2] === "/c"
+  );
+}
+
+/**
+ * Spawn `command` through `shell`. On Windows, passing cmd.exe as an explicit
+ * argv array makes libuv backslash-escape embedded quotes, which cmd.exe does
+ * not parse (commands containing quotes silently do nothing). Using Node's
+ * shell mode for the default cmd.exe shape preserves the command line intact.
+ */
+export function spawnShellCommand(command: string, shell: string, shellArgs: readonly string[], options: SpawnOptions): ChildProcess {
+  if (isWindowsCmdShell(shell, shellArgs)) {
+    return spawn(command, { ...options, shell });
+  }
+  return spawn(shell, [...shellArgs, command], options);
 }
 
 interface RunOpts {
@@ -335,7 +359,7 @@ export function runCommand(cmd: string, opts: RunOpts): Promise<RunResult> {
     // Own process group so we can signal the shell and its grandchildren.
     // stdin ignored: interactive input → run_in_background + write_stdin (PTY).
     // Leaving a pipe open with no writer hangs readers (cat/ssh/npm init) until timeout.
-    const child = spawn(opts.shell, [...opts.shellArgs, cmd], {
+    const child = spawnShellCommand(cmd, opts.shell, opts.shellArgs, {
       cwd: opts.cwd,
       env: modelShellEnv(process.env, opts.shellEnv),
       stdio: ["ignore", "pipe", "pipe"],

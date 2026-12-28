@@ -10,6 +10,7 @@ import { join, dirname } from "node:path";
 
 import { createSession } from "../src/sessionUtils.js";
 import { runtimeRegistry } from "@codepilot/agentloop/runtime.js";
+import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
 
 const APPROVE_ALL = { isTrusted: () => true };
 
@@ -75,7 +76,7 @@ function writeFullPlugin(): void {
 }
 
 describe("plugin uninstall reclamation", () => {
-  it("tools, hooks, commands and skills all disappear after removal + reload", async () => {
+  it.skipIf(!isolatedWorkerSandboxAvailable)("tools, hooks, commands and skills all disappear after removal + reload", async () => {
     writeFullPlugin();
     const session = (await createSession({
       cwd: base,

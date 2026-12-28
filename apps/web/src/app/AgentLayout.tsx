@@ -404,7 +404,7 @@ export function AgentLayout({
     setFindSearch(query === "" ? undefined : { query, caseSensitive });
   }, []);
   const remote = surface.remote || cp.client.isRemoteControl();
-  const canPickWorkspace = !remote && cp.client.canPickWorkspace();
+  const canPickWorkspace = !remote && (!!window.codepilotDesktop || cp.client.canPickWorkspace());
   const [showNav, setShowNav] = useState(() => !remote);
   const { setRef: scrollRef, elRef: scrollElRef } = useStickyScroll(scrollSignature(state.rows) + (state.permission ? "p" : "") + (state.question ? "q" : ""), {
     sessionKey: state.sessionId,

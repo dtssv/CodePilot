@@ -3,7 +3,7 @@
 // loudly — a silent mismatch degrades the UI to untranslated raw English.
 
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { assertPathAllowed } from "../src/pathEnforcement.js";
 import type { ResolvedSandbox } from "@codepilot/contracts/sandbox.js";
@@ -26,16 +26,19 @@ describe("sandbox refusal message contract", () => {
   });
 
   it("read-only write refusal is verbatim UI-matchable", () => {
-    const r = assertPathAllowed("/tmp/x.txt", "write", policy("read-only"), "/tmp");
+    const target = resolve("/tmp/x.txt");
+    const r = assertPathAllowed(target, "write", policy("read-only"), resolve("/tmp"));
     expect(r.ok).toBe(false);
-    expect(r.reason).toBe("sandbox: mode is read-only; writing /tmp/x.txt is not allowed.");
+    expect(r.reason).toBe(`sandbox: mode is read-only; writing ${target} is not allowed.`);
   });
 
   it("outside-roots refusal is verbatim UI-matchable", () => {
-    const r = assertPathAllowed("/elsewhere/x.txt", "write", policy("workspace-write", ["/tmp/proj"]), "/tmp");
+    const target = resolve("/elsewhere/x.txt");
+    const root = resolve("/tmp/proj");
+    const r = assertPathAllowed(target, "write", policy("workspace-write", [root]), resolve("/tmp"));
     expect(r.ok).toBe(false);
     expect(r.reason).toBe(
-      'sandbox: writing /elsewhere/x.txt is outside the writable roots (/tmp/proj). Add it to sandbox.writablePaths or sandbox.mode="off" to allow.',
+      `sandbox: writing ${target} is outside the writable roots (${root}). Add it to sandbox.writablePaths or sandbox.mode="off" to allow.`,
     );
   });
 });

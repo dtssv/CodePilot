@@ -148,7 +148,7 @@ describe("runMatrix", () => {
     expect(md).toContain("| flaky | 5 | 0 | 60.0% | 60.0% | 100.0% | 3 | 20000/500 | 75.0% | $0.0500 | edit-fix-typo | - |");
     expect(md).toContain("| edit-fix-typo | flaky | 3/5 | 3 ± 1.6 (1–5) |");
     expect(md).toContain("unavailable");
-  });
+  }, 180_000);
 
   it("rejects a non-positive repetition count", async () => {
     await expect(runMatrix({ tasks: [], variants: [], repetitions: 0 })).rejects.toThrow(RangeError);

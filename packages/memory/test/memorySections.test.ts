@@ -142,7 +142,7 @@ describe("FileMemorySink with sections", () => {
     const sink = new FileMemorySink(d);
     const file = await sink.write("project", "First", "rule one", "Rules");
     await sink.write("project", "Second", "rule two", "Rules");
-    expect(file.includes(".codepilot/projects/")).toBe(true);
+    expect(file).toContain(join(".codepilot", "projects"));
     const out = readFileSync(file, "utf-8");
     const rulesSection = out.split("## Rules")[1]?.split("## Architecture decisions")[0] ?? "";
     expect(rulesSection).toContain("rule one");

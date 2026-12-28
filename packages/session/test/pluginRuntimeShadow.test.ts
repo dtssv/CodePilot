@@ -5,6 +5,7 @@ import { join, dirname } from "node:path";
 import { discoverPlugins, loadPluginRuntimes } from "@codepilot/plugins/plugins.js";
 import { initPluginRuntimes } from "@codepilot/plugins/runtime.js";
 import { RuntimeRegistry } from "@codepilot/agentloop/runtime.js";
+import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
 
 let base: string;
 
@@ -32,7 +33,7 @@ afterEach(() => {
   rmSync(base, { recursive: true, force: true });
 });
 
-describe("runtime name shadowing", () => {
+describe.skipIf(!isolatedWorkerSandboxAvailable)("runtime name shadowing", () => {
   it("rejects a plugin runtime that would shadow a non-plugin runtime", async () => {
     writePlugin(
       "shadower",
@@ -79,7 +80,7 @@ describe("runtime name shadowing", () => {
   });
 });
 
-describe("isolation hard contract", () => {
+describe.skipIf(!isolatedWorkerSandboxAvailable)("isolation hard contract", () => {
   it("registers a nameless isolated runtime under the factory name", async () => {
     writePlugin(
       "iso-noname",

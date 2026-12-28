@@ -37,7 +37,7 @@ describe("credential broker wiring", () => {
       "/tmp",
     );
     const withProxy = { ...resolved, proxyUrl: "http://127.0.0.1:49999" };
-    const wrapped = wrapCommand("curl https://api.github.com", withProxy);
+    const wrapped = wrapCommand("curl https://api.github.com", withProxy, { backend: "bwrap", slirpPath: null });
     const text = typeof wrapped === "string" ? wrapped : wrapped.command;
     // Proxy routing present.
     expect(text).toContain("HTTPS_PROXY=");
@@ -58,7 +58,7 @@ describe("credential broker wiring", () => {
       "/tmp",
     );
     const withProxy = { ...resolved, proxyUrl: "http://127.0.0.1:49999" };
-    const wrapped = wrapCommand("curl https://api.github.com", withProxy);
+    const wrapped = wrapCommand("curl https://api.github.com", withProxy, { backend: "bwrap", slirpPath: null });
     const text = typeof wrapped === "string" ? wrapped : wrapped.command;
     expect(text).toContain("HTTPS_PROXY=");
     expect(text).not.toContain("SSL_CERT_FILE");

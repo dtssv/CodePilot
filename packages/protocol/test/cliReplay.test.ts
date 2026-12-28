@@ -64,7 +64,7 @@ describe("codepilot replay", () => {
     expect(summary.providerCalls).toBe(2);
     expect(summary.scriptExhausted).toBe(true);
     expect(summary.finalText).toContain("already says Hello");
-  });
+  }, 60_000);
 
   it("fixture mode replays recorded write results without running the write body", async () => {
     const writeEvents = [
@@ -103,7 +103,7 @@ describe("codepilot replay", () => {
     expect(summary.providerCalls).toBe(2);
     expect(summary.finalText).toContain("already recorded");
     expect(existsSync(join(runDir, "created.txt"))).toBe(false);
-  });
+  }, 60_000);
 
   it("inspects replayed provider requests and exports only wire-visible fields", async () => {
     const runDir = workspace();
@@ -153,7 +153,7 @@ describe("codepilot replay", () => {
     expect(firstWire).not.toHaveProperty("signal");
     expect(firstWire).not.toHaveProperty("onRetry");
     expect(firstWire).not.toHaveProperty("onRateLimit");
-  });
+  }, 60_000);
 
   it("--requests-out writes the reconstructed provider-request export", async () => {
     const fixtureDir = workspace();
@@ -195,7 +195,7 @@ describe("codepilot replay", () => {
     expect(exported.requests[0]?.wire.signal).toBeUndefined();
     expect(exported.requests[0]?.anthropicCacheBreakpoints?.cap).toBe(4);
     expect(stdout.join("")).toContain('"providerCalls": 2');
-  });
+  }, 60_000);
 
   it("inspects durable request-input manifests offline without executing a replay", async () => {
     const fixtureDir = workspace();

@@ -36,12 +36,13 @@ import {
   SANDBOX_PROMPT_EXTRA_ROOTS_CAP,
 } from "../src/sandbox.js";
 import { chmod, mkdtemp, writeFile, symlink, mkdir, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { existsSync, realpathSync } from "node:fs";
 import { projectStatePath } from "@codepilot/platform/projectState.js";
 
-const cwd = "/repo/project";
+const cwd = resolve("/repo/project");
+const dirLinkType = process.platform === "win32" ? "junction" : undefined;
 
 describe("resolveSandbox", () => {
   it("defaults to workspace-write, fail-closed, controlled network", () => {
@@ -77,15 +78,16 @@ describe("resolveSandbox", () => {
 
   it("denies direct host temp writes by default and allows the private temp dir", () => {
     const policy = resolveSandbox(undefined, cwd);
-    expect(assertPathAllowed("/tmp/codepilot-host-write", "write", policy, cwd).ok).toBe(false);
-    expect(assertPathAllowed(`${policy.privateTmpDir}/x`, "write", policy, cwd).ok).toBe(true);
+    expect(assertPathAllowed(join(tmpdir(), "codepilot-host-write"), "write", policy, cwd).ok).toBe(false);
+    expect(assertPathAllowed(join(policy.privateTmpDir, "x"), "write", policy, cwd).ok).toBe(true);
   });
 
   it("honours explicit overrides", () => {
-    const s = resolveSandbox({ mode: "read-only", network: false, writablePaths: ["/data"] }, cwd);
+    const data = resolve("/data");
+    const s = resolveSandbox({ mode: "read-only", network: false, writablePaths: [data] }, cwd);
     expect(s.mode).toBe("read-only");
     expect(s.network).toBe(false);
-    expect(s.writableRoots).toContain("/data");
+    expect(s.writableRoots).toContain(data);
   });
 });
 
@@ -94,7 +96,7 @@ describe("assertPathAllowed", () => {
 
   it("allows writes inside the workspace", () => {
     expect(assertPathAllowed("src/a.ts", "write", policy, cwd).ok).toBe(true);
-    expect(assertPathAllowed("/repo/project/x/y.txt", "write", policy, cwd).ok).toBe(true);
+    expect(assertPathAllowed(join(cwd, "x", "y.txt"), "write", policy, cwd).ok).toBe(true);
   });
 
   it("denies writes outside the workspace", () => {
@@ -104,15 +106,17 @@ describe("assertPathAllowed", () => {
   });
 
   it("detects outside writes and expands a folder root", () => {
-    expect(isWriteOutsideSandbox("/other/proj/src/a.ts", policy, cwd)).toBe(true);
-    expect(writableRootForTarget("/other/proj/src/a.ts", cwd)).toBe("/other/proj/src");
+    const outsideRoot = resolve("/other/proj/src");
+    const outsideParent = resolve("/other/proj");
+    expect(isWriteOutsideSandbox(join(outsideRoot, "a.ts"), policy, cwd)).toBe(true);
+    expect(writableRootForTarget(join(outsideRoot, "a.ts"), cwd)).toBe(outsideRoot);
     const next = resolveSandbox(undefined, cwd);
-    addWritableRoot(next, "/other/proj/src");
+    addWritableRoot(next, outsideRoot);
     // Grants are exact: a non-existent root is inert, never widened to its parent.
-    expect(next.writableRoots).toContain("/other/proj/src");
-    expect(next.writableRoots).not.toContain("/other/proj");
-    expect(isWriteOutsideSandbox("/other/proj/src/a.ts", next, cwd)).toBe(false);
-    expect(assertPathAllowed("/other/proj/src/b.ts", "write", next, cwd).ok).toBe(true);
+    expect(next.writableRoots).toContain(outsideRoot);
+    expect(next.writableRoots).not.toContain(outsideParent);
+    expect(isWriteOutsideSandbox(join(outsideRoot, "a.ts"), next, cwd)).toBe(false);
+    expect(assertPathAllowed(join(outsideRoot, "b.ts"), "write", next, cwd).ok).toBe(true);
   });
 
   it("addWritableRoot never widens a missing root to its parent", async () => {
@@ -182,11 +186,12 @@ describe("cloneSandbox (worktree re-anchoring)", () => {
     const parent = resolveSandbox({ mode: "workspace-write" }, cwd);
     const beforeRoots = [...parent.writableRoots];
     const clone = cloneSandbox(parent);
-    addWritableRoot(clone, "/tmp/cp-worktree-abc/project");
-    expect(clone.writableRoots).toContain("/tmp/cp-worktree-abc/project");
+    const worktree = resolve("/tmp/cp-worktree-abc/project");
+    addWritableRoot(clone, worktree);
+    expect(clone.writableRoots).toContain(worktree);
     // Parent is untouched — its arrays were copied, not aliased.
     expect(parent.writableRoots).toEqual(beforeRoots);
-    expect(parent.writableRoots).not.toContain("/tmp/cp-worktree-abc/project");
+    expect(parent.writableRoots).not.toContain(worktree);
   });
 
   it("deep-copies networkPolicy arrays so the clone can diverge", () => {
@@ -220,7 +225,7 @@ describe("assertPathAllowedAsync (symlink escape)", () => {
     await mkdir(inside);
     await writeFile(join(outside, "secret.txt"), "x");
     // symlink inside -> outside
-    await symlink(outside, join(inside, "link"), "dir");
+    await symlink(outside, join(inside, "link"), dirLinkType);
     // Only `inside` is writable (the default roots include tmpdir, which
     // would contain `outside` too).
     const policy = {
@@ -239,7 +244,7 @@ describe("assertPathAllowedAsync (symlink escape)", () => {
     const real = join(dir, "real-ws");
     const alias = join(dir, "alias-ws");
     await mkdir(real);
-    await symlink(real, alias, "dir");
+    await symlink(real, alias, dirLinkType);
     const policy = {
       ...resolveSandbox({ writablePaths: [] }, alias),
       writableRoots: [alias],
@@ -254,7 +259,7 @@ describe("buildSeatbeltProfile", () => {
     const p = resolveSandbox(undefined, cwd, { backend: "seatbelt" });
     const profile = buildSeatbeltProfile(p);
     expect(profile).toContain("(deny file-write*)");
-    expect(profile).toContain(`(allow file-write* (subpath "${cwd}"))`);
+    expect(profile).toContain(`(allow file-write* (subpath ${JSON.stringify(cwd)}))`);
     // Default proxy with no proxy URL fails closed: the jail denies the network
     // until the session proxy is up.
     expect(profile).toContain("(deny network*)");
@@ -349,7 +354,7 @@ describe("buildSeatbeltProfile", () => {
   it("grants symlinked roots under their real path and keeps /dev/null writable", async () => {
     const base = await mkdtemp(join(tmpdir(), "sbx-link-"));
     await mkdir(join(base, "real"));
-    await symlink(join(base, "real"), join(base, "link"));
+    await symlink(join(base, "real"), join(base, "link"), dirLinkType);
     const profile = buildSeatbeltProfile(resolveSandbox(undefined, join(base, "link")));
     expect(profile).toContain(`(subpath ${JSON.stringify(realpathSync(join(base, "real")))})`);
     expect(profile).toContain('(literal "/dev/null")');
@@ -613,7 +618,7 @@ describe("gitMetadataWriteHit (workspace .git write floor)", () => {
   it("flags direct writes under a workspace .git directory", () => {
     expect(gitMetadataWriteHit(".git/config", cwd)).toContain(".git");
     expect(gitMetadataWriteHit(".git/hooks/pre-commit", cwd)).toContain(".git");
-    expect(gitMetadataWriteHit("/repo/project/.git/config", cwd)).toBe("/repo/project/.git");
+    expect(gitMetadataWriteHit(resolve("/repo/project/.git/config"), cwd)).toBe(resolve("/repo/project/.git"));
     // Nested repo / submodule .git also counts.
     expect(gitMetadataWriteHit("sub/mod/.git/config", cwd)).toContain(".git");
   });
@@ -651,7 +656,7 @@ describe("sensitivePathHit (mode-independent sensitive-path floor)", () => {
 });
 
 describe("bwrap strict read model", () => {
-  it("mounts an empty tmpfs root instead of the host filesystem", () => {
+  it.skipIf(process.platform === "win32")("mounts an empty tmpfs root instead of the host filesystem", () => {
     const p = resolveSandbox({ network: "full", strictReadModel: true }, cwd);
     const w = wrapCommand("true", p, { backend: "bwrap", slirpPath: null });
     expect(w.command).toContain("'--tmpfs'");
@@ -689,15 +694,16 @@ describe("bwrap strict read model", () => {
   });
 
   it("honors configured readablePaths as additional read-only roots", () => {
+    const custom = resolve("/opt/custom-toolchain");
     const p = resolveSandbox(
       {
         network: "full",
         strictReadModel: true,
-        readablePaths: ["/opt/custom-toolchain"],
+        readablePaths: [custom],
       },
       cwd,
     );
-    expect(p.readableRoots).toContain("/opt/custom-toolchain");
+    expect(p.readableRoots).toContain(custom);
     const w = wrapCommand("true", p, { backend: "bwrap", slirpPath: null });
     // The path does not exist on this host, so the existence filter drops it —
     // resolution carries it, mount construction skips the missing source.
@@ -925,7 +931,7 @@ describe("wrapCommand", () => {
     const work = await mkdtemp(join(tmpdir(), "cp-private-tmp-link-"));
     const p = resolveSandbox({ network: true }, work);
     await mkdir(join(p.privateTmpDir, ".."), { recursive: true });
-    await symlink(tmpdir(), p.privateTmpDir);
+    await symlink(tmpdir(), p.privateTmpDir, dirLinkType);
     try {
       const w = wrapCommand("echo hi", p, {
         backend: "bwrap",
@@ -1072,7 +1078,7 @@ describe("wrapCommand", () => {
     expect(w.command).toContain(gitDir);
   });
 
-  it("reads the Landlock launcher capabilities contract and uses read-deny grants", async () => {
+  it.skipIf(process.platform === "win32")("reads the Landlock launcher capabilities contract and uses read-deny grants", async () => {
     const dir = await mkdtemp(join(tmpdir(), "sbx-ll-caps-"));
     const launcher = join(dir, "landlock");
     await writeFile(
@@ -1095,7 +1101,7 @@ describe("wrapCommand", () => {
     expect(w.command).toContain("--deny-read");
   });
 
-  it("drops unrecognized launcher capabilities at the contract boundary", async () => {
+  it.skipIf(process.platform === "win32")("drops unrecognized launcher capabilities at the contract boundary", async () => {
     const dir = await mkdtemp(join(tmpdir(), "sbx-ll-extra-"));
     const launcher = join(dir, "landlock");
     await writeFile(
@@ -1110,7 +1116,7 @@ describe("wrapCommand", () => {
     expect(report?.capabilities).not.toContain("network-egress");
   });
 
-  it("treats a probe-only Landlock launcher as write-verified but read-floor-unverified", async () => {
+  it.skipIf(process.platform === "win32")("treats a probe-only Landlock launcher as write-verified but read-floor-unverified", async () => {
     const dir = await mkdtemp(join(tmpdir(), "sbx-ll-probe-"));
     const launcher = join(dir, "landlock");
     await writeFile(launcher, '#!/bin/sh\nif [ "$1" = "--probe" ]; then echo full; exit 0; fi\nexit 125\n');

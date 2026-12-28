@@ -8,13 +8,14 @@
 
 import { JOB_DISPLAY_TOOLS } from "@codepilot/kernel/jobDisplay.js";
 export { JOB_DISPLAY_TOOLS };
-import { createWriteStream, existsSync, mkdirSync } from "node:fs";
+import { appendFileSync, createWriteStream, existsSync, mkdirSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { spawn, type ChildProcess } from "node:child_process";
+import { type ChildProcess } from "node:child_process";
 import { projectStatePath } from "@codepilot/platform/projectState.js";
 import { modelShellEnv, type ShellEnvOptions } from "@codepilot/sandbox/sandbox.js";
+import { spawnShellCommand } from "./bashProcess.js";
 import { spawnPtyCommand, type IPty } from "./ptyProcess.js";
 import { pruneOldJobs } from "./bashJobLogs.js";
 import { killBashProcessTree } from "./bashKillTree.js";
@@ -195,7 +196,7 @@ export async function spawnBackgroundJob(spec: SpawnJobSpec): Promise<Background
       });
     }
   }
-  const proc = spawn(spec.shell, [...spec.shellArgs, spec.command], {
+  const proc = spawnShellCommand(spec.command, spec.shell, spec.shellArgs, {
     cwd: spec.cwd,
     env,
     stdio: ["pipe", "pipe", "pipe"],
@@ -259,10 +260,12 @@ async function registerBackgroundJob(spec: {
   const logPath = join(jobsDir(spec.cwd), `${id}.log`);
   const metaPath = join(jobsDir(spec.cwd), `${id}.json`);
 
-  const log = createWriteStream(logPath, { flags: "a" });
   if (spec.initialOutput && spec.initialOutput.length > 0) {
-    log.write(spec.initialOutput);
+    // Persist already-captured output before the job is returned: a caller can
+    // poll immediately, and a stream write would still be buffered.
+    appendFileSync(logPath, spec.initialOutput);
   }
+  const log = createWriteStream(logPath, { flags: "a" });
 
   const pid = spec.pty?.pid ?? spec.proc?.pid ?? undefined;
   if (pid) {

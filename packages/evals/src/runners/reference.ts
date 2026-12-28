@@ -59,7 +59,10 @@ export function createReferenceRunner(stepsFor: (task: EvalTask) => readonly Ref
   return new SessionHostRunner("reference", (workspaceDir, task) =>
     createSession({
       cwd: workspaceDir,
-      config: { permissionMode: "yolo", ...task.config },
+      // Eval tasks exercise agent behavior, not host sandbox availability
+      // (which differs across CI runners); sandbox enforcement has its own
+      // dedicated suites.
+      config: { permissionMode: "yolo", sandbox: { mode: "off" }, ...task.config },
       model: "reference",
       provider: new ReferenceProvider(stepsFor(task)),
       pluginRuntimes: false,

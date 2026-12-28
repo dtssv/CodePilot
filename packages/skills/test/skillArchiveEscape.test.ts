@@ -14,6 +14,8 @@ afterAll(() => {
   for (const c of cleanups) c();
 });
 
+const dirLinkType = process.platform === "win32" ? "junction" : "dir";
+
 function setup() {
   const base = mkdtempSync(join(tmpdir(), "cp-skill-esc-"));
   cleanups.push(() => rmSync(base, { recursive: true, force: true }));
@@ -28,7 +30,7 @@ describe("assertNoEscapingSymlinks", () => {
     const outside = join(base, "outside");
     mkdirSync(outside);
     writeFileSync(join(outside, "loot.txt"), "x");
-    symlinkSync(outside, join(dest, "esc"));
+    symlinkSync(outside, join(dest, "esc"), dirLinkType);
     await expect(assertNoEscapingSymlinks(dest)).rejects.toThrow(/links outside/);
   });
 
@@ -36,7 +38,7 @@ describe("assertNoEscapingSymlinks", () => {
     const base = setup();
     const dest = join(base, "dest");
     mkdirSync(join(dest, "a", "b"), { recursive: true });
-    symlinkSync(join(base), join(dest, "a", "b", "esc"));
+    symlinkSync(join(base), join(dest, "a", "b", "esc"), dirLinkType);
     await expect(assertNoEscapingSymlinks(dest)).rejects.toThrow(/links outside/);
   });
 
@@ -45,7 +47,7 @@ describe("assertNoEscapingSymlinks", () => {
     const dest = join(base, "dest");
     mkdirSync(join(dest, "inner"), { recursive: true });
     writeFileSync(join(dest, "inner", "f.txt"), "x");
-    symlinkSync(join(dest, "inner"), join(dest, "ok-link"));
+    symlinkSync(join(dest, "inner"), join(dest, "ok-link"), dirLinkType);
     await assertNoEscapingSymlinks(dest);
   });
 
@@ -61,7 +63,7 @@ describe("assertNoEscapingSymlinks", () => {
     const base = setup();
     const dest = join(base, "dest");
     mkdirSync(dest);
-    symlinkSync(join(base), join(dest, "esc"));
+    symlinkSync(join(base), join(dest, "esc"), dirLinkType);
     // Nothing in the tree itself reveals the escape — only resolution does.
     // This is exactly why a lexical-only check would be vacuous.
     const { lstatSync } = await import("node:fs");

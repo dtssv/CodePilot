@@ -7,13 +7,14 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { IsolatedPluginRuntime } from "../src/isolatedRuntime.js";
+import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
 
 const cleanups: Array<() => void> = [];
 afterAll(() => {
   for (const c of cleanups) c();
 });
 
-describe("worker-side redaction", () => {
+describe.skipIf(!isolatedWorkerSandboxAvailable)("worker-side redaction", () => {
   it("credentials are redacted inside the worker with host patterns", async () => {
     const dir = mkdtempSync(join(tmpdir(), "cp-isoredact-"));
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }));

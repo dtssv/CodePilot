@@ -8,11 +8,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 import { bashTool } from "../src/bash.js";
 import type { ToolContext } from "@codepilot/kernel/types.js";
 
 function makeCtx(cwd: string): ToolContext {
-  return { cwd } as unknown as ToolContext;
+  return { cwd, sandbox: resolveSandbox({ mode: "off" }, cwd) } as unknown as ToolContext;
 }
 
 describe("bash output UTF-8 boundary safety", () => {

@@ -3,7 +3,7 @@
 // the command path spawns a script and renders its stdout.
 
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync, chmodSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -19,7 +19,9 @@ import {
 
 const dirs: string[] = [];
 afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  // Retry on Windows: cmd.exe can briefly retain a handle on its cwd after
+  // the command process exits.
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
 function samplePayload(over: Partial<Parameters<typeof buildPayload>[0]> = {}) {
@@ -139,13 +141,21 @@ describe("renderPresetStatusLine", () => {
 });
 
 describe("runStatusLine (command)", () => {
+  // Use Node scripts through the bare `node` command: the runner splits the
+  // command string on whitespace, so a binary path with spaces would split
+  // apart, and a POSIX `#!/bin/sh` script is not directly executable on
+  // Windows cmd.exe.
+  function writeScript(dir: string, name: string, body: string): string {
+    const script = join(dir, name);
+    writeFileSync(script, body, "utf-8");
+    return script;
+  }
+
   it("runs a script and returns its stdout", async () => {
     const dir = mkdtempSync(join(tmpdir(), "statusline-"));
     dirs.push(dir);
-    const script = join(dir, "sl.sh");
-    writeFileSync(script, "#!/bin/sh\ncat > /dev/null\nprintf 'custom bar'\n", "utf-8");
-    chmodSync(script, 0o755);
-    const cfg: StatusLineCommandConfig = { type: "command", command: script };
+    writeScript(dir, "sl.js", "process.stdin.resume(); process.stdin.on('end', () => process.stdout.write('custom bar'));\n");
+    const cfg: StatusLineCommandConfig = { type: "command", command: "node sl.js" };
     // Generous wall-clock budget: the default 2s is a latency ceiling meant
     // for interactive UI updates, but this test asserts function (script runs,
     // stdout returns), and a saturated CI host can starve process spawn well
@@ -161,21 +171,21 @@ describe("runStatusLine (command)", () => {
   it("reports failure for a non-zero exit", async () => {
     const dir = mkdtempSync(join(tmpdir(), "statusline-"));
     dirs.push(dir);
-    const script = join(dir, "fail.sh");
-    writeFileSync(script, "#!/bin/sh\nexit 1\n", "utf-8");
-    chmodSync(script, 0o755);
-    const r = await runStatusLine({ type: "command", command: script }, samplePayload(), { cwd: dir });
+    writeScript(dir, "fail.js", "process.exit(1);\n");
+    const r = await runStatusLine({ type: "command", command: "node fail.js" }, samplePayload(), { cwd: dir });
     expect(r.ok).toBe(false);
   });
 
   it("receives the payload JSON on stdin", async () => {
     const dir = mkdtempSync(join(tmpdir(), "statusline-"));
     dirs.push(dir);
-    const script = join(dir, "echo.sh");
     // Echo back the session_id field so we can prove stdin carried the payload.
-    writeFileSync(script, "#!/bin/sh\npayload=$(cat)\nprintf '%s' \"$payload\" | grep -o 'sess_[a-z0-9]*' | head -1\n", "utf-8");
-    chmodSync(script, 0o755);
-    const r = await runStatusLine({ type: "command", command: script }, samplePayload(), { cwd: dir, timeoutMs: 15_000 });
+    writeScript(
+      dir,
+      "echo.js",
+      "let d=''; process.stdin.on('data', c => { d += c; }); process.stdin.on('end', () => { const m = d.match(/sess_[a-z0-9]+/); if (m) process.stdout.write(m[0]); });\n",
+    );
+    const r = await runStatusLine({ type: "command", command: "node echo.js" }, samplePayload(), { cwd: dir, timeoutMs: 15_000 });
     expect(r.ok).toBe(true);
     expect(r.text).toContain("sess_12345678");
   });

@@ -846,7 +846,7 @@ describe("code_mode vm runtime limits", () => {
   it("timeout stops nested writes the script already issued", async () => {
     const dir = mkdtempSync(join(realTmpdir(), "cm-nested-"));
     const r = await runThroughAgentTools(dir, "vm", {
-      code: 'await bash("sleep 1"); await writeFile("late.txt", "no");',
+      code: 'await bash("node -e \\"setTimeout(() => {}, 1000)\\""); await writeFile("late.txt", "no");',
       timeout_ms: 400,
     });
     expect(r.isError).toBe(true);
@@ -859,12 +859,12 @@ describe("code_mode vm runtime limits", () => {
   it("subprocess timeout aborts nested bash through real callDeferredTool", async () => {
     const dir = mkdtempSync(join(realTmpdir(), "cm-nested-sub-"));
     const r = await runThroughAgentTools(dir, "subprocess", {
-      code: 'await bash("sleep 1; echo side > late-bash.txt");',
-      timeout_ms: 300,
+      code: "await bash(\"node -e \\\"setTimeout(() => require('fs').writeFileSync('late-bash.txt', 'side'), 5000)\\\"\");",
+      timeout_ms: 2000,
     });
     expect(r.isError).toBe(true);
     expect(r.content).toMatch(/timed out/);
-    await new Promise((resolve) => setTimeout(resolve, 2000));
+    await new Promise((resolve) => setTimeout(resolve, 5000));
     expect(existsSync(join(dir, "late-bash.txt"))).toBe(false);
     rmSync(dir, { recursive: true, force: true });
   });

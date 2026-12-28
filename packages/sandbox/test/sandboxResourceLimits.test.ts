@@ -24,7 +24,7 @@ function policy(): ResolvedSandbox {
 
 describe("resource limit preamble", () => {
   it("caps processes, core dumps and fds ahead of the user command", () => {
-    const wrapped = wrapCommand("echo hi", policy());
+    const wrapped = wrapCommand("echo hi", policy(), { backend: "bwrap", slirpPath: null });
     const text = typeof wrapped === "string" ? wrapped : wrapped.command;
     expect(text).toContain("ulimit -c 0");
     expect(text).toContain("ulimit -u 2048");
@@ -36,7 +36,7 @@ describe("resource limit preamble", () => {
   });
 
   it("preamble composes with command content unchanged", () => {
-    const wrapped = wrapCommand("make -j8 install", policy());
+    const wrapped = wrapCommand("make -j8 install", policy(), { backend: "bwrap", slirpPath: null });
     const text = typeof wrapped === "string" ? wrapped : wrapped.command;
     expect(text).toContain("make -j8 install");
   });

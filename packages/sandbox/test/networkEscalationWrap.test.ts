@@ -98,7 +98,7 @@ describe("raw-network single-command escalation wrapping", () => {
     expect(after.command).not.toContain("(deny network*)");
     expect(after.command).toContain("(deny file-write*)");
     expect(after.command).toContain("(allow file-write* (subpath");
-    expect(after.command).toContain(cwd);
+    expect(after.command).toContain(JSON.stringify(cwd));
   });
 
   it("landlock: default proxy mode fails closed; widened retry runs with the filesystem jail armed", () => {

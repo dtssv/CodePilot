@@ -47,7 +47,7 @@ async function readDirEntries(abs: string, rel: string): Promise<WorkspaceEntry[
     if (!info) continue; // dangling symlink / raced removal
     entries.push({
       name,
-      path: join(rel, name),
+      path: join(rel, name).replaceAll("\\", "/"),
       kind: info.isDirectory() ? "directory" : "file",
       size: info.isFile() ? info.size : undefined,
     });
@@ -179,7 +179,7 @@ export async function handleWorkspaceRead(ctx: ServerContext, params: WorkspaceR
     const found = await resolveByBasename(root, params.path);
     if (!found) throw err;
     abs = found;
-    rel = relative(root, abs) || abs;
+    rel = (relative(root, abs) || abs).replaceAll("\\", "/");
     data = await readFile(abs);
   }
   const truncated = data.byteLength > WORKSPACE_MAX_BYTES;
@@ -243,7 +243,7 @@ export async function handleWorkspaceResolve(ctx: ServerContext, params: Workspa
   const found = await resolveByBasename(root, params.path);
   if (found) {
     return {
-      path: relative(root, found) || found,
+      path: (relative(root, found) || found).replaceAll("\\", "/"),
       absolute: found,
       exists: true,
     };
@@ -426,7 +426,7 @@ export async function handleWorkspaceSearch(ctx: ServerContext, params: Workspac
           for (let i = 0; i < lines.length; i++) {
             if (lines[i]!.toLowerCase().includes(query.toLowerCase())) {
               matches.push({
-                path: relative(resolve(ctx.defaultCwd), abs),
+                path: relative(resolve(ctx.defaultCwd), abs).replaceAll("\\", "/"),
                 line: i + 1,
                 text: lines[i]!,
               });
@@ -495,7 +495,7 @@ export async function handleWorkspaceWatch(ctx: ServerContext, params: Workspace
   try {
     watcher = watch(target.abs, { recursive: true }, (kind, filename) => {
       if (!filename) return;
-      const rel = relative(root, resolve(target.abs, filename));
+      const rel = relative(root, resolve(target.abs, filename)).replaceAll("\\", "/");
       if (!rel || rel.startsWith("..")) return;
       const top = rel.split("/")[0];
       if (top === ".git" || top === "node_modules" || top === ".codepilot") return;

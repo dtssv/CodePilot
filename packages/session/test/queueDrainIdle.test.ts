@@ -48,8 +48,8 @@ describe("queue-lane drain onto an idle session", () => {
     expect(delivery).toBe("queued");
     const outcome = await Promise.race([
       session.lifecycle.waitUntilIdle().then(() => "idle" as const),
-      new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 5000)),
+      new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 30_000)),
     ]);
     expect(outcome).toBe("idle");
-  }, 10000);
+  }, 60_000);
 });

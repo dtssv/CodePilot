@@ -415,7 +415,9 @@ describe("schedulerTick (cron / weekly / lifecycle)", () => {
         now: Date.now(),
         run: async () => {
           process.stdout.write("started\\n");
-          await new Promise(() => {});
+          // A pending promise alone does not keep Node alive; the timer keeps
+          // the child holding its runningPid claim until the parent kills it.
+          await new Promise((resolve) => setTimeout(resolve, 60_000));
           return { ok: true };
         },
       });

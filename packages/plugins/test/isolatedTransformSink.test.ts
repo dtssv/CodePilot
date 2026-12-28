@@ -7,13 +7,14 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { IsolatedPluginRuntime } from "../src/isolatedRuntime.js";
+import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
 
 const cleanups: Array<() => void> = [];
 afterAll(() => {
   for (const c of cleanups) c();
 });
 
-describe("transform and sink bridges", () => {
+describe.skipIf(!isolatedWorkerSandboxAvailable)("transform and sink bridges", () => {
   it("host-invoked transform executes in the worker and reshapes the view", async () => {
     const dir = mkdtempSync(join(tmpdir(), "cp-isotf-"));
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }));

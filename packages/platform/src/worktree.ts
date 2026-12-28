@@ -15,7 +15,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, normalize, resolve } from "node:path";
 import { promisify } from "node:util";
 import { machineryGitArgs } from "./gitMachinery.js";
 
@@ -79,7 +79,9 @@ export async function resolveRepoRoot(cwd: string): Promise<string | null> {
       timeout: GIT_TIMEOUT_MS,
     });
     const root = stdout.trim();
-    return root.length > 0 ? root : null;
+    // git reports `--show-toplevel` with forward slashes even on Windows;
+    // handle paths are absolute native paths.
+    return root.length > 0 ? (process.platform === "win32" ? normalize(root) : root) : null;
   } catch {
     return null;
   }

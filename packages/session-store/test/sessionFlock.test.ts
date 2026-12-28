@@ -64,10 +64,14 @@ describe("kernel session lock", () => {
     try {
       await waitFor(child, "held");
       expect(() => acquireSessionLock(id)).toThrow(SessionLockedError);
-      child.kill("SIGSTOP");
-      expect(() => acquireSessionLock(id)).toThrow(SessionLockedError);
-      expect(liveSessionLockOwner(id)?.pid).toBe(child.pid);
-      child.kill("SIGCONT");
+      if (process.platform !== "win32") {
+        // Kernel locks survive SIGSTOP regardless of any heartbeat (Windows
+        // has no SIGSTOP for a child process).
+        child.kill("SIGSTOP");
+        expect(() => acquireSessionLock(id)).toThrow(SessionLockedError);
+        expect(liveSessionLockOwner(id)?.pid).toBe(child.pid);
+        child.kill("SIGCONT");
+      }
     } finally {
       child.kill("SIGKILL");
       await new Promise((resolve) => child.on("exit", resolve));

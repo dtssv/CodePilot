@@ -63,7 +63,7 @@ export async function runCodexAppServerTurn(prompt: string, opts: CodexProtocolO
   }
 
   return await new Promise<CodexProtocolResult>((resolve) => {
-    let settled = false;
+    const settled = { done: false };
     let nextId = 1;
     let timedOut = false;
     // Streaming deltas, and a fallback full text from a completed message item.
@@ -88,23 +88,19 @@ export async function runCodexAppServerTurn(prompt: string, opts: CodexProtocolO
     };
 
     const finish = (ok: boolean): void => {
-      if (settled) return;
-      settled = true;
+      if (settled.done) return;
+      settled.done = true;
       clearTimeout(timer);
       if (opts.signal) opts.signal.removeEventListener("abort", onAbort);
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        /* ignore */
-      }
       // Prefer streamed deltas; fall back to a completed message's full text.
       const finalText = (deltas.length > 0 ? deltas.join("") : completedText).trim();
-      resolve({
+      const result: CodexProtocolResult = {
         finalText,
         diagnostics,
         timedOut,
         ok: ok && !timedOut,
-      });
+      };
+      settleAfterExit(child, result, resolve);
     };
 
     const timer = setTimeout(() => {
@@ -204,7 +200,7 @@ export async function runCodexAppServerTurn(prompt: string, opts: CodexProtocolO
     child.on("close", () => {
       // If the process closed after we collected a final item, treat as success;
       // otherwise it closed early.
-      if (!settled) {
+      if (!settled.done) {
         if (sawFinalItem || deltas.length > 0) finish(true);
         else {
           diagnostics.push("app-server exited before producing a final answer");
@@ -219,6 +215,37 @@ export async function runCodexAppServerTurn(prompt: string, opts: CodexProtocolO
       capabilities: {},
     });
   });
+}
+
+/** Kill the app-server and resolve once it has exited (or after a short grace
+ * timeout): callers clean up the child's cwd right away, which fails on
+ * Windows while the process is still alive. */
+function settleAfterExit(child: ChildProcess, result: CodexProtocolResult, resolve: (value: CodexProtocolResult) => void): void {
+  let resolved = false;
+  const settle = (): void => {
+    if (resolved) return;
+    resolved = true;
+    resolve(result);
+  };
+  try {
+    child.kill("SIGTERM");
+  } catch {
+    settle();
+    return;
+  }
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) {
+    settle();
+    return;
+  }
+  const onExit = (): void => {
+    clearTimeout(waitTimer);
+    settle();
+  };
+  child.once("exit", onExit);
+  child.once("close", onExit);
+  child.once("error", onExit);
+  const waitTimer = setTimeout(onExit, 1000);
+  waitTimer.unref?.();
 }
 
 /** Pull the conversation/thread id out of a newConversation result, tolerating

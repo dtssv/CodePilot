@@ -3,6 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -35,7 +36,7 @@ describe("bash foreground timeout → background adopt", () => {
     dir = await mkdtemp(join(tmpdir(), "cp-bash-to-"));
   });
   afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
   function ctx(): ToolContext {
@@ -61,13 +62,12 @@ describe("bash foreground timeout → background adopt", () => {
   it("detaches a long command as a background job and keeps isError false", async () => {
     const completions: string[] = [];
     const unsub = onJobCompletion(dir, (meta) => completions.push(meta.id));
+    writeFileSync(join(dir, "detach.cjs"), 'console.log("started-detach"); setTimeout(() => {}, 30000);\n', "utf-8");
 
     const res = await bashTool.execute(
       {
-        // Prints then sleeps past the wait budget. Wrap sleep so the bare
-        // `sleep N` foreground block does not reject before timeout-detach.
-        command: "sh -c 'echo started-detach; sleep 30'",
-        timeout: 400,
+        command: "node detach.cjs",
+        timeout: 1200,
       },
       ctx(),
     );
@@ -96,7 +96,7 @@ describe("bash high-volume output", () => {
     dir = await mkdtemp(join(tmpdir(), "cp-bash-cap-"));
   });
   afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
   function ctx(): ToolContext {
@@ -109,10 +109,10 @@ describe("bash high-volume output", () => {
   }
 
   it("keeps draining large output without stopping the command", async () => {
-    const script = 'process.stdout.write("BEFORE_CAP\\n"+"x".repeat(5*1024*1024)+"\\nAFTER_CAP\\n")';
+    writeFileSync(join(dir, "big.cjs"), 'process.stdout.write("BEFORE_CAP\\n"+"x".repeat(5*1024*1024)+"\\nAFTER_CAP\\n");\n', "utf-8");
     const res = await bashTool.execute(
       {
-        command: `${JSON.stringify(process.execPath)} -e '${script}'`,
+        command: "node big.cjs",
         timeout: 10_000,
       },
       ctx(),

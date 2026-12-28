@@ -71,6 +71,10 @@ async function openWorkspaceThroughUI(page: ChromePage, root: string): Promise<v
 }
 
 async function connectThroughUI(page: ChromePage, server: WebSocketServerHandle, cwd: string): Promise<void> {
+  // The desktop bridge is present before the app renders in a real desktop
+  // client; install it before connecting so the UI sees a workspace picker
+  // even on a headless Linux server without zenity/kdialog.
+  await page.eval<void>(`window.codepilotDesktop = { pickFolder: async () => ${JSON.stringify(cwd)}, openPath() {} }`);
   const result = await page.eval<string>(`(() => {
     const set = (el, v) => {
       Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, v);
@@ -78,9 +82,9 @@ async function connectThroughUI(page: ChromePage, server: WebSocketServerHandle,
     };
     const inputs = Array.from(document.querySelectorAll('input'));
     const serverInput = inputs.find(i => (i.placeholder || '').includes('ws://')) ?? inputs[0];
-    const cwdInput = inputs.find(i => (i.placeholder || '').includes('cwd') || (i.getAttribute('aria-label') || '').includes('cwd')) ?? inputs[inputs.length - 1];
     set(serverInput, ${JSON.stringify(server.url)});
-    set(cwdInput, ${JSON.stringify(cwd)});
+    const cwdInput = inputs.find(i => (i.placeholder || '').includes('cwd') || (i.getAttribute('aria-label') || '').includes('cwd'));
+    if (cwdInput) set(cwdInput, ${JSON.stringify(cwd)});
     const connectBtn = Array.from(document.querySelectorAll('button')).find(b => /connect/i.test(b.textContent || ''));
     if (!connectBtn) return 'no-connect-button';
     connectBtn.click();
@@ -107,12 +111,17 @@ describe.skipIf(!hasChrome || !hasBuild)("web UI real-browser E2E", () => {
 
     server = await startServerFor(root, 0, "e2e-reconnect-token");
     const httpUrl = server.url.replace(/^ws:/, "http:").replace(/\/rpc.*$/, "/");
-    // Chrome itself needs the real HOME; config/session lookups keep the temp one.
+    // Chrome itself needs the real user profile; config/session lookups keep
+    // the temp one.
     const prevHome = process.env.HOME;
+    const prevUserProfile = process.env.USERPROFILE;
     process.env.HOME = realHome();
+    process.env.USERPROFILE = realHome();
     page = await launchChromePage(`${httpUrl}?lang=en`);
     if (prevHome === undefined) delete process.env.HOME;
     else process.env.HOME = prevHome;
+    if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = prevUserProfile;
     await page.waitFor("document.readyState === 'complete' || document.readyState === 'interactive'");
     await page.waitFor("!!document.querySelector('input')");
   }, 40000);

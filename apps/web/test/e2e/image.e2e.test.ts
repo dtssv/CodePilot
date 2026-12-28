@@ -120,8 +120,10 @@ describe.skipIf(!runnable)("web UI image prompts (real browser)", () => {
       token: "e2e-img-token",
     } as never);
     const httpUrl = server.url.replace(/^ws:/, "http:").replace(/\/rpc.*$/, "/");
-    // Chrome itself needs the real HOME; config/session lookups keep the temp one.
+    // Chrome itself needs the real user profile; config/session lookups keep
+    // the temp one.
     process.env.HOME = userInfo().homedir;
+    process.env.USERPROFILE = userInfo().homedir;
     page = await launchChromePage(`${httpUrl}?lang=en`);
     process.env.HOME = home;
     process.env.USERPROFILE = home;
@@ -143,13 +145,15 @@ describe.skipIf(!runnable)("web UI image prompts (real browser)", () => {
 
   it("sends a pasted image to the model and shows it in the transcript", async () => {
     await page.eval(`(() => {
+      window.codepilotDesktop = { pickFolder: async () => ${JSON.stringify(root)}, openPath() {} };
       const set = (el, v) => {
         Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, v);
         el.dispatchEvent(new Event('input', { bubbles: true }));
       };
       const inputs = Array.from(document.querySelectorAll('input'));
       set(inputs.find(i => (i.placeholder || '').includes('ws://')) ?? inputs[0], ${JSON.stringify(server.url)});
-      set(inputs.find(i => (i.placeholder || '').includes('cwd')) ?? inputs[inputs.length - 1], ${JSON.stringify(root)});
+      const cwdInput = inputs.find(i => (i.placeholder || '').includes('cwd') || (i.getAttribute('aria-label') || '').includes('cwd'));
+      if (cwdInput) set(cwdInput, ${JSON.stringify(root)});
       Array.from(document.querySelectorAll('button')).find(b => /connect/i.test(b.textContent || '')).click();
     })()`);
     await page.waitFor(`!document.querySelector('input[placeholder*="ws://"]') && !document.body.innerText.includes('Connect to CodePilot')`, 15000);

@@ -4,11 +4,14 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ToolContext } from "@codepilot/kernel/types.js";
-import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
+import { detectSandboxBackend, resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 import { bashTool } from "../src/tools/index.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-describe("bash sandbox escalation integration", () => {
+const sandboxBackend = detectSandboxBackend();
+const hasFilesystemJail = sandboxBackend !== "none" && sandboxBackend !== "win32-jobobject";
+
+describe.skipIf(!hasFilesystemJail)("bash sandbox escalation integration", () => {
   let dir: string;
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), "cp-bashesc-"));

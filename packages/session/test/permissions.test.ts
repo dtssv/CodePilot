@@ -608,8 +608,17 @@ describe("PermissionEngine with real built-in tools", () => {
       expect((req.input as { command?: string }).command).toContain("sleep 30");
       expect(req.reason).toContain("sleep 30");
       expect(req.reason).toContain(id!);
+      await bashKillTool.execute(
+        { job_id: id! },
+        {
+          cwd: dir,
+          artifact: async () => "a",
+          readArtifact: async () => "",
+          sandbox: resolveSandbox({ mode: "off" }, dir),
+        },
+      );
     } finally {
-      await rm(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 

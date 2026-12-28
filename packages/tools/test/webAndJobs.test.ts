@@ -387,19 +387,23 @@ describe("bash background jobs", () => {
     const { attachJobCommandForDisplay } = await import("../src/bashJobs.js");
     const start = await bashTool.execute({ command: "sleep 60", run_in_background: true }, sandboxOffCtx());
     const id = start.content.match(/job_[a-f0-9]{8}/)![0];
-    const enriched = (await attachJobCommandForDisplay(dir, {
-      job_id: id,
-      tail: 120,
-    })) as { job_id: string; tail: number; command?: string; status?: string };
-    expect(enriched.job_id).toBe(id);
-    expect(enriched.tail).toBe(120);
-    expect(enriched.command).toContain("sleep 60");
-    expect(enriched.status).toBe("running");
-    // Unknown id stays opaque (no invented command).
-    const unknown = await attachJobCommandForDisplay(dir, {
-      job_id: "job_deadbeef",
-    });
-    expect(unknown).toEqual({ job_id: "job_deadbeef" });
+    try {
+      const enriched = (await attachJobCommandForDisplay(dir, {
+        job_id: id,
+        tail: 120,
+      })) as { job_id: string; tail: number; command?: string; status?: string };
+      expect(enriched.job_id).toBe(id);
+      expect(enriched.tail).toBe(120);
+      expect(enriched.command).toContain("sleep 60");
+      expect(enriched.status).toBe("running");
+      // Unknown id stays opaque (no invented command).
+      const unknown = await attachJobCommandForDisplay(dir, {
+        job_id: "job_deadbeef",
+      });
+      expect(unknown).toEqual({ job_id: "job_deadbeef" });
+    } finally {
+      await bashKillTool.execute({ job_id: id }, sandboxOffCtx());
+    }
   });
 
   it("times out a foreground command that spawns a pipe-holding grandchild, without hanging", async () => {

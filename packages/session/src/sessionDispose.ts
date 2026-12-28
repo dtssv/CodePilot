@@ -45,6 +45,12 @@ export async function sessionDispose(host: LifecycleHost): Promise<void> {
   host.cancelCacheWarm();
   host.cancelPrecompact();
   host.lifecycle.cancel();
+  // Shadow-git maintenance starts in the background when the tracker opens;
+  // wait for it so disposal never outlives a git process holding project state.
+  await host.undoState
+    .tracker()
+    ?.flush()
+    .catch(() => undefined);
   if (host.auditLogger) {
     const logger = host.auditLogger;
     host.setAuditLogger(null);

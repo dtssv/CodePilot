@@ -4,6 +4,7 @@
 // exist for a method that is not registered (orphans indicate name drift).
 
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { EVENT_SCHEMAS, METHOD_PARAM_SCHEMAS, METHOD_RESULT_SCHEMAS } from "../src/server/wireSchemas.js";
 
@@ -15,7 +16,7 @@ const SCAN_PATHS = [
   "../src/server/workspaceMethods.ts",
   "../src/server/ecosystemMethods.ts",
   "../src/server/systemMethods.ts",
-].map((rel) => new URL(rel, import.meta.url).pathname);
+].map((rel) => fileURLToPath(new URL(rel, import.meta.url)));
 
 function registeredMethods(): string[] {
   const src = SCAN_PATHS.map((p) => readFileSync(p, "utf8")).join("\n");
@@ -47,7 +48,7 @@ function registeredMethods(): string[] {
 function coreEventTags(): string[] {
   const tags = new Set<string>();
   for (const file of ["events.ts", "eventParts.ts", "usage.ts"]) {
-    const src = readFileSync(new URL(`../../contracts/src/${file}`, import.meta.url), "utf8");
+    const src = readFileSync(fileURLToPath(new URL(`../../contracts/src/${file}`, import.meta.url)), "utf8");
     for (const m of src.matchAll(/type: "([a-z_]+)"/g)) tags.add(m[1]!);
   }
   return [...tags].sort();

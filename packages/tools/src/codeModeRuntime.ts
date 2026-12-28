@@ -1,12 +1,13 @@
 // code_mode execution runtimes: in-process QuickJS-WASM (opt-in) and the
 // default subprocess runtime, plus the child entry and its wire protocol.
 
-import { spawn } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ToolContext } from "@codepilot/kernel/types.js";
 import { jobObjectLauncherPath, resolveSandbox, refreshGitProtectedSubpaths, wrapCommand, modelShellEnv } from "@codepilot/sandbox/sandbox.js";
+import { spawnShellCommand } from "./bashProcess.js";
 import { CODE_MODE_API_METHODS, runInQuickJS } from "./codeModeQuickjs.js";
 
 /** Curated helpers + optional deferred `tools` namespace. Helpers and
@@ -232,7 +233,12 @@ export async function runCodeModeChild(argv: string[]): Promise<void> {
       storeWrites: outcome.storeWrites,
     });
   }
-  process.exit(outcome.error !== undefined ? 1 : 0);
+  // Flush stdout before exiting: process.exit() can drop buffered pipe writes
+  // (notably on Node 20 under heavy output), losing the `done` frame and making
+  // the parent treat a finished run as a crashed child. The trailing newline
+  // is an ignored blank protocol line; its callback fires after prior frames
+  // have drained to the OS.
+  process.stdout.write("\n", () => process.exit(outcome.error !== undefined ? 1 : 0));
 }
 
 type SubprocessState = {
@@ -342,7 +348,7 @@ async function handleSubprocessMessage(
 }
 
 type SubprocessProcessParams = {
-  hostRunner: { command: string; args: string[] };
+  hostRunner: { shell: string; shellArgs: string[]; command: string };
   ctx: ToolContext;
   electronAsNode: boolean;
   timeout: number;
@@ -354,7 +360,7 @@ type SubprocessProcessParams = {
 async function runSubprocessProcess(params: SubprocessProcessParams): Promise<void> {
   const { ctx, state } = params;
   await new Promise<void>((resolve) => {
-    const child = spawn(params.hostRunner.command, params.hostRunner.args, {
+    const child = spawnShellCommand(params.hostRunner.command, params.hostRunner.shell, params.hostRunner.shellArgs, {
       cwd: ctx.cwd,
       env: params.electronAsNode
         ? {
@@ -366,7 +372,7 @@ async function runSubprocessProcess(params: SubprocessProcessParams): Promise<vo
       windowsHide: true,
       // Windows `detached` drops wsl.exe's pipes. Process-group kill is Unix-only.
       detached: process.platform !== "win32",
-    });
+    }) as ChildProcessWithoutNullStreams;
     let settled = false;
     let outBuf = "";
     let errBuf = "";
@@ -396,7 +402,14 @@ async function runSubprocessProcess(params: SubprocessProcessParams): Promise<vo
     const handleMessage = (msg: Record<string, unknown>): Promise<void> =>
       handleSubprocessMessage(msg, state, params.api, params.maxToolCalls, reply, () => {
         done = true;
-        finish();
+        // End the child's stdin so it can exit, but wait for `close` before
+        // resolving: the caller removes a workspace that is the child's cwd,
+        // which fails on Windows until the process has actually exited.
+        try {
+          child.stdin.end();
+        } catch {
+          /* already closed */
+        }
       });
 
     const drain = (chunk: string): void => {
@@ -533,7 +546,7 @@ export async function runInSubprocess(
 
   const shell = wrapped.shell ?? (isWin ? (process.env.COMSPEC ?? "cmd.exe") : "/bin/sh");
   const shellArgs = wrapped.shellArgs ?? (isWin ? ["/d", "/s", "/c"] : ["-c"]);
-  const hostRunner = { command: shell, args: [...shellArgs, wrapped.command] };
+  const hostRunner = { shell, shellArgs, command: wrapped.command };
 
   await runSubprocessProcess({
     hostRunner,

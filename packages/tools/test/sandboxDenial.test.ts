@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 import { describe, expect, it } from "vitest";
 import { structuredSandboxDenial } from "../src/sandboxDenial.js";
@@ -20,12 +20,14 @@ describe("structured sandbox denial", () => {
     const cwd = mkdtempSync(join(tmpdir(), "cp-denial-write-"));
     try {
       const policy = resolveSandbox({ mode: "workspace-write" }, cwd);
-      const denial = structuredSandboxDenial("echo x > /etc/cp-denial-probe", cwd, policy, []);
+      const target = resolve("/etc/cp-denial-probe");
+      const targetArg = target.replace(/\\/g, "/");
+      const denial = structuredSandboxDenial(`echo x > ${targetArg}`, cwd, policy, []);
       expect(denial).toMatchObject({
         kind: "write",
-        target: "/etc/cp-denial-probe",
+        target,
       });
-      expect(denial?.opened).toContain("/etc/cp-denial-probe");
+      expect(denial?.opened).toContain(target);
     } finally {
       rmSync(cwd, { recursive: true, force: true });
     }

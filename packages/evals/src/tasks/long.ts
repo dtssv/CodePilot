@@ -193,7 +193,8 @@ export const LONG_TASKS: EvalTask[] = [
       {
         tool: "bash",
         input: {
-          command: 'for f in $(ls src/*.mjs | grep -v wire); do sed \'s/logMsg/formatLogLine/g\' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; done; node --test',
+          command:
+            "node -e \"const fs=require('fs');for(const f of fs.readdirSync('src')){if(f.endsWith('.mjs')&&f!=='wire.mjs'){const p='src/'+f;fs.writeFileSync(p,fs.readFileSync(p,'utf8').split('logMsg').join('formatLogLine'));}}\" && node --test",
         },
       },
       {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -22,10 +22,11 @@ describe("bash output retention", () => {
       readArtifact: async () => "",
       sandbox: resolveSandbox({ mode: "off" }, cwd),
     };
-    const script = 'process.stdout.write("HEAD_MARKER\\n"+"x".repeat(60000)+"\\nTAIL_MARKER\\n")';
+    const scriptFile = join(cwd, "retention.cjs");
+    writeFileSync(scriptFile, 'process.stdout.write("HEAD_MARKER\\n"+"x".repeat(60000)+"\\nTAIL_MARKER\\n");\n', "utf-8");
     const res = await bashTool.execute(
       {
-        command: `${JSON.stringify(process.execPath)} -e '${script}'`,
+        command: "node retention.cjs",
         timeout: 10_000,
       },
       ctx,
@@ -52,7 +53,7 @@ describe("bash output retention", () => {
     await Promise.all(
       Array.from({ length: 12 }, async (_, i) => {
         const marker = `fast-exit-marker-${i}`;
-        const res = await bashTool.execute({ command: `printf '${marker}'`, run_in_background: true }, ctx);
+        const res = await bashTool.execute({ command: `echo ${marker}`, run_in_background: true }, ctx);
         const id = res.content.match(/job_[a-f0-9]{8}/)?.[0];
         expect(id).toBeTruthy();
         const job = await getJob(cwd, id!);

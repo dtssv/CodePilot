@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createSession } from "@codepilot/session/session.js";
+import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
 
 const tempHome = process.env.HOME ?? tmpdir();
 
@@ -53,7 +54,7 @@ describe("Session — setSandboxMode (live sandbox switch)", () => {
     await s.lifecycle.dispose();
   });
 
-  it("marks a cooperative proxy as partial enforcement", async () => {
+  it.skipIf(!isolatedWorkerSandboxAvailable)("marks a cooperative proxy as partial enforcement", async () => {
     const s = await createSession({
       cwd: workDir,
       config: { sandbox: { mode: "workspace-write", network: "proxy" } },
@@ -71,7 +72,7 @@ describe("Session — setSandboxMode (live sandbox switch)", () => {
     await s.lifecycle.dispose();
   });
 
-  it("marks an unenforceable proxy as missing OS network enforcement", async () => {
+  it.skipIf(!isolatedWorkerSandboxAvailable)("marks an unenforceable proxy as missing OS network enforcement", async () => {
     const s = await createSession({
       cwd: workDir,
       config: { sandbox: { mode: "workspace-write", network: "proxy" } },

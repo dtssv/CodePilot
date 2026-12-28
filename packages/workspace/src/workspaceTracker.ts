@@ -101,7 +101,14 @@ export class WorkspaceTracker {
     private readonly env: NodeJS.ProcessEnv,
     /** Filesystem/ref-safe session key. */
     private readonly sid: string,
+    /** Background maintenance started at open; awaited during teardown. */
+    private readonly maintenance: Promise<void>,
   ) {}
+
+  /** Resolves once the background maintenance started at open has settled. */
+  flush(): Promise<void> {
+    return this.maintenance.catch(() => undefined);
+  }
 
   private toTop(cwdRel: string): string {
     const posix = cwdRel.split(sep).join("/");
@@ -133,12 +140,12 @@ export class WorkspaceTracker {
       commonDir = parsed[1] ?? "";
       prefix = parsed[2] ?? "";
       if (!top || !commonDir) return null;
-    } catch {
-      try {
-        await run(["--version"], { cwd, env: base });
-      } catch {
-        return null;
-      }
+    } catch (err) {
+      // Missing/non-executable git is terminal. Any other rev-parse failure
+      // means git works and this folder simply is not a work tree — don't pay
+      // for an extra `git --version` spawn to confirm it.
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "EACCES") return null;
       const folder = await realpath(cwd).catch(() => resolve(cwd));
       if (await tooBroad(folder)) return null;
       top = folder;
@@ -156,17 +163,21 @@ export class WorkspaceTracker {
       GIT_CONFIG_GLOBAL: "/dev/null",
       GIT_CONFIG_NOSYSTEM: "1",
     };
+    let fresh = false;
     try {
       if (!existsSync(join(gitDir, "HEAD"))) {
+        fresh = true;
         await mkdir(gitDir, { recursive: true });
         await run(["init", "-q"], { cwd: top, env });
-        for (const [k, v] of [
-          ["core.autocrlf", "false"],
-          ["gc.auto", "0"],
-          ["core.quotepath", "false"],
-        ]) {
-          await run(["config", k!, v!], { cwd: top, env });
-        }
+        // Persist the shadow repo's fixed settings directly instead of
+        // spawning three `git config` processes during first-use setup.
+        const configPath = join(gitDir, "config");
+        const existing = await readFile(configPath, "utf8").catch(() => "");
+        const configPrefix = existing.length > 0 && !existing.endsWith("\n") ? `${existing}\n` : existing;
+        await writeFile(
+          configPath,
+          `${configPrefix}[core]\n\tautocrlf = false\n\tquotepath = false\n[gc]\n\tauto = 0\n`,
+        );
       }
       await mkdir(join(gitDir, "info"), { recursive: true });
       let excludes = DEFAULT_EXCLUDES;
@@ -179,8 +190,12 @@ export class WorkspaceTracker {
     } catch {
       return null;
     }
-    void maintain(gitDir, top, env);
-    return new WorkspaceTracker(resolve(cwd), top, prefix.replace(/\/$/, ""), env, sid);
+    // A fresh shadow repo has no stale indexes or objects to prune, so stamp
+    // it instead of paying for an immediate `git gc` child process.
+    const maintenance = fresh
+      ? writeFile(join(gitDir, "codepilot-gc"), "").catch(() => undefined)
+      : maintain(gitDir, top, env);
+    return new WorkspaceTracker(resolve(cwd), top, prefix.replace(/\/$/, ""), env, sid, maintenance);
   }
 
   /** Make this session's pins exactly `trees` (the trees its undo/redo stacks

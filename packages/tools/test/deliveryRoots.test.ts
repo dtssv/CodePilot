@@ -74,11 +74,11 @@ describe("deliveryRoots extraction", () => {
 });
 
 describe("spurious writablePaths cleanup", () => {
-  const cwd = "/Users/me/workspace/CodePilot";
+  const cwd = resolve("/Users/me/workspace/CodePilot");
 
   it("flags prose slash-joins and /plan", () => {
     expect(isLikelySpuriousWritablePath(resolve(cwd, "attempt/claim"), cwd)).toBe(true);
-    expect(isLikelySpuriousWritablePath("/plan", cwd)).toBe(true);
+    expect(isLikelySpuriousWritablePath(resolve("/plan"), cwd)).toBe(true);
     expect(isLikelySpuriousWritablePath(resolve(cwd, "Seatbelt/bwrap"), cwd)).toBe(true);
   });
 
@@ -88,15 +88,15 @@ describe("spurious writablePaths cleanup", () => {
   });
 
   it("filterSpuriousWritablePaths drops the known false positives", () => {
-    const cleaned = filterSpuriousWritablePaths(
-      [cwd, resolve(cwd, "attempt/claim"), resolve(cwd, "config/mcp/plugins/skills"), "/plan", "/Users/me/web/test", "/data"],
-      cwd,
-    );
+    const webTest = resolve("/Users/me/web/test");
+    const data = resolve("/data");
+    const plan = resolve("/plan");
+    const cleaned = filterSpuriousWritablePaths([cwd, resolve(cwd, "attempt/claim"), resolve(cwd, "config/mcp/plugins/skills"), plan, webTest, data], cwd);
     expect(cleaned).toContain(normalizeRoot(cwd));
-    expect(cleaned).toContain("/data");
-    expect(cleaned).toContain(normalizeRoot("/Users/me/web/test"));
-    expect(cleaned.some((p) => p.includes("attempt/claim"))).toBe(false);
-    expect(cleaned.some((p) => p.endsWith("/plan") || p === "/plan")).toBe(false);
+    expect(cleaned).toContain(data);
+    expect(cleaned).toContain(normalizeRoot(webTest));
+    expect(cleaned.some((p) => p.includes("attempt/claim") || p.includes("attempt\\claim"))).toBe(false);
+    expect(cleaned).not.toContain(plan);
   });
 });
 

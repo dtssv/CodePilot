@@ -64,17 +64,19 @@ export async function runScheduledShellCommand(task: ScheduledTask, opts: Schedu
   const timeoutMs = opts.timeoutMs ?? 30 * 60 * 1000;
 
   return await new Promise<ScheduledShellRunResult>((resolveRun) => {
-    const child = spawn(shell, [...shellArgs, wrapped.command], {
+    const useCmdShell = win && wrapped.shell === undefined && /(?:^|[\\/])cmd(?:\.exe)?$/i.test(shell) && (shellArgs.length === 1 || shellArgs.length === 3);
+    const spawnOptions = {
       cwd: task.cwd,
       env: schedulerShellEnv(),
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"],
       windowsHide: true,
       // Own process group so the timeout signals the shell wrapper and its
       // grandchildren together — the direct child is often a sandbox shim
       // whose death alone leaves the real command orphaned and holding the
       // output pipes open. On Windows the flag drops wsl.exe pipes.
       detached: process.platform !== "win32",
-    });
+    };
+    const child = useCmdShell ? spawn(wrapped.command, { ...spawnOptions, shell }) : spawn(shell, [...shellArgs, wrapped.command], spawnOptions);
     let out = "";
     const append = (chunk: Buffer): void => {
       out += chunk.toString("utf-8");

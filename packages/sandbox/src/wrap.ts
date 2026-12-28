@@ -80,6 +80,16 @@ export function shellQuote(s: string): string {
   return `'${s.replace(/'/g, "'\\''")}'`;
 }
 
+/** Denial stub executed by the host shell (sh on POSIX, cmd.exe on Windows)
+ * that refuses a command with exit code 126 and an explanation on stderr. */
+function denialStub(message: string): string {
+  if (process.platform === "win32") {
+    const escaped = message.replace(/[&|<>^()"]/g, (c) => `^${c}`);
+    return `echo ${escaped} 1>&2 & exit 126`;
+  }
+  return `echo ${shellQuote(message)} >&2; exit 126`;
+}
+
 /** Write the Linux seccomp filter into the private temp dir and return its
  * host path. `allowUnixSockets` is set only for an explicitly forwarded local
  * socket (ssh-agent under full egress); see seccompFilter.ts for why a BPF
@@ -229,25 +239,42 @@ function buildSlirpOrchestration(bwrapInnerCmd: string, slirp: string): string {
   const script = [
     `__sb_dir=$(mktemp -d)`,
     `__sb_info="$__sb_dir/info"; __sb_block="$__sb_dir/block"; __sb_ready="$__sb_dir/ready"`,
-    `mkfifo "$__sb_info" "$__sb_block" "$__sb_ready"`,
-    `__sb_cleanup() { [ -n "$__sb_slirp" ] && kill "$__sb_slirp" 2>/dev/null; rm -rf "$__sb_dir"; }`,
+    `mkfifo "$__sb_block"`,
+    `: > "$__sb_info"; : > "$__sb_ready"`,
+    `__sb_bwrap=""; __sb_slirp=""`,
+    `__sb_cleanup() { [ -n "$__sb_slirp" ] && kill "$__sb_slirp" 2>/dev/null; [ -n "$__sb_bwrap" ] && kill "$__sb_bwrap" 2>/dev/null; rm -rf "$__sb_dir"; }`,
     `trap __sb_cleanup EXIT INT TERM`,
+    // Single-digit fds only: /bin/sh (dash) cannot redirect fds >= 10.
+    `exec 4<>"$__sb_block"`,
     // bwrap: report child-pid on fd 10 (→info FIFO), block inner cmd on fd 11
     // (←block FIFO). Backgrounded so we can wire slirp to its namespace.
-    `${bwrapInnerCmd} 10>"$__sb_info" 11<"$__sb_block" & __sb_bwrap=$!`,
+    `${bwrapInnerCmd} 5>"$__sb_info" 3<>"$__sb_block" & __sb_bwrap=$!`,
     // Read the namespace child-pid bwrap wrote as JSON {"child-pid":N,...}.
-    `__sb_json=$(cat "$__sb_info")`,
+    `__sb_json=""; __sb_n=0`,
+    `while [ "$__sb_n" -lt 300 ]; do`,
+    `  if [ -s "$__sb_info" ]; then __sb_json=$(cat "$__sb_info"); break; fi`,
+    `  kill -0 "$__sb_bwrap" 2>/dev/null || break`,
+    `  __sb_n=$((__sb_n + 1)); sleep 0.01`,
+    `done`,
     `__sb_pid=$(printf '%s' "$__sb_json" | sed -n 's/.*"child-pid":[ ]*\\([0-9][0-9]*\\).*/\\1/p')`,
-    `if [ -z "$__sb_pid" ]; then echo ${sq("[sandbox] enforced-proxy: could not read sandbox pid")} >&2; kill "$__sb_bwrap" 2>/dev/null; exit 126; fi`,
+    `if [ -z "$__sb_pid" ]; then echo ${sq("[sandbox] enforced-proxy: could not read sandbox pid")} >&2; exit 126; fi`,
     // Start slirp4netns on that pid; --outbound-addr pins egress to host
     // loopback so nothing but the gateway→proxy path is routable. --ready-fd
     // 3 → ready FIFO signals when tap0 is configured.
-    `${sq(slirp)} --configure --mtu=65520 --disable-dns --outbound-addr=127.0.0.1 --ready-fd=3 "$__sb_pid" tap0 3>"$__sb_ready" >/dev/null 2>&1 & __sb_slirp=$!`,
-    `if ! read __sb_rc <"$__sb_ready"; then echo ${sq("[sandbox] enforced-proxy: slirp4netns failed to start")} >&2; kill "$__sb_bwrap" 2>/dev/null; exit 126; fi`,
+    `${sq(slirp)} --configure --mtu=65520 --disable-dns --outbound-addr=127.0.0.1 --ready-fd=6 "$__sb_pid" tap0 6>"$__sb_ready" >/dev/null 2>&1 & __sb_slirp=$!`,
+    `__sb_ready_ok=0; __sb_n=0`,
+    `while [ "$__sb_n" -lt 300 ]; do`,
+    `  if [ -s "$__sb_ready" ]; then __sb_ready_ok=1; break; fi`,
+    `  kill -0 "$__sb_slirp" 2>/dev/null || break`,
+    `  __sb_n=$((__sb_n + 1)); sleep 0.01`,
+    `done`,
+    `if [ "$__sb_ready_ok" != 1 ]; then echo ${sq("[sandbox] enforced-proxy: slirp4netns failed to start")} >&2; exit 126; fi`,
     // Release the inner command now that the network stack is up.
-    `: >"$__sb_block"`,
+    `printf '\\n' >&4`,
     // Wait for the sandboxed command; propagate its exit status.
-    `wait "$__sb_bwrap"; __sb_status=$?`,
+    `__sb_status=0`,
+    `wait "$__sb_bwrap" || __sb_status=$?`,
+    `exec 4>&-`,
     `exit "$__sb_status"`,
   ].join("\n");
   // Run the orchestration in its own sh so the traps/FIFOs stay self-contained.
@@ -341,9 +368,9 @@ export function wrapCommand(command: string, policy: ResolvedSandbox, opts?: Wra
       };
     }
     return {
-      command: `echo ${shellQuote(
+      command: denialStub(
         `[sandbox] denied: sandbox mode "${policy.mode}" is configured but no ` + `OS sandbox backend is available on this host. ${unavailable.hint}`,
-      )} >&2; exit 126`,
+      ),
       sandboxed: false,
       backend: "none",
       unavailable,
@@ -353,11 +380,11 @@ export function wrapCommand(command: string, policy: ResolvedSandbox, opts?: Wra
   // silently drop the only writable slice of ~/.codepilot.
   if (!ensurePrivateTmpDir(policy)) {
     return {
-      command: `echo ${shellQuote(
+      command: denialStub(
         `[sandbox] denied: could not create or verify the project-private temp/scratch directory ` +
           `${policy.privateTmpDir}. Set sandbox.tmpWrite="host" to use the host OS temp, ` +
           `or fix the project-state directory permissions.`,
-      )} >&2; exit 126`,
+      ),
       sandboxed: false,
       backend,
     };
@@ -379,7 +406,7 @@ export function wrapCommand(command: string, policy: ResolvedSandbox, opts?: Wra
       ensureControlPlaceholders(policy.controlPaths ?? []);
     } catch (err) {
       return {
-        command: `echo ${shellQuote(`[sandbox] denied: could not prepare control-path placeholders (${(err as Error).message}).`)} >&2; exit 126`,
+        command: denialStub(`[sandbox] denied: could not prepare control-path placeholders (${(err as Error).message}).`),
         sandboxed: false,
         backend,
       };
@@ -407,12 +434,12 @@ function wrapLandlockCommand(command: string, policy: ResolvedSandbox, backend: 
   if (proxyMode || networkDenied(policy)) {
     const want = `"${policy.networkPolicy.mode}"`;
     return {
-      command: `echo ${shellQuote(
+      command: denialStub(
         `[sandbox] denied: network mode ${want} cannot be enforced under the ` +
           `Landlock backend (a filesystem jail with no network namespace). ` +
           `Install bubblewrap (+ slirp4netns for proxy egress) to restrict the ` +
           `network, or set the network mode to "full".`,
-      )} >&2; exit 126`,
+      ),
       sandboxed: false,
       backend,
     };
@@ -424,7 +451,7 @@ function wrapLandlockCommand(command: string, policy: ResolvedSandbox, backend: 
   if (!launcher) {
     const unavailable = buildSandboxUnavailable();
     return {
-      command: `echo ${shellQuote(`[sandbox] denied: the Landlock backend was selected but no launcher is installed. ${unavailable.hint}`)} >&2; exit 126`,
+      command: denialStub(`[sandbox] denied: the Landlock backend was selected but no launcher is installed. ${unavailable.hint}`),
       sandboxed: false,
       backend: "none",
       unavailable,
@@ -438,11 +465,11 @@ function wrapLandlockCommand(command: string, policy: ResolvedSandbox, backend: 
   const seccompPath = setprivPath(opts);
   if (!seccompPath) {
     return {
-      command: `echo ${shellQuote(
+      command: denialStub(
         `[sandbox] denied: the Landlock backend requires setpriv (util-linux with ` +
           `--seccomp-filter support) to install the seccomp process filter; install util-linux or ` +
           `use the bwrap backend.`,
-      )} >&2; exit 126`,
+      ),
       sandboxed: false,
       backend,
     };
@@ -452,7 +479,7 @@ function wrapLandlockCommand(command: string, policy: ResolvedSandbox, backend: 
     filterPath = writeLinuxSeccompFilter(policy, false, "landlock");
   } catch (err) {
     return {
-      command: `echo ${shellQuote(`[sandbox] denied: could not write the seccomp filter (${(err as Error).message}).`)} >&2; exit 126`,
+      command: denialStub(`[sandbox] denied: could not write the seccomp filter (${(err as Error).message}).`),
       sandboxed: false,
       backend,
     };
@@ -516,11 +543,11 @@ function wrapUnenforcedBackendCommand(command: string, policy: ResolvedSandbox, 
     };
   }
   return {
-    command: `echo ${shellQuote(
+    command: denialStub(
       `[sandbox] denied: sandbox mode "${policy.mode}" requires filesystem confinement the ` +
         `backend "${backend}" cannot enforce (see capability matrix). Refusing to run ` +
         `write-capable commands bare. ${unavailable.hint}`,
-    )} >&2; exit 126`,
+    ),
     sandboxed: false,
     backend,
     unavailable,
@@ -589,12 +616,12 @@ function wrapWin32AclCommand(command: string, policy: ResolvedSandbox, backend: 
       if (wantsNetConfinement && !winAclNetProvisioned(helper)) {
         const unavailable = buildSandboxUnavailable();
         return {
-          command: `echo ${shellQuote(
+          command: denialStub(
             `[sandbox] denied: network mode "${policy.networkPolicy.mode}" cannot be enforced on native ` +
               `Windows until the sandbox network identity is provisioned. Run once elevated: ` +
               `codepilot-jobobject.exe setup-elevated (one UAC consent), or set sandbox network mode to "full". ` +
               `Refusing to run the command with advisory-only network. ${unavailable.hint}`,
-          )} >&2; exit 126`,
+          ),
           sandboxed: false,
           backend,
           unavailable,
@@ -633,11 +660,11 @@ function wrapWin32AclCommand(command: string, policy: ResolvedSandbox, backend: 
     // the lie the matrix exists to prevent.
     const unavailable = buildSandboxUnavailable();
     return {
-      command: `echo ${shellQuote(
+      command: denialStub(
         `[sandbox] denied: win32-acl backend could not establish write grants ` +
           `(${failures.join("; ") || "no writable targets"}). Refusing to run the command ` +
           `bare. ${unavailable.hint}`,
-      )} >&2; exit 126`,
+      ),
       sandboxed: false,
       backend,
       unavailable,
@@ -648,10 +675,10 @@ function wrapWin32AclCommand(command: string, policy: ResolvedSandbox, backend: 
   // bwrap/seatbelt shape would run nowhere while claiming confinement.
   const unavailable = buildSandboxUnavailable();
   return {
-    command: `echo ${shellQuote(
+    command: denialStub(
       `[sandbox] denied: win32-acl backend selected but the jobobject helper or the ` +
         `private temp root is unavailable. Refusing to run the command bare. ${unavailable.hint}`,
-    )} >&2; exit 126`,
+    ),
     sandboxed: false,
     backend,
     unavailable,
@@ -810,7 +837,7 @@ function wrapBwrapCommand(
     // only egress is the loopback proxy. bwrap reports its namespace pid on
     // --info-fd (fd 10) and blocks on --block-fd (fd 11) until tap0 is up.
     const innerCmd = withProxyEnv(withPrivateTmpEnv(command, policy), policy, SLIRP_GATEWAY);
-    args.push("--unshare-net", "--info-fd", "10", "--block-fd", "11", ...linuxSeccomp.args, "--", "/bin/sh", "-c", innerCmd);
+    args.push("--unshare-net", "--info-fd", "5", "--block-fd", "3", ...linuxSeccomp.args, "--", "/bin/sh", "-c", innerCmd);
     const bwrapInner = args.map(shellQuote).join(" ") + linuxSeccomp.redirect;
     return {
       command: buildSlirpOrchestration(bwrapInner, slirp),

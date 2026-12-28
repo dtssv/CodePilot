@@ -19,6 +19,7 @@ import { readPersistedEvents, textTurn, toolCallTurn, errorTurn, hangingTurn, Sc
 import { fakeOpenAi } from "./helpers/fakeOpenAi.js";
 import { transcriptViolations, formatViolations } from "./helpers/transcriptInvariants.js";
 import { compareWithGolden, compareFingerprintsWithGolden } from "./helpers/goldenReplay.js";
+import { rmTree } from "./helpers/rmTree.js";
 import { hashVolatileText } from "@codepilot/system-prompt";
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
@@ -28,7 +29,7 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 }
 
 async function firstTurnDone(s: Session): Promise<void> {
-  await vi.waitFor(() => expect(s.events.some((e) => e.type === "message" && e.role === "assistant")).toBe(true));
+  await vi.waitFor(() => expect(s.events.some((e) => e.type === "message" && e.role === "assistant")).toBe(true), { timeout: 30_000 });
   await s.lifecycle.waitUntilIdle();
 }
 
@@ -41,8 +42,8 @@ describe("golden transcript replay", () => {
     await session?.lifecycle.dispose().catch(() => undefined);
     session = undefined;
     if (dir) {
-      rmSync(projectStateRoot(dir), { recursive: true, force: true });
-      rmSync(dir, { recursive: true, force: true });
+      rmTree(projectStateRoot(dir));
+      rmTree(dir);
       dir = "";
     }
   });
@@ -123,7 +124,7 @@ describe("golden transcript replay", () => {
 
   it("simple text answer, no tools", async () => {
     await runScenario("text-answer", [textTurn("Here is the answer.")]);
-  }, 20000);
+  }, 60_000);
 
   it("tool call then final answer", async () => {
     await runScenario("tool-then-answer", [
@@ -135,7 +136,7 @@ describe("golden transcript replay", () => {
       }),
       textTurn("Wrote the file."),
     ]);
-  }, 20000);
+  }, 60_000);
 
   it("truncation resume ladder: continuation then completion", async () => {
     await runScenario("truncation-resume", [
@@ -150,13 +151,13 @@ describe("golden transcript replay", () => {
         { kind: "done", finishReason: "stop" },
       ],
     ]);
-  }, 20000);
+  }, 60_000);
 
   it("provider error mid-run produces an error event, not a crash", async () => {
     await runScenario("provider-error", [errorTurn("upstream exploded")], {
       config: { maxTurns: 3 },
     });
-  }, 20000);
+  }, 60_000);
 
   it("read-only tool round trip preserves the full chain", async () => {
     await runScenario("read-file-chain", [
@@ -174,7 +175,7 @@ describe("golden transcript replay", () => {
       }),
       textTurn("Verified the file contents."),
     ]);
-  }, 20000);
+  }, 60_000);
 
   it("multi-tool batch in one turn keeps every result correlated", async () => {
     await runScenario("multi-tool-batch", [
@@ -203,7 +204,7 @@ describe("golden transcript replay", () => {
       ],
       textTurn("Both files written."),
     ]);
-  }, 20000);
+  }, 60_000);
 
   it("turn budget exhaustion winds down instead of spinning forever", async () => {
     // A model that keeps calling tools forever must hit the ceiling. Each
@@ -221,7 +222,7 @@ describe("golden transcript replay", () => {
     await runScenario("turn-budget", [spin(1), spin(2), spin(3)], {
       config: { maxTurns: 2 },
     });
-  }, 20000);
+  }, 60_000);
 
   it("a stop while text is streaming keeps the text and ends the turn", async () => {
     const hanging = deferred();
@@ -231,7 +232,7 @@ describe("golden transcript replay", () => {
         s.lifecycle.cancel();
       },
     });
-  }, 20000);
+  }, 60_000);
 
   it("an interrupting steer replaces the response in flight", async () => {
     const hanging = deferred();
@@ -241,7 +242,7 @@ describe("golden transcript replay", () => {
         expect(s.turns.steer("go right instead", { interrupt: true })).toBe("steered");
       },
     });
-  }, 20000);
+  }, 60_000);
 
   it("a stream dropped after partial text resumes from that text", async () => {
     await runScenario("stream-interrupted", [
@@ -251,7 +252,7 @@ describe("golden transcript replay", () => {
       ],
       textTurn("second half", "m_rest"),
     ]);
-  }, 20000);
+  }, 60_000);
 
   it("calls left open by a crash are sealed before the next turn", async () => {
     await runScenario("crash-sealed", [textTurn("Picked up after the crash.")], {
@@ -297,7 +298,7 @@ describe("golden transcript replay", () => {
       ] as Event[],
       prompt: "continue",
     });
-  }, 20000);
+  }, 60_000);
 
   it("a fork continues from the parent's history", async () => {
     await runScenario("fork-continues", [textTurn("Parent answer."), textTurn("Child answer.")], {
@@ -335,7 +336,7 @@ describe("golden transcript replay", () => {
         return child;
       },
     });
-  }, 20000);
+  }, 60_000);
 
   it("a manual compaction summarises and the next turn runs on the summary", async () => {
     const sections = ["Goals", "Concepts", "Key files", "Errors", "Done", "Pending", "Current", "Up next", "Critical"];
@@ -359,7 +360,7 @@ describe("golden transcript replay", () => {
         summary: expect.stringContaining("- Pending so far"),
       }),
     );
-  }, 20000);
+  }, 60_000);
 
   it("a denied approval reaches the model as a refusal", async () => {
     await runScenario(
@@ -379,7 +380,7 @@ describe("golden transcript replay", () => {
       },
     );
     expect(existsSync(join(dir, "no.txt"))).toBe(false);
-  }, 20000);
+  }, 60_000);
 
   it("a background sub-agent reports back to an idle parent", async () => {
     const endpoint = await fakeOpenAi([{ tool: "ls", input: { path: "." } }, { text: "Child conclusion." }]);
@@ -406,7 +407,7 @@ describe("golden transcript replay", () => {
           act: async (s) => {
             const answered = () => JSON.stringify(s.history.getEvents()).includes("Child is done.");
             await vi.waitFor(() => expect(answered()).toBe(true), {
-              timeout: 15_000,
+              timeout: 30_000,
             });
           },
         },

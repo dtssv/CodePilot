@@ -3,7 +3,7 @@
 import { getLocalConfigPath } from "@codepilot/platform/configPaths.js";
 import { describe, it, expect } from "vitest";
 import { mkdtemp, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { PermissionEngine, matchRule, persistRule, stripLeadingCd } from "@codepilot/permissions/permissions.js";
 import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
@@ -256,7 +256,7 @@ describe("sandbox-confined writes", () => {
       path: "/other/proj/a.ts",
       content: "x",
     });
-    expect(req.sandboxExpand?.path).toBe("/other/proj");
+    expect(req.sandboxExpand?.path).toBe(resolve("/other/proj"));
     expect(req.reason).toMatch(/writablePaths/);
   });
 
@@ -375,7 +375,7 @@ describe("persistRule atomicity + concurrency", () => {
     const st = await stat(getLocalConfigPath(dir));
     // Owner read/write only — the file grants tool allowances, same sensitivity
     // class as the session JSONL (world-readable rules leak what the user runs).
-    expect(st.mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(st.mode & 0o777).toBe(0o600);
   });
 
   it("persist + remove interleaved concurrently stay consistent", async () => {

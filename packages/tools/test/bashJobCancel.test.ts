@@ -16,16 +16,22 @@ function tmpCwd(): string {
 }
 
 describe("background job cancel tree", () => {
+  // Node's own binary + -e is a portable long-lived process; /bin/sh and
+  // `sleep` are not available on Windows runners.
+  const sleepJob = {
+    command: "setTimeout(() => {}, 30_000)",
+    shell: process.execPath,
+    shellArgs: ["-e"],
+  };
+
   it("stops a session-owned job when the turn signal aborts", async () => {
     const cwd = tmpCwd();
     const controller = new AbortController();
     const job = await spawnBackgroundJob({
-      command: "sleep 30",
+      ...sleepJob,
       cwd,
       ownerSessionId: "sess_a",
       signal: controller.signal,
-      shell: "/bin/sh",
-      shellArgs: ["-c"],
       sandboxed: false,
       sandboxBackend: "off",
     });
@@ -55,20 +61,16 @@ describe("background job cancel tree", () => {
   it("kills only jobs owned by the cancelled session", async () => {
     const cwd = tmpCwd();
     const mine = await spawnBackgroundJob({
-      command: "sleep 30",
+      ...sleepJob,
       cwd,
       ownerSessionId: "sess_a",
-      shell: "/bin/sh",
-      shellArgs: ["-c"],
       sandboxed: false,
       sandboxBackend: "off",
     });
     const other = await spawnBackgroundJob({
-      command: "sleep 30",
+      ...sleepJob,
       cwd,
       ownerSessionId: "sess_b",
-      shell: "/bin/sh",
-      shellArgs: ["-c"],
       sandboxed: false,
       sandboxBackend: "off",
     });

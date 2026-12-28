@@ -169,14 +169,29 @@ describe("browser end-to-end agent acceptance", () => {
         },
       } as never);
       await session.lifecycle.init();
-      expect(await session.turns.prompt("log into the fixture page")).toBe("started");
-      const deadline = Date.now() + 60_000;
-      while (Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        if (submissions.length > 0 && existsSync(sessionPath(id))) {
-          const text = existsSync(sessionPath(id)) ? await import("node:fs").then((fs) => fs.readFileSync(sessionPath(id), "utf-8")) : "";
-          if (text.includes("screenshot captured")) break;
+      // Chrome's remote-debugging gate on Windows rejects its temporary
+      // profile while USERPROFILE points at the redirected test home.
+      const prevUserProfile = process.env.USERPROFILE;
+      const prevHome = process.env.HOME;
+      if (process.platform === "win32" && process.env.CODEPILOT_REAL_HOME) {
+        process.env.USERPROFILE = process.env.CODEPILOT_REAL_HOME;
+        process.env.HOME = process.env.CODEPILOT_REAL_HOME;
+      }
+      try {
+        expect(await session.turns.prompt("log into the fixture page")).toBe("started");
+        const deadline = Date.now() + 60_000;
+        while (Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          if (submissions.length > 0 && existsSync(sessionPath(id))) {
+            const text = existsSync(sessionPath(id)) ? await import("node:fs").then((fs) => fs.readFileSync(sessionPath(id), "utf-8")) : "";
+            if (text.includes("screenshot captured")) break;
+          }
         }
+      } finally {
+        if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+        else process.env.USERPROFILE = prevUserProfile;
+        if (prevHome === undefined) delete process.env.HOME;
+        else process.env.HOME = prevHome;
       }
 
       // The form was really submitted in a real browser: the server recorded

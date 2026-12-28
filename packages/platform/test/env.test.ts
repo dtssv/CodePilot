@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { defaultEnvironmentProvider, formatClockNow } from "@codepilot/platform/env.js";
+import { removeTempTree } from "./tempTree.js";
 
 describe("formatClockNow", () => {
   it("emits ISO-8601 UTC truncated to whole seconds (no milliseconds)", () => {
@@ -53,7 +54,7 @@ describe("defaultEnvironmentProvider", () => {
       // top-level lookup returned anything).
       expect(snap.git?.inRepo === false || snap.git === undefined).toBe(true);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTempTree(dir);
     }
   });
 
@@ -63,6 +64,7 @@ describe("defaultEnvironmentProvider", () => {
       execFileSync("git", ["init", "-q", "-b", "main"], { cwd: dir });
       execFileSync("git", ["config", "user.email", "t@t"], { cwd: dir });
       execFileSync("git", ["config", "user.name", "t"], { cwd: dir });
+      execFileSync("git", ["config", "core.autocrlf", "false"], { cwd: dir });
       writeFileSync(join(dir, "a.txt"), "hello", "utf-8");
       execFileSync("git", ["add", "."], { cwd: dir });
       execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: dir });
@@ -76,7 +78,7 @@ describe("defaultEnvironmentProvider", () => {
       expect(snap.git).not.toHaveProperty("dirty");
       expect(snap.git).not.toHaveProperty("statusShort");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTempTree(dir);
     }
   });
 });

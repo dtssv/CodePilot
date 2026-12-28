@@ -161,15 +161,20 @@ function main() {
     try {
       const pkgDir = join(packRoot, "package");
       cpSync(stage, pkgDir, { recursive: true });
+      // Keep tar's paths relative: GNU tar on Windows treats an archive path
+      // like `C:\...` as a remote host. Stage locally and copy into OUT_DIR.
       const filename = `codepilot-sdk-${sdkPkg.version ?? "1.0.0"}.tgz`;
       const outFile = join(OUT_DIR, filename);
-      const packed = spawnSync("tar", ["-czf", outFile, "-C", packRoot, "package"], {
+      const packed = spawnSync("tar", ["-czf", "package.tgz", "-C", ".", "package"], {
+        cwd: packRoot,
         encoding: "utf8",
       });
       if (packed.status !== 0) {
         fail(packed.stderr || packed.stdout || "tar pack failed");
       }
-      if (!existsSync(outFile)) fail(`SDK tarball missing after tar pack: ${outFile}`);
+      const localTar = join(packRoot, "package.tgz");
+      if (!existsSync(localTar)) fail(`SDK tarball missing after tar pack: ${localTar}`);
+      cpSync(localTar, outFile);
       console.log(outFile);
     } finally {
       rmSync(packRoot, { recursive: true, force: true });

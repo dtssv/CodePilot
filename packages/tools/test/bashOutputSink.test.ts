@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BashOutputSink } from "../src/bashOutputSink.js";
@@ -44,6 +44,13 @@ describe("BashOutputSink", () => {
   });
 });
 
+function nodeScriptCommand(cwd: string, name: string, source: string): string {
+  writeFileSync(join(cwd, name), source, "utf-8");
+  // `node` is on PATH in every test/CI environment; using the bare name also
+  // avoids a cmd.exe quoting edge when the absolute path contains spaces.
+  return `node ${name}`;
+}
+
 describe("bash streamed output retrieval", () => {
   it("spills the full middle of a long command into the artifact", async () => {
     const cwd = mkdtempSync(join(tmpdir(), "cp-bash-mid-"));
@@ -62,7 +69,7 @@ describe("bash streamed output retrieval", () => {
     const script = `process.stdout.write("HEAD_MARKER\\n"+"x".repeat(20000)+"${marker}"+"y".repeat(20000)+"\\nTAIL_MARKER\\n")`;
     const res = await bashTool.execute(
       {
-        command: `${JSON.stringify(process.execPath)} -e '${script}'`,
+        command: nodeScriptCommand(cwd, "emit-long.mjs", script),
         timeout: 10_000,
       },
       ctx,
@@ -88,8 +95,8 @@ describe("bash streamed output retrieval", () => {
     const script = `process.stdout.write("H".repeat(100)+"\\n${marker}\\n"+"T".repeat(100)+"\\n"); setTimeout(() => {}, 20000)`;
     const res = await bashTool.execute(
       {
-        command: `${JSON.stringify(process.execPath)} -e '${script}'`,
-        timeout: 800,
+        command: nodeScriptCommand(cwd, "emit-detach.mjs", script),
+        timeout: 8_000,
       },
       ctx,
     );

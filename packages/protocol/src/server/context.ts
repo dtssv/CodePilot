@@ -139,7 +139,7 @@ export function workspacePath(
     // Display outside paths as-is rather than a "../.." ladder.
     return { abs, rel: abs };
   }
-  return { abs, rel: relative(root, abs) || "." };
+  return { abs, rel: (relative(root, abs) || ".").replaceAll("\\", "/") };
 }
 
 /** Resolve the git working directory: explicit workspace cwd over daemon cwd.

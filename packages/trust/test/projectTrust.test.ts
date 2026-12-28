@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { hasTrustRequiringResources, isBroadFolder, projectTrust, setProjectTrust, trustStorePath } from "../src/projectTrust.js";
+import { removeTempTree } from "./tempTree.js";
 
 let root: string;
 let home: string;
@@ -18,7 +19,7 @@ beforeEach(() => {
 afterEach(() => {
   if (policy === undefined) delete process.env.CODEPILOT_PROJECT_TRUST;
   else process.env.CODEPILOT_PROJECT_TRUST = policy;
-  rmSync(root, { recursive: true, force: true });
+  removeTempTree(root);
 });
 
 function project(name = "repo", file = "AGENTS.md"): string {
@@ -136,7 +137,7 @@ describe("what a decision covers", () => {
   it("sees through symlinks", () => {
     const dir = project();
     const link = join(root, "link");
-    symlinkSync(dir, link);
+    symlinkSync(dir, link, process.platform === "win32" ? "junction" : "dir");
     setProjectTrust(link, true, home);
     expect(trusted(dir)).toBe(true);
   });

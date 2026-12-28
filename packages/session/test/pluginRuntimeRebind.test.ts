@@ -13,6 +13,7 @@ import { getUserConfigPath } from "@codepilot/platform/configPaths.js";
 import { rebindPluginRuntime, unwirePluginSurface } from "@codepilot/plugins/runtimeRebind.js";
 import { PluginState } from "../src/pluginState.js";
 import { createSession } from "../src/sessionUtils.js";
+import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 /** Approves every plugin (tests exercise rebinding, not the consent gate). */
@@ -114,7 +115,7 @@ afterEach(() => {
   runtimeRegistry.unregister("evolving-runtime");
 });
 
-describe("plugin runtime hot rebind", () => {
+describe.skipIf(!isolatedWorkerSandboxAvailable)("plugin runtime hot rebind", () => {
   it("an edited runtime module takes effect on reload — the hot-reload proof", async () => {
     writeEvolving("v1");
     const session = (await createSession({

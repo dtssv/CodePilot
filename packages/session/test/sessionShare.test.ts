@@ -51,6 +51,10 @@ exit 3
   chmodSync(join(binDir, "gh"), 0o755);
 }
 
+const isWin = process.platform === "win32";
+// Windows cannot execute an extensionless `gh` shell script through CreateProcess.
+const itGh = isWin ? it.skip : it;
+
 function envFor(binDir: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   return { PATH: binDir, ...extra };
 }
@@ -65,7 +69,7 @@ describe("shareSessionViaGist", () => {
     expect(result).toMatchObject({ ok: false, reason: "gh-missing" });
   });
 
-  it("reports gh-not-authed when gh auth status fails", async () => {
+  itGh("reports gh-not-authed when gh auth status fails", async () => {
     const dir = mkdtempSync(join(tmpdir(), "share-noauth-"));
     writeFakeGh(dir, "exit 0", 1);
     writeSessionFixture("share-noauth", "hello");
@@ -75,7 +79,7 @@ describe("shareSessionViaGist", () => {
     expect(result).toMatchObject({ ok: false, reason: "gh-not-authed" });
   });
 
-  it("uploads the html transcript as a secret gist and parses the url", async () => {
+  itGh("uploads the html transcript as a secret gist and parses the url", async () => {
     const dir = mkdtempSync(join(tmpdir(), "share-ok-"));
     const capture = join(dir, "captured.html");
     writeFakeGh(
@@ -100,7 +104,7 @@ exit 0
     expect(uploaded).toContain("the secret transcript body");
   });
 
-  it("passes --public=false so the gist stays secret", async () => {
+  itGh("passes --public=false so the gist stays secret", async () => {
     const dir = mkdtempSync(join(tmpdir(), "share-secret-"));
     const capture = join(dir, "args.txt");
     writeFakeGh(
@@ -119,7 +123,7 @@ exit 0
     expect(readFileSync(capture, "utf-8")).toContain("--public=false");
   });
 
-  it("reports upload-failed with gh stderr when gist creation fails", async () => {
+  itGh("reports upload-failed with gh stderr when gist creation fails", async () => {
     const dir = mkdtempSync(join(tmpdir(), "share-fail-"));
     writeFakeGh(
       dir,
@@ -136,7 +140,7 @@ exit 1
     if (!result.ok) expect(result.detail).toContain("rate limit");
   });
 
-  it("reports upload-failed when gh prints unexpected output", async () => {
+  itGh("reports upload-failed when gh prints unexpected output", async () => {
     const dir = mkdtempSync(join(tmpdir(), "share-garbage-"));
     writeFakeGh(
       dir,
@@ -152,7 +156,7 @@ exit 0
     expect(result).toMatchObject({ ok: false, reason: "upload-failed" });
   });
 
-  it("cancelling kills the upload and reports aborted", async () => {
+  itGh("cancelling kills the upload and reports aborted", async () => {
     const dir = mkdtempSync(join(tmpdir(), "share-abort-"));
     writeFakeGh(
       dir,

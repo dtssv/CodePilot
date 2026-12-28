@@ -96,11 +96,11 @@ export async function adoptDetachedSubagents(args: {
     const deliveredPath = join(dir, "delivered");
     const alreadyDelivered = existsSync(deliveredPath);
 
-    // 1. Finished while the daemon was down: deliver once, register finished.
-    if (existsSync(resultPath)) {
+    /** Deliver a terminal result file once (if present and parseable). */
+    const finishFromResult = async (): Promise<boolean> => {
       try {
         const parsed = DetachedSubagentResultSchema.parse(JSON.parse(await readFile(resultPath, "utf8")));
-        if (!alreadyDelivered) {
+        if (!existsSync(deliveredPath)) {
           args.deliver({
             sessionId: spec.sessionId,
             summary: parsed.conclusion || parsed.error || "",
@@ -110,10 +110,15 @@ export async function adoptDetachedSubagents(args: {
           emitUsage(spec, parsed.usage ? detachedUsageFromWire(parsed.usage) : undefined);
           await markDeliveredOnce(deliveredPath);
         }
-        adopted += 1;
+        return true;
       } catch {
-        /* partial result — the writer may still be alive; next scan decides */
+        return false;
       }
+    };
+
+    // 1. Finished while the daemon was down: deliver once, register finished.
+    if (existsSync(resultPath)) {
+      if (await finishFromResult()) adopted += 1;
       continue;
     }
 
@@ -190,6 +195,13 @@ export async function adoptDetachedSubagents(args: {
       });
       adopted += 1;
     } else if (!pidAlive(pid) && !alreadyDelivered) {
+      // The child may have finished and written its result while the liveness
+      // / attestation probe ran; a result file now means it completed, not
+      // that it died with the daemon.
+      if (existsSync(resultPath) && (await finishFromResult())) {
+        adopted += 1;
+        continue;
+      }
       // Died with the daemon (or was reaped) before writing a result.
       args.deliver({
         sessionId: spec.sessionId,

@@ -19,6 +19,16 @@
 #include <unistd.h>
 #endif
 
+#ifdef _WIN32
+// Lock a byte far past any owner record instead of offset 0: a Windows
+// byte-range lock makes overlapping writes fail (EBUSY), even from the same
+// process, and the owner JSON is written through a separate handle after the
+// lock is held. Every Locker must use the same offset so exclusion still holds.
+#define WIN_LOCK_OFFSET_LOW 0x7FFFFFFFu
+#define WIN_LOCK_OFFSET_HIGH 0u
+#define WIN_LOCK_LENGTH 1u
+#endif
+
 typedef struct {
 #ifdef _WIN32
   HANDLE handle;
@@ -34,7 +44,7 @@ static void finalize_handle(napi_env env, void* data, void* hint) {
   if (!lock) return;
 #ifdef _WIN32
   if (lock->handle != INVALID_HANDLE_VALUE) {
-    UnlockFile(lock->handle, 0, 0, 1, 0);
+    UnlockFile(lock->handle, WIN_LOCK_OFFSET_LOW, WIN_LOCK_OFFSET_HIGH, WIN_LOCK_LENGTH, 0);
     CloseHandle(lock->handle);
     lock->handle = INVALID_HANDLE_VALUE;
   }
@@ -125,7 +135,9 @@ static napi_value TryLock(napi_env env, napi_callback_info info) {
     }
     OVERLAPPED ov;
     memset(&ov, 0, sizeof(ov));
-    if (!LockFileEx(lock->handle, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &ov)) {
+    ov.Offset = WIN_LOCK_OFFSET_LOW;
+    ov.OffsetHigh = WIN_LOCK_OFFSET_HIGH;
+    if (!LockFileEx(lock->handle, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, WIN_LOCK_LENGTH, 0, &ov)) {
       CloseHandle(lock->handle);
       free(lock);
       napi_value nil;
@@ -133,7 +145,7 @@ static napi_value TryLock(napi_env env, napi_callback_info info) {
       return nil;
     }
     if (!path_matches(path, lock->handle)) {
-      UnlockFile(lock->handle, 0, 0, 1, 0);
+      UnlockFile(lock->handle, WIN_LOCK_OFFSET_LOW, WIN_LOCK_OFFSET_HIGH, WIN_LOCK_LENGTH, 0);
       CloseHandle(lock->handle);
       free(lock);
       continue;
@@ -185,7 +197,7 @@ static napi_value Unlock(napi_env env, napi_callback_info info) {
   SessionLockHandle* lock = (SessionLockHandle*)data;
 #ifdef _WIN32
   if (lock->handle != INVALID_HANDLE_VALUE) {
-    UnlockFile(lock->handle, 0, 0, 1, 0);
+    UnlockFile(lock->handle, WIN_LOCK_OFFSET_LOW, WIN_LOCK_OFFSET_HIGH, WIN_LOCK_LENGTH, 0);
     CloseHandle(lock->handle);
     lock->handle = INVALID_HANDLE_VALUE;
   }

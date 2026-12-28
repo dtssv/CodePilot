@@ -51,7 +51,7 @@ describe("runCodexAppServerTurn (fake app-server)", () => {
     dir = await mkdtemp(join(tmpdir(), "codexproto-"));
   });
   afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
   it("drives the handshake + turn and returns the streamed final answer", async () => {
@@ -115,7 +115,7 @@ describe("harness_bridge protocol backend gating", () => {
     dir = await mkdtemp(join(tmpdir(), "codexproto-tool-"));
   });
   afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
   it("uses the protocol backend for codex when enabled in config", async () => {

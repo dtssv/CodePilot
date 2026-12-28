@@ -221,13 +221,14 @@ export function derivePluginName(source: string): string {
   const hash = source.indexOf("#");
   if (hash >= 0) {
     const sub = source.slice(hash + 1).replace(/\/$/, "");
-    const segs = sub.split("/").filter(Boolean);
+    const segs = sub.split(/[\\/]/).filter(Boolean);
     if (segs.length > 0) return segs[segs.length - 1]!;
   }
   const clean = source
     .slice(0, hash >= 0 ? hash : undefined)
     .replace(/\.git$/, "")
-    .replace(/\/$/, "");
-  const segments = clean.split(/[/:]/);
+    .replace(/[\\/]$/, "");
+  // Git URLs and POSIX paths use `/`; native Windows paths also use `\`.
+  const segments = clean.split(/[/:\\]/);
   return segments[segments.length - 1] ?? "unknown-plugin";
 }

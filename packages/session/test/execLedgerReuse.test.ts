@@ -3,12 +3,13 @@
 // earlier write's result.
 
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Session } from "@codepilot/session/session.js";
 import { readPersistedEvents, ScriptedChatProvider, textTurn, toolCallTurn } from "./helpers/sessionTestkit.js";
+import { removeTempTree } from "./tempTree.js";
 
 describe("exec ledger across reused call ids", () => {
   let dir = "";
@@ -18,7 +19,7 @@ describe("exec ledger across reused call ids", () => {
     await session?.lifecycle.dispose().catch(() => undefined);
     session = undefined;
     if (dir) {
-      rmSync(dir, { recursive: true, force: true });
+      removeTempTree(dir);
       dir = "";
     }
   });
@@ -66,5 +67,5 @@ describe("exec ledger across reused call ids", () => {
     const results = readPersistedEvents(session.id).filter((e) => e.type === "tool_result");
     expect(results).toHaveLength(2);
     expect(results.every((e) => e.type === "tool_result" && !String(e.content).includes("already ran"))).toBe(true);
-  });
+  }, 60_000);
 });

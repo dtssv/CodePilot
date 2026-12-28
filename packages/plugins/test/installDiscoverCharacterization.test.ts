@@ -33,6 +33,8 @@ describe("derivePluginName — source-to-name matrix", () => {
   test("local paths derive the directory name", () => {
     expect(derivePluginName("/home/user/my-plugin")).toBe("my-plugin");
     expect(derivePluginName("/home/user/my-plugin/")).toBe("my-plugin");
+    expect(derivePluginName("C:\\Users\\dev\\my-plugin")).toBe("my-plugin");
+    expect(derivePluginName("C:\\Users\\dev\\my-plugin\\")).toBe("my-plugin");
   });
 });
 

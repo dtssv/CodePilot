@@ -7,7 +7,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { dirname, join, posix, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export interface AppBrowser {
@@ -31,7 +31,7 @@ export function findAppBrowser(
       ["Chromium", "Chromium"],
       ["Brave Browser", "Brave Browser"],
     ];
-    for (const root of ["/Applications", join(env.HOME ?? homedir(), "Applications")]) {
+    for (const root of ["/Applications", posix.join(env.HOME ?? homedir(), "Applications")]) {
       for (const [app, bin] of apps) {
         candidates.push({
           name: app!,
@@ -44,17 +44,17 @@ export function findAppBrowser(
     for (const root of roots) {
       candidates.push({
         name: "Google Chrome",
-        path: join(root, "Google", "Chrome", "Application", "chrome.exe"),
+        path: win32.join(root, "Google", "Chrome", "Application", "chrome.exe"),
       });
       candidates.push({
         name: "Microsoft Edge",
-        path: join(root, "Microsoft", "Edge", "Application", "msedge.exe"),
+        path: win32.join(root, "Microsoft", "Edge", "Application", "msedge.exe"),
       });
     }
   } else {
     const names = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "brave-browser"];
-    for (const dir of (env.PATH ?? "").split(delimiter).filter(Boolean)) {
-      for (const name of names) candidates.push({ name, path: join(dir, name) });
+    for (const dir of (env.PATH ?? "").split(":").filter(Boolean)) {
+      for (const name of names) candidates.push({ name, path: posix.join(dir, name) });
     }
   }
   return candidates.find((c) => exists(c.path)) ?? null;

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { IsolatedPluginRuntime } from "../src/isolatedRuntime.js";
+import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
 
 let dir = "";
 afterEach(() => {
@@ -47,7 +48,7 @@ function writeFixtureRuntime(): string {
   return mod;
 }
 
-describe("plugin userConfig delivery over IPC", () => {
+describe.skipIf(!isolatedWorkerSandboxAvailable)("plugin userConfig delivery over IPC", () => {
   it("the worker toolkit serves the resolved values, frozen against mutation", async () => {
     const mod = writeFixtureRuntime();
     const runtime = new IsolatedPluginRuntime(

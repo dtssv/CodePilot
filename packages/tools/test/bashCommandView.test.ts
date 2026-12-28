@@ -3,6 +3,7 @@
 // submitted, so no wrapper, prefix or substitution can loosen a verdict.
 
 import { homedir } from "node:os";
+import { resolve } from "node:path";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { bashView, bashWritePaths, normalizeBashPrimary } from "@codepilot/permissions/bashView.js";
@@ -175,16 +176,17 @@ describe("paths follow the directory in effect", () => {
     expect(d).toMatchObject({ decision: "ask", severity: "hard" });
   });
 
+  const root = resolve("/w");
   it.each([
-    ["cd packages && echo x > ../a", ["/w/a"]],
-    ["cd packages; cd ..; echo x > a", ["/w/a"]],
-    ["(cd packages && ls); echo x > a", ["/w/a"]],
-    ["cd packages & echo x > a", ["/w/a"]],
-    ["cd packages && cp a ../../b", ["/b"]],
-    ["env -C sub tee log", ["/w/sub/log"]],
-    ["bash -c 'cd sub && touch y > z'; echo > q", ["/w/q", "/w/sub/z"]],
+    ["cd packages && echo x > ../a", [resolve(root, "a")]],
+    ["cd packages; cd ..; echo x > a", [resolve(root, "a")]],
+    ["(cd packages && ls); echo x > a", [resolve(root, "a")]],
+    ["cd packages & echo x > a", [resolve(root, "a")]],
+    ["cd packages && cp a ../../b", [resolve(root, "..", "b")]],
+    ["env -C sub tee log", [resolve(root, "sub", "log")]],
+    ["bash -c 'cd sub && touch y > z'; echo > q", [resolve(root, "q"), resolve(root, "sub", "z")]],
   ])("resolves the writes of %j", (command, expected) => {
-    expect(bashWritePaths(bashView(command, "/w")).sort()).toEqual(expected);
+    expect(bashWritePaths(bashView(command, root)).sort()).toEqual(expected);
   });
 });
 

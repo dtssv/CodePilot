@@ -202,6 +202,7 @@ describe("WorkspaceTracker", () => {
       expect(existsSync(join(cwd, "y.ts"))).toBe(false);
       expect(existsSync(join(cwd, "debug.log"))).toBe(true);
       expect(readFileSync(join(real, "outside.ts"), "utf-8")).toBe("o2\n");
+      await expect(t.flush()).resolves.toBeUndefined();
     } finally {
       rmSync(link, { force: true });
       rmSync(real, { recursive: true, force: true });
@@ -272,6 +273,7 @@ describe("WorkspaceTracker", () => {
         encoding: "utf-8",
       });
       expect(refs.trim()).toBe(v1);
+      await t.flush();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -282,8 +284,15 @@ describe("WorkspaceTracker", () => {
     try {
       const t = await WorkspaceTracker.open(dir, "s");
       expect(t).not.toBeNull();
+      const shadowDir = projectStatePath(dir, "shadow-git");
+      const config = readFileSync(join(shadowDir, "config"), "utf-8");
+      expect(config).toContain("autocrlf = false");
+      expect(config).toContain("quotepath = false");
+      expect(config).toContain("auto = 0");
+      expect(existsSync(join(shadowDir, "codepilot-gc"))).toBe(true);
       writeFileSync(join(dir, "f.txt"), "v1\n");
       expect(await t!.capture()).not.toBeNull();
+      await t!.flush();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

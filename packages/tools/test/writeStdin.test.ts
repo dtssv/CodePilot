@@ -29,6 +29,22 @@ describe("write_stdin tool", () => {
     return m![0];
   }
 
+  /** Cross-shell stdin echo: stays alive reading stdin and mirrors each chunk. */
+  const echoStdin = `"${process.execPath}" -e "process.stdin.on('data', (d) => process.stdout.write(d))"`;
+
+  /** Poll bash_output until the expected text appears (process startup is slow on some hosts). */
+  async function waitForOutput(id: string, text: string, timeoutMs = 8000): Promise<string> {
+    const deadline = Date.now() + timeoutMs;
+    let content = "";
+    while (Date.now() < deadline) {
+      const out = await bashOutputTool.execute({ job_id: id }, sandboxOffCtx());
+      content = out.content;
+      if (content.includes(text)) return content;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return content;
+  }
+
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), "cpstdin-"));
   });
@@ -65,7 +81,7 @@ describe("write_stdin tool", () => {
     // by cwd) would otherwise let them reach each other's processes.
     const ctxA: ToolContext = { ...sandboxOffCtx(), sessionId: "session-A" };
     const ctxB: ToolContext = { ...sandboxOffCtx(), sessionId: "session-B" };
-    const start = await bashTool.execute({ command: "cat", run_in_background: true }, ctxA);
+    const start = await bashTool.execute({ command: echoStdin, run_in_background: true }, ctxA);
     const id = start.content.match(/job_[a-f0-9]{8}/)![0];
     try {
       // B is denied.
@@ -84,7 +100,7 @@ describe("write_stdin tool", () => {
   it("allows writes when no session identity is present (back-compat / minimal contexts)", async () => {
     // Older jobs (no ownerSessionId) and minimal contexts (no ctx.sessionId)
     // stay unrestricted — the guard only fires when BOTH identities exist.
-    const id = await startJob("cat");
+    const id = await startJob(echoStdin);
     try {
       const res = await writeStdinTool.execute({ job_id: id, input: "ok" }, sandboxOffCtx());
       expect(res.isError).toBeFalsy();
@@ -121,8 +137,8 @@ describe("write_stdin tool", () => {
   });
 
   it("writes to stdin with a newline appended by default", async () => {
-    // `cat` echoes each stdin line to stdout, so the job log shows what we sent.
-    const id = await startJob("cat");
+    // The echo process mirrors each stdin line to stdout, so the job log shows what we sent.
+    const id = await startJob(echoStdin);
     try {
       const res = await writeStdinTool.execute({ job_id: id, input: "hello stdin" }, sandboxOffCtx());
       expect(res.isError).toBeFalsy();
@@ -132,16 +148,15 @@ describe("write_stdin tool", () => {
       expect(res.content).toContain(JSON.stringify("hello stdin\\n"));
 
       // The newline-terminated input should reach the process as a full line.
-      await new Promise((r) => setTimeout(r, 500));
-      const out = await bashOutputTool.execute({ job_id: id }, sandboxOffCtx());
-      expect(out.content).toContain("hello stdin");
+      const out = await waitForOutput(id, "hello stdin");
+      expect(out).toContain("hello stdin");
     } finally {
       await bashKillTool.execute({ job_id: id }, sandboxOffCtx());
     }
   });
 
   it("raw mode sends input verbatim without a trailing newline", async () => {
-    const id = await startJob("cat");
+    const id = await startJob(echoStdin);
     try {
       const res = await writeStdinTool.execute({ job_id: id, input: "partial", raw: true }, sandboxOffCtx());
       expect(res.isError).toBeFalsy();
@@ -154,7 +169,7 @@ describe("write_stdin tool", () => {
   });
 
   it("reports UTF-8 byte length for non-ASCII input (not JS string length)", async () => {
-    const id = await startJob("cat");
+    const id = await startJob(echoStdin);
     try {
       // "你好" is 2 UTF-16 code units but 6 UTF-8 bytes; + `\n` → 7.
       const res = await writeStdinTool.execute({ job_id: id, input: "你好", raw: false }, sandboxOffCtx());
@@ -166,25 +181,24 @@ describe("write_stdin tool", () => {
     }
   });
 
-  it("write_stdin reaches a PTY-backed interactive job (cat)", async () => {
-    // Background jobs prefer a real PTY; cat should echo the line.
-    const id = await startJob("cat");
+  it("write_stdin reaches a PTY-backed interactive job", async () => {
+    // Background jobs with tty use a real PTY; the echo process stays alive on stdin.
+    const id = await startJob(echoStdin);
     try {
       const { getJob } = await import("../src/bashJobs.js");
       const job = await getJob(dir, id);
       expect(job?.pty || job?.proc).toBeTruthy();
       const res = await writeStdinTool.execute({ job_id: id, input: "pty-line" }, sandboxOffCtx());
       expect(res.isError).toBeFalsy();
-      await new Promise((r) => setTimeout(r, 500));
-      const out = await bashOutputTool.execute({ job_id: id }, sandboxOffCtx());
-      expect(out.content).toContain("pty-line");
+      const out = await waitForOutput(id, "pty-line");
+      expect(out).toContain("pty-line");
     } finally {
       await bashKillTool.execute({ job_id: id }, sandboxOffCtx());
     }
   });
 
   it("includes the byte count and a JSON-quoted preview in the message", async () => {
-    const id = await startJob("cat");
+    const id = await startJob(echoStdin);
     try {
       const input = 'say "hi"';
       const res = await writeStdinTool.execute({ job_id: id, input }, sandboxOffCtx());
@@ -200,7 +214,7 @@ describe("write_stdin tool", () => {
   });
 
   it("truncates the preview with an ellipsis when the sent text exceeds 100 chars", async () => {
-    const id = await startJob("cat");
+    const id = await startJob(echoStdin);
     try {
       // 120 chars + real `\n` => 121 bytes; preview still uses escaped "\\n".
       const input = "x".repeat(120);
@@ -220,7 +234,7 @@ describe("write_stdin tool", () => {
   });
 
   it("does not truncate a preview of exactly 100 chars", async () => {
-    const id = await startJob("cat");
+    const id = await startJob(echoStdin);
     try {
       // 98 chars + real `\n` => 99 bytes; escaped preview is exactly 100 chars.
       const input = "y".repeat(98);

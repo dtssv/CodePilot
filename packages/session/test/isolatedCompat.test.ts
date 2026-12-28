@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { loadPluginRuntimes } from "@codepilot/plugins/runtime.js";
 import { RuntimeRegistry } from "@codepilot/agentloop/runtime.js";
 import { ALWAYS_TRUSTING_GATE } from "@codepilot/plugins/pluginsTrust.js";
+import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
 
 const PLUGINS_ROOT = join(__dirname, "../../../plugins");
 const RUNTIME_PLUGINS = ["runtime-example", "sink-example", "tools-example"];
@@ -39,7 +40,7 @@ function stubToolkit(registrar?: (def: never) => void) {
   } as never;
 }
 
-describe("isolated compatibility experiment", () => {
+describe.skipIf(!isolatedWorkerSandboxAvailable)("isolated compatibility experiment", () => {
   for (const name of RUNTIME_PLUGINS) {
     it(`${name}: loads and prompts in isolation`, async () => {
       const { registry, loaded, dir } = loadIsolated(name);

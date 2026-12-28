@@ -188,7 +188,10 @@ describe("system-root floor rescoping", () => {
   const t = makeTool("bash", "execute");
   it("does not floor system-root mentions when the OS sandbox confines the command", () => {
     const e = new PermissionEngine({ permissionMode: "ask" });
-    e.setSandbox(resolveSandbox({ mode: "workspace-write" }, "/repo"), "/repo");
+    // Force the OS-enforced flag: the decision logic is platform-independent,
+    // while CI hosts without a sandbox backend would otherwise take the
+    // unconfined branch under test in the next case.
+    e.setSandbox(resolveSandbox({ mode: "workspace-write" }, "/repo"), "/repo", { osEnforced: true });
     // `/usr/bin/time` inside the jail: no write can land, so no mention floor —
     // the sandbox-confined auto-allow carries it instead.
     expect(e.preflight(t, { command: "/usr/bin/time -p echo hi" })).not.toBe("ask");

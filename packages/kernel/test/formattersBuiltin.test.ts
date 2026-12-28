@@ -29,6 +29,14 @@ function toolCtx(cwd: string): ToolContext {
 function fakeBin(root: string, name: string, marker: string, exitCode = 0): void {
   const binDir = join(root, "node_modules", ".bin");
   mkdirSync(binDir, { recursive: true });
+  if (process.platform === "win32") {
+    // Windows command lookup honours PATHEXT shims; a .cmd wrapper invokes a
+    // Node implementation, which the formatter runner reaches through cmd.
+    const action = exitCode === 0 ? `require("node:fs").appendFileSync(a[a.length - 1], ${JSON.stringify(`${marker}\n`)});` : `process.exit(${exitCode});`;
+    writeFileSync(join(binDir, `${name}.cjs`), `const a = process.argv.slice(2);\n${action}\n`);
+    writeFileSync(join(binDir, `${name}.cmd`), `@node "%~dp0${name}.cjs" %*\r\n`);
+    return;
+  }
   const exit = exitCode === 0 ? "" : `exit ${exitCode}\n`;
   const script = `#!/bin/sh\nfor last; do true; done\n${exit}echo "${marker}" >> "$last"\n`;
   writeFileSync(join(binDir, name), script);

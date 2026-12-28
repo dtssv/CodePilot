@@ -12,7 +12,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { request as httpsRequest } from "node:https";
 import type { Socket } from "node:net";
 import { connect as tlsConnect, TLSSocket } from "node:tls";
-import { execFile } from "node:child_process";
+import { exec, execFile } from "node:child_process";
 
 import type { MitmCa } from "./mitmCa.js";
 
@@ -82,14 +82,22 @@ export function createSecretResolver(
       value = v !== undefined && v.trim() !== "" ? v : undefined;
     } else {
       value = await new Promise<string | undefined>((done) => {
-        execFile("/bin/sh", ["-c", rule.command!], { timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (err, stdout) => {
+        const onDone = (err: Error | null, stdout: string) => {
           if (err) {
             done(undefined);
             return;
           }
           const trimmed = stdout.trim();
           done(trimmed.length > 0 ? trimmed : undefined);
-        });
+        };
+        const opts = { timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024 };
+        if (process.platform === "win32") {
+          // Go through Node's shell mode so cmd.exe receives the command line
+          // intact (an argv-array /c addition gets its quotes backslash-escaped).
+          exec(rule.command!, opts, onDone);
+        } else {
+          execFile("/bin/sh", ["-c", rule.command!], opts, onDone);
+        }
       });
     }
     if (value === undefined) {

@@ -4,11 +4,50 @@
 // shadowed by wrong-path lookups).
 
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, writeFileSync, rmSync, mkdirSync, symlinkSync } from "node:fs";
+import { chmodSync, lstatSync, mkdtempSync, readdirSync, rmSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readLayeredProjectMemory } from "@codepilot/memory/memory.js";
+
+function removeTempTree(path: string): void {
+  try {
+    rmSync(path, { recursive: true, force: true });
+    return;
+  } catch {
+    /* clear read-only git object attributes and retry */
+  }
+  const clear = (p: string): void => {
+    let st: ReturnType<typeof lstatSync> | undefined;
+    try {
+      st = lstatSync(p);
+    } catch {
+      return;
+    }
+    if (st.isDirectory()) {
+      try {
+        chmodSync(p, 0o700);
+      } catch {
+        /* ignore */
+      }
+      let entries: string[] = [];
+      try {
+        entries = readdirSync(p);
+      } catch {
+        /* ignore */
+      }
+      for (const e of entries) clear(join(p, e));
+    } else {
+      try {
+        chmodSync(p, 0o600);
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+  clear(path);
+  rmSync(path, { recursive: true, force: true });
+}
 
 function git(args: string[], cwd: string): void {
   execFileSync("git", args, { cwd, stdio: ["ignore", "ignore", "ignore"] });
@@ -24,14 +63,14 @@ describe("instruction walk shadowing", () => {
     // Poison: an instruction file in the directory ABOVE the repo — must never load.
     writeFileSync(join(base, "AGENTS.md"), "poison-outside-repo", "utf-8");
     const link = join(base, "linkrepo");
-    symlinkSync(real, link);
+    symlinkSync(real, link, process.platform === "win32" ? "junction" : "dir");
     const subdir = join(link, "nested");
     mkdirSync(join(real, "nested"), { recursive: true });
 
     const out = await readLayeredProjectMemory(subdir);
     expect(out).toContain("real-root-instructions");
     expect(out).not.toContain("poison-outside-repo");
-    rmSync(base, { recursive: true, force: true });
+    removeTempTree(base);
   });
 
   it("linked worktree: walk stops at the worktree root, parent-dir instructions stay out", async () => {
@@ -56,6 +95,6 @@ describe("instruction walk shadowing", () => {
     const out = await readLayeredProjectMemory(nested);
     expect(out).toContain("wt-root-instructions");
     expect(out).not.toContain("poison-outside-worktree");
-    rmSync(base, { recursive: true, force: true });
+    removeTempTree(base);
   });
 });

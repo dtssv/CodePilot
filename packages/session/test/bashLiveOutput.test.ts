@@ -3,6 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -17,7 +18,7 @@ describe("bash live output streaming", () => {
     dir = await mkdtemp(join(tmpdir(), "cp-bashlive-"));
   });
   afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
   function ctx(events: Event[] | null, toolCallId?: string): ToolContext {
@@ -95,9 +96,10 @@ describe("bash live output streaming", () => {
 
   it("does not stream output for background jobs (they are polled by design)", async () => {
     const events: Event[] = [];
+    writeFileSync(join(dir, "bg.cjs"), 'console.log("bg-out"); setTimeout(() => {}, 250);\n', "utf-8");
     const res = await bashTool.execute(
       {
-        command: "echo bg-out; sleep 0.2",
+        command: "node bg.cjs",
         run_in_background: true,
         timeout: 5_000,
       },
@@ -105,5 +107,10 @@ describe("bash live output streaming", () => {
     );
     expect(res.content).toMatch(/started background job/);
     expect(events.filter((e) => e.type === "bash_output")).toHaveLength(0);
+    const id = res.content.match(/job_[a-f0-9]{8}/)?.[0];
+    if (id) {
+      const { bashKillTool } = await import("../src/tools/index.js");
+      await bashKillTool.execute({ job_id: id }, ctx(null));
+    }
   });
 });

@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { PluginTrustStore, uninstallPlugin } from "@codepilot/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { handlePluginsInspect, handlePluginsInstall } from "../src/server/handlers/plugins.js";
@@ -34,7 +34,7 @@ describe("plugins inspect/install hash binding", () => {
 
     const installedResult = await handlePluginsInstall({ source: src, expectedHash: report.contentHash });
     installed.push(installedResult.name);
-    expect(installedResult.name).toBe(src.split("/").pop());
+    expect(installedResult.name).toBe(basename(src));
     const store = new PluginTrustStore();
     await store.load();
     expect(store.recorded(name)).toBe(report.contentHash);

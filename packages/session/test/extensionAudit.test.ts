@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
+import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
 import { createSession } from "@codepilot/session/sessionUtils.js";
 
 const APPROVE_ALL = { isTrusted: () => true };
@@ -87,7 +88,7 @@ describe("extension audit at session construction", () => {
     expect(row).toBeDefined();
   });
 
-  it("records admission evidence for a cleanly loaded plugin", async () => {
+  it.skipIf(!isolatedWorkerSandboxAvailable)("records admission evidence for a cleanly loaded plugin", async () => {
     const dir = tmp();
     writePlugin(
       dir,

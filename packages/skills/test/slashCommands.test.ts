@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import {
   parseSlashCommandMd,
@@ -509,7 +509,7 @@ describe("path helpers", () => {
   });
 
   it("resolveCommandsDir resolves relative dirs against cwd", () => {
-    expect(resolveCommandsDir("/proj", "./cmds")).toBe(join("/proj", "cmds"));
+    expect(resolveCommandsDir(resolve("/proj"), "./cmds")).toBe(resolve("/proj", "cmds"));
     expect(resolveCommandsDir("/proj", "/abs/cmds")).toBe("/abs/cmds");
   });
 });

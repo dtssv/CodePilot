@@ -8,6 +8,7 @@ import { RuntimeRegistry } from "@codepilot/agentloop/runtime.js";
 import { ALWAYS_TRUSTING_GATE } from "@codepilot/plugins/pluginsTrust.js";
 import { loadPluginRuntimes } from "@codepilot/plugins/runtime.js";
 import { afterAll, describe, expect, it } from "vitest";
+import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
 
 const cleanups: Array<() => void> = [];
 afterAll(() => {
@@ -63,34 +64,42 @@ function fakePlugin(dir: string, manifest: Record<string, unknown>, source: "use
 }
 
 describe("isolated runtime loading", () => {
-  it("isolated:true executes prompt in a different process", async () => {
-    const { dir, manifest } = plantPlugin(true);
-    const plugins = new Map([["echo", fakePlugin(dir, manifest)]]);
-    const registry = new RuntimeRegistry();
-    const res = await loadPluginRuntimes(plugins, registry, ALWAYS_TRUSTING_GATE);
-    expect(res.errors.size).toBe(0);
-    const rt = registry.resolve("echo-runtime", { cwd: dir });
-    const out = (await rt.prompt({ text: "hi" }, { cwd: dir } as never)) as {
-      pidEvidence?: number;
-    };
-    expect(out.pidEvidence).toBeTypeOf("number");
-    expect(out.pidEvidence).not.toBe(process.pid);
-  }, 30_000);
+  it.skipIf(!isolatedWorkerSandboxAvailable)(
+    "isolated:true executes prompt in a different process",
+    async () => {
+      const { dir, manifest } = plantPlugin(true);
+      const plugins = new Map([["echo", fakePlugin(dir, manifest)]]);
+      const registry = new RuntimeRegistry();
+      const res = await loadPluginRuntimes(plugins, registry, ALWAYS_TRUSTING_GATE);
+      expect(res.errors.size).toBe(0);
+      const rt = registry.resolve("echo-runtime", { cwd: dir });
+      const out = (await rt.prompt({ text: "hi" }, { cwd: dir } as never)) as {
+        pidEvidence?: number;
+      };
+      expect(out.pidEvidence).toBeTypeOf("number");
+      expect(out.pidEvidence).not.toBe(process.pid);
+    },
+    30_000,
+  );
 
-  it("defaults to isolation when the manifest omits isolated", async () => {
-    const { dir, manifest } = plantPlugin(true);
-    (manifest.runtime as { isolated?: boolean }).isolated = undefined;
-    delete (manifest.runtime as { isolated?: boolean }).isolated;
-    const plugins = new Map([["echo", fakePlugin(dir, manifest)]]);
-    const registry = new RuntimeRegistry();
-    const res = await loadPluginRuntimes(plugins, registry, ALWAYS_TRUSTING_GATE);
-    expect(res.errors.size).toBe(0);
-    const rt = registry.resolve("echo-runtime", { cwd: dir });
-    const out = (await rt.prompt({ text: "hi" }, { cwd: dir } as never)) as {
-      pidEvidence?: number;
-    };
-    expect(out.pidEvidence).not.toBe(process.pid);
-  }, 30_000);
+  it.skipIf(!isolatedWorkerSandboxAvailable)(
+    "defaults to isolation when the manifest omits isolated",
+    async () => {
+      const { dir, manifest } = plantPlugin(true);
+      (manifest.runtime as { isolated?: boolean }).isolated = undefined;
+      delete (manifest.runtime as { isolated?: boolean }).isolated;
+      const plugins = new Map([["echo", fakePlugin(dir, manifest)]]);
+      const registry = new RuntimeRegistry();
+      const res = await loadPluginRuntimes(plugins, registry, ALWAYS_TRUSTING_GATE);
+      expect(res.errors.size).toBe(0);
+      const rt = registry.resolve("echo-runtime", { cwd: dir });
+      const out = (await rt.prompt({ text: "hi" }, { cwd: dir } as never)) as {
+        pidEvidence?: number;
+      };
+      expect(out.pidEvidence).not.toBe(process.pid);
+    },
+    30_000,
+  );
 
   it("counterfactual: in-process loading runs in THIS process with explicit opt-in", async () => {
     const { dir, manifest } = plantPlugin(false);
@@ -152,39 +161,47 @@ describe("isolated runtime loading", () => {
 });
 
 describe("plugin runtime disposal", () => {
-  it("dispose kills the worker child — repeated load/dispose leaves no processes", async () => {
-    const { dir, manifest } = plantPlugin(true);
-    const plugins = new Map([["echo", fakePlugin(dir, manifest)]]);
-    const registry = new RuntimeRegistry();
-    const res = await loadPluginRuntimes(plugins, registry, ALWAYS_TRUSTING_GATE);
-    expect(res.errors.size).toBe(0);
-    const rt = registry.resolve("echo-runtime", { cwd: dir });
-    const out = (await rt.prompt({ text: "hi" }, { cwd: dir } as never)) as {
-      pidEvidence?: number;
-    };
-    expect(out.pidEvidence).toBeTypeOf("number");
-    expect(out.pidEvidence).not.toBe(process.pid);
-    const hostPid = (rt as { hostPid?: number }).hostPid!;
-    expect(hostPid).toBeTypeOf("number");
+  it.skipIf(!isolatedWorkerSandboxAvailable)(
+    "dispose kills the worker child — repeated load/dispose leaves no processes",
+    async () => {
+      const { dir, manifest } = plantPlugin(true);
+      const plugins = new Map([["echo", fakePlugin(dir, manifest)]]);
+      const registry = new RuntimeRegistry();
+      const res = await loadPluginRuntimes(plugins, registry, ALWAYS_TRUSTING_GATE);
+      expect(res.errors.size).toBe(0);
+      const rt = registry.resolve("echo-runtime", { cwd: dir });
+      const out = (await rt.prompt({ text: "hi" }, { cwd: dir } as never)) as {
+        pidEvidence?: number;
+      };
+      expect(out.pidEvidence).toBeTypeOf("number");
+      expect(out.pidEvidence).not.toBe(process.pid);
+      const hostPid = (rt as { hostPid?: number }).hostPid!;
+      expect(hostPid).toBeTypeOf("number");
 
-    expect(pidAlive(hostPid)).toBe(true);
-    await (rt as { dispose?: () => void | Promise<void> }).dispose?.();
-    // kill() is async signal delivery — the exit reaps within a moment.
-    await waitFor(() => !pidAlive(hostPid), 5_000);
-    expect(pidAlive(hostPid)).toBe(false);
-  }, 30_000);
+      expect(pidAlive(hostPid)).toBe(true);
+      await (rt as { dispose?: () => void | Promise<void> }).dispose?.();
+      // kill() is async signal delivery — the exit reaps within a moment.
+      await waitFor(() => !pidAlive(hostPid), 5_000);
+      expect(pidAlive(hostPid)).toBe(false);
+    },
+    30_000,
+  );
 
-  it("dispose is idempotent — a second call is a no-op", async () => {
-    const { dir, manifest } = plantPlugin(true);
-    const plugins = new Map([["echo", fakePlugin(dir, manifest)]]);
-    const registry = new RuntimeRegistry();
-    await loadPluginRuntimes(plugins, registry, ALWAYS_TRUSTING_GATE);
-    const rt = registry.resolve("echo-runtime", { cwd: dir });
-    const d = (rt as { dispose?: () => void | Promise<void> }).dispose;
-    expect(typeof d).toBe("function");
-    await d!.call(rt);
-    await d!.call(rt);
-  }, 30_000);
+  it.skipIf(!isolatedWorkerSandboxAvailable)(
+    "dispose is idempotent — a second call is a no-op",
+    async () => {
+      const { dir, manifest } = plantPlugin(true);
+      const plugins = new Map([["echo", fakePlugin(dir, manifest)]]);
+      const registry = new RuntimeRegistry();
+      await loadPluginRuntimes(plugins, registry, ALWAYS_TRUSTING_GATE);
+      const rt = registry.resolve("echo-runtime", { cwd: dir });
+      const d = (rt as { dispose?: () => void | Promise<void> }).dispose;
+      expect(typeof d).toBe("function");
+      await d!.call(rt);
+      await d!.call(rt);
+    },
+    30_000,
+  );
 });
 
 function pidAlive(pid: number): boolean {

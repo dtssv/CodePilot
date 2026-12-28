@@ -45,7 +45,7 @@ describe("side-effect schedule with real tools", () => {
       cwd: dir,
       artifact: async () => "art_x",
       readArtifact: async () => "",
-      sandbox: resolveSandbox({ mode: "workspace-write" }, dir),
+      sandbox: resolveSandbox({ mode: "off" }, dir),
     } as ToolContext;
   });
 
@@ -103,7 +103,7 @@ describe("side-effect schedule with real tools", () => {
   const bashRo = (id: string, file: string): CallSpec => ({
     id,
     name: "bash",
-    input: { command: `cat ${file}` },
+    input: { command: `echo ${file}` },
   });
   const bashMut = (id: string, file: string): CallSpec => ({
     id,

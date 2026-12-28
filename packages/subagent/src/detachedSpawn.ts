@@ -102,13 +102,29 @@ function resolveSelfLaunch(): { command: string; args: string[] } {
  * the answer is no — a missed kill is recoverable, a wrong one is not. */
 export function verifyDetachedChildProcess(pid: number, specPath: string): Promise<boolean> {
   if (!Number.isInteger(pid) || pid <= 0) return Promise.resolve(false);
-  return new Promise((resolve) => {
-    execFile("ps", ["-o", "args=", "-p", String(pid)], { timeout: 5_000 }, (err, stdout) => {
-      if (err) return resolve(false);
-      const args = stdout.trim();
-      resolve(args.includes("__subagent") && args.includes(specPath));
+  const readCommandLine = (): Promise<string | null> => {
+    if (process.platform === "win32") {
+      // POSIX `ps` is absent or reports MSYS PIDs on Windows; query the real
+      // process table through CIM/WMI instead.
+      const powershell = `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+      const query = `try { (Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}").CommandLine } catch { }`;
+      return new Promise((resolve) => {
+        execFile(powershell, ["-NoProfile", "-NonInteractive", "-Command", query], { timeout: 8_000, windowsHide: true }, (err, stdout) => {
+          if (err) return resolve(null);
+          const line = String(stdout).trim();
+          resolve(line.length > 0 ? line : null);
+        });
+      });
+    }
+    return new Promise((resolve) => {
+      execFile("ps", ["-o", "args=", "-p", String(pid)], { timeout: 5_000 }, (err, stdout) => {
+        if (err) return resolve(null);
+        const line = String(stdout).trim();
+        resolve(line.length > 0 ? line : null);
+      });
     });
-  });
+  };
+  return readCommandLine().then((args) => args !== null && args.includes("__subagent") && args.includes(specPath));
 }
 
 export async function spawnDetachedSubagent(input: {

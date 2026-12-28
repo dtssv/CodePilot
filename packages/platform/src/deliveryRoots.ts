@@ -5,7 +5,7 @@
 
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, extname, isAbsolute, resolve, sep } from "node:path";
+import { dirname, extname, isAbsolute, parse, resolve, sep } from "node:path";
 
 // Absolute / ~/ paths. Allow a colon before the path so Chinese prompts like
 // `目录在:/Users/…/testnn` (no space after `:`) still count — otherwise the
@@ -96,8 +96,9 @@ const PROSE_FIRST_SEGMENTS = new Set([
 /** Normalize for membership tests (no trailing slash except drive roots). */
 export function normalizeRoot(p: string): string {
   let n = resolve(p);
-  if (n.length > 1 && (n.endsWith("/") || n.endsWith("\\"))) {
-    n = n.replace(/[/\\]+$/, "");
+  const root = parse(n).root;
+  while (n.length > root.length && (n.endsWith("/") || n.endsWith("\\"))) {
+    n = n.slice(0, -1);
   }
   return n;
 }

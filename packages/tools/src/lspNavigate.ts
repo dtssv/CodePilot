@@ -4,6 +4,7 @@
 // Fail-soft: with no LSP for the file's language it returns a clear message and
 // the model falls back to grep.
 
+import { resolve } from "node:path";
 import { z } from "zod";
 import type { ToolDef, ToolContext } from "@codepilot/kernel/types.js";
 import { parseLocations, type LspManager } from "@codepilot/workspace/lsp.js";
@@ -79,8 +80,9 @@ export function makeLspNavigateTool(getManager: () => LspManager | null, getRoot
 }
 
 function resolvePath(cwd: string, p: string): string {
-  if (p.startsWith("/") || /^[A-Za-z]:[\\/]/.test(p)) return p;
-  return `${cwd.replace(/[\\/]+$/, "")}/${p}`;
+  if (/^[A-Za-z]:[\\/]/.test(p)) return resolve(p);
+  if (p.startsWith("/")) return process.platform === "win32" ? resolve(p) : p;
+  return resolve(cwd, p);
 }
 
 /** LSP Hover.contents is markup | string | string[] | {language,value}. */

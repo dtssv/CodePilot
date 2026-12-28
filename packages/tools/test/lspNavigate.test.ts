@@ -4,7 +4,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir, tmpdir, userInfo } from "node:os";
-import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { dirname, join, resolve } from "node:path";
 import { LspManager, languageIdForPath, parseLocations, DEFAULT_LSP_SERVERS } from "@codepilot/workspace/lsp.js";
 import { makeLspNavigateTool } from "../src/lspNavigate.js";
 import type { ToolContext } from "@codepilot/kernel/types.js";
@@ -42,39 +43,43 @@ describe("parseLocations", () => {
   });
 
   it("converts a single Location to a 1-based location", () => {
+    const file = resolve("/tmp/foo.ts");
     const loc = {
-      uri: "file:///tmp/foo.ts",
+      uri: pathToFileURL(file).href,
       range: {
         start: { line: 4, character: 2 },
         end: { line: 4, character: 8 },
       },
     };
-    expect(parseLocations(loc)).toEqual([{ path: "/tmp/foo.ts", line: 5, column: 3 }]);
+    expect(parseLocations(loc)).toEqual([{ path: file, line: 5, column: 3 }]);
   });
 
   it("handles an array of Locations and LocationLinks", () => {
+    const a = resolve("/tmp/a.ts");
+    const b = resolve("/tmp/b.ts");
     const results = [
-      { uri: "file:///tmp/a.ts", range: { start: { line: 0, character: 0 } } },
+      { uri: pathToFileURL(a).href, range: { start: { line: 0, character: 0 } } },
       {
-        targetUri: "file:///tmp/b.ts",
+        targetUri: pathToFileURL(b).href,
         targetRange: { start: { line: 9, character: 4 } },
       },
     ];
     expect(parseLocations(results)).toEqual([
-      { path: "/tmp/a.ts", line: 1, column: 1 },
-      { path: "/tmp/b.ts", line: 10, column: 5 },
+      { path: a, line: 1, column: 1 },
+      { path: b, line: 10, column: 5 },
     ]);
   });
 
   it("skips entries without a uri or range", () => {
+    const c = resolve("/tmp/c.ts");
     const results = [
-      { uri: "file:///tmp/a.ts" }, // no range
+      { uri: pathToFileURL(resolve("/tmp/a.ts")).href }, // no range
       { range: { start: { line: 0, character: 0 } } }, // no uri
       null,
       "garbage",
-      { uri: "file:///tmp/c.ts", range: { start: { line: 1, character: 1 } } },
+      { uri: pathToFileURL(c).href, range: { start: { line: 1, character: 1 } } },
     ];
-    expect(parseLocations(results)).toEqual([{ path: "/tmp/c.ts", line: 2, column: 2 }]);
+    expect(parseLocations(results)).toEqual([{ path: c, line: 2, column: 2 }]);
   });
 
   it("keeps non-file URIs verbatim when they cannot be converted to a path", () => {
@@ -281,7 +286,8 @@ describe("LspManager e2e (typescript-language-server)", () => {
 });
 
 describe("lsp_navigate tool wrapper", () => {
-  const ctx = { cwd: "/ws" } as ToolContext;
+  const ws = resolve("/ws");
+  const ctx = { cwd: ws } as ToolContext;
 
   const fakeManager = (impl: () => Promise<{ ok: boolean; result?: unknown; reason?: string }>) =>
     ({
@@ -291,7 +297,7 @@ describe("lsp_navigate tool wrapper", () => {
   const makeTool = (mgr: LspManager | null) =>
     makeLspNavigateTool(
       () => mgr,
-      () => "/ws",
+      () => ws,
     );
 
   it("reports unavailability when the session has no LSP manager", async () => {
@@ -337,20 +343,22 @@ describe("lsp_navigate tool wrapper", () => {
     const tool = makeTool(mgr);
     await tool.execute({ action: "definition", path: "src/a.ts", line: 1, column: 1 }, ctx);
     await tool.execute({ action: "definition", path: "/abs/b.ts", line: 1, column: 1 }, ctx);
-    expect(seen).toEqual(["/ws/src/a.ts", "/abs/b.ts"]);
+    expect(seen).toEqual([resolve(ws, "src/a.ts"), resolve("/abs/b.ts")]);
   });
 
   it("formats definition results as 1-based locations", async () => {
+    const a = resolve(ws, "a.ts");
+    const b = resolve(ws, "b.ts");
     const mgr = fakeManager(async () => ({
       ok: true,
       result: [
-        { uri: "file:///ws/a.ts", range: { start: { line: 0, character: 4 } } },
-        { uri: "file:///ws/b.ts", range: { start: { line: 9, character: 0 } } },
+        { uri: pathToFileURL(a).href, range: { start: { line: 0, character: 4 } } },
+        { uri: pathToFileURL(b).href, range: { start: { line: 9, character: 0 } } },
       ],
     }));
     const tool = makeTool(mgr);
     const r = await tool.execute({ action: "definition", path: "a.ts", line: 1, column: 1 }, ctx);
-    expect(r.content).toBe("Definition (2):\n  /ws/a.ts:1:5\n  /ws/b.ts:10:1");
+    expect(r.content).toBe(`Definition (2):\n  ${a}:1:5\n  ${b}:10:1`);
   });
 
   it("explains empty definition and reference results distinctly", async () => {

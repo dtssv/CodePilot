@@ -80,14 +80,16 @@ export async function execUserBash(
   const shell = opts?.shell?.trim() || defaultShell();
   const effectiveCommand = opts?.commandPrefix?.trim() ? `${opts.commandPrefix}\n${command}` : command;
   const args = process.platform === "win32" ? ["/d", "/s", "/c", effectiveCommand] : ["-c", effectiveCommand];
+  const useCmdShell = process.platform === "win32" && /(?:^|[\\/])cmd(?:\.exe)?$/i.test(shell);
   return await new Promise((resolve) => {
     let buf = Buffer.alloc(0);
     let truncated = false;
-    const child = spawn(shell, args, {
+    const spawnOptions = {
       cwd,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"],
       env: process.env,
-    });
+    };
+    const child = useCmdShell ? spawn(effectiveCommand, { ...spawnOptions, shell }) : spawn(shell, args, spawnOptions);
     opts?.register?.(child);
     const cap = (chunk: Buffer): void => {
       opts?.onChunk?.(chunk.toString("utf8"));

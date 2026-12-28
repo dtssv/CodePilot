@@ -32,6 +32,11 @@ export function finalAnswer(transcript: readonly TranscriptEvent[]): string {
   return replies.at(-1)?.content ?? "";
 }
 
+function windowsQuoteArg(value: string): string {
+  if (value.length > 0 && !/[\s"]/u.test(value)) return value;
+  return `"${value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/g, "$1$1")}"`;
+}
+
 /** Null when the hidden tests pass, otherwise what went wrong. */
 async function runHiddenTests(workspaceDir: string, files: readonly EvalFixtureFile[]): Promise<string | null> {
   await writeFiles(
@@ -42,10 +47,14 @@ async function runHiddenTests(workspaceDir: string, files: readonly EvalFixtureF
     })),
   );
   const argv = [process.execPath, "--test", "--test-reporter=tap", ...files.map((f) => f.path)];
-  // The tests import code a model wrote, so they get the same confinement its
-  // shell commands had.
-  const policy = resolveSandbox({ network: false }, workspaceDir);
-  const { command } = wrapCommand(argv.map(shellQuote).join(" "), policy);
+  // The tests import code a model wrote, so try to ride the same confinement
+  // its shell commands had. Windows has no universal backend (and a WSL wrap
+  // cannot launch the Windows node binary), so allow the portable fallback
+  // there rather than failing the harness outright.
+  const isWin = process.platform === "win32";
+  const policy = resolveSandbox({ network: false, fallback: "allow-unsandboxed" }, workspaceDir);
+  const command = isWin ? argv.map(windowsQuoteArg).join(" ") : argv.map(shellQuote).join(" ");
+  const wrapped = wrapCommand(command, policy, isWin ? { backend: "none" } : undefined);
   const env = modelShellEnv();
   // Set by an outer `node --test`; makes the inner one report to its parent.
   delete env.NODE_TEST_CONTEXT;
@@ -55,10 +64,13 @@ async function runHiddenTests(workspaceDir: string, files: readonly EvalFixtureF
     code: number | null;
     output: string;
   }>((resolve, reject) => {
-    const child = spawn(command, {
+    // `shell: true` gives Node's Windows-safe cmd.exe quoting path; passing a
+    // pre-quoted command through spawn args gets its quotes escaped by libuv.
+    const child = spawn(wrapped.command, {
       cwd: workspaceDir,
       env,
       shell: true,
+      windowsHide: true,
       timeout: HIDDEN_TEST_TIMEOUT_MS,
     });
     let text = "";

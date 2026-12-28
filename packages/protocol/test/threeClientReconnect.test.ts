@@ -3,7 +3,7 @@
 // client that stayed connected.
 
 import { createServer, type Server } from "node:http";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -11,6 +11,7 @@ import { WebSocket } from "ws";
 import { startWebSocketServer, type WebSocketServerHandle } from "../src/ws.js";
 import { Peer, PROTOCOL_VERSION } from "../src/rpc.js";
 import { WebSocketTransport } from "../src/wsTransport.js";
+import { removeTempTree } from "./tempTree.js";
 
 const dirs: string[] = [];
 const servers: Server[] = [];
@@ -19,7 +20,7 @@ let handle: WebSocketServerHandle | undefined;
 afterEach(async () => {
   await handle?.close().catch(() => {});
   handle = undefined;
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs.splice(0)) removeTempTree(d);
   for (const s of servers.splice(0)) await new Promise((r) => s.close(r));
 });
 
@@ -155,7 +156,7 @@ async function connectClient(
   return { peer, socket, seen, close: () => socket.close() };
 }
 
-async function waitFor<T>(pred: () => T | undefined, timeoutMs = 10_000): Promise<T> {
+async function waitFor<T>(pred: () => T | undefined, timeoutMs = 25_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const value = pred();
@@ -163,6 +164,23 @@ async function waitFor<T>(pred: () => T | undefined, timeoutMs = 10_000): Promis
     await new Promise((r) => setTimeout(r, 20));
   }
   throw new Error("waitFor timed out");
+}
+
+/** Wait until live notifications stop arriving: the prompt response can resolve
+ * a tick before the last event notification is delivered over the socket. */
+async function quiesce(seen: readonly Seen[], quietMs = 150, timeoutMs = 5_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let length = seen.length;
+  let quietSince = Date.now();
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 20));
+    if (seen.length !== length) {
+      length = seen.length;
+      quietSince = Date.now();
+    } else if (Date.now() - quietSince >= quietMs) {
+      return;
+    }
+  }
 }
 
 async function catchUp(client: { peer: Peer; seen: Seen[] }, sessionId: string, cursor: { instanceId: string; seq: number }): Promise<void> {
@@ -265,6 +283,7 @@ describe("three-client reconnect equality", () => {
     c.close();
 
     await prompt;
+    await quiesce(a.seen);
 
     const b2 = await connectClient(handle.url, cwd);
     await b2.peer.request("session/resume", { sessionId: created.sessionId });
@@ -284,5 +303,5 @@ describe("three-client reconnect equality", () => {
     a.close();
     b2.close();
     c2.close();
-  }, 30_000);
+  }, 90_000);
 });

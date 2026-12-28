@@ -13,8 +13,8 @@ export type ProcessIdentity = {
   executable: string;
 };
 
-function run(cmd: string, args: string[]): string {
-  return execFileSync(cmd, args, { encoding: "utf8", timeout: 2000 }).trim();
+function run(cmd: string, args: string[], timeout = 2000): string {
+  return execFileSync(cmd, args, { encoding: "utf8", timeout }).trim();
 }
 
 /** Live identity of `pid`, or null when the process is gone or unreadable. */
@@ -28,11 +28,11 @@ export function readProcessIdentity(pid: number): ProcessIdentity | null {
       return { pid, started, executable };
     }
     if (process.platform === "win32") {
-      const out = run("powershell", [
-        "-NoProfile",
-        "-Command",
-        `(Get-Process -Id ${pid}).StartTime.ToUniversalTime().ToString('o') + '|' + (Get-Process -Id ${pid}).Path`,
-      ]);
+      const out = run(
+        "powershell",
+        ["-NoProfile", "-Command", `(Get-Process -Id ${pid}).StartTime.ToUniversalTime().ToString('o') + '|' + (Get-Process -Id ${pid}).Path`],
+        10_000,
+      );
       const [started, executable] = out.split("|");
       if (!started || !executable) return null;
       return { pid, started, executable };

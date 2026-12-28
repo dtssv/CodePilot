@@ -40,6 +40,7 @@ async function sessionWithHooks(dir: string): Promise<SessionSurface> {
   const session = (await createSession({
     cwd: dir,
     model: "mock-large",
+    config: { sandbox: { mode: "off" } },
   })) as unknown as {
     models: { setModel(model: string): Promise<void>; getModel(): string };
     introspection: {

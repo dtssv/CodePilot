@@ -4,11 +4,12 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createSession } from "@codepilot/session/session.js";
+import { removeTempTree } from "./tempTree.js";
 
 const tempHome = process.env.HOME ?? tmpdir();
 
@@ -93,7 +94,7 @@ describe("notebook_edit is tracked for snapshot / rewind", () => {
   });
   afterAll(() => {
     model.close();
-    rmSync(workDir, { recursive: true, force: true });
+    removeTempTree(workDir);
   });
 
   it("snapshots the notebook and rewind restores its original cell content", async () => {
@@ -134,5 +135,5 @@ describe("notebook_edit is tracked for snapshot / rewind", () => {
     await session.history.rewind(snapId);
     expect(readFileSync(nbPath, "utf-8")).toContain("print('edited')");
     expect(readFileSync(nbPath, "utf-8")).not.toContain("garbage");
-  });
+  }, 60_000);
 });

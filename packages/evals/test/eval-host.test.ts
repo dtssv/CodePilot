@@ -18,22 +18,26 @@ describe("eval tasks through a real session", () => {
 
   for (const task of EVAL_TASKS) {
     // An outage elsewhere must not fail a build, so public pages are opt-in.
-    it.skipIf(usesNetwork(task) && process.env.EVAL_ONLINE !== "1")(`${task.id}: the reference solution passes`, async (ctx) => {
-      const reason = await unavailableReason(task);
-      if (reason) return ctx.skip(reason);
-      const result = await runEvalCase(task, reference, { reportRoot });
-      expect(result.assertionErrors).toEqual([]);
-    });
+    it.skipIf(usesNetwork(task) && process.env.EVAL_ONLINE !== "1")(
+      `${task.id}: the reference solution passes`,
+      async (ctx) => {
+        const reason = await unavailableReason(task);
+        if (reason) return ctx.skip(reason);
+        const result = await runEvalCase(task, reference, { reportRoot });
+        expect(result.assertionErrors).toEqual([]);
+      },
+      120_000,
+    );
 
     it(`${task.id}: claiming to be done fails`, async () => {
       const result = await runEvalCase(task, idle, { writeReport: false });
       expect(result.passed).toBe(false);
-    });
+    }, 120_000);
 
     it(`${task.id}: repeating the request fails`, async () => {
       const result = await runEvalCase(task, parrot, { writeReport: false });
       expect(result.passed).toBe(false);
-    });
+    }, 120_000);
   }
 
   it("covers every category and has unique ids", () => {

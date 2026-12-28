@@ -154,7 +154,7 @@ describe("landlock seccomp arming", () => {
       const match = /'--seccomp-filter' '([^']+)'/.exec(wrapped.command);
       expect(match?.[1], "filter path must be quoted into the command").toBeTruthy();
       const filterPath = match![1]!;
-      expect(statSync(filterPath).mode & 0o777).toBe(0o600);
+      if (process.platform !== "win32") expect(statSync(filterPath).mode & 0o777).toBe(0o600);
       expect(statSync(filterPath).size).toBeGreaterThan(32);
     } finally {
       rmSync(cwd, { recursive: true, force: true });
