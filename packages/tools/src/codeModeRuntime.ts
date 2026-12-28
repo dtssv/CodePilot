@@ -150,6 +150,14 @@ export async function runCodeModeChild(argv: string[]): Promise<void> {
     });
   };
 
+  let finished = false;
+  // The parent may die while this child is blocked awaiting an IPC reply;
+  // exit on pipe EOF so an orphaned runner never outlives the turn (and
+  // never keeps its workspace cwd locked on Windows).
+  process.stdin.on("end", () => {
+    if (!finished) process.exit(0);
+  });
+
   let buf = "";
   process.stdin.setEncoding("utf-8");
   process.stdin.on("data", (chunk: string) => {
@@ -215,6 +223,7 @@ export async function runCodeModeChild(argv: string[]): Promise<void> {
     api,
     storeSnapshot,
   });
+  finished = true;
   for (const line of outcome.stdoutLines) send({ t: "log", stream: "out", text: line });
   for (const line of outcome.stderrLines) send({ t: "log", stream: "err", text: line });
   if (outcome.error !== undefined) {

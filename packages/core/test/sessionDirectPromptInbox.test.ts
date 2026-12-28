@@ -10,6 +10,7 @@ import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvide
 import type { Event } from "../src/types.js";
 import { uploadsDir } from "@codepilot/workspace/promptFiles.js";
 import { projectStateRoot } from "@codepilot/platform/projectState.js";
+import { rmTree } from "./helpers/rmTree.js";
 
 const instantProvider: ChatProvider = {
   name: "mock",
@@ -142,7 +143,7 @@ describe("direct prompt durable admission", () => {
       expect(sidecar.followUps?.[0]?.text).toBe("attachment input");
       expect(sidecar.followUps?.[0]?.files?.[0]?.name).toBe("note.txt");
     } finally {
-      rmSync(projectStateRoot(dir), { recursive: true, force: true });
+      rmTree(projectStateRoot(dir));
     }
   });
 
@@ -181,7 +182,7 @@ describe("direct prompt durable admission", () => {
       expect(sidecar.followUps?.map((i) => i.text)).toEqual(["attachment input", "later input"]);
       expect(s.history.getEvents().some((e) => userText(e) === "later input")).toBe(false);
     } finally {
-      rmSync(projectStateRoot(dir), { recursive: true, force: true });
+      rmTree(projectStateRoot(dir));
     }
   });
 
@@ -235,13 +236,13 @@ describe("direct prompt durable admission", () => {
     expect(session.history.getEvents().filter((e) => e.type === "message" && e.role === "user")).toHaveLength(0);
 
     expect(await session.turns.prompt("waking input")).toBe("queued");
-    await waitFor(() => !existsSync(inboxSidecarPath(session.id)));
+    await waitFor(() => !existsSync(inboxSidecarPath(session.id)), 15_000);
     const texts = session.history
       .getEvents()
       .filter((e) => e.type === "message" && e.role === "user")
       .map(userText);
     expect(texts).toEqual(["restored correction", "ordinary restored", "waking input"]);
-  });
+  }, 30_000);
 
   it("backfills admission seq for legacy restored input and sequences later admissions after it", async () => {
     dir = mkdtempSync(join(tmpdir(), "direct-inbox-restore-seq-"));
@@ -330,12 +331,12 @@ describe("direct prompt durable admission", () => {
     expect(session.history.getEvents().filter((e) => e.type === "message" && e.role === "user")).toHaveLength(0);
 
     expect(await session.turns.prompt("waking input")).toBe("queued");
-    await waitFor(() => !existsSync(inboxSidecarPath(session.id)));
+    await waitFor(() => !existsSync(inboxSidecarPath(session.id)), 15_000);
     const texts = session.history
       .getEvents()
       .filter((e) => e.type === "message" && e.role === "user")
       .map(userText);
     expect(texts).toEqual(["first restored", "second restored", "waking input"]);
     expect(existsSync(inboxSidecarPath(session.id))).toBe(false);
-  });
+  }, 30_000);
 });

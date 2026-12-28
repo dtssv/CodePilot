@@ -61,7 +61,7 @@ describe("edit-triggered deeper-subtree instruction injection", () => {
       // walk realpaths its start (macOS /var→/private/var), so layer sources
       // are canonical — the harness startup set must canonicalise identically,
       // exactly as the session wiring does by construction.
-      const state = makeSessionState([join(realpathSync(root), "AGENTS.md")]);
+      const state = makeSessionState([join(realpathSync.native(root), "AGENTS.md")]);
       const ctx = { consumeUnsurfacedInstructions: state };
 
       const first = await unsurfacedInstructionsNotice(target, ctx);
@@ -115,7 +115,7 @@ describe("edit-triggered deeper-subtree instruction injection", () => {
   it("surfaces nested instructions when a subdirectory file is read", async () => {
     const { root, target, cleanup } = setup();
     try {
-      const state = makeSessionState([join(realpathSync(root), "AGENTS.md")]);
+      const state = makeSessionState([join(realpathSync.native(root), "AGENTS.md")]);
       const ctx = {
         cwd: root,
         artifact: async () => "art",
@@ -135,7 +135,7 @@ describe("edit-triggered deeper-subtree instruction injection", () => {
   it("surfaces nested instructions when write_file creates a subdirectory file", async () => {
     const { root, target, cleanup } = setup();
     try {
-      const state = makeSessionState([join(realpathSync(root), "AGENTS.md")]);
+      const state = makeSessionState([join(realpathSync.native(root), "AGENTS.md")]);
       const ctx = {
         cwd: root,
         artifact: async () => "art",
@@ -155,7 +155,7 @@ describe("edit-triggered deeper-subtree instruction injection", () => {
   it("surfaces nested instructions when edit_file edits a subdirectory file", async () => {
     const { root, target, cleanup } = setup();
     try {
-      const state = makeSessionState([join(realpathSync(root), "AGENTS.md")]);
+      const state = makeSessionState([join(realpathSync.native(root), "AGENTS.md")]);
       const ctx = {
         cwd: root,
         artifact: async () => "art",
@@ -180,7 +180,7 @@ describe("edit-triggered deeper-subtree instruction injection", () => {
   it("surfaces nested instructions when apply_patch edits a subdirectory file", async () => {
     const { root, target, cleanup } = setup();
     try {
-      const state = makeSessionState([join(realpathSync(root), "AGENTS.md")]);
+      const state = makeSessionState([join(realpathSync.native(root), "AGENTS.md")]);
       const ctx = {
         cwd: root,
         artifact: async () => "art",
@@ -204,7 +204,7 @@ describe("edit-triggered deeper-subtree instruction injection", () => {
     const { root, target, cleanup } = setup();
     try {
       writeFileSync(join(root, "pkg", "AGENTS.md"), `PKG RULES: ${"x".repeat(400)}`);
-      const state = makeSessionState([join(realpathSync(root), "AGENTS.md")]);
+      const state = makeSessionState([join(realpathSync.native(root), "AGENTS.md")]);
       const notice = await unsurfacedInstructionsNotice(target, {
         consumeUnsurfacedInstructions: state,
         config: { memory: { instructionsMaxBytes: 80 } },
@@ -219,7 +219,7 @@ describe("edit-triggered deeper-subtree instruction injection", () => {
   it("a sibling file in the same governed subtree does not re-inject (dedupe is per-file, once-only)", async () => {
     const { root, sub, target, cleanup } = setup();
     try {
-      const state = makeSessionState([join(realpathSync(root), "AGENTS.md")]);
+      const state = makeSessionState([join(realpathSync.native(root), "AGENTS.md")]);
       const ctx = { consumeUnsurfacedInstructions: state };
       const first = await unsurfacedInstructionsNotice(target, ctx);
       expect(first).toContain("PKG RULES");

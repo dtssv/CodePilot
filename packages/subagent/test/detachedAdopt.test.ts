@@ -11,7 +11,7 @@ import { mkdtempSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { removeTempTree } from "./tempTree.js";
+import { killAndWait, removeTempTree } from "./tempTree.js";
 
 import { adoptDetachedSubagents } from "../src/detachedAdopt.js";
 import { spawnDetachedSubagent } from "../src/detachedSpawn.js";
@@ -20,10 +20,29 @@ import { BackgroundSubagentRegistry } from "../src/subagentJobs.js";
 const CLI = resolve(__dirname, "../../protocol/dist/cli.js");
 const haveCli = existsSync(CLI);
 
-const cleanups: Array<() => void> = [];
-afterAll(() => {
-  for (const c of cleanups) c();
+const cleanups: Array<() => void | Promise<void>> = [];
+afterAll(async () => {
+  for (const c of cleanups.splice(0).reverse()) await c();
 });
+
+function onCleanup(fn: () => void | Promise<void>): void {
+  cleanups.push(fn);
+}
+
+function closeServer(server: Server): Promise<void> {
+  return new Promise((resolve) => {
+    server.close(() => resolve());
+    server.closeAllConnections?.();
+  });
+}
+
+function createGate(): { promise: Promise<void>; release: () => void } {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
 
 function specDir(stateDir: string, sessionId: string): string {
   return join(stateDir, "detached", sessionId);
@@ -55,7 +74,7 @@ function _writeSpecFixture(stateDir: string, sessionId: string, parentSessionId:
 
 function stateRoot(): string {
   const dir = mkdtempSync(join(tmpdir(), "cp-adopt-"));
-  cleanups.push(() => removeTempTree(dir));
+  onCleanup(() => removeTempTree(dir));
   return dir;
 }
 
@@ -63,8 +82,9 @@ describe("adoptDetachedSubagents", () => {
   it.skipIf(!haveCli)(
     "reattaches a live child and its completion flows through the registry",
     async () => {
-      const fake = await fakeOpenAi("reattached completion observed");
-      cleanups.push(() => fake.server.close());
+      const gate = createGate();
+      const fake = await fakeOpenAi("reattached completion observed", gate.promise);
+      onCleanup(() => closeServer(fake.server));
       const state = stateRoot();
       mkdirSync(join(getUserConfigPath(), ".."), { recursive: true });
       writeFileSync(
@@ -100,6 +120,10 @@ describe("adoptDetachedSubagents", () => {
         launch: { command: process.execPath, args: [CLI] },
       });
       expect(spawned.pid).toBeGreaterThan(0);
+      onCleanup(async () => {
+        gate.release();
+        await killAndWait(spawned.pid);
+      });
       void spawned.done.catch(() => undefined); // the abandoned handle settles silently
 
       const registry = new BackgroundSubagentRegistry();
@@ -117,11 +141,13 @@ describe("adoptDetachedSubagents", () => {
       // — the same one the daemon wires to parent notification.
       const entries = registry.list();
       expect(entries.find((e) => e.sessionId === "sub_live")).toBeTruthy();
-      const settled = await new Promise<{ summary?: string; status: string }>((resolve) => {
+      const settledPromise = new Promise<{ summary?: string; status: string }>((resolve) => {
         registry.onCompletion((meta) => {
           if (meta.sessionId === "sub_live") resolve(meta);
         });
       });
+      gate.release();
+      const settled = await settledPromise;
       expect(settled.status).toBe("ok");
       expect(settled.summary).toContain("reattached completion observed");
     },
@@ -131,8 +157,9 @@ describe("adoptDetachedSubagents", () => {
   it.skipIf(!haveCli)(
     "adopted completion usage reaches the onUsage hook exactly once",
     async () => {
-      const fake = await fakeOpenAi("usage probe done");
-      cleanups.push(() => fake.server.close());
+      const gate = createGate();
+      const fake = await fakeOpenAi("usage probe done", gate.promise);
+      onCleanup(() => closeServer(fake.server));
       const state = stateRoot();
       mkdirSync(join(getUserConfigPath(), ".."), { recursive: true });
       writeFileSync(
@@ -166,6 +193,10 @@ describe("adoptDetachedSubagents", () => {
         launch: { command: process.execPath, args: [CLI] },
       });
       void spawned.done.catch(() => undefined);
+      onCleanup(async () => {
+        gate.release();
+        await killAndWait(spawned.pid);
+      });
 
       const registry = new BackgroundSubagentRegistry();
       const usageCalls: Array<{
@@ -179,11 +210,13 @@ describe("adoptDetachedSubagents", () => {
         deliver: () => undefined,
         onUsage: (info) => usageCalls.push(info),
       });
-      await new Promise<void>((resolve) => {
+      const completed = new Promise<void>((resolve) => {
         registry.onCompletion((meta) => {
           if (meta.sessionId === "sub_usage") resolve();
         });
       });
+      gate.release();
+      await completed;
       expect(usageCalls).toHaveLength(1);
       expect(usageCalls[0]!.sessionId).toBe("sub_usage");
       expect(usageCalls[0]!.usage.input).toBeGreaterThan(0);
@@ -194,8 +227,9 @@ describe("adoptDetachedSubagents", () => {
   it.skipIf(!haveCli)(
     "skips adoption with attribution when another live daemon owns the child",
     async () => {
-      const fake = await fakeOpenAi("should never be delivered here");
-      cleanups.push(() => fake.server.close());
+      const gate = createGate();
+      const fake = await fakeOpenAi("should never be delivered here", gate.promise);
+      onCleanup(() => closeServer(fake.server));
       const state = stateRoot();
       mkdirSync(join(getUserConfigPath(), ".."), { recursive: true });
       writeFileSync(
@@ -229,17 +263,15 @@ describe("adoptDetachedSubagents", () => {
         launch: { command: process.execPath, args: [CLI] },
       });
       void spawned.done.catch(() => undefined);
+      onCleanup(async () => {
+        gate.release();
+        await killAndWait(spawned.pid);
+      });
 
       // A second live daemon owns this child: overwrite the claim with a live
       // foreign pid (a real sleeper stands in for the other daemon).
       const foreignDaemon = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
-      cleanups.push(() => {
-        try {
-          foreignDaemon.kill();
-        } catch {
-          /* reaped */
-        }
-      });
+      onCleanup(() => killAndWait(foreignDaemon.pid ?? -1));
       writeFileSync(
         join(state, "detached", "sub_foreign", "owner.json"),
         JSON.stringify({
@@ -265,7 +297,6 @@ describe("adoptDetachedSubagents", () => {
       expect(skips).toHaveLength(1);
       expect(skips[0]!.sessionId).toBe("sub_foreign");
       expect(skips[0]!.reason).toContain("another live daemon");
-      spawned.kill();
     },
     30_000,
   );
@@ -275,7 +306,7 @@ function sse(payload: object): string {
   return `data: ${JSON.stringify(payload)}\n\n`;
 }
 
-async function fakeOpenAi(answer: string): Promise<{ server: Server; url: string }> {
+async function fakeOpenAi(answer: string, gate?: Promise<void>): Promise<{ server: Server; url: string }> {
   // Two-round choreography: the first response issues a tool call so the run
   // records a real step — a 0-tool-step run is a failure by the runner's own
   // outcome classification, which the detached result contract propagates.
@@ -283,63 +314,67 @@ async function fakeOpenAi(answer: string): Promise<{ server: Server; url: string
   const server = createServer((req, res) => {
     req.on("data", () => {});
     req.on("end", () => {
-      calls += 1;
-      res.writeHead(200, { "Content-Type": "text/event-stream" });
-      if (calls === 1) {
-        res.end(
-          `${
-            sse({
-              id: "tool",
-              object: "chat.completion.chunk",
-              choices: [
-                {
-                  index: 0,
-                  delta: {
-                    role: "assistant",
-                    tool_calls: [
-                      {
-                        index: 0,
-                        id: "tc_1",
-                        type: "function",
-                        function: { name: "ls", arguments: "{}" },
-                      },
-                    ],
+      void (async () => {
+        if (gate) await gate;
+        if (res.writableEnded || res.destroyed) return;
+        calls += 1;
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        if (calls === 1) {
+          res.end(
+            `${
+              sse({
+                id: "tool",
+                object: "chat.completion.chunk",
+                choices: [
+                  {
+                    index: 0,
+                    delta: {
+                      role: "assistant",
+                      tool_calls: [
+                        {
+                          index: 0,
+                          id: "tc_1",
+                          type: "function",
+                          function: { name: "ls", arguments: "{}" },
+                        },
+                      ],
+                    },
+                    finish_reason: "tool_calls",
                   },
-                  finish_reason: "tool_calls",
-                },
-              ],
-            }) +
-            sse({
-              id: "u",
-              object: "chat.completion.chunk",
-              choices: [],
-              usage: { prompt_tokens: 100, completion_tokens: 20 },
-            })
-          }data: [DONE]\n\n`,
-        );
-      } else {
-        res.end(
-          `${
-            sse({
-              id: "final",
-              object: "chat.completion.chunk",
-              choices: [
-                {
-                  index: 0,
-                  delta: { role: "assistant", content: answer },
-                  finish_reason: "stop",
-                },
-              ],
-            }) +
-            sse({
-              id: "u",
-              object: "chat.completion.chunk",
-              choices: [],
-              usage: { prompt_tokens: 120, completion_tokens: 30 },
-            })
-          }data: [DONE]\n\n`,
-        );
-      }
+                ],
+              }) +
+              sse({
+                id: "u",
+                object: "chat.completion.chunk",
+                choices: [],
+                usage: { prompt_tokens: 100, completion_tokens: 20 },
+              })
+            }data: [DONE]\n\n`,
+          );
+        } else {
+          res.end(
+            `${
+              sse({
+                id: "final",
+                object: "chat.completion.chunk",
+                choices: [
+                  {
+                    index: 0,
+                    delta: { role: "assistant", content: answer },
+                    finish_reason: "stop",
+                  },
+                ],
+              }) +
+              sse({
+                id: "u",
+                object: "chat.completion.chunk",
+                choices: [],
+                usage: { prompt_tokens: 120, completion_tokens: 30 },
+              })
+            }data: [DONE]\n\n`,
+          );
+        }
+      })().catch(() => undefined);
     });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));

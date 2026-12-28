@@ -65,37 +65,50 @@ function serverJsonPath(): string {
   return join(codepilotHome(), "server.json");
 }
 
+/** Serialize discovery-file mutations so overlapping writers and clears can
+ * never interleave the two alias files or land out of order. Best-effort
+ * callers remain fail-soft: the queue itself never rejects. */
+let mutationQueue: Promise<void> = Promise.resolve();
+
+function enqueueMutation(task: () => Promise<void>): Promise<void> {
+  const next = mutationQueue.then(task, task);
+  mutationQueue = next.catch(() => undefined);
+  return next;
+}
+
 /** Write the discovery file. Best-effort; never throws. */
 export async function writeServeInfo(info: ServeInfo): Promise<void> {
-  try {
-    const dir = codepilotHome();
-    await mkdir(dir, { recursive: true });
-    const body = JSON.stringify(info, null, 2);
-    // The file carries a bearer token that authorizes arbitrary command
-    // execution as this user, so it is owner-only even on a shared host. The
-    // writeFile mode applies only at creation; chmod tightens existing files.
-    await writeFile(serveInfoPath(), body, { encoding: "utf-8", mode: 0o600 });
-    await chmod(serveInfoPath(), 0o600).catch(() => undefined);
-    // Plan alias so plugins looking for server.json find the same daemon.
-    await writeFile(serverJsonPath(), body, { encoding: "utf-8", mode: 0o600 });
-    await chmod(serverJsonPath(), 0o600).catch(() => undefined);
-  } catch {
-    /* best-effort */
-  }
+  const dir = codepilotHome();
+  const body = JSON.stringify(info, null, 2);
+  const paths = [serveInfoPath(), serverJsonPath()];
+  await enqueueMutation(async () => {
+    try {
+      await mkdir(dir, { recursive: true });
+      // The file carries a bearer token that authorizes arbitrary command
+      // execution as this user, so it is owner-only even on a shared host. The
+      // writeFile mode applies only at creation; chmod tightens existing files.
+      for (const path of paths) {
+        await writeFile(path, body, { encoding: "utf-8", mode: 0o600 });
+        await chmod(path, 0o600).catch(() => undefined);
+      }
+    } catch {
+      /* best-effort */
+    }
+  });
 }
 
 /** Remove the discovery file (on server shutdown). Best-effort. */
 export async function clearServeInfo(): Promise<void> {
-  try {
-    await unlink(serveInfoPath());
-  } catch {
-    /* already gone */
-  }
-  try {
-    await unlink(serverJsonPath());
-  } catch {
-    /* already gone */
-  }
+  const paths = [serveInfoPath(), serverJsonPath()];
+  await enqueueMutation(async () => {
+    for (const path of paths) {
+      try {
+        await unlink(path);
+      } catch {
+        /* already gone */
+      }
+    }
+  });
 }
 
 /** WebSocket URL including token for attaching clients. */

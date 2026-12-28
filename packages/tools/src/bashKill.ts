@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 import type { ToolDef } from "@codepilot/kernel/types.js";
-import { killJob, getJob, describeUnknownJob, assertJobOwner } from "./bashJobs.js";
+import { killJob, getJob, describeUnknownJob, assertJobOwner, suppressJobCompletionSteer } from "./bashJobs.js";
 import { readJobLog } from "./bashJobLogs.js";
 
 const schema = z.object({
@@ -50,7 +50,10 @@ export const bashKillTool: ToolDef<typeof schema> = {
     }
     // Stopping an already-finished job is an idempotent no-op rather than an
     // error; include the exit code and log tail so the caller does not need an
-    // extra bash_output turn to inspect what happened.
+    // extra bash_output turn to inspect what happened. It also counts as the
+    // model observing the terminal state, so later recovery must not duplicate
+    // the completion steer.
+    suppressJobCompletionSteer(ctx.cwd, input.job_id);
     const exitInfo = job.meta.exitCode !== undefined && job.meta.exitCode !== null ? ` (exit code ${job.meta.exitCode})` : "";
     if (job.logFlushed) await job.logFlushed;
     const tail = await readJobLog(ctx.cwd, input.job_id, TERMINAL_TAIL_LINES).catch(() => "");

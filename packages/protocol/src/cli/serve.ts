@@ -120,11 +120,16 @@ async function resolveServeWebTarget(flags: Record<string, string | boolean>): P
   };
 }
 
+export interface ServeWebOptions {
+  /** Abort to request the same graceful shutdown as SIGINT/SIGTERM. */
+  signal?: AbortSignal | undefined;
+}
+
 /**
  * `codepilot serve --web`: protocol over WebSocket for browser clients.
  * Prints the token-bearing URL to stdout and runs until interrupted.
  */
-export async function cmdServeWeb(flags: Record<string, string | boolean>): Promise<number> {
+export async function cmdServeWeb(flags: Record<string, string | boolean>, opts?: ServeWebOptions): Promise<number> {
   const resolved = await resolveServeWebTarget(flags);
   if ("exitCode" in resolved) return resolved.exitCode;
   const { port, host, token, socketPath, noAuth, allowOrigin, webRoot, daemonMode } = resolved.target;
@@ -133,13 +138,22 @@ export async function cmdServeWeb(flags: Record<string, string | boolean>): Prom
   const idleOverride = Number(process.env.CODEPILOT_SERVE_IDLE_MS);
   const IDLE_GRACE_MS = Number.isFinite(idleOverride) && idleOverride > 0 ? idleOverride : 30_000;
   let shuttingDown = false;
+  const shutdownController = new AbortController();
+  const requestShutdown = (): void => {
+    if (!shutdownController.signal.aborted) shutdownController.abort();
+  };
+  const onExternalAbort = (): void => requestShutdown();
+  if (opts?.signal) {
+    if (opts.signal.aborted) onExternalAbort();
+    else opts.signal.addEventListener("abort", onExternalAbort, { once: true });
+  }
 
   // Idle-exit with scheduler keep-alive: when the last client disconnects we
   // normally shut the daemon down after a grace period. But if there are still
   // PENDING scheduled tasks (enabled, not paused, not expired), shutting down
   // would mean "installed but never runs" — so we keep the daemon alive and
   // re-check later instead. With no pending tasks the daemon idle-exits as usual.
-  const idleShutdown = createIdleShutdownController(IDLE_GRACE_MS, () => shuttingDown);
+  const idleShutdown = createIdleShutdownController(IDLE_GRACE_MS, () => shuttingDown, requestShutdown);
 
   // Identity recorded in each session's write-lease lock file so a second
   // process trying to open the same session can be redirected to attach to THIS
@@ -174,7 +188,10 @@ export async function cmdServeWeb(flags: Record<string, string | boolean>): Prom
       }
     },
   });
-  if ("exitCode" in started) return started.exitCode;
+  if ("exitCode" in started) {
+    opts?.signal?.removeEventListener("abort", onExternalAbort);
+    return started.exitCode;
+  }
   const { handle } = started;
 
   await announceServeStartup(handle, webRoot, flags, daemonMode, lockIdentity);
@@ -201,17 +218,19 @@ export async function cmdServeWeb(flags: Record<string, string | boolean>): Prom
     reassert,
     idleShutdown,
     clearServeInfo,
+    signal: shutdownController.signal,
     beginShutdown: () => {
       if (shuttingDown) return false;
       shuttingDown = true;
       return true;
     },
   });
+  opts?.signal?.removeEventListener("abort", onExternalAbort);
   await clearServeInfo();
   return 0;
 }
 
-function createIdleShutdownController(graceMs: number, isShuttingDown: () => boolean): { arm: () => void; clear: () => void } {
+function createIdleShutdownController(graceMs: number, isShuttingDown: () => boolean, requestShutdown: () => void): { arm: () => void; clear: () => void } {
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
   const clear = (): void => {
     if (idleTimer) {
@@ -249,7 +268,7 @@ function createIdleShutdownController(graceMs: number, isShuttingDown: () => boo
           return;
         }
         process.stderr.write(`[serve] no clients for ${graceMs / 1000}s — shutting down daemon\n`);
-        process.emit("SIGTERM");
+        requestShutdown();
       })();
     }, graceMs);
     idleTimer.unref?.();
@@ -622,11 +641,15 @@ async function waitForServeShutdown(input: {
   reassert: ReturnType<typeof setInterval> | null;
   idleShutdown: { clear: () => void };
   clearServeInfo: () => Promise<void>;
+  signal: AbortSignal;
   beginShutdown: () => boolean;
 }): Promise<void> {
-  const { handle, scheduler, reassert, idleShutdown, clearServeInfo, beginShutdown } = input;
+  const { handle, scheduler, reassert, idleShutdown, clearServeInfo, signal, beginShutdown } = input;
   await new Promise<void>((resolve) => {
     const finishStop = (): void => {
+      process.off("SIGINT", stop);
+      process.off("SIGTERM", stop);
+      signal.removeEventListener("abort", stop);
       scheduler.stop();
       if (reassert) clearInterval(reassert);
       idleShutdown.clear();
@@ -659,7 +682,9 @@ async function waitForServeShutdown(input: {
         finishStop();
       })();
     };
-    process.once("SIGINT", stop);
-    process.once("SIGTERM", stop);
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
+    signal.addEventListener("abort", stop, { once: true });
+    if (signal.aborted) stop();
   });
 }

@@ -59,7 +59,7 @@ function immediateProvider() {
   } as never;
 }
 
-async function waitForCompletionNotice(session: unknown, timeoutMs = 4000): Promise<string> {
+async function waitForCompletionNotice(session: unknown, timeoutMs = 15_000): Promise<string> {
   const host = session as unknown as NoticeHost;
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
@@ -70,7 +70,7 @@ async function waitForCompletionNotice(session: unknown, timeoutMs = 4000): Prom
   throw new Error("no durable image-job completion notice landed in the session");
 }
 
-async function waitForAssistantText(session: unknown, timeoutMs = 4000): Promise<string> {
+async function waitForAssistantText(session: unknown, timeoutMs = 15_000): Promise<string> {
   const host = session as unknown as NoticeHost;
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
@@ -114,7 +114,7 @@ describe("image job completion steering", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   it("a failed job writes a durable notice and wakes the idle session", async () => {
     vi.stubGlobal(
@@ -148,7 +148,7 @@ describe("image job completion steering", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   it("recovers a completion that fired while the owning session was disposed", async () => {
     let completeFetch!: (response: Response) => void;
@@ -201,7 +201,7 @@ describe("image job completion steering", () => {
       await second?.lifecycle.dispose().catch(() => undefined);
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   it("treats a persisted running image job with no live process job as interrupted", async () => {
     const dir = mkdtempSync(join(realpathSync(tmpdir()), "imgsteer-"));

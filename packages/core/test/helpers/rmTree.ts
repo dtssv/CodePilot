@@ -4,7 +4,7 @@
 import { chmodSync, type Dirent, existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
-const REMOVE_OPTS = { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as const;
+const REMOVE_OPTS = { recursive: true, force: true, maxRetries: 20, retryDelay: 100 } as const;
 
 export function rmTree(path: string): void {
   if (!existsSync(path)) return;
@@ -12,7 +12,7 @@ export function rmTree(path: string): void {
     rmSync(path, REMOVE_OPTS);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    if (code !== "EPERM" && code !== "EACCES") throw err;
+    if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") throw err;
     makeWritable(path);
     rmSync(path, REMOVE_OPTS);
   }

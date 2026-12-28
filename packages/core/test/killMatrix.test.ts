@@ -19,6 +19,7 @@ import { sessionPath, SESSIONS_DIR } from "@codepilot/session/sessionUtils.js";
 import type { Event } from "../src/types.js";
 import { ScriptedChatProvider, textTurn, unansweredToolUseIds } from "./helpers/sessionTestkit.js";
 import { formatViolations, transcriptViolations, unansweredAfterReconcile } from "./helpers/transcriptInvariants.js";
+import { rmTree } from "./helpers/rmTree.js";
 import { projectStatePath } from "@codepilot/platform/projectState.js";
 import { createServer, type Server } from "node:http";
 
@@ -67,7 +68,7 @@ describe("kill matrix — real-process crash recovery", () => {
 
   afterEach(async () => {
     for (const s of sessions.splice(0)) await s.lifecycle.dispose().catch(() => undefined);
-    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+    for (const d of dirs.splice(0)) rmTree(d);
     for (const id of ids.splice(0)) {
       for (const suffix of ["jsonl", "title", "cwd", "state", "history.md", "lock", "inbox.json"]) {
         const path = join(SESSIONS_DIR, `${id}.${suffix}`);

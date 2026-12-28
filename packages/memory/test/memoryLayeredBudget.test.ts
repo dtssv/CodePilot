@@ -5,7 +5,7 @@
 // alone exceeds the budget, there is nothing left to drop.
 
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync, realpathSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +16,9 @@ function initRepo(dir: string): void {
 }
 
 function setup(): { root: string; nested: string } {
-  const root = mkdtempSync(join(tmpdir(), "mem-layered-"));
+  // Canonicalize the temp root the same way instruction discovery does
+  // (realpathSync.native expands Windows 8.3 temp paths like RUNNER~1).
+  const root = mkdtempSync(join(realpathSync.native(tmpdir()), "mem-layered-"));
   initRepo(root);
   const nested = join(root, "pkg", "sub");
   mkdirSync(nested, { recursive: true });

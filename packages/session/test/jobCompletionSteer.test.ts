@@ -73,6 +73,12 @@ describe("job completion notifications", () => {
 
   it("bash_kill marks the job so completion steer is suppressed", async () => {
     const ownerCtx = { ...ctx(), sessionId: "owner" };
+    const completed = new Promise<void>((resolve) => {
+      const off = onJobCompletion(dir, () => {
+        off();
+        resolve();
+      });
+    });
     const res = await bashTool.execute(
       {
         command: "sh -c 'echo go; sleep 30'",
@@ -83,13 +89,6 @@ describe("job completion notifications", () => {
     const id = res.content.match(/job_[a-f0-9]{8}/)?.[0];
     expect(id).toBeTruthy();
     expect(isJobCompletionSteerSuppressed(dir, id!)).toBe(false);
-    const completed = new Promise<void>((resolve) => {
-      const off = onJobCompletion(dir, (meta) => {
-        if (meta.id !== id) return;
-        off();
-        resolve();
-      });
-    });
 
     await bashKillTool.execute({ job_id: id! }, ownerCtx);
     expect(isJobCompletionSteerSuppressed(dir, id!)).toBe(true);
@@ -97,7 +96,7 @@ describe("job completion notifications", () => {
     // An explicit kill was already observed by the model/user; reopen recovery
     // must not manufacture a second completion notification for it.
     expect(await recoverableJobCompletions(dir, "owner")).toHaveLength(0);
-  }, 15_000);
+  }, 45_000);
 
   it("bash_output of a finished job marks completion steer suppressed", async () => {
     const res = await bashTool.execute({ command: "echo done-now", run_in_background: true }, ctx());

@@ -1,23 +1,50 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 import { waitForLiveServeInfo, discoverOrSpawnDaemon, type Spawner } from "../src/engineConnect.js";
-import { clearServeInfo, writeServeInfo } from "../src/serveInfo.js";
+import { clearServeInfo, writeServeInfo, type ServeInfo } from "../src/serveInfo.js";
+
+function scheduledWrite(delayMs: number, info: ServeInfo): { promise: Promise<void>; cancel: () => void } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let settle!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    settle = resolve;
+  });
+  timer = setTimeout(() => {
+    timer = undefined;
+    void writeServeInfo(info).finally(settle);
+  }, delayMs);
+  return {
+    promise,
+    cancel: () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      settle();
+    },
+  };
+}
 
 describe("engineConnect / serve discovery", () => {
   // Isolate serve.json / server.json in a temp directory so tests never touch ~/.codepilot.
   const dir = mkdtempSync(join(tmpdir(), "codepilot-serve-test-"));
   const prevHome = process.env.CODEPILOT_HOME;
+  const pendingWrites: Array<{ promise: Promise<void>; cancel: () => void }> = [];
 
   beforeEach(() => {
     process.env.CODEPILOT_HOME = dir;
   });
 
   afterEach(async () => {
+    for (const write of pendingWrites.splice(0)) {
+      write.cancel();
+      await write.promise;
+    }
     await clearServeInfo();
   });
 
@@ -80,16 +107,15 @@ describe("engineConnect / serve discovery", () => {
     const child = new FakeChild();
     const spawner = ((..._args: unknown[]) => {
       // Publish lockfile shortly after "spawn".
-      setTimeout(() => {
-        void writeServeInfo({
-          url: "ws://127.0.0.1:18765/rpc",
-          token: "spawned",
-          pid: process.pid,
-          host: "127.0.0.1",
-          port: 18765,
-          startedAt: new Date().toISOString(),
-        });
-      }, 30);
+      const write = scheduledWrite(30, {
+        url: "ws://127.0.0.1:18765/rpc",
+        token: "spawned",
+        pid: process.pid,
+        host: "127.0.0.1",
+        port: 18765,
+        startedAt: new Date().toISOString(),
+      });
+      pendingWrites.push(write);
       return child;
     }) as unknown as Spawner;
 
@@ -101,6 +127,7 @@ describe("engineConnect / serve discovery", () => {
     });
     expect(owned).toBe(child);
     expect(info.token).toBe("spawned");
+    await Promise.all(pendingWrites.map((write) => write.promise));
   });
 
   it("discoverOrSpawnDaemon orphan path returns owned null after lockfile", async () => {
@@ -108,16 +135,15 @@ describe("engineConnect / serve discovery", () => {
     // Publish as if an orphan daemon appeared (we do not wait on a real spawn
     // in CI — just assert the default path does not keep an owned child when
     // serve.json shows up promptly via a racing writer).
-    setTimeout(() => {
-      void writeServeInfo({
-        url: "ws://127.0.0.1:18765/rpc",
-        token: "orphan",
-        pid: process.pid,
-        host: "127.0.0.1",
-        port: 18765,
-        startedAt: new Date().toISOString(),
-      });
-    }, 20);
+    const write = scheduledWrite(20, {
+      url: "ws://127.0.0.1:18765/rpc",
+      token: "orphan",
+      pid: process.pid,
+      host: "127.0.0.1",
+      port: 18765,
+      startedAt: new Date().toISOString(),
+    });
+    pendingWrites.push(write);
     const { info, owned } = await discoverOrSpawnDaemon({
       command: "true",
       args: [],
@@ -128,6 +154,7 @@ describe("engineConnect / serve discovery", () => {
     });
     expect(owned).toBeNull();
     expect(info.token).toBe("orphan");
+    await write.promise;
   });
 
   it("discoverOrSpawnDaemon reuses a held port without spawning when serve.json reappears", async () => {
@@ -141,16 +168,15 @@ describe("engineConnect / serve discovery", () => {
     const port = typeof addr === "object" && addr ? addr.port : 0;
     try {
       // Its re-assert republishes serve.json shortly after discovery starts.
-      setTimeout(() => {
-        void writeServeInfo({
-          url: `ws://127.0.0.1:${port}/rpc`,
-          token: "republished",
-          pid: process.pid,
-          host: "127.0.0.1",
-          port,
-          startedAt: new Date().toISOString(),
-        });
-      }, 40);
+      const write = scheduledWrite(40, {
+        url: `ws://127.0.0.1:${port}/rpc`,
+        token: "republished",
+        pid: process.pid,
+        host: "127.0.0.1",
+        port,
+        startedAt: new Date().toISOString(),
+      });
+      pendingWrites.push(write);
       const spawn = vi.fn() as unknown as Spawner;
       const { info, owned } = await discoverOrSpawnDaemon({
         command: "node",
@@ -161,6 +187,7 @@ describe("engineConnect / serve discovery", () => {
       expect(spawn).not.toHaveBeenCalled();
       expect(owned).toBeNull();
       expect(info.token).toBe("republished");
+      await write.promise;
     } finally {
       await new Promise<void>((r) => server.close(() => r()));
     }
@@ -177,7 +204,6 @@ describe("engineConnect / serve discovery", () => {
       startedAt: new Date().toISOString(),
     });
     const alias = join(dir, "server.json");
-    const { readFileSync } = await import("node:fs");
     const body = JSON.parse(readFileSync(alias, "utf-8")) as { port: number };
     expect(body.port).toBe(9);
   });

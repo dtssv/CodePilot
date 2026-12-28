@@ -2,21 +2,22 @@
 // layout, crash conclusion, and the steer mailbox lane — without the
 // protocol CLI, which the core suite exercises end-to-end separately.
 
-import { mkdtempSync, rmSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { spawnDetachedSubagent } from "@codepilot/subagent/detachedSpawn.js";
+import { killAndWait, removeTempTree } from "./tempTree.js";
 
-const cleanups: Array<() => void> = [];
-afterAll(() => {
-  for (const c of cleanups) c();
+const cleanups: Array<() => void | Promise<void>> = [];
+afterAll(async () => {
+  for (const c of cleanups.splice(0).reverse()) await c();
 });
 
 function stateDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "cp-detached-mach-"));
-  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  cleanups.push(() => removeTempTree(dir));
   return dir;
 }
 
@@ -78,24 +79,22 @@ describe("spawnDetachedSubagent machinery (stub children)", () => {
         args: ["-e", "setInterval(() => {}, 1000)"],
       },
     });
-    cleanups.push(() => {
-      try {
-        process.kill(spawned.pid, "SIGKILL");
-      } catch {
-        /* reaped */
+    void spawned.done.catch(() => undefined);
+    try {
+      await spawned.steer("please also check the cache layer");
+      // The write is fire-and-forget by design; poll briefly for the line.
+      const deadline = Date.now() + 5_000;
+      let content = "";
+      while (Date.now() < deadline) {
+        content = existsSync(spawned.mailboxPath) ? readFileSync(spawned.mailboxPath, "utf8") : "";
+        if (content.includes("cache layer")) break;
+        await new Promise((r) => setTimeout(r, 50));
       }
-    });
-    await spawned.steer("please also check the cache layer");
-    // The write is fire-and-forget by design; poll briefly for the line.
-    const deadline = Date.now() + 5_000;
-    let content = "";
-    while (Date.now() < deadline) {
-      content = existsSync(spawned.mailboxPath) ? readFileSync(spawned.mailboxPath, "utf8") : "";
-      if (content.includes("cache layer")) break;
-      await new Promise((r) => setTimeout(r, 50));
+      expect(content).toContain("cache layer");
+      const line = JSON.parse(content.trim().split("\n")[0]);
+      expect(typeof line).toBe("object");
+    } finally {
+      await killAndWait(spawned.pid);
     }
-    expect(content).toContain("cache layer");
-    const line = JSON.parse(content.trim().split("\n")[0]);
-    expect(typeof line).toBe("object");
   }, 30_000);
 });

@@ -60,22 +60,21 @@ describe("cmdServeWeb validation arms", () => {
   it("--no-auth with loopback host passes the refusal gate", async () => {
     captureStderr();
     // Loopback + no-auth is legitimate; the command proceeds past validation
-    // into server startup. We cannot let it bind forever in a test, so we only
-    // assert the refusal did NOT fire by checking stderr stays clean of it.
-    const probe = cmdServeWeb({
-      "no-auth": true,
-      host: "127.0.0.1",
-      port: "0",
-    });
-    probe.then(
-      () => undefined,
-      () => undefined,
+    // into server startup. Abort via the shutdown seam (never a process-wide
+    // signal that could terminate the test worker) once startup is underway.
+    const controller = new AbortController();
+    const probe = cmdServeWeb(
+      {
+        "no-auth": true,
+        host: "127.0.0.1",
+        port: "0",
+      },
+      { signal: controller.signal },
     );
-    await new Promise((r) => setTimeout(r, 300));
+    controller.abort();
+    expect(await probe).toBe(0);
     expect(captured.join("")).not.toContain("refusing --no-auth");
-    process.emit("SIGTERM");
-    await Promise.race([probe, new Promise((r) => setTimeout(r, 2000))]);
-  });
+  }, 15_000);
 
   it("--web-root pointing at a directory without index.html exits 2", async () => {
     captureStderr();
