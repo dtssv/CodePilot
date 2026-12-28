@@ -13,6 +13,7 @@
 // sees is driven entirely by the ephemeral stream.
 
 import { type ChildProcess, spawn } from "node:child_process";
+import { terminateTree } from "@codepilot/sandbox/terminateTree.js";
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
 import type { Event } from "@codepilot/contracts/events.js";
 
@@ -47,6 +48,7 @@ interface UserBashResult {
 
 interface RunningExecution {
   child: ChildProcess;
+  cancelled: boolean;
 }
 
 // Keyed by session object identity (the same object behind every host cast),
@@ -75,6 +77,7 @@ export async function execUserBash(
     register?: ((child: ChildProcess) => void) | undefined;
     shell?: string | undefined;
     commandPrefix?: string | undefined;
+    isCancelled?: (() => boolean) | undefined;
   },
 ): Promise<UserBashResult> {
   const shell = opts?.shell?.trim() || defaultShell();
@@ -113,7 +116,9 @@ export async function execUserBash(
       resolve({
         output: buf.toString("utf8"),
         exitCode: code,
-        cancelled: signal !== null,
+        // Windows TerminateProcess reports an exit code with no signal; the
+        // abort flag keeps cancellation observable on every platform.
+        cancelled: signal !== null || opts?.isCancelled?.() === true,
         truncated,
       });
     });
@@ -134,11 +139,16 @@ export async function sessionRunUserBash(
   execCounter += 1;
   const id = `ub_${Date.now().toString(36)}_${execCounter}`;
   const running = runningFor(host);
+  const entry: RunningExecution = { child: undefined as unknown as ChildProcess, cancelled: false };
   const result = await execUserBash(command, host.cwd, {
     onChunk: (delta) => {
       host.notify({ type: "user_bash_output", id, command, delta } as Event);
     },
-    register: (child) => running.set(id, { child }),
+    register: (child) => {
+      entry.child = child;
+      running.set(id, entry);
+    },
+    isCancelled: () => entry.cancelled,
     shell: host.config.shellPath,
     commandPrefix: host.config.shellCommandPrefix,
   });
@@ -204,9 +214,15 @@ export function abortUserBash(host: UserBashSessionHost): number {
   const running = runningByHost.get(host);
   if (!running || running.size === 0) return 0;
   let count = 0;
-  for (const { child } of running.values()) {
+  for (const execution of running.values()) {
+    const { child } = execution;
     try {
-      child.kill("SIGTERM");
+      execution.cancelled = true;
+      // Windows cmd.exe keeps the command's children alive after a direct
+      // child.kill; terminate the whole tree so pipes close and the pending
+      // execution settles promptly.
+      if (process.platform === "win32" && child.pid) terminateTree(child.pid, "SIGTERM");
+      else child.kill("SIGTERM");
       count += 1;
     } catch {
       // already gone — the close handler settles the execution either way

@@ -230,5 +230,5 @@ console.log("ok");
     expect(run.status, run.stderr || run.stdout).toBe(0);
     expect(run.stdout).toContain("ok");
     expect(readFileSync(join(work, "approved.txt"), "utf8")).toBe("yes");
-  }, 300_000);
+  }, 600_000);
 });

@@ -8,10 +8,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { buildSeatbeltProfile, sshAgentForwardTarget } from "../src/wrap.js";
+import { buildSeatbeltProfile, sbplString, sshAgentForwardTarget } from "../src/wrap.js";
 import type { ResolvedSandbox } from "@codepilot/contracts/sandbox.js";
 
-const SOCK = "/tmp/cp_test_agent.sock";
+const SOCK = join(tmpdir(), `cp_test_agent_${process.pid}.sock`);
+const MISSING_SOCK = join(tmpdir(), `cp_test_nonexistent_${process.pid}.sock`);
 
 function policy(mode: "full" | "off" | "proxy"): ResolvedSandbox {
   return {
@@ -54,7 +55,7 @@ describe("sshAgentForwardTarget", () => {
       withSock(undefined, () => {
         expect(sshAgentForwardTarget(policy("full"))).toBeNull();
       });
-      withSock("/tmp/cp_test_nonexistent.sock", () => {
+      withSock(MISSING_SOCK, () => {
         expect(sshAgentForwardTarget(policy("full"))).toBeNull();
       });
     } finally {
@@ -73,7 +74,7 @@ describe("buildSeatbeltProfile ssh-agent forwarding", () => {
     try {
       withSock(SOCK, () => {
         const profile = buildSeatbeltProfile(policy("full"));
-        expect(profile).toContain(`(allow file-read* file-write* (literal "${SOCK}"))`);
+        expect(profile).toContain(`(allow file-read* file-write* (literal ${sbplString(SOCK)}))`);
       });
     } finally {
       try {

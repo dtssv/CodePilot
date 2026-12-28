@@ -12,7 +12,7 @@ const policy = process.env.CODEPILOT_PROJECT_TRUST;
 
 beforeEach(() => {
   delete process.env.CODEPILOT_PROJECT_TRUST;
-  root = realpathSync(mkdtempSync(join(tmpdir(), "cp-trust-")));
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), "cp-trust-")));
   home = join(root, "home");
   mkdirSync(join(home, ".codepilot"), { recursive: true });
 });

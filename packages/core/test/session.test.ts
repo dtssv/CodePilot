@@ -1,6 +1,6 @@
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createSession, exportSession, getSessionsDir, listSessions } from "@codepilot/session/session.js";
@@ -804,7 +804,7 @@ describe("Session", () => {
   it("sandbox requests permission for a user-named dir outside the jail (ask mode)", async () => {
     // A path outside every default writable root (cwd / tmp / ~/.codepilot).
     // It need not exist — the jail check and the grant are path-based.
-    const outside = `/opt/cp-named-${Math.random().toString(36).slice(2, 8)}`;
+    const outside = resolve(`/opt/cp-named-${Math.random().toString(36).slice(2, 8)}`);
     const requests: Array<{ sandboxExpand?: { path: string } }> = [];
     const session = await createSession({
       cwd: workDir,
@@ -829,7 +829,7 @@ describe("Session", () => {
   it("sandbox still asks for a user-named dir in yolo mode (prose ≠ tool yolo)", async () => {
     // yolo means "don't ask about tool calls", not "guess directories from free
     // text". Mentions must go through the same sandbox-expand prompt.
-    const outside = `/opt/cp-yolo-${Math.random().toString(36).slice(2, 8)}`;
+    const outside = resolve(`/opt/cp-yolo-${Math.random().toString(36).slice(2, 8)}`);
     let asked = 0;
     const session = await createSession({
       cwd: workDir,
@@ -849,7 +849,7 @@ describe("Session", () => {
   });
 
   it("sandbox does not silently widen the jail under yolo when no permission handler", async () => {
-    const outside = `/opt/cp-yolo-noask-${Math.random().toString(36).slice(2, 8)}`;
+    const outside = resolve(`/opt/cp-yolo-noask-${Math.random().toString(36).slice(2, 8)}`);
     const session = await createSession({
       cwd: workDir,
       config: { sandbox: { mode: "workspace-write" }, permissionMode: "yolo" },
@@ -864,7 +864,7 @@ describe("Session", () => {
   });
 
   it("sandbox feeds a decline-with-feedback back to the model and does not widen the jail", async () => {
-    const outside = `/opt/cp-fb-${Math.random().toString(36).slice(2, 8)}`;
+    const outside = resolve(`/opt/cp-fb-${Math.random().toString(36).slice(2, 8)}`);
     const session = await createSession({
       cwd: workDir,
       config: { sandbox: { mode: "workspace-write" }, permissionMode: "ask" },
@@ -888,7 +888,7 @@ describe("Session", () => {
   });
 
   it("sandbox stays silent on a plain deny (no feedback) and does not widen the jail", async () => {
-    const outside = `/opt/cp-deny-${Math.random().toString(36).slice(2, 8)}`;
+    const outside = resolve(`/opt/cp-deny-${Math.random().toString(36).slice(2, 8)}`);
     const session = await createSession({
       cwd: workDir,
       config: { sandbox: { mode: "workspace-write" }, permissionMode: "ask" },

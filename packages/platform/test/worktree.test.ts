@@ -59,7 +59,9 @@ afterEach(() => {
  * against realpathSync(dir) to avoid spurious mismatches. */
 function real(p: string): string {
   try {
-    return realpathSync(p);
+    // Native resolution expands Windows 8.3 names (RUNNER~1) so both sides
+    // compare as the same canonical path.
+    return realpathSync.native(p);
   } catch {
     return p;
   }
@@ -69,7 +71,8 @@ describe("resolveRepoRoot", () => {
   it("returns the repo root inside a git repo", async () => {
     initRepo(repo);
     const root = await resolveRepoRoot(repo);
-    expect(root).toBe(real(repo));
+    expect(root).not.toBeNull();
+    expect(real(root!)).toBe(real(repo));
   });
 
   it("returns null outside a git repo", async () => {
@@ -100,7 +103,7 @@ describe("createWorktree", () => {
     expect(wt.path).toContain("cp-worktree-");
     expect(wt.branch).toMatch(/^cp-review-[a-f0-9]{8}$/);
     expect(wt.baseRef).toBe("HEAD");
-    expect(wt.repoRoot).toBe(real(repo));
+    expect(real(wt.repoRoot)).toBe(real(repo));
     // The worktree path should exist and be a separate checkout.
     const { existsSync, readFileSync } = await import("node:fs");
     expect(existsSync(join(wt.path, "README.md"))).toBe(true);

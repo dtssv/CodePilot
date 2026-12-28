@@ -16,7 +16,7 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
@@ -65,17 +65,27 @@ function resolvePackageDir(fromPkgJson, name) {
   throw new Error(`cannot resolve ${name} from ${fromPkgJson}`);
 }
 
+/** Strip Windows' `\\?\` namespace prefix: Node 20's fs.cpSync hands the
+ * filter namespace-prefixed source paths while realpathSync returns plain
+ * paths, which broke prefix-relative filtering and copied node_modules. */
+function plainPath(p) {
+  if (p.startsWith("\\\\?\\UNC\\")) return `\\\\${p.slice(8)}`;
+  if (p.startsWith("\\\\?\\")) return p.slice(4);
+  return p;
+}
+
 function copyPackage(srcDir, destDir) {
   mkdirSync(destDir, { recursive: true });
+  const root = plainPath(srcDir);
   cpSync(srcDir, destDir, {
     recursive: true,
     dereference: true,
     filter: (src) => {
-      const rel = src.slice(srcDir.length).replace(/^[/\\]/, "");
+      const rel = relative(root, plainPath(src));
       if (!rel) return true;
-      const top = rel.split(/[/\\]/)[0];
-      return !["src", "test", "tests", "coverage", "node_modules", ".turbo"].includes(top)
-        && !rel.endsWith(".tsbuildinfo");
+      const parts = rel.split(/[/\\]/);
+      if (parts.includes("node_modules") || parts.includes(".turbo")) return false;
+      return !["src", "test", "tests", "coverage"].includes(parts[0]) && !rel.endsWith(".tsbuildinfo");
     },
   });
 }

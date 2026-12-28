@@ -109,7 +109,7 @@ describe("sessionPersistEvent write queue", () => {
     }>;
     expect(msgs[1]!.parentId).toBe("m1");
     expect(msgs[2]!.parentId).toBe("m2");
-    expect(statSync(sessionPath(id)).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(sessionPath(id)).mode & 0o777).toBe(0o600);
   });
 
   it("rolls back a failed write by identity, keeping later successful events", async () => {

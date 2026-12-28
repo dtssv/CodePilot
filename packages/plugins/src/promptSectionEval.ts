@@ -6,7 +6,7 @@
 
 import { statSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { importFileUrl } from "./esmFileUrl.js";
 
 /** Wall-clock budget for one dynamic section evaluation. Prompt assembly is
  * rare per session but still latency-sensitive; a module that cannot produce
@@ -52,7 +52,7 @@ async function evaluateDynamicModule(modulePath: string, ctx: { cwd: string; too
   } catch {
     return null;
   }
-  const url = `${pathToFileURL(modulePath).href}?v=${version}`;
+  const url = `${importFileUrl(modulePath)}?v=${version}`;
   const mod = (await import(url)) as Record<string, unknown>;
   const render = pickRenderExport(mod);
   if (!render) return null;

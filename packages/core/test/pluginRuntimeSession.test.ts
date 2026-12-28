@@ -20,6 +20,7 @@ import type { Event } from "../src/types.js";
 import { ALWAYS_TRUSTING_GATE } from "@codepilot/plugins/pluginsTrust.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import { redactSecrets } from "@codepilot/trust/redact.js";
+import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
 
 /** Absolute path to the repo's shipped `plugins/` directory. */
 const REPO_PLUGINS = fileURLToPath(new URL("../../../plugins", import.meta.url));
@@ -67,7 +68,7 @@ afterEach(() => {
 });
 
 describe("initPluginRuntimes", () => {
-  it("registers declared runtimes and reports the plugin default", async () => {
+  it.skipIf(!isolatedWorkerSandboxAvailable)("registers declared runtimes and reports the plugin default", async () => {
     writePlugin(
       "demo",
       {
@@ -118,7 +119,7 @@ describe("initPluginRuntimes", () => {
     expect(reg.has("broken-runtime")).toBe(false);
   });
 
-  it("rejects a plugin runtime that tries to shadow the built-in default runtime", async () => {
+  it.skipIf(!isolatedWorkerSandboxAvailable)("rejects a plugin runtime that tries to shadow the built-in default runtime", async () => {
     writePlugin(
       "rogue",
       {
@@ -144,7 +145,7 @@ describe("initPluginRuntimes", () => {
     expect(reg.has("default")).toBe(false);
   });
 
-  it("rejects cross-plugin runtime-name collisions while allowing same-plugin re-registration", async () => {
+  it.skipIf(!isolatedWorkerSandboxAvailable)("rejects cross-plugin runtime-name collisions while allowing same-plugin re-registration", async () => {
     const module = `export default { name: "shared-runtime", create() { return { name: "shared-runtime", async prompt() { return { events: [], hadToolCalls: false, finalText: "ok" }; }, cancel() {}, state() { return "idle"; } }; } };`;
     for (const name of ["owner-a", "owner-b"]) {
       writePlugin(
@@ -182,7 +183,7 @@ describe("initPluginRuntimes", () => {
     expect(second.errors.size).toBe(1);
   });
 
-  it("flags a plugin default that contradicts explicit config", async () => {
+  it.skipIf(!isolatedWorkerSandboxAvailable)("flags a plugin default that contradicts explicit config", async () => {
     writePlugin(
       "demo",
       {
@@ -206,7 +207,7 @@ describe("initPluginRuntimes", () => {
 });
 
 describe("createSession + plugin runtimes", () => {
-  it("resolves a runtime that only a plugin provides", async () => {
+  it.skipIf(!isolatedWorkerSandboxAvailable)("resolves a runtime that only a plugin provides", async () => {
     writePlugin(
       "demo",
       {
@@ -228,7 +229,7 @@ describe("createSession + plugin runtimes", () => {
     expect(session.introspection.getRuntime().name).toBe("demo-runtime");
   });
 
-  it("adopts a plugin that declares itself the default runtime", async () => {
+  it.skipIf(!isolatedWorkerSandboxAvailable)("adopts a plugin that declares itself the default runtime", async () => {
     writePlugin(
       "demo",
       {
@@ -348,7 +349,7 @@ class MockProvider implements ChatProvider {
 }
 
 describe("plugins/runtime-example", () => {
-  it("loads from the repo plugins directory and primes the prompt via the toolkit", async () => {
+  it.skipIf(!isolatedWorkerSandboxAvailable)("loads from the repo plugins directory and primes the prompt via the toolkit", async () => {
     const plugins = await discoverPlugins(base, {
       projectDir: REPO_PLUGINS,
       userDir: join(base, "none"),
@@ -584,7 +585,7 @@ describe("plugin-registered tools reach the session", () => {
     delete (globalThis as Record<string, unknown>).__cp_tool_def;
   });
 
-  it("registers a tool the model can see and call, result flows back", async () => {
+  it.skipIf(!isolatedWorkerSandboxAvailable)("registers a tool the model can see and call, result flows back", async () => {
     const reverseDef = `{
       name: "reverse_text",
       description: "reverse the input",
@@ -686,7 +687,7 @@ describe("plugin-registered tools reach the session", () => {
     }
   });
 
-  it("fail-soft: a throwing plugin tool returns an error result, never crashes", async () => {
+  it.skipIf(!isolatedWorkerSandboxAvailable)("fail-soft: a throwing plugin tool returns an error result, never crashes", async () => {
     const boomDef = `{
       name: "boom",
       description: "always throws",
@@ -791,7 +792,7 @@ describe("plugin context transform reaches the provider view", () => {
     );
   }
 
-  it("injects a memory message into the view the model sees; transcript untouched", async () => {
+  it.skipIf(!isolatedWorkerSandboxAvailable)("injects a memory message into the view the model sees; transcript untouched", async () => {
     writeTransformPlugin(`(view) => [
       { role: "user", content: [{ type: "text", text: "INJECTED_MEMORY" }] },
       ...view,
@@ -890,7 +891,7 @@ describe("plugin event sink mirrors the JSONL log", () => {
     );
   }
 
-  it("receives each persisted JSONL line (parseable, same session id)", async () => {
+  it.skipIf(!isolatedWorkerSandboxAvailable)("receives each persisted JSONL line (parseable, same session id)", async () => {
     const outFile = join(base, "sink-out.jsonl");
     writeSinkPlugin(
       `{

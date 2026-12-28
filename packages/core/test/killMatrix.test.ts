@@ -88,8 +88,11 @@ describe("kill matrix — real-process crash recovery", () => {
     expect(outcome.stderr).not.toContain("TRIPWIRE_TIMEOUT");
     expect(outcome.stderr).not.toContain("unknown scenario");
     expect(outcome.stdout).toContain("READY");
-    // SIGKILL is the expected death for every scenario.
-    expect(outcome.signal === "SIGKILL" || outcome.code === 137 || outcome.code === null).toBe(true);
+    // SIGKILL is the expected death for every scenario. Windows
+    // TerminateProcess reports exit code 1 with no signal.
+    const killedForcefully =
+      outcome.signal === "SIGKILL" || outcome.code === 137 || outcome.code === null || (process.platform === "win32" && outcome.code === 1);
+    expect(killedForcefully).toBe(true);
     // The raw pre-recovery log must already satisfy the structural invariants:
     // chain integrity, unique inputs, write-ahead ordering. Recovery logic is
     // only meaningful if the log it reads was never corrupt.

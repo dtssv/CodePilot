@@ -268,7 +268,7 @@ describe("content_replacement audit events", () => {
               type: "tool_use",
               id: "call_1",
               name: "bash",
-              input: { command: "printf 'X%.0s' $(seq 1 12000)" },
+              input: { command: "node -e \"process.stdout.write('X'.repeat(12000))\"" },
             },
           };
           yield { kind: "done", finishReason: "tool_use" };

@@ -469,9 +469,10 @@ describe("HookEngine.runSubagentStop block", () => {
   it("blocks on exit 2", async () => {
     const dir = mkdtempSync(join(tmpdir(), "substop-"));
     try {
-      const script = join(dir, "block.sh");
-      writeFileSync(script, "#!/bin/sh\necho 'incomplete findings' >&2\nexit 2\n", "utf8");
-      chmodSync(script, 0o755);
+      const isWin = process.platform === "win32";
+      const script = join(dir, isWin ? "block.cmd" : "block.sh");
+      writeFileSync(script, isWin ? "@echo incomplete findings 1>&2\r\n@exit /b 2\r\n" : "#!/bin/sh\necho 'incomplete findings' >&2\nexit 2\n", "utf8");
+      if (!isWin) chmodSync(script, 0o755);
       const h = new HookEngine({ SubagentStop: [{ matcher: "*", command: script }] }, dir);
       h.setTrustFile(join(dir, "hook_trust.json"));
       await h.approveHook(script);

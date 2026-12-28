@@ -174,10 +174,7 @@ export class WorkspaceTracker {
         const configPath = join(gitDir, "config");
         const existing = await readFile(configPath, "utf8").catch(() => "");
         const configPrefix = existing.length > 0 && !existing.endsWith("\n") ? `${existing}\n` : existing;
-        await writeFile(
-          configPath,
-          `${configPrefix}[core]\n\tautocrlf = false\n\tquotepath = false\n[gc]\n\tauto = 0\n`,
-        );
+        await writeFile(configPath, `${configPrefix}[core]\n\tautocrlf = false\n\tquotepath = false\n[gc]\n\tauto = 0\n`);
       }
       await mkdir(join(gitDir, "info"), { recursive: true });
       let excludes = DEFAULT_EXCLUDES;
@@ -192,9 +189,7 @@ export class WorkspaceTracker {
     }
     // A fresh shadow repo has no stale indexes or objects to prune, so stamp
     // it instead of paying for an immediate `git gc` child process.
-    const maintenance = fresh
-      ? writeFile(join(gitDir, "codepilot-gc"), "").catch(() => undefined)
-      : maintain(gitDir, top, env);
+    const maintenance = fresh ? writeFile(join(gitDir, "codepilot-gc"), "").catch(() => undefined) : maintain(gitDir, top, env);
     return new WorkspaceTracker(resolve(cwd), top, prefix.replace(/\/$/, ""), env, sid, maintenance);
   }
 

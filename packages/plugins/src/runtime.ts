@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { pathToFileURL } from "node:url";
 import type { RuntimeFactory } from "@codepilot/kernel/runtimeContract.js";
+import { importFileUrl } from "./esmFileUrl.js";
 import { inProcessRuntimeRefusal, pluginSensitiveTrusted, runtimeIsolationOf } from "./capabilities.js";
 import { collectToolDefs } from "./declarativeTools.js";
 import { discoverPlugins, pluginDefaultRuntime } from "./discover.js";
@@ -196,7 +196,7 @@ export async function loadPluginRuntimes(
           probe.dispose();
         }
       } else {
-        const moduleUrl = pathToFileURL(join(staged, relModule)).href;
+        const moduleUrl = importFileUrl(join(staged, relModule));
         const mod = (await import(moduleUrl)) as Record<string, unknown>;
         factory = (mod.default ?? mod.factory ?? mod.runtimeFactory) as RuntimeFactory | undefined;
         if (!factory || typeof factory !== "object") {
@@ -379,7 +379,7 @@ async function registerInProcessPluginRuntime(input: {
   }
   const declarativeDefs: Array<Record<string, unknown>> = [];
   for (const toolRel of contributesInproc) {
-    const toolUrl = pathToFileURL(join(staged, toolRel)).href;
+    const toolUrl = importFileUrl(join(staged, toolRel));
     const toolMod = (await import(toolUrl)) as Record<string, unknown>;
     const exported = collectToolDefs(toolMod);
     if (exported.length === 0) {

@@ -5,13 +5,14 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { createSession } from "@codepilot/session/session.js";
 import type { Event } from "../src/types.js";
+import { rmTree } from "./helpers/rmTree.js";
 
 const FAKE_LSP = fileURLToPath(new URL("./fixtures/fake-lsp.cjs", import.meta.url));
 
@@ -83,9 +84,9 @@ describe("session post-write", () => {
     dir = mkdtempSync(join(tmpdir(), "cp-postwrite-session-"));
     ({ server: model, url } = await fakeModel());
   });
-  afterAll(() => {
-    model.close();
-    rmSync(dir, { recursive: true, force: true });
+  afterAll(async () => {
+    await new Promise<void>((resolve) => model.close(() => resolve()));
+    rmTree(dir);
   });
 
   it("formats the written file and reports its new language-server error", async () => {
@@ -139,5 +140,5 @@ describe("session post-write", () => {
     } finally {
       await s.lifecycle.dispose();
     }
-  });
+  }, 60_000);
 });

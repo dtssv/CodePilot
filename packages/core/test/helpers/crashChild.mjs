@@ -75,6 +75,18 @@ class CrashScriptedProvider {
         // The counter line is cross-process side-effect evidence; the kill
         // lands after the write but before bash (and therefore the tool
         // result) can complete.
+        let command = `echo ran >> counter.txt; kill -9 ${selfPid}`;
+        if (process.platform === "win32") {
+          // cmd.exe has no shell separators/`kill`; use a tiny node script so
+          // the write and parent kill work under the default Windows shell.
+          const killScript = join(cwd, "crash-kill.cjs");
+          writeFileSync(
+            killScript,
+            `require("node:fs").appendFileSync("counter.txt", "ran\\n");\nprocess.kill(${selfPid}, "SIGKILL");\n`,
+            "utf-8",
+          );
+          command = "node crash-kill.cjs";
+        }
         yield {
           kind: "tool_call",
           messageId: mid,
@@ -82,7 +94,7 @@ class CrashScriptedProvider {
             type: "tool_use",
             id: "call_bash",
             name: "bash",
-            input: { command: `echo ran >> counter.txt; kill -9 ${selfPid}` },
+            input: { command },
           },
         };
         yield { kind: "done", finishReason: "tool_use" };

@@ -126,7 +126,7 @@ export async function collectInstructionLayers(
   try {
     // Match git's `--show-toplevel`, which reports the canonical (real) path;
     // without this the ceiling comparison fails under symlinked temp roots.
-    start = realpathSync(start);
+    start = realpathSync.native(start);
   } catch {
     /* cwd may not exist yet — fall back to the resolved path */
   }

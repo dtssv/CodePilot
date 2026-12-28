@@ -119,7 +119,9 @@ describe("maybeDownsampleImage host tools", () => {
       const big = noisyPng(2400, 1800);
       const r = await maybeDownsampleImage(big, "big.png", 512 * 1024);
       expect(r.downscaled).toBe(true);
-      expect(r.tool).toBe("powershell");
+      // Windows runners may ship ImageMagick, which is tried before the
+      // in-box PowerShell fallback.
+      expect(["powershell", "magick"]).toContain(r.tool);
       expect(r.prepared).toEqual({ width: 2000, height: 1500 });
       expect(r.buf.readUInt32BE(16)).toBe(2000);
     }, 60_000);

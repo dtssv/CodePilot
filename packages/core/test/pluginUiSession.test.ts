@@ -11,6 +11,7 @@ import { join, dirname } from "node:path";
 import { runtimeRegistry } from "@codepilot/agentloop/runtime.js";
 import { createSession } from "@codepilot/session/sessionUtils.js";
 import type { Event } from "../src/types.js";
+import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
 
 let base: string;
 
@@ -93,7 +94,7 @@ function plant(name: string, permissions: string[]): void {
   );
 }
 
-describe("session plugin-UI wiring", () => {
+describe.skipIf(!isolatedWorkerSandboxAvailable)("session plugin-UI wiring", () => {
   it("frames emit transiently, mirror for late joiners, and never persist", async () => {
     plant("uiplug", ["runtime", "tools", "ui"]);
     const session = await createSession({

@@ -5,6 +5,7 @@ import { type AgentDeps, runAgent } from "@codepilot/agentloop/agent.js";
 import { HookEngine } from "@codepilot/hooks/hooks.js";
 
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 import { makeCodeModeTool } from "@codepilot/subagent/codeMode.js";
 import { type ToolContext, ToolRegistry } from "@codepilot/kernel/types.js";
 import { executeLeafTool } from "@codepilot/tools/executeLeaf.js";
@@ -158,6 +159,7 @@ describe("nested tool invocation audit", () => {
         tools,
         artifacts: new ArtifactStore(join(dir, "artifacts")),
         permissions: new PermissionEngine({ permissionMode: "yolo" }),
+        sandbox: resolveSandbox({ mode: "off" }, dir),
         redactText: redactSecrets,
         config: { provider: "openai", model: "mock" },
         cwd: dir,

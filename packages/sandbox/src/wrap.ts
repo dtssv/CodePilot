@@ -84,7 +84,9 @@ export function shellQuote(s: string): string {
  * that refuses a command with exit code 126 and an explanation on stderr. */
 function denialStub(message: string): string {
   if (process.platform === "win32") {
-    const escaped = message.replace(/[&|<>^()"]/g, (c) => `^${c}`);
+    // cmd.exe has no stream `>`; escape only real cmd metacharacters so the
+    // echoed text keeps its quotes/parentheses intact.
+    const escaped = message.replace(/[&|<>^]/g, (c) => `^${c}`);
     return `echo ${escaped} 1>&2 & exit 126`;
   }
   return `echo ${shellQuote(message)} >&2; exit 126`;

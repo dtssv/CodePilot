@@ -532,7 +532,9 @@ function extractCommand(node: Node, ctx: Ctx, depth: number, top: boolean, flow:
   const pushWord = (raw: string, start: number, end: number): void => {
     if (lastWasWord && ctx.srcBytes) {
       const gap = ctx.srcBytes.subarray(lastEnd, start);
-      if (gap.length === 2 && gap[0] === 0x5c && gap[1] === 0x0a) {
+      const lfContinuation = gap.length === 2 && gap[0] === 0x5c && gap[1] === 0x0a;
+      const crlfContinuation = gap.length === 3 && gap[0] === 0x5c && gap[1] === 0x0d && gap[2] === 0x0a;
+      if (lfContinuation || crlfContinuation) {
         // The continuation bytes are left out entirely — bash removes them
         // before tokenisation, so they were never part of the word.
         parts[parts.length - 1] += raw;

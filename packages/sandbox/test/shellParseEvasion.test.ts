@@ -5,8 +5,13 @@
 // would run — a missing program or a confidently wrong tokenisation is a
 // permission bypass, so these stay pinned.
 
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { parseShell } from "@codepilot/sandbox/shellParse.js";
+import { shellAstReady } from "@codepilot/sandbox/shellAstRuntime.js";
+
+beforeAll(async () => {
+  await shellAstReady;
+});
 
 function programs(input: string): string[] {
   return parseShell(input).commands.map((c) => c.split(/\s/)[0]!);

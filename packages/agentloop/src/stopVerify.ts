@@ -324,6 +324,8 @@ function runCommand(command: string, args: string[], cwd: string, timeoutMs: num
       cwd,
       env: process.env,
       stdio: ["ignore", "pipe", "pipe"],
+      // npm/pnpm/yarn are `.cmd` shims on Windows; a direct spawn fails ENOENT.
+      ...(process.platform === "win32" ? { shell: true, windowsHide: true } : {}),
     });
     const out: Buffer[] = [];
     const err: Buffer[] = [];

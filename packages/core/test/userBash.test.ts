@@ -157,7 +157,7 @@ describe("abortUserBash", () => {
       persistEvent: async () => {},
       notify: () => {},
     };
-    const pending = sessionRunUserBash(host, "sleep 30");
+    const pending = sessionRunUserBash(host, 'node -e "setTimeout(() => {}, 30000)"');
     // Give the shell a beat to actually start before the kill lands.
     await new Promise((r) => setTimeout(r, 150));
     const killed = abortUserBash(host);

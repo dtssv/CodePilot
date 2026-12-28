@@ -133,7 +133,9 @@ export function compareWithGolden(scenario: string, events: readonly Event[], cw
       diff: `no golden file at ${goldenPath} — run with GOLDEN_UPDATE=1 and review the transcript before committing it`,
     };
   }
-  const expected = readFileSync(goldenPath, "utf8");
+  // Windows checkouts (core.autocrlf) may carry CRLF in the committed file;
+  // the live transcript is always LF, so normalize before comparing.
+  const expected = readFileSync(goldenPath, "utf8").replace(/\r\n/g, "\n");
   if (expected === actual) return { ok: true, goldenPath };
   // First-difference context: line-oriented, compact.
   const a = expected.split("\n");
@@ -186,7 +188,7 @@ export function compareFingerprintsWithGolden(scenario: string, calls: readonly 
       diff: `no fingerprint golden at ${goldenPath} — run with GOLDEN_UPDATE=1 and review before committing`,
     };
   }
-  const expected = readFileSync(goldenPath, "utf8");
+  const expected = readFileSync(goldenPath, "utf8").replace(/\r\n/g, "\n");
   if (expected === actual) return { ok: true, goldenPath };
   return {
     ok: false,

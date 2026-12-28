@@ -68,7 +68,7 @@ export async function sessionDispose(host: LifecycleHost): Promise<void> {
   if (host.lspManager) {
     const mgr = host.lspManager;
     host.setLspManager(null);
-    void mgr.stopAll().catch(() => undefined);
+    await mgr.stopAll().catch(() => undefined);
   }
   if (host.browserManager) {
     const browserManager = host.browserManager;
