@@ -18,7 +18,7 @@ function useWorkspaceFiles(client: CodepilotClient, cwd: string, connected: bool
   const [externalChanged, setExternalChanged] = useState(false);
   const [watchError, setWatchError] = useState<string | null>(null);
 
-  const openFile = async (file: string) => {
+  const openFile = async (file: string, line?: number) => {
     if (saving || (dirty && !window.confirm(t("Discard unsaved changes and reload?")))) return;
     const revision = ++readRevision.current;
     try {
@@ -28,6 +28,7 @@ function useWorkspaceFiles(client: CodepilotClient, cwd: string, connected: bool
         ...result,
         original: result.content,
         originalHash: result.hash,
+        ...(line !== undefined ? { line } : {}),
       });
       setDirty(false);
       setExternalChanged(false);

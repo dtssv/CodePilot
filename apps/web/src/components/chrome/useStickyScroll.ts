@@ -13,7 +13,7 @@ export type StickyScrollOptions = {
  * Returns the callback ref to attach to the container, plus a RefObject to the
  * live element so callers (e.g. sub-agent drill-down) can save/restore scroll. */
 export function useStickyScroll(
-  _dep: unknown,
+  dep: unknown,
   opts?: StickyScrollOptions,
 ): {
   setRef: (el: HTMLDivElement | null) => void;
@@ -56,6 +56,7 @@ export function useStickyScroll(
   const onScroll = useCallback(() => {
     const el = elRef.current;
     if (!el) return;
+    lastTop.current = el.scrollTop;
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     if (stuck.current && !atBottom) {
       // Leaving the bottom invalidates pending pin timers so delayed
@@ -106,13 +107,18 @@ export function useStickyScroll(
   // fallback runs only when that anchor did not already move the viewport.
   // Appends at the tail must not shift a user who has scrolled up.
   useLayoutEffect(() => {
+    // dep is the content-growth trigger; inherited history prepend detection
+    // uses headKey below.
+    void dep;
     const el = elRef.current;
     if (!el) return;
     const height = el.scrollHeight;
     const prev = prevHeight.current;
     const prepended = headKey !== "" && headKey !== prevHead.current;
     if (stuck.current) {
-      pinBottom(el);
+      // Pin synchronously for content growth (streaming tokens, history
+      // prepends) without scheduling another burst of rAF/timer pins.
+      el.scrollTop = el.scrollHeight;
     } else if (prepended && prev > 0 && height > prev && Math.abs(el.scrollTop - lastTop.current) < 1) {
       el.scrollTop += height - prev;
     }
@@ -125,7 +131,7 @@ export function useStickyScroll(
     if (el.scrollHeight <= el.clientHeight + 8) {
       onNearTopRef.current?.();
     }
-  }, [pinBottom, headKey]);
+  }, [dep, headKey]);
 
   return { setRef, elRef };
 }

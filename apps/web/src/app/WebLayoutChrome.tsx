@@ -16,7 +16,6 @@ import { Transcript } from "../components/Transcript.js";
 import { TranscriptSearchContext } from "../components/transcript/contexts.js";
 import { WorkspacePanel } from "../components/WorkspacePanel.js";
 import { t } from "../i18n.js";
-import { parseReference } from "../state/paths.js";
 import { detectTailInterrupted } from "../state/selectors.js";
 import { resolveWorkspacePathCached } from "../state/pathResolution.js";
 import type { Surface } from "../surface.js";
@@ -286,7 +285,7 @@ export function WebMainContent({
                   });
                 }}
                 onUndoUserTurn={() => void cp.undoFileEdit()}
-                onOpenPath={(p) => setPreview(parseReference(p).path)}
+                onOpenPath={setPreview}
                 fetchWorkspaceImage={fetchWorkspaceImage}
                 resolveWorkspacePath={resolveWorkspacePath}
                 onAddToChat={(text) => {
@@ -387,7 +386,7 @@ export function WebSidePanels({
           usage={state.usage}
           {...(state.touchedFiles !== undefined ? { filesTouched: state.touchedFiles } : {})}
           onClose={() => setShowTrajectory(false)}
-          onOpenPath={(p) => setPreview(parseReference(p).path)}
+          onOpenPath={setPreview}
         />
       )}
       {connected && showWorkspace && state.cwd && (

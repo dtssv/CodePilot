@@ -50,9 +50,13 @@ describe("context gauge branch matrix", () => {
 describe("app helpers pure matrix", () => {
   it("scrollSignature keys on row count and tail state", () => {
     const rows = [{ kind: "message", msg: { text: "hello" } }] as never[];
-    expect(scrollSignature(rows)).toBe("1:5");
+    expect(scrollSignature(rows)).toBe("1:5:0:0");
+    const streaming = [{ kind: "message", msg: { text: "hello", reasoning: "why", streaming: true } }] as never[];
+    expect(scrollSignature(streaming)).toBe("1:5:3:1");
     const tools = [{ kind: "tool", tool: { status: "running" } }] as never[];
-    expect(scrollSignature(tools)).toBe("1:running");
+    expect(scrollSignature(tools)).toBe("1:running:0:0");
+    const liveTool = [{ kind: "tool", tool: { status: "running", liveOutput: { tail: "abc" } } }] as never[];
+    expect(scrollSignature(liveTool)).toBe("1:running:0:3");
   });
 
   it("shortCwd keeps the last two segments across separators", () => {

@@ -36,7 +36,12 @@ export async function pickWorkspaceViaSystem(cp: Codepilot): Promise<string | nu
 
 export function scrollSignature(rows: Row[]): string {
   const last = rows[rows.length - 1];
-  const tail = last?.kind === "message" ? last.msg.text.length : last?.kind === "tool" ? last.tool.status : "";
+  const tail =
+    last?.kind === "message"
+      ? `${last.msg.text.length}:${last.msg.reasoning?.length ?? 0}:${last.msg.streaming ? 1 : 0}`
+      : last?.kind === "tool"
+        ? `${last.tool.status}:${last.tool.result?.length ?? 0}:${last.tool.liveOutput?.tail.length ?? 0}`
+        : "";
   return `${rows.length}:${tail}`;
 }
 

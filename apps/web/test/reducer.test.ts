@@ -1021,6 +1021,52 @@ describe("follow-up queue events", () => {
     expect(s.followUps?.map((f) => f.id)).toEqual(["fu_wait"]);
   });
 
+  it("moves a late steer from pending injections to the follow-up queue", () => {
+    let s = reducer(initialState("/repo"), { type: "pending-steer", text: "stop and summarize" });
+    s = reducer(s, { type: "pending-steer", text: "second correction" });
+    expect(s.pendingSteers).toEqual(["stop and summarize", "second correction"]);
+
+    // The turn ended before consuming the first steer: the core converted it
+    // into a prepared follow-up and emitted the updated queue snapshot.
+    s = drive(
+      [
+        {
+          type: "followup",
+          action: "queued",
+          items: [{ id: "st_1", text: "stop and summarize", queuedAt: 1 }],
+        },
+      ],
+      s,
+    );
+    // The converted item now lives in followUps (not the "after current step"
+    // banner), while any still-pending steer stays visible until its own turn.
+    expect(s.followUps?.map((f) => f.id)).toEqual(["st_1"]);
+    expect(s.pendingSteers).toEqual(["second correction"]);
+  });
+
+  it("clears a converted steer when its user message lacks the steer flag", () => {
+    let s = reducer(initialState("/repo"), { type: "pending-steer", text: "correction" });
+    s = drive(
+      [
+        {
+          type: "message",
+          id: "u_late",
+          role: "user",
+          content: [{ type: "text", text: "correction" }],
+          inboxItemId: "st_late",
+        },
+      ],
+      s,
+    );
+    expect(s.pendingSteers).toBeUndefined();
+  });
+
+  it("clears pending injections when the run settles idle", () => {
+    let s = reducer(initialState("/repo"), { type: "pending-steer", text: "correction" });
+    s = drive([{ type: "status", status: "idle" }], s);
+    expect(s.pendingSteers).toBeUndefined();
+  });
+
   it("history-prepend joins a tool_call split from its tool_result", () => {
     let s = reducer(initialState("/repo"), {
       type: "session-opened",

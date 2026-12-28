@@ -4,7 +4,8 @@
 
 import type { MutableRefObject } from "react";
 import { useCallback, useRef } from "react";
-import type { Event } from "@codepilot/core";
+import type { Event, UsageInfo } from "@codepilot/core";
+import type { TouchedFile } from "@codepilot/filechange/touchedFiles.js";
 import { resumeNoticeCopy } from "@codepilot/ui-kit";
 import { addWorkspace, loadPermissionMode, loadPrefs, savePrefs } from "../prefs.js";
 import { bridgeOpener, type HostBridge } from "../protocol/bridge.js";
@@ -22,6 +23,8 @@ export interface ResumeResult {
   historyTruncated?: boolean;
   historyBefore?: number;
   readOnly?: boolean;
+  usageTotal?: UsageInfo;
+  filesTouched?: TouchedFile[];
 }
 
 interface CodepilotConnection {
@@ -138,47 +141,38 @@ function useCodepilotHistory(
   warnSandboxStatus: (sessionId: string, preserveNotice?: string) => Promise<void>,
 ): CodepilotHistory {
   const { client, live, dispatch } = foundation;
-  const historyInflight = useRef(false);
+  const historyInflight = useRef<{ sessionId: string; before: number } | null>(null);
 
   async function backfillHistory(sessionId: string, before: number): Promise<void> {
-    // Page until the full display history is in the UI (no hard page cap).
-    // Seed from `before`; subsequent iterations prefer live.historyBefore so a
-    // concurrent near-top loadOlderHistory advances the same pointer.
-    let cursor: number | undefined = before;
-    while (cursor !== undefined) {
+    // Fetch the entire older prefix in one request and commit it once. Page-
+    // by-page prepends re-rendered the transcript repeatedly while the user
+    // was reading, producing visible layout churn on switch. A different
+    // session's in-flight backfill must not block the newly opened one.
+    if (historyInflight.current?.sessionId === sessionId) return;
+    const inflight = { sessionId, before };
+    historyInflight.current = inflight;
+    try {
+      // `limit: 0` means "full prefix" for session/history (see
+      // sliceHistoryBefore), so the whole older transcript arrives atomically.
+      const chunk = await client.sessionHistory(sessionId, before, 0);
       if (live.current.sessionId !== sessionId) return;
-      const liveCursor = live.current.historyBefore;
-      if (liveCursor === undefined) return;
-      cursor = liveCursor;
-      if (historyInflight.current) {
-        await new Promise<void>((r) => setTimeout(r, 16));
-        continue;
-      }
-      historyInflight.current = true;
-      try {
-        const chunk = await client.sessionHistory(sessionId, cursor);
-        if (live.current.sessionId !== sessionId) return;
-        if (live.current.historyBefore !== cursor) continue;
-        const nextBefore = chunk.historyTruncated ? chunk.historyBefore : undefined;
-        live.current = { ...live.current, historyBefore: nextBefore };
-        dispatch({
-          type: "history-prepend",
-          events: chunk.events,
-          historyTruncated: chunk.historyTruncated,
-          historyBefore: chunk.historyBefore,
-        });
-        cursor = nextBefore;
-      } catch {
-        dispatch({
-          type: "notice",
-          text: "Failed to load older history. Scroll up to retry.",
-        });
-        return;
-      } finally {
-        historyInflight.current = false;
-      }
-      // Yield so React can paint / preserve scroll between pages.
-      await new Promise<void>((r) => setTimeout(r, 0));
+      if (live.current.historyBefore !== before) return;
+      const nextBefore = chunk.historyTruncated ? chunk.historyBefore : undefined;
+      live.current = { ...live.current, historyBefore: nextBefore };
+      if (chunk.events.length === 0) return;
+      dispatch({
+        type: "history-prepend",
+        events: chunk.events,
+        historyTruncated: chunk.historyTruncated,
+        historyBefore: chunk.historyBefore,
+      });
+    } catch {
+      dispatch({
+        type: "notice",
+        text: "Failed to load older history. Scroll up to retry.",
+      });
+    } finally {
+      if (historyInflight.current === inflight) historyInflight.current = null;
     }
   }
 
@@ -201,6 +195,8 @@ function useCodepilotHistory(
       history: res.events,
       ...(historyBefore !== undefined ? { historyBefore } : {}),
       ...(res.readOnly ? { readOnly: true } : {}),
+      ...(res.usageTotal !== undefined ? { usageTotal: res.usageTotal } : {}),
+      ...(res.filesTouched !== undefined ? { filesTouched: res.filesTouched } : {}),
     });
     if (notice) dispatch({ type: "notice", text: notice });
     void warnSandboxStatus(res.sessionId, notice);
@@ -223,8 +219,9 @@ function useCodepilotHistory(
   const loadOlderHistory = useCallback(async (): Promise<void> => {
     const sessionId = live.current.sessionId;
     const before = live.current.historyBefore;
-    if (!sessionId || before === undefined || historyInflight.current) return;
-    historyInflight.current = true;
+    if (!sessionId || before === undefined || historyInflight.current?.sessionId === sessionId) return;
+    const inflight = { sessionId, before };
+    historyInflight.current = inflight;
     try {
       const chunk = await client.sessionHistory(sessionId, before);
       if (live.current.sessionId !== sessionId) return;
@@ -243,7 +240,7 @@ function useCodepilotHistory(
         text: "Failed to load older history. Scroll up to retry.",
       });
     } finally {
-      historyInflight.current = false;
+      if (historyInflight.current === inflight) historyInflight.current = null;
     }
   }, [client, live, dispatch]);
 

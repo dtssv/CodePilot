@@ -27,6 +27,7 @@ import {
 } from "../Icons.js";
 import { Markdown } from "../Markdown.js";
 import { ImageLightbox, type PreviewImage } from "../ImageLightbox.js";
+import { ThinkingText } from "../ThinkingText.js";
 import { EditUserMessageContext, ForkUserMessageContext, MediaImageFetchContext, UndoUserMessageContext } from "./contexts.js";
 import { TrackRow } from "./Track.js";
 import type { Density } from "./types.js";
@@ -95,7 +96,7 @@ export function ReasoningBlock({ text, streaming }: { text: string; streaming: b
         <span className="shrink-0">{streaming && !userToggled ? t("Thinking") : t("Thought")}</span>
         <ChevronIcon open={open} className="h-3 w-3 shrink-0 opacity-50" />
       </button>
-      {open && <div className="py-1 text-[12px] leading-5 whitespace-pre-wrap text-[var(--color-ink-dim)]">{text}</div>}
+      {open && <ThinkingText text={text} active={streaming} className="py-1 text-[12px] leading-5 text-[var(--color-ink-dim)]" />}
     </div>
   );
 }

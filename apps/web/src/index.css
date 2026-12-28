@@ -292,6 +292,12 @@ kbd {
 .shiki {
   background: transparent !important;
 }
+/* File previews opened from a `path:line` reference highlight the anchored
+   source line so the scroll target is visually obvious. */
+.cp-target-line {
+  background: var(--color-accent-dim);
+  box-shadow: inset 2px 0 0 var(--color-accent);
+}
 
 ::selection {
   background: var(--color-accent-dim);

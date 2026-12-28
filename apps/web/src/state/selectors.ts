@@ -101,6 +101,35 @@ export type Block =
  * until the next user message folds into one `assistant_turn`; consecutive tool
  * rows collapse into a "steps" group; usage rows dropped; latest plan full.
  */
+
+/** Stable identity for a non-message/non-tool row across history prepends.
+ * Positional keys would rekey every prepended page, remounting settled blocks
+ * and replaying their fade-in animation. */
+function plainRowKey(r: Exclude<Row, { kind: "message" } | { kind: "tool" }>): string {
+  switch (r.kind) {
+    case "usage":
+      return `usage-${r.at}-${r.usage.input}-${r.usage.output}`;
+    case "plan":
+      return `plan-${r.at}`;
+    case "compaction":
+      return `compaction-${r.at}-${r.summary.length}`;
+    case "error":
+      return `error-${r.at}-${r.message.length}`;
+    case "mode":
+      return `mode-${r.at}-${r.mode}`;
+    case "system_notice":
+      return `notice-${r.id}`;
+    case "browser_direct":
+      return `browser-${r.at}-${r.command.length}`;
+    case "team":
+      return `team-${r.at}-${r.team.from}-${r.team.to}-${r.team.text.length}`;
+    case "retry":
+      return `retry-${r.at}-${r.retry.attempt}`;
+    case "attempt":
+      return `attempt-${r.at}`;
+  }
+}
+
 export function groupRows(rows: Row[]): Block[] {
   const blocks: Block[] = [];
   let lastPlanIdx = -1;
@@ -180,7 +209,7 @@ export function groupRows(rows: Row[]): Block[] {
         return;
       }
       case "plan": {
-        if (!turnKey) turnKey = `turn-p-${i}`;
+        if (!turnKey) turnKey = `turn-${plainRowKey(r)}`;
         const planPart = {
           kind: "plan" as const,
           steps: r.steps,
@@ -213,7 +242,7 @@ export function groupRows(rows: Row[]): Block[] {
         turnParts.push({ kind: "row", row: r });
         return;
       default:
-        if (!turnKey) turnKey = `turn-${r.kind}-${i}`;
+        if (!turnKey) turnKey = `turn-${plainRowKey(r)}`;
         turnParts.push({ kind: "row", row: r });
     }
   });

@@ -261,19 +261,21 @@ function AlwaysButtons({
   if (!alwaysAvailable) return null;
   if (req.sandboxEscalation) {
     return (
-      <button
-        type="button"
-        onClick={() => onDecide("always", req.requestId)}
-        title={t(sandboxEscalationRememberTitleCopy(req.sandboxEscalationScope))}
-        className="cp-btn"
-      >
-        <ShieldIcon className="h-3 w-3" />
-        {t(sandboxEscalationAlwaysAllowCopy(req.sandboxEscalationScope))}
-      </button>
+      <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+        <button
+          type="button"
+          onClick={() => onDecide("always", req.requestId)}
+          title={t(sandboxEscalationRememberTitleCopy(req.sandboxEscalationScope))}
+          className="cp-btn"
+        >
+          <ShieldIcon className="h-3 w-3" />
+          {t(sandboxEscalationAlwaysAllowCopy(req.sandboxEscalationScope))}
+        </button>
+      </div>
     );
   }
   return (
-    <>
+    <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
       <button
         type="button"
         onClick={() => onDecide("always-project", req.requestId)}
@@ -322,7 +324,7 @@ function AlwaysButtons({
               ? t("Always allow {host} (global)").replaceAll("{host}", netLabel!)
               : t("Always (global)")}
       </button>
-    </>
+    </div>
   );
 }
 
@@ -461,9 +463,9 @@ function DecisionActions({
 }): React.ReactElement {
   return (
     <div className="mt-3 border-t border-[var(--color-edge-subtle)] pt-2.5">
-      <div className="mb-2 inline-flex items-center gap-1.5 text-[12px] text-[var(--color-warn)]">
+      <div className="mb-2 flex min-w-0 items-center gap-1.5 text-[12px] leading-4 text-[var(--color-warn)]">
         <AlertIcon className="h-3.5 w-3.5 shrink-0" />
-        {modeSwitch ? t("Switch collaboration mode?") : t("Run these commands?")}
+        <span className="min-w-0 break-words">{modeSwitch ? t("Switch collaboration mode?") : t("Run these commands?")}</span>
       </div>
       <div className="flex flex-wrap items-center justify-end gap-1.5">
         <AlwaysButtons

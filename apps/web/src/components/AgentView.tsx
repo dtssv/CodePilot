@@ -19,7 +19,7 @@ import { t } from "../i18n.js";
 import { effectiveContextTokens } from "../state/context.js";
 import { Composer, type ComposerProps } from "./Chrome.js";
 import { ExternalIcon, FileIcon, FolderIcon, RocketIcon, SpinnerIcon, XIcon } from "./Icons.js";
-import { parentPath, previewKind } from "../state/paths.js";
+import { parentPath, parseReference, previewKind } from "../state/paths.js";
 import { formatBytes } from "../state/images.js";
 import { langFromPath } from "../state/highlighter.js";
 import { FindOverlay } from "./FindOverlay.js";
@@ -467,12 +467,14 @@ export function FilePreview({
   >(null);
   /** Path the modal currently shows — the opened path, or wherever a folder
    * drill-down landed. Kept apart from the `path` prop so the modal can walk. */
-  const [target, setTarget] = useState(path);
+  const initialRef = useRef(parseReference(path));
+  const [target, setTarget] = useState(initialRef.current.path);
+  const [targetLine, setTargetLine] = useState<number | undefined>(initialRef.current.line);
   // The server resolves a bare/relative name to the real workspace-relative
   // path (e.g. "subagent.ts" → "packages/core/src/subagent/subagent.ts"). Open-in-editor
   // must use THAT, not the original prop, or it joins the wrong path and the
   // host reports "Failed to open path".
-  const [resolvedPath, setResolvedPath] = useState<string>(path);
+  const [resolvedPath, setResolvedPath] = useState<string>(initialRef.current.path);
   const [error, setError] = useState<string | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const [showFind, setShowFind] = useState(false);
@@ -490,7 +492,16 @@ export function FilePreview({
   // A new target (or a reload of this one) invalidates the old match set.
   useEffect(() => setShowFind(false), []);
   // A fresh `path` prop (another transcript link clicked) restarts from there.
-  useEffect(() => setTarget(path), [path]);
+  useEffect(() => {
+    const ref = parseReference(path);
+    setTarget(ref.path);
+    setTargetLine(ref.line);
+  }, [path]);
+
+  const navigate = useCallback((next: string, line?: number | null) => {
+    setTarget(next);
+    setTargetLine(line === null ? undefined : line);
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -554,7 +565,10 @@ export function FilePreview({
           )}
           <div className="min-w-0 flex-1">
             <div className="truncate text-[13px] font-medium text-[var(--color-ink)]">{name}</div>
-            <div className="truncate font-mono text-[11px] text-[var(--color-ink-faint)]">{resolvedPath}</div>
+            <div className="truncate font-mono text-[11px] text-[var(--color-ink-faint)]">
+              {resolvedPath}
+              {targetLine !== undefined ? `:${targetLine}` : ""}
+            </div>
           </div>
           <div className="ml-auto flex items-center gap-1">
             {onOpenExternally && (
@@ -567,7 +581,7 @@ export function FilePreview({
             </button>
           </div>
         </div>
-        <div ref={contentRef} className="min-h-40 flex-1 overflow-auto p-4">
+        <div ref={contentRef} data-preview-scroll="" className="min-h-40 flex-1 overflow-auto p-4">
           {error ? (
             /ENOENT|no such file/i.test(error) ? (
               <div className="flex flex-col gap-1 text-[13px]">
@@ -580,7 +594,7 @@ export function FilePreview({
           ) : payload === null ? (
             <SpinnerIcon className="h-4 w-4 text-[var(--color-accent)]" />
           ) : payload.kind === "directory" ? (
-            <DirectoryListing entries={payload.entries} parent={parent} onOpen={(p) => setTarget(p)} onUp={() => parent && setTarget(parent)} />
+            <DirectoryListing entries={payload.entries} parent={parent} onOpen={(p) => navigate(p, null)} onUp={() => parent && navigate(parent, null)} />
           ) : payload.encoding === "base64" && (kind === "image" || payload.mediaType?.startsWith("image/")) ? (
             <div className="flex justify-center">
               <img
@@ -595,6 +609,8 @@ export function FilePreview({
             <HighlightedCode
               code={payload.content}
               lang={langFromPath(resolvedPath)}
+              startLine={targetLine}
+              scrollRootRef={contentRef}
               className="overflow-x-auto rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] p-3 text-[12px] leading-5 [&>pre]:m-0 [&>pre]:whitespace-pre-wrap"
               preClassName="overflow-x-auto rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] p-3 font-mono text-[12px] leading-5 whitespace-pre-wrap text-[var(--color-ink)]"
             />

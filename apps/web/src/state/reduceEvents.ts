@@ -103,6 +103,16 @@ function withoutConsumedFollowUps(items: FollowUpItem[] | undefined, consumed: r
   return items.filter((item) => !drop.has(item.id));
 }
 
+function dropPendingSteer(pending: readonly string[] | undefined, text: string, fallbackFirst = false): string[] | undefined {
+  if (!pending || pending.length === 0) return pending as string[] | undefined;
+  const target = text.trim();
+  let index = target ? pending.findIndex((item) => item.trim() === target) : -1;
+  if (index < 0 && fallbackFirst) index = 0;
+  if (index < 0) return pending as string[];
+  const next = [...pending.slice(0, index), ...pending.slice(index + 1)];
+  return next.length > 0 ? next : undefined;
+}
+
 export function applyEvent(state: AppState, e: Event, replay = false): AppState {
   if (e.type === "subagent") return applySubagent(state, e);
 
@@ -161,6 +171,12 @@ export function applyEvent(state: AppState, e: Event, replay = false): AppState 
   const next = hostProjection.state;
   if (e.type === "followup") {
     next.followUps = withoutConsumedFollowUps(next.followUps, state.consumedFollowUpIds);
+    // A steer that missed the end of its turn is converted into a queued
+    // follow-up; move it out of the pending-injection banner so it is shown
+    // once, in its new lane.
+    let pending = state.pendingSteers;
+    for (const item of e.items) pending = dropPendingSteer(pending, item.text);
+    next.pendingSteers = pending;
   }
 
   switch (e.type) {
@@ -171,14 +187,13 @@ export function applyEvent(state: AppState, e: Event, replay = false): AppState 
         next.consumedFollowUpIds = mergeConsumedFollowUpIds(state.consumedFollowUpIds, [e.inboxItemId]);
         next.followUps = withoutConsumedFollowUps(state.followUps, [e.inboxItemId]);
       }
+      if (e.role === "user") {
+        // Late steers converge to ordinary follow-up turns: their user event
+        // arrives without the `steer` flag (usually with an inboxItemId), so
+        // matching only steer-flagged events left the banner stuck forever.
+        pendingSteers = dropPendingSteer(pendingSteers, text, e.steer === true);
+      }
       if (e.role === "user" && e.steer) {
-        if (pendingSteers && pendingSteers.length > 0) {
-          const idx = pendingSteers.indexOf(text);
-          if (idx >= 0) {
-            pendingSteers = [...pendingSteers.slice(0, idx), ...pendingSteers.slice(idx + 1)];
-            if (pendingSteers.length === 0) pendingSteers = undefined;
-          }
-        }
         next.notice = undefined;
       }
       next.pendingSteers = pendingSteers;
@@ -201,6 +216,11 @@ export function applyEvent(state: AppState, e: Event, replay = false): AppState 
     case "status":
       if (e.status === "running") {
         next.status = state.status === "waiting_permission" || state.status === "waiting_question" ? state.status : "thinking";
+      } else if (e.status === "idle") {
+        // Pending injections describe work for the run that just ended; a
+        // late steer that was converted to a follow-up is visible in the
+        // queue instead of remaining as a stale "after current step" chip.
+        next.pendingSteers = undefined;
       }
       break;
   }

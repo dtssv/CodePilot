@@ -6,6 +6,8 @@ export interface EditorFile {
   truncated: boolean;
   original?: string;
   originalHash?: string;
+  /** Optional 1-based line to reveal when opened from a search hit or reference. */
+  line?: number | undefined;
 }
 
 export function acceptSave(file: EditorFile, result: { size: number; hash: string }): EditorFile {

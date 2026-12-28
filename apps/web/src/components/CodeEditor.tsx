@@ -19,7 +19,7 @@ import { yaml } from "@codemirror/lang-yaml";
 import { search } from "@codemirror/search";
 import { githubDark, githubLight } from "@uiw/codemirror-theme-github";
 import CodeMirror, { EditorView, type Extension } from "@uiw/react-codemirror";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 function languageFor(path: string): Extension | null {
   const base = path.split(/[/\\]/).pop() ?? path;
@@ -68,25 +68,49 @@ function languageFor(path: string): Extension | null {
   }
 }
 
+function revealLine(view: EditorView, line: number | undefined): void {
+  if (line === undefined || line < 1) {
+    view.dispatch({ selection: { anchor: 0 }, effects: EditorView.scrollIntoView(0, { y: "start" }) });
+    return;
+  }
+  const clamped = Math.min(line, view.state.doc.lines);
+  const info = view.state.doc.line(clamped);
+  view.dispatch({ selection: { anchor: info.from }, effects: EditorView.scrollIntoView(info.from, { y: "center" }) });
+}
+
 export function CodeEditor({
   path,
   value,
   readOnly,
   dark,
   onChange,
+  line,
 }: {
   path: string;
   value: string;
   readOnly: boolean;
   dark: boolean;
   onChange(next: string): void;
+  /** 1-based line to reveal after open (search hits and file references). */
+  line?: number | undefined;
 }): React.ReactElement {
+  const viewRef = useRef<EditorView | null>(null);
+  const lastAnchorRef = useRef("");
   const extensions = useMemo(() => {
     const exts: Extension[] = [search({ top: true }), EditorView.lineWrapping];
     const lang = languageFor(path);
     if (lang) exts.push(lang);
     return exts;
   }, [path]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const anchorKey = `${path}\0${line ?? ""}`;
+    if (lastAnchorRef.current === anchorKey) return;
+    lastAnchorRef.current = anchorKey;
+    revealLine(view, line);
+  }, [line, path]);
 
   return (
     <CodeMirror
@@ -97,6 +121,11 @@ export function CodeEditor({
       readOnly={readOnly}
       extensions={extensions}
       onChange={onChange}
+      onCreateEditor={(view) => {
+        viewRef.current = view;
+        lastAnchorRef.current = `${path}\0${line ?? ""}`;
+        revealLine(view, line);
+      }}
       basicSetup={{
         lineNumbers: true,
         foldGutter: true,

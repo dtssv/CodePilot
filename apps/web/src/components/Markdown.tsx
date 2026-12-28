@@ -13,6 +13,7 @@ import { looksLikeWorkspacePath, parseReference } from "../state/paths.js";
 import { splitThinking } from "../state/stripThinking.js";
 import { HighlightedCode } from "./HighlightedCode.js";
 import { CheckIcon, ChevronIcon, CopyIcon } from "./Icons.js";
+import { ThinkingText } from "./ThinkingText.js";
 import { useProvenPath } from "./transcript/useProvenPath.js";
 
 /** Inline-code path reference whose clickability is EARNED, not syntactic.
@@ -123,9 +124,7 @@ function ThinkingFold({ text, incomplete }: { text: string; incomplete?: boolean
         <span className={incomplete ? "animate-pulse" : undefined}>{label}</span>
         <ChevronIcon open={open} className="h-3 w-3 shrink-0 opacity-50" />
       </button>
-      {open && (
-        <div className="mt-1 text-[13px] leading-[1.65] whitespace-pre-wrap text-[var(--color-ink-faint)]">{text.trim() || (incomplete ? "…" : "")}</div>
-      )}
+      {open && <ThinkingText text={text.trim()} active={incomplete === true} className="mt-1 text-[13px] leading-[1.65] text-[var(--color-ink-faint)]" />}
     </div>
   );
 }

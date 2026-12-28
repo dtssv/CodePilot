@@ -126,7 +126,7 @@ export function WorkspaceSearchArea({
   cwd: string;
   error: string | null;
   watchError: string | null;
-  onOpenFile(path: string): Promise<void>;
+  onOpenFile(path: string, line?: number): Promise<void>;
   onError(message: string | null): void;
 }): React.ReactElement {
   const [query, setQuery] = useState("");
@@ -199,7 +199,7 @@ export function WorkspaceSearchArea({
             <button
               key={`${m.path}:${m.line}:${i}`}
               type="button"
-              onClick={() => void onOpenFile(m.path)}
+              onClick={() => void onOpenFile(m.path, m.line)}
               className="block w-full truncate px-3 py-1 text-left transition-colors hover:bg-[var(--color-surface-raised)]"
             >
               <span className="font-mono text-[11px] text-[var(--color-ink-dim)]">
@@ -421,7 +421,14 @@ export function WorkspaceFileEditor({
         )}
         <div aria-label={t("File editor")} className="min-w-0 flex-1 overflow-hidden">
           <Suspense fallback={<pre className="h-full overflow-auto p-3 font-mono text-[12px] text-[var(--color-ink-dim)]">{selected.content}</pre>}>
-            <CodeEditor path={selected.path} value={selected.content} readOnly={selected.truncated || saving} dark={dark} onChange={onChange} />
+            <CodeEditor
+              path={selected.path}
+              value={selected.content}
+              readOnly={selected.truncated || saving}
+              dark={dark}
+              onChange={onChange}
+              line={selected.line}
+            />
           </Suspense>
         </div>
       </div>
@@ -471,7 +478,7 @@ export function WorkspaceFileArea({
   diffController: GitDiffController;
   onParent(): void;
   onEntryClick(entry: WorkspaceEntry): void;
-  onOpenFile(path: string): Promise<void>;
+  onOpenFile(path: string, line?: number): Promise<void>;
   onToggleStaged(): void;
   onSave(): void;
   onCloseSelected(): void;
@@ -493,7 +500,7 @@ export function WorkspaceFileArea({
             externalChanged={externalChanged}
             showDiff={showDiff}
             dark={dark}
-            onReload={() => void onOpenFile(selected.path)}
+            onReload={() => void onOpenFile(selected.path, selected.line)}
             onToggleDiff={onToggleDiff}
             onSave={onSave}
             onClose={onCloseSelected}

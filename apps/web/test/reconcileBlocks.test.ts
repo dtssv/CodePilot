@@ -84,6 +84,31 @@ describe("reconcileBlocks", () => {
     expect(pass2).toEqual(groupRows(rows2));
   });
 
+  it("reuses settled block objects when older history is prepended", () => {
+    const older = [userMsg("u1", "older"), assistantMsg("a1", "old answer", false)];
+    const tail = [userMsg("u2", "latest"), assistantMsg("a2", "answer", false)];
+    const first = reconcileBlocks(undefined, groupRows(tail));
+    const next = reconcileBlocks(first, groupRows([...older, ...tail]));
+    expect(next.slice(2)).toEqual(first);
+    expect(next[2]).toBe(first[0]);
+    expect(next[3]).toBe(first[1]);
+  });
+
+  it("keeps keys stable for turns opened by non-message rows across prepends", () => {
+    const tail = [
+      userMsg("u2", "latest"),
+      { kind: "system_notice", id: "n1", at: 5, noticeKind: "loop_detected", text: "loop" } as Row,
+      assistantMsg("a2", "answer", false),
+      userMsg("u3", "again"),
+      { kind: "plan", at: 8, steps: [] } as Row,
+      assistantMsg("a3", "final", false),
+    ];
+    const older = [userMsg("u1", "older"), assistantMsg("a1", "old answer", false)];
+    const before = groupRows(tail).map((b) => b.key);
+    const after = groupRows([...older, ...tail]).map((b) => b.key);
+    expect(after.slice(2)).toEqual(before);
+  });
+
   it("plan latest flag flipping in a settled turn prevents reuse", () => {
     const planRow = {
       kind: "plan",

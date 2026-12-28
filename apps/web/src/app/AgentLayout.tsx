@@ -13,7 +13,6 @@ import { Transcript } from "../components/Transcript.js";
 import { TranscriptSearchContext } from "../components/transcript/contexts.js";
 import { t } from "../i18n.js";
 import { loadPrefs, sameCwd } from "../prefs.js";
-import { parseReference } from "../state/paths.js";
 import type { Row } from "../state/rows.js";
 import type { Surface } from "../surface.js";
 import { activePlan } from "../state/selectors.js";
@@ -217,7 +216,7 @@ function AgentTaskPane({
                 });
               }}
               onUndoUserTurn={() => void cp.undoFileEdit()}
-              onOpenPath={(p) => setPreview(parseReference(p).path)}
+              onOpenPath={setPreview}
               fetchWorkspaceImage={fetchWorkspaceImage}
               resolveWorkspacePath={resolveWorkspacePath}
               onAddToChat={(text) => {
@@ -301,7 +300,7 @@ function AgentSidePanels({
   const { state } = cp;
   return (
     <>
-      {inTask && !remote && <TaskPanel state={state} onOpenFile={(p) => setPreview(parseReference(p).path)} client={cp.client} sessionId={state.sessionId} />}
+      {inTask && !remote && <TaskPanel state={state} onOpenFile={setPreview} client={cp.client} sessionId={state.sessionId} />}
       {preview && (
         <FilePreview
           client={cp.client}

@@ -34,7 +34,7 @@ export function TrajectoryPanel({
   const steps = useMemo(() => buildSteps(rows), [rows]);
   const deliverables = useMemo(() => sessionTouchedFiles(filesTouched, rows), [filesTouched, rows]);
   const scroller = useRef<HTMLDivElement>(null);
-  const prevLen = useRef(0);
+  const prevTail = useRef("");
   // Two independent views in one panel: the chronological request trajectory
   // and the changed-files list. They are tabs (not stacked) so a long list of
   // deliverables never crowds out the steps — the previous layout stacked a
@@ -42,14 +42,18 @@ export function TrajectoryPanel({
   // whenever files were touched.
   const [tab, setTab] = useState<"steps" | "files">("steps");
 
-  // Follow the live end of the trajectory when new steps arrive (steps tab only).
+  // Follow the live end of the trajectory when new steps arrive (steps tab
+  // only). Key includes the session id so a session switch starts at the
+  // live tail, while a history prepend above keeps the same tail key and
+  // leaves the user's scroll position alone.
   useEffect(() => {
-    if (tab === "steps" && steps.length > prevLen.current) {
+    const tailKey = steps.length > 0 ? `${sessionId}:${steps[steps.length - 1]!.id}` : "";
+    if (tab === "steps" && steps.length > 0 && tailKey !== prevTail.current) {
       const el = scroller.current;
       if (el) el.scrollTop = el.scrollHeight;
     }
-    prevLen.current = steps.length;
-  }, [steps.length, tab]);
+    prevTail.current = tailKey;
+  }, [sessionId, steps, tab]);
 
   return (
     <aside className="flex w-[22rem] min-w-0 shrink-0 flex-col overflow-hidden border-l border-[var(--color-edge-subtle)] bg-[var(--color-surface)]">
@@ -94,7 +98,7 @@ export function TrajectoryPanel({
           ) : (
             <ol>
               {steps.map((step, i) => (
-                <li key={`${sessionId}:${i}:${step.id}`} className="min-w-0">
+                <li key={`${sessionId}:${step.id}`} className="min-w-0">
                   <StepCard step={step} index={i + 1} />
                 </li>
               ))}
@@ -209,8 +213,7 @@ type Step =
 function buildSteps(rows: Row[]): Step[] {
   const steps: Step[] = [];
 
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i]!;
+  for (const row of rows) {
     if (row.kind === "message" && row.msg.role === "user") {
       steps.push({
         kind: "user",
@@ -221,7 +224,7 @@ function buildSteps(rows: Row[]): Step[] {
     } else if (row.kind === "message" && row.msg.role === "assistant") {
       steps.push({
         kind: "assistant",
-        id: `asst-${row.msg.id}-${i}`,
+        id: `asst-${row.msg.id}`,
         at: row.at,
         text: row.msg.text,
         model: row.msg.model,
@@ -231,21 +234,21 @@ function buildSteps(rows: Row[]): Step[] {
     } else if (row.kind === "tool") {
       steps.push({
         kind: "tool",
-        id: `tool-${row.tool.id}`,
+        id: `tool-${row.tool.id}-${row.at}`,
         at: row.at,
         tool: row.tool,
       });
     } else if (row.kind === "usage") {
       steps.push({
         kind: "usage",
-        id: `usage-${row.at}-${i}`,
+        id: `usage-${row.at}-${row.usage.input}-${row.usage.output}`,
         at: row.at,
         usage: row.usage,
       });
     } else if (row.kind === "error") {
       steps.push({
         kind: "error",
-        id: `err-${row.at}-${i}`,
+        id: `err-${row.at}-${row.message.length}`,
         at: row.at,
         message: row.message,
         recoverable: row.recoverable,
@@ -253,21 +256,21 @@ function buildSteps(rows: Row[]): Step[] {
     } else if (row.kind === "plan") {
       steps.push({
         kind: "plan",
-        id: `plan-${row.at}-${i}`,
+        id: `plan-${row.at}`,
         at: row.at,
         steps: row.steps,
       });
     } else if (row.kind === "compaction") {
       steps.push({
         kind: "compaction",
-        id: `compact-${row.at}-${i}`,
+        id: `compact-${row.at}-${row.summary.length}`,
         at: row.at,
         summary: row.summary,
       });
     } else if (row.kind === "mode") {
       steps.push({
         kind: "mode",
-        id: `mode-${row.at}-${i}`,
+        id: `mode-${row.at}-${row.mode}`,
         at: row.at,
         mode: row.mode,
       });
@@ -282,14 +285,14 @@ function buildSteps(rows: Row[]): Step[] {
     } else if (row.kind === "attempt") {
       steps.push({
         kind: "attempt",
-        id: `attempt-${row.at}-${i}`,
+        id: `attempt-${row.at}`,
         at: row.at,
         attempt: row.attempt,
       });
     } else if (row.kind === "retry") {
       steps.push({
         kind: "retry",
-        id: `retry-${row.at}-${i}`,
+        id: `retry-${row.at}-${row.retry.attempt}`,
         at: row.at,
         attempt: row.retry.attempt,
         maxAttempts: row.retry.maxAttempts,
@@ -298,7 +301,7 @@ function buildSteps(rows: Row[]): Step[] {
     } else if (row.kind === "team") {
       steps.push({
         kind: "team",
-        id: `team-${row.at}-${i}`,
+        id: `team-${row.at}-${row.team.from}-${row.team.to}`,
         at: row.at,
         from: row.team.from,
         to: row.team.to,
