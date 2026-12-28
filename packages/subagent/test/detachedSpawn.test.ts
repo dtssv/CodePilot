@@ -5,12 +5,13 @@
 
 import { getUserConfigPath } from "@codepilot/platform/configPaths.js";
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { spawnDetachedSubagent } from "../src/detachedSpawn.js";
+import { killAndWait, removeTempTree } from "./tempTree.js";
 
 const CLI = resolve(__dirname, "../../protocol/dist/cli.js");
 const haveCli = existsSync(CLI);
@@ -74,14 +75,14 @@ async function fakeOpenAiFinal(answer: string): Promise<{ server: Server; url: s
   };
 }
 
-const cleanups: Array<() => void> = [];
-afterAll(() => {
-  for (const c of cleanups) c();
+const cleanups: Array<() => void | Promise<void>> = [];
+afterAll(async () => {
+  for (const c of cleanups.splice(0).reverse()) await c();
 });
 
 function workspace(url: string): string {
   const dir = mkdtempSync(join(tmpdir(), "cp-detached-spawn-"));
-  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  cleanups.push(() => removeTempTree(dir));
   mkdirSync(join(getUserConfigPath(), ".."), { recursive: true });
   writeFileSync(
     getUserConfigPath(),
@@ -127,6 +128,7 @@ describe("spawnDetachedSubagent (real child process)", () => {
         spec: specFor(dir, "sub_spawn_test"),
         launch: { command: process.execPath, args: [CLI] },
       });
+      cleanups.push(() => killAndWait(spawned.pid).catch(() => undefined));
       expect(spawned.pid).toBeGreaterThan(0);
       const result = await spawned.done;
       expect(result.ok).toBe(true);
@@ -148,6 +150,7 @@ describe("spawnDetachedSubagent (real child process)", () => {
         spec: specFor(dir, "sub_steer_test"),
         launch: { command: process.execPath, args: [CLI] },
       });
+      cleanups.push(() => killAndWait(spawned.pid).catch(() => undefined));
       await spawned.steer("please also check the cache layer");
       // The file may already be consumed (renamed) by the child — acceptable:
       // assert only that steering does not error and the lane is non-blocking.

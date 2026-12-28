@@ -552,10 +552,13 @@ export function FilePreview({
   const parent = parentPath(resolvedPath);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm sm:p-6" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm [-webkit-app-region:no-drag] sm:p-6" onClick={onClose}>
       <div
         className="relative flex max-h-full w-full max-w-4xl animate-fade-in flex-col overflow-hidden rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label={name}
       >
         <div className="flex items-center gap-2 border-b border-[var(--color-edge-subtle)] px-4 py-2.5">
           {payload?.kind === "directory" ? (
@@ -563,7 +566,7 @@ export function FilePreview({
           ) : (
             <FileIcon className="h-4 w-4 shrink-0 text-[var(--color-ink-faint)]" />
           )}
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 select-text">
             <div className="truncate text-[13px] font-medium text-[var(--color-ink)]">{name}</div>
             <div className="truncate font-mono text-[11px] text-[var(--color-ink-faint)]">
               {resolvedPath}

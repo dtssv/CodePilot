@@ -37,7 +37,7 @@ Windows（PowerShell）：
 irm https://raw.githubusercontent.com/dtssv/CodePilot/main/scripts/install.ps1 | iex
 ```
 
-安装到 `~/.codepilot/bin`（Windows 为 `%USERPROFILE%\.codepilot\bin`）并加入 PATH。
+安装到 `~/.codepilot/bin`（Windows 为 `%USERPROFILE%\.codepilot\bin`）并加入 PATH。Windows 的原生沙箱辅助程序 `codepilot-jobobject.exe` 会由安装脚本和桌面安装包自动安装；直接下载 Windows 单文件二进制时也会自动释放到该目录。
 
 <details>
 <summary>指定版本 / 旧版 Windows / 手动下载</summary>

@@ -20,6 +20,7 @@ import {
   resolveTargets,
   run,
 } from "./_util.mjs";
+import { buildWindowsJobObjectHelper, goToolchainAvailable } from "./jobobject.mjs";
 import { restoreDroppedLinks, sealPackedApp } from "./asar-pack.mjs";
 
 const appDir = join(REPO_ROOT, "apps", "desktop");
@@ -268,12 +269,37 @@ async function packageDesktop(deployDir, probe) {
     const platform = family === "win" ? "win32" : family === "mac" ? "darwin" : "linux";
     const apps = unpackedApps(family);
     if (apps.length === 0) fail(`desktop ${family} produced no unpacked app`);
+    const winHelpers = new Map();
     for (const app of apps) {
       restoreDroppedLinks(deployDir, join(app.resources, "app"));
       const packed = await sealPackedApp(app.resources, app.executable, platform);
       log(`sealed ${app.arch} asar (${packed.files} files, ${packed.bytes} bytes)`);
       if (family === "win" || family === "linux" || process.platform === "darwin") {
         probePackedApp(app, probe);
+      }
+      if (family === "win") {
+        // Ship the native sandbox helper beside the executable so a
+        // Desktop-only install gets win32-acl without a separate CLI install.
+        let helper = winHelpers.get(app.arch);
+        if (helper === undefined) {
+          if (goToolchainAvailable()) {
+            const helperOut = join(deployDir, `codepilot-jobobject-win-${app.arch}.exe`);
+            try {
+              helper = buildWindowsJobObjectHelper(app.arch, helperOut);
+            } catch (err) {
+              fail(err instanceof Error ? err.message : String(err));
+              helper = null;
+            }
+          } else {
+            log(
+              `WARNING: Go toolchain not found — Windows desktop ${app.arch} installer will not bundle ` +
+                "codepilot-jobobject.exe; native win32-acl sandbox will be unavailable",
+            );
+            helper = null;
+          }
+          winHelpers.set(app.arch, helper);
+        }
+        if (helper) copyFileSync(helper, join(app.root, "codepilot-jobobject.exe"));
       }
       const installer = installerArgs(family, app);
       let installerCode = 0;

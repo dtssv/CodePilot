@@ -4,7 +4,7 @@
 // dependency-free; never throws from detection.
 
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import type { SandboxBackend, SandboxCapability, SandboxEnforcement, SandboxMissingCapability, SandboxUnavailable } from "@codepilot/contracts/sandbox.js";
@@ -13,6 +13,7 @@ import { SANDBOX_CAPABILITIES } from "@codepilot/contracts/sandbox.js";
 // helpers from this module, but every binding here is dereferenced only at
 // probe call time — long after all three modules finished initializing.
 import { resolveSandbox } from "./policyResolve.js";
+import { embeddedJobObjectPath } from "./jobObjectEmbed.js";
 import { probeWinAclConfinedSpawn } from "./winAcl.js";
 import { winPathToWsl, wrapCommand } from "./wrap.js";
 
@@ -85,6 +86,35 @@ export function landlockLauncherPath(): string | null {
   return cachedLandlock;
 }
 
+/** Materialize an embedded helper into the canonical user bin directory.
+ * Compiled single-file Windows builds carry the Go helper inside the binary;
+ * the first launch that needs a sandbox writes it to `~/.codepilot/bin` so the
+ * usual probe path works with no separate download. Existing installs are
+ * preserved; failures are fail-soft (detection falls back to WSL/none). */
+export function materializeEmbeddedJobObject(embeddedPath: string | null, home: string): string | null {
+  if (!embeddedPath || !home || !existsSync(embeddedPath)) return null;
+  const dir = join(home, ".codepilot", "bin");
+  const target = join(dir, "codepilot-jobobject.exe");
+  if (existsSync(target)) return target;
+  const temp = `${target}.${process.pid}.tmp`;
+  try {
+    mkdirSync(dir, { recursive: true });
+    // Read-then-write instead of copyFileSync: a Bun-compiled binary exposes
+    // embedded assets through its read-only virtual filesystem (`B:/~BUN/...`),
+    // which supports readFileSync but not OS copyfile.
+    writeFileSync(temp, readFileSync(embeddedPath));
+    renameSync(temp, target);
+    return target;
+  } catch {
+    try {
+      unlinkSync(temp);
+    } catch {
+      /* temp cleanup is best-effort */
+    }
+    return existsSync(target) ? target : null;
+  }
+}
+
 let cachedJobObject: string | null | undefined;
 
 /** Resolve the Job Object helper binary, or null when it is not installed.
@@ -113,7 +143,8 @@ export function jobObjectLauncherPath(): string | null {
       return cachedJobObject;
     }
   }
-  cachedJobObject = null;
+  const materialized = materializeEmbeddedJobObject(embeddedJobObjectPath, home);
+  cachedJobObject = materialized;
   return cachedJobObject;
 }
 

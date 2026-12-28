@@ -183,6 +183,13 @@ jobs:
           node-version: "20"
           cache: pnpm
 
+      - name: Install Go (Windows jobobject helper)
+        if: matrix.family == 'win'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: packages/sandbox/helpers/jobobject/go.mod
+          cache: false
+
       - name: Install dependencies
         shell: bash
         run: |
@@ -274,6 +281,13 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "20"
+
+      - name: Install Go (Windows jobobject helper)
+        if: matrix.target == 'win'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: packages/sandbox/helpers/jobobject/go.mod
+          cache: false
 
       # setup-bun intermittently 504s when downloading the Bun binary from
       # GitHub. The action has no retry, so we run it up to three times — a

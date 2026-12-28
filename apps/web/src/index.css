@@ -303,6 +303,13 @@ kbd {
   background: var(--color-accent-dim);
 }
 
+/* Floating dialogs must opt out of the desktop window drag strip. Electron
+   app-region hit testing otherwise lets an underlying drag region steal
+   double-clicks that should select text in the dialog. */
+[role="dialog"] {
+  -webkit-app-region: no-drag;
+}
+
 /* In-view find matches (⌘F). Painted through the CSS Custom Highlight API —
    see src/components/useDomFind.ts, which registers these two names. */
 ::highlight(cp-find) {

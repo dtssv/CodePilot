@@ -4,7 +4,7 @@
 #   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/dtssv/CodePilot/main/scripts/install.ps1))) -Version v1.0.0
 #
 # Installs self-contained CodePilot binaries (TUI + CLI) into %USERPROFILE%\.codepilot\bin.
-# No Node.js or npm required — the binaries embed their own runtime. Mirrors scripts/install.sh.
+# No Node.js or npm required - the binaries embed their own runtime. Mirrors scripts/install.sh.
 #
 # Install from a local build (for testing a release before it is published):
 #   $env:PACKAGE_TARGETS="win"; corepack pnpm package:cli
@@ -30,7 +30,7 @@ $DistDir   = if ($env:CODEPILOT_DIST_DIR) { $env:CODEPILOT_DIST_DIR } else { "" 
 
 function Show-Usage {
   @"
-Install CodePilot (self-contained TUI + CLI binaries — no Node.js required)
+Install CodePilot (self-contained TUI + CLI binaries - no Node.js required)
 
 Usage:
   irm .../install.ps1 | iex
@@ -78,11 +78,15 @@ function Resolve-Tag {
 function Install-FromDist {
   $target = Resolve-Target
   $cliSrc = Join-Path $DistDir "cli\codepilot-$target.exe"
-  if (-not (Test-Path $cliSrc)) { Fail "Missing $cliSrc — run: corepack pnpm package:cli" }
+  if (-not (Test-Path $cliSrc)) { Fail "Missing $cliSrc - run: corepack pnpm package:cli" }
 
   Write-Host "Installing CodePilot (local dist, $target) -> $Prefix"
   New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
   Copy-Item $cliSrc (Join-Path $BinDir "codepilot.exe") -Force
+  $helperSrc = Join-Path $DistDir "cli\codepilot-jobobject-$target.exe"
+  if (Test-Path $helperSrc) {
+    Copy-Item $helperSrc (Join-Path $BinDir "codepilot-jobobject.exe") -Force
+  }
 }
 
 function Install-FromRelease {
@@ -106,8 +110,23 @@ function Install-FromRelease {
       }
     }
 
+    # Native Windows sandbox helper: download next to the main binary's
+    # canonical install name. Best-effort like install.sh so an older release
+    # without the helper still installs (WSL bwrap remains the fallback).
+    $helperTmp = Join-Path $tmp "codepilot-jobobject.exe"
+    try {
+      Write-Host "  downloading codepilot-jobobject-$target.exe"
+      Invoke-WebRequest -Uri "$base/codepilot-jobobject-$target.exe" -OutFile $helperTmp -UseBasicParsing
+    } catch {
+      Write-Warning "Jobobject sandbox helper not available for $target; native Windows sandbox will be unavailable unless WSL bwrap is installed."
+      $helperTmp = $null
+    }
+
     New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
     Copy-Item (Join-Path $tmp "codepilot.exe") (Join-Path $BinDir "codepilot.exe") -Force
+    if ($helperTmp -and (Test-Path $helperTmp)) {
+      Copy-Item $helperTmp (Join-Path $BinDir "codepilot-jobobject.exe") -Force
+    }
   } finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
   }
@@ -146,7 +165,7 @@ function Stop-Daemon {
         $proc = Get-Process -Id $info.pid -ErrorAction SilentlyContinue
         if ($proc) {
           $script:DaemonWasRunning = $true
-          Write-Host "Stopping running daemon (pid $($info.pid))…"
+          Write-Host "Stopping running daemon (pid $($info.pid))..."
           Stop-Process -Id $info.pid -Force -ErrorAction SilentlyContinue
           Start-Sleep -Milliseconds 500
         }
@@ -167,7 +186,7 @@ function Restart-DaemonIfNeeded {
   if (-not $script:DaemonWasRunning) { return }
   $cli = Join-Path $BinDir "codepilot.exe"
   if (-not (Test-Path $cli)) { return }
-  Write-Host "Restarting shared daemon…"
+  Write-Host "Restarting shared daemon..."
   Start-Process -FilePath $cli -ArgumentList @("serve", "--daemon", "--port", "$script:DaemonRestartPort") -WindowStyle Hidden
 }
 

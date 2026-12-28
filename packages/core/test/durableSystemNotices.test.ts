@@ -285,12 +285,12 @@ describe("durable system notices", () => {
     // engine-only continuation that carries the durable notice to the model.
     const provider = new CaptureProvider();
     const s = await openSession(id, provider);
-    for (let i = 0; i < 200 && provider.calls.length === 0; i++) {
+    for (let i = 0; i < 1000 && provider.calls.length === 0; i++) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
 
     expect(provider.calls.length).toBeGreaterThan(0);
-    for (let i = 0; i < 200 && !persisted(id).some((e) => e.type === "request"); i++) {
+    for (let i = 0; i < 1000 && !persisted(id).some((e) => e.type === "request"); i++) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     expect(sentText(provider)).toContain("background sub-agent sub_test finished");

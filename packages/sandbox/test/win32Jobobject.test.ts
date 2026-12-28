@@ -5,11 +5,17 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { detectSandboxBackend, detectSandboxEnforcement, jobObjectLauncherPath, resetSandboxBackendCache } from "@codepilot/sandbox/backend.js";
+import {
+  detectSandboxBackend,
+  detectSandboxEnforcement,
+  jobObjectLauncherPath,
+  materializeEmbeddedJobObject,
+  resetSandboxBackendCache,
+} from "@codepilot/sandbox/backend.js";
 import { backendCapabilities } from "@codepilot/sandbox/capabilityMatrix.js";
 import { wrapCommand } from "@codepilot/sandbox/wrap.js";
 import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
@@ -83,6 +89,26 @@ describe("win32-jobobject backend", () => {
     // No home-scoped candidate is probed at all; the machine-wide path does
     // not exist on this host, so the probe comes up empty.
     expect(jobObjectLauncherPath()).toBeNull();
+  });
+
+  it("materializes an embedded helper into the user bin directory", () => {
+    const embedded = join(home, "embedded-helper.exe");
+    writeFileSync(embedded, "helper-bytes");
+    const target = materializeEmbeddedJobObject(embedded, home);
+    expect(target).toBeTruthy();
+    expect(fwd(target ?? "")).toBe(fwd(join(home, ".codepilot", "bin", "codepilot-jobobject.exe")));
+    expect(readFileSync(target!, "utf8")).toBe("helper-bytes");
+
+    // Existing installs are preserved even if the embedded copy changes.
+    writeFileSync(embedded, "updated-bytes");
+    expect(fwd(materializeEmbeddedJobObject(embedded, home) ?? "")).toBe(fwd(target!));
+    expect(readFileSync(target!, "utf8")).toBe("helper-bytes");
+  });
+
+  it("materialization is fail-soft when no embedded helper or home is present", () => {
+    expect(materializeEmbeddedJobObject(null, home)).toBeNull();
+    expect(materializeEmbeddedJobObject(join(home, "missing.exe"), home)).toBeNull();
+    expect(materializeEmbeddedJobObject(join(home, "embedded.exe"), "")).toBeNull();
   });
 
   it("detection selects win32-jobobject on win32 when no WSL bwrap answers", (ctx) => {

@@ -17,7 +17,7 @@
 
 import { execFile } from "node:child_process";
 import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, parse, resolve, sep } from "node:path";
 import { projectStatePath } from "@codepilot/platform/projectState.js";
@@ -188,8 +188,15 @@ export class WorkspaceTracker {
       return null;
     }
     // A fresh shadow repo has no stale indexes or objects to prune, so stamp
-    // it instead of paying for an immediate `git gc` child process.
-    const maintenance = fresh ? writeFile(join(gitDir, "codepilot-gc"), "").catch(() => undefined) : maintain(gitDir, top, env);
+    // it instead of paying for an immediate `git gc` child process. Stamp
+    // synchronously so the marker exists before open() resolves.
+    let maintenance: Promise<void>;
+    if (fresh) {
+      writeFileSync(join(gitDir, "codepilot-gc"), "");
+      maintenance = Promise.resolve();
+    } else {
+      maintenance = maintain(gitDir, top, env);
+    }
     return new WorkspaceTracker(resolve(cwd), top, prefix.replace(/\/$/, ""), env, sid, maintenance);
   }
 
