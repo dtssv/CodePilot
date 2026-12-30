@@ -1,14 +1,13 @@
 import type { ImageAttachment, PromptFile } from "@codepilot/core";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AgentHome, FilePreview, TaskPanel } from "../components/AgentView.js";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AgentHome } from "../components/AgentView.js";
 import { Composer, ConnectScreen, ThemeToggle, useStickyScroll, WorkspaceSessionNav } from "../components/Chrome.js";
-import { FeatureDialogHost } from "../components/FeatureDialog.js";
+import { LazyFeatureDialogHost } from "../components/LazyFeatureDialog.js";
+import { preload } from "../components/preload.js";
 import { FeatureMenu } from "../components/FeatureMenu.js";
 import { useFindShortcut } from "../components/FindBar.js";
 import { FindOverlay } from "../components/FindOverlay.js";
 import { CodeIcon, LogoMark, PlusIcon, RocketIcon, SidebarIcon, WrenchIcon, XIcon } from "../components/Icons.js";
-import { SettingsPanel } from "../components/SettingsPanel.js";
-import { PluginUiPanelStack } from "../components/PluginUiPanel.js";
 import { Transcript } from "../components/Transcript.js";
 import { TranscriptSearchContext } from "../components/transcript/contexts.js";
 import { t } from "../i18n.js";
@@ -23,7 +22,19 @@ import { ReconnectBanner } from "./ReconnectBanner.js";
 import { TaskStatusChip } from "./TaskStatusChip.js";
 import { useComposer } from "./useComposer.js";
 import { fetchWorkspaceImageData } from "../state/workspaceImage.js";
+import { fetchHistoryMediaData } from "../state/historyMedia.js";
 import { resolveWorkspacePathCached } from "../state/pathResolution.js";
+import { dispatchSettingsNav } from "../components/settings/settingsNav.js";
+import { isFeatureSection, openFeature } from "../components/featureNav.js";
+
+const loadSettingsPanel = () => import("../components/SettingsPanel.js");
+const SettingsPanel = lazy(() => loadSettingsPanel().then((m) => ({ default: m.SettingsPanel })));
+const preloadSettingsPanel = (): void => preload(loadSettingsPanel);
+const PluginUiPanelStack = lazy(() =>
+  import("../components/PluginUiPanel.js").then((m) => ({ default: m.PluginUiPanelStack })),
+);
+const FilePreview = lazy(() => import("../components/FilePreview.js").then((m) => ({ default: m.FilePreview })));
+const TaskPanel = lazy(() => import("../components/TaskPanel.js").then((m) => ({ default: m.TaskPanel })));
 
 interface AgentNavProps {
   cp: LayoutProps["cp"];
@@ -53,6 +64,12 @@ function AgentNav({
   setShowSettings,
 }: AgentNavProps): React.ReactElement {
   const { state } = cp;
+  const running = useMemo(() => {
+    const map: Record<string, boolean> = {};
+    for (const s of state.sessions) if (s.running === true) map[s.id] = true;
+    if (state.sessionId && state.status !== "idle") map[state.sessionId] = true;
+    return map;
+  }, [state.sessions, state.sessionId, state.status]);
   const openNewWorkspace = async (): Promise<void> => {
     if (!canPickWorkspace) return;
     const picked = await pickWorkspaceViaSystem(cp);
@@ -82,6 +99,7 @@ function AgentNav({
         workspaces={cp.workspaces}
         sessions={state.sessions}
         waiting={state.waiting}
+        running={running}
         activeCwd={state.cwd}
         activeSessionId={state.sessionId}
         connected={connected}
@@ -105,6 +123,8 @@ function AgentNav({
             type="button"
             className="cp-btn-ghost flex items-center gap-1 py-1 text-[12px]"
             onClick={() => setShowSettings(true)}
+            onMouseEnter={preloadSettingsPanel}
+            onFocus={preloadSettingsPanel}
             title={t("Settings")}
             disabled={!connected}
           >
@@ -143,6 +163,7 @@ interface AgentTaskPaneProps {
   draft: string;
   setDraft(v: string): void;
   fetchWorkspaceImage(path: string): Promise<{ mediaType: string; base64: string } | null>;
+  fetchHistoryMedia(mediaId: string): Promise<{ mediaType: string; base64: string } | null>;
   resolveWorkspacePath(path: string): ReturnType<typeof resolveWorkspacePathCached>;
   composer: ReturnType<typeof useComposer>;
 }
@@ -165,6 +186,7 @@ function AgentTaskPane({
   draft,
   setDraft,
   fetchWorkspaceImage,
+  fetchHistoryMedia,
   resolveWorkspacePath,
   composer,
 }: AgentTaskPaneProps): React.ReactElement {
@@ -181,7 +203,7 @@ function AgentTaskPane({
             <SidebarIcon className="h-4 w-4" />
           </button>
         )}
-        <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-[var(--color-ink)]">{taskTitle}</span>
+        <span className="min-w-0 flex-1 select-text truncate text-[15px] font-semibold text-[var(--color-ink)] [-webkit-app-region:no-drag]">{taskTitle}</span>
         <TaskStatusChip cp={cp} />
         <div className="ml-auto flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
           <button type="button" className="cp-btn-ghost py-1" onClick={() => cp.closeSession()}>
@@ -218,6 +240,7 @@ function AgentTaskPane({
               onUndoUserTurn={() => void cp.undoFileEdit()}
               onOpenPath={setPreview}
               fetchWorkspaceImage={fetchWorkspaceImage}
+              fetchHistoryMedia={fetchHistoryMedia}
               resolveWorkspacePath={resolveWorkspacePath}
               onAddToChat={(text) => {
                 const quote = text
@@ -233,15 +256,17 @@ function AgentTaskPane({
       <div className="shrink-0 pb-4 sm:pb-5">
         <div data-cp-composer className="mx-auto w-full max-w-3xl">
           {state.pluginUi && Object.keys(state.pluginUi).length > 0 && (
-            <PluginUiPanelStack
-              panels={state.pluginUi}
-              postEvent={(plugin, panelId, event) => {
-                if (!state.sessionId) return;
-                void cp.client.sessionPluginUiEvent(state.sessionId, plugin, panelId, event).catch(() => {});
-              }}
-            />
+            <Suspense fallback={null}>
+              <PluginUiPanelStack
+                panels={state.pluginUi}
+                postEvent={(plugin, panelId, event) => {
+                  if (!state.sessionId) return;
+                  void cp.client.sessionPluginUiEvent(state.sessionId, plugin, panelId, event).catch(() => {});
+                }}
+              />
+            </Suspense>
           )}
-          <ProjectTrustBanner cp={cp} />
+          <ProjectTrustBanner cp={cp} autoTrust={surface.desktop} />
           <ReconnectBanner cp={cp} />
           <div className="pl-4 sm:pl-6">
             {/* The track's anchor sits on the input, not on a queue
@@ -298,40 +323,52 @@ function AgentSidePanels({
   setDraft,
 }: AgentSidePanelsProps): React.ReactElement {
   const { state } = cp;
+  const [settingsMounted, setSettingsMounted] = useState(showSettings);
+  useEffect(() => {
+    if (showSettings) setSettingsMounted(true);
+  }, [showSettings]);
   return (
     <>
-      {inTask && !remote && <TaskPanel state={state} onOpenFile={setPreview} client={cp.client} sessionId={state.sessionId} />}
+      {inTask && !remote && (
+        <Suspense fallback={null}>
+          <TaskPanel state={state} onOpenFile={setPreview} client={cp.client} sessionId={state.sessionId} />
+        </Suspense>
+      )}
       {preview && (
-        <FilePreview
-          client={cp.client}
-          path={preview}
-          cwd={state.cwd}
-          onClose={() => setPreview(null)}
-          onOpenExternally={window.codepilotDesktop ? (p) => void openResolvedPath(cp.client, state.cwd, p) : undefined}
-        />
+        <Suspense fallback={null}>
+          <FilePreview
+            client={cp.client}
+            path={preview}
+            cwd={state.cwd}
+            onClose={() => setPreview(null)}
+            onOpenExternally={window.codepilotDesktop ? (p) => void openResolvedPath(cp.client, state.cwd, p) : undefined}
+          />
+        </Suspense>
+      )}
+      {!remote && (showSettings || settingsMounted) && (
+        <Suspense fallback={null}>
+          <SettingsPanel
+            cp={cp}
+            open={showSettings}
+            onClose={() => setShowSettings(false)}
+            themePreference={themePreference}
+            onTheme={setThemePersist}
+            themeName={themeName}
+            onThemeName={setThemeNamePersist}
+            onLocale={setLocalePersist}
+            panelPosition={panelPosition}
+            onPanelPosition={setPanelPosition}
+            layout={layout}
+            onLayout={switchLayout}
+            onComposePrompt={(text) => {
+              setDraft(text);
+              setShowSettings(false);
+            }}
+          />
+        </Suspense>
       )}
       {!remote && (
-        <SettingsPanel
-          cp={cp}
-          open={showSettings}
-          onClose={() => setShowSettings(false)}
-          themePreference={themePreference}
-          onTheme={setThemePersist}
-          themeName={themeName}
-          onThemeName={setThemeNamePersist}
-          onLocale={setLocalePersist}
-          panelPosition={panelPosition}
-          onPanelPosition={setPanelPosition}
-          layout={layout}
-          onLayout={switchLayout}
-          onComposePrompt={(text) => {
-            setDraft(text);
-            setShowSettings(false);
-          }}
-        />
-      )}
-      {!remote && (
-        <FeatureDialogHost
+        <LazyFeatureDialogHost
           cp={cp}
           themePreference={themePreference}
           onTheme={setThemePersist}
@@ -352,13 +389,13 @@ function AgentSidePanels({
 function subscribeAgentSettingsEvents(setShowSettings: (open: boolean) => void): () => void {
   const open = (ev: Event): void => {
     const section = (ev as CustomEvent<{ section?: string }>).detail?.section;
-    if (section === "connectors" || section === "custom-mcp" || section === "skills" || section === "remote" || section === "schedule") {
-      window.dispatchEvent(new CustomEvent("codepilot:open-feature", { detail: { section } }));
+    if (isFeatureSection(section)) {
+      openFeature(section);
       return;
     }
     setShowSettings(true);
     if (section) {
-      requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("codepilot:settings-nav", { detail: { section } })));
+      requestAnimationFrame(() => dispatchSettingsNav(section));
     }
   };
   window.addEventListener("codepilot:open-settings", open);
@@ -413,6 +450,10 @@ export function AgentLayout({
   const connected = state.connection === "connected";
   const inTask = !!state.sessionId;
   const fetchWorkspaceImage = useCallback((p: string) => fetchWorkspaceImageData(cp.client, p, state.cwd), [cp.client, state.cwd]);
+  const fetchHistoryMedia = useCallback(
+    (mediaId: string) => (state.sessionId ? fetchHistoryMediaData(cp.client, state.sessionId, mediaId) : Promise.resolve(null)),
+    [cp.client, state.sessionId],
+  );
   const resolveWorkspacePath = useCallback((p: string) => resolveWorkspacePathCached(cp.client, state.cwd, p), [cp.client, state.cwd]);
   // ⌘F opens the transcript find bar while a task is open; an open file preview
   // registers a later scope and takes the shortcut over.
@@ -500,6 +541,7 @@ export function AgentLayout({
             draft={draft}
             setDraft={setDraft}
             fetchWorkspaceImage={fetchWorkspaceImage}
+            fetchHistoryMedia={fetchHistoryMedia}
             resolveWorkspacePath={resolveWorkspacePath}
             composer={taskComposer}
           />

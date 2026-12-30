@@ -72,6 +72,8 @@ export async function clearWorkingContext(host: CompactHost, reason?: string): P
   const next: Event[] = summaryEvent ? [summaryEvent, boundary] : [boundary];
 
   host.setEvents(next);
+  host.clearMediaLimits?.();
+  host.compactionState.setNativeWindow(null);
   host.usageState.setLastInputTokens(0);
   host.usageState.setAnchor(null);
   for (const e of next) {

@@ -131,6 +131,9 @@ install_from_dist() {
   if [[ "$OS_FAMILY" == "win" && -f "$DIST_DIR/cli/codepilot-jobobject-win-${CPU_ARCH}.exe" ]]; then
     cp "$DIST_DIR/cli/codepilot-jobobject-win-${CPU_ARCH}.exe" "$BIN_DIR/codepilot-jobobject.exe"
   fi
+  if [[ -f "$DIST_DIR/cli/codepilot-${TARGET}-session_flock.node" ]]; then
+    cp "$DIST_DIR/cli/codepilot-${TARGET}-session_flock.node" "$BIN_DIR/session_flock.node"
+  fi
 }
 
 # A copied binary loses its embedded ad-hoc (linker-linked) signature's path
@@ -177,6 +180,9 @@ install_from_release() {
   chmod +x "$BIN_DIR/codepilot${EXE}" 2>/dev/null || true
   resign_macos
   install_jobobject_helper "${base}/codepilot-jobobject-win-${CPU_ARCH}.exe" "$tmp/codepilot-jobobject.exe"
+  if download "${base}/codepilot-${TARGET}-session_flock.node" "$tmp/session_flock.node" 2>/dev/null; then
+    cp "$tmp/session_flock.node" "$BIN_DIR/session_flock.node"
+  fi
 }
 
 verify_install() {

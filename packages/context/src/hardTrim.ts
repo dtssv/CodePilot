@@ -2,6 +2,7 @@
 
 import { assembleCompactionPrefix, carriedPins } from "./handoffContract.js";
 import { normalizePlanStepStatus, type PlanStep } from "@codepilot/contracts/blocks.js";
+import type { ReasoningReplayPolicy } from "@codepilot/contracts/chatProvider.js";
 import { type Event } from "@codepilot/contracts/events.js";
 import { extractFileLedger, type FileLedger, formatFileLedger, mergeFileLedgers } from "./fileLedger.js";
 import { findCutoff } from "./fold.js";
@@ -129,13 +130,18 @@ export function buildLocalHandoffSummary(dropped: Event[], maxChars: number = HA
  * Shrink oversized payloads until under budget. Prefer tool dumps; never
  * truncate the latest user message or plan events.
  */
-function truncateOversizedPayloads(events: Event[], budget: number, est: (s: string) => number): { events: Event[]; changed: boolean } {
+function truncateOversizedPayloads(
+  events: Event[],
+  budget: number,
+  est: (s: string) => number,
+  reasoningReplay?: ReasoningReplayPolicy,
+): { events: Event[]; changed: boolean } {
   const working = events.slice();
   let changed = false;
   let guard = 0;
   const lastUser = findLastUserMessageIndex(working);
 
-  while (estimateEventTokens(working, est) > budget && guard++ < 48) {
+  while (estimateEventTokens(working, est, reasoningReplay) > budget && guard++ < 48) {
     let bestIdx = -1;
     let bestScore = -1;
     for (let i = 0; i < working.length; i++) {
@@ -286,9 +292,11 @@ export function trimEventsToBudget(
      * the trim from fitting. Unset → legacy count-only ladder. */
     keepRecentTokens?: number | undefined;
     estimateTokens?: ((text: string) => number) | undefined;
+    reasoningReplay?: ReasoningReplayPolicy | undefined;
   } = {},
 ): { events: Event[]; trimmed: boolean; foldedCount: number } {
   const est = opts.estimateTokens ?? defaultTokenEstimator;
+  const replay = opts.reasoningReplay;
   const initialKeep = opts.keepRecentMessages ?? 8;
   if (budget <= 0) return { events: events.slice(), trimmed: false, foldedCount: 0 };
   const baseKeepTokens = opts.keepRecentTokens !== undefined && opts.keepRecentTokens > 0 ? opts.keepRecentTokens : undefined;
@@ -296,7 +304,7 @@ export function trimEventsToBudget(
   const foldedCount = 0;
   let trimmed = false;
   let working = events;
-  const over = (): boolean => estimateEventTokens(working, est) > budget;
+  const over = (): boolean => estimateEventTokens(working, est, replay) > budget;
 
   // Never shrink the keep window below 2 (≈ last user + reply): dropping the
   // active user request is the #1 cause of post-compact task derailment.
@@ -307,6 +315,7 @@ export function trimEventsToBudget(
     const cutOpts = {
       keepRecentTokens: baseKeepTokens === undefined ? undefined : Math.floor(baseKeepTokens / 2 ** step),
       estimateTokens: est,
+      reasoningReplay: replay,
     };
     let guard = 0;
     while (over() && guard++ < 32) {
@@ -363,7 +372,7 @@ export function trimEventsToBudget(
   }
 
   if (over()) {
-    const shrunk = truncateOversizedPayloads(working, budget, est);
+    const shrunk = truncateOversizedPayloads(working, budget, est, replay);
     if (shrunk.changed) {
       working = shrunk.events;
       trimmed = true;

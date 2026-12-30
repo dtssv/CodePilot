@@ -35,6 +35,8 @@ describe("bash output retention", () => {
     expect(res.content).toContain("HEAD_MARKER");
     expect(res.content).toContain("TAIL_MARKER");
     expect(res.content).toContain("chars omitted");
+    // Inline view stays tail-weighted and bounded so noisy builds do not grow context.
+    expect(res.content.length).toBeLessThan(4_200);
     expect(artifactBody).not.toContain("bytes omitted");
     expect(artifactBody).toContain("HEAD_MARKER");
     expect(artifactBody).toContain("TAIL_MARKER");

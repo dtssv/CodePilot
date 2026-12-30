@@ -184,6 +184,7 @@ function WorkspaceSessionItem({
   ws,
   active,
   waiting,
+  running,
   sessionIcon,
   menuOpen,
   archived = false,
@@ -197,6 +198,7 @@ function WorkspaceSessionItem({
   ws: string;
   active: boolean;
   waiting?: ("permission" | "question")[] | undefined;
+  running?: boolean | undefined;
   sessionIcon?: React.ReactNode;
   menuOpen: boolean;
   archived?: boolean;
@@ -221,6 +223,7 @@ function WorkspaceSessionItem({
       ws={ws}
       active={active}
       waiting={waiting}
+      running={running}
       sessionIcon={sessionIcon}
       menuOpen={menuOpen}
       onToggleMenu={onToggleMenu}
@@ -260,6 +263,7 @@ function WorkspaceArchivedSection({
   archivedOpen,
   activeSessionId,
   waiting,
+  running,
   sessionIcon,
   menuFor,
   onResumeSession,
@@ -273,6 +277,7 @@ function WorkspaceArchivedSection({
   archivedOpen: boolean;
   activeSessionId?: string | undefined;
   waiting?: WaitingMap | undefined;
+  running?: Record<string, boolean> | undefined;
   sessionIcon?: React.ReactNode;
   menuFor: string | null;
   onResumeSession(id: string, cwd: string): void;
@@ -301,6 +306,7 @@ function WorkspaceArchivedSection({
               ws={ws}
               active={s.id === activeSessionId}
               waiting={waiting?.[s.id]}
+              running={s.running === true || running?.[s.id] === true}
               sessionIcon={sessionIcon}
               menuOpen={menuFor === s.id}
               archived
@@ -411,6 +417,7 @@ function WorkspaceGroup({
   sessionIcon,
   activeSessionId,
   waiting,
+  running,
   collapsed,
   expanded,
   page,
@@ -438,6 +445,7 @@ function WorkspaceGroup({
   sessionIcon?: React.ReactNode;
   activeSessionId?: string | undefined;
   waiting?: WaitingMap | undefined;
+  running?: Record<string, boolean> | undefined;
   collapsed: boolean;
   expanded: boolean;
   page: number;
@@ -498,11 +506,17 @@ function WorkspaceGroup({
 
       {!wsCollapsed && (
         <>
-          {active && wsSessions.length === 0 && <div className="px-2 py-1.5 text-[11px] text-[var(--color-ink-faint)]">{emptyText}</div>}
+          {active && wsSessions.length === 0 && (
+            <div className="mx-1 my-1 rounded-[8px] border border-dashed border-[var(--color-edge-subtle)] bg-[var(--color-bg)] px-2.5 py-2 text-center text-[11px] text-[var(--color-ink-faint)]">
+              {emptyText}
+            </div>
+          )}
 
           <div className="space-y-0.5 pl-1">
             {wsSessions.length === 0 && archivedSessions.length === 0 && !active && (
-              <div className="px-2 py-1.5 text-[11px] text-[var(--color-ink-faint)]">{emptyText}</div>
+              <div className="mx-1 my-1 rounded-[8px] border border-dashed border-[var(--color-edge-subtle)] bg-[var(--color-bg)] px-2.5 py-2 text-center text-[11px] text-[var(--color-ink-faint)]">
+                {emptyText}
+              </div>
             )}
             {visible.map((s) => (
               <WorkspaceSessionItem
@@ -511,6 +525,7 @@ function WorkspaceGroup({
                 ws={ws}
                 active={s.id === activeSessionId}
                 waiting={waiting?.[s.id]}
+                running={s.running === true || running?.[s.id] === true}
                 sessionIcon={sessionIcon}
                 menuOpen={menuFor === s.id}
                 onResumeSession={onResumeSession}
@@ -539,6 +554,7 @@ function WorkspaceGroup({
               archivedOpen={archivedOpen}
               activeSessionId={activeSessionId}
               waiting={waiting}
+              running={running}
               sessionIcon={sessionIcon}
               menuFor={menuFor}
               onResumeSession={onResumeSession}
@@ -580,6 +596,7 @@ export function WorkspaceSessionNav({
   onArchiveSession,
   onSearchSessions,
   waiting,
+  running,
 }: {
   workspaces: string[];
   sessions: SessionSummary[];
@@ -606,6 +623,8 @@ export function WorkspaceSessionNav({
   onSearchSessions?(query: string): Promise<SessionSummary[]>;
   /** Cross-session attention set, keyed by session id. */
   waiting?: Record<string, ("permission" | "question")[]>;
+  /** Cross-session running map, keyed by session id (live list overrides). */
+  running?: Record<string, boolean>;
 }): React.ReactElement {
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -680,7 +699,11 @@ export function WorkspaceSessionNav({
         </label>
       )}
       <div className="min-h-0 flex-1 space-y-1 overflow-auto px-2 pb-2">
-        {workspaces.length === 0 && <div className="px-2 py-2 text-[12px] text-[var(--color-ink-faint)]">{t("No workspace yet")}</div>}
+        {workspaces.length === 0 && (
+          <div className="mx-1 rounded-[8px] border border-dashed border-[var(--color-edge-subtle)] bg-[var(--color-bg)] px-2.5 py-2 text-center text-[12px] text-[var(--color-ink-faint)]">
+            {t("No workspace yet")}
+          </div>
+        )}
         {hits !== undefined && <WorkspaceSearchResults hits={hits} onResumeSession={onResumeSession} />}
         {hits === undefined &&
           workspaces.map((ws) => (
@@ -696,6 +719,7 @@ export function WorkspaceSessionNav({
               sessionIcon={sessionIcon}
               activeSessionId={activeSessionId}
               waiting={waiting}
+              running={running}
               collapsed={!!collapsed[ws]}
               expanded={!!expanded[ws]}
               page={pageByWs[ws] ?? 0}

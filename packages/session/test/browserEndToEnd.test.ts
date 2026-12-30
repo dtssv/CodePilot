@@ -178,7 +178,9 @@ describe("browser end-to-end agent acceptance", () => {
         process.env.HOME = process.env.CODEPILOT_REAL_HOME;
       }
       try {
-        expect(await session.turns.prompt("log into the fixture page")).toBe("started");
+        expect(await session.turns.prompt("log into the fixture page", undefined, undefined, { displayAs: "/browser log into the fixture page" })).toBe(
+          "started",
+        );
         const deadline = Date.now() + 60_000;
         while (Date.now() < deadline) {
           await new Promise((resolve) => setTimeout(resolve, 100));

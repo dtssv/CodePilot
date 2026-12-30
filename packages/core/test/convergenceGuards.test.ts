@@ -55,7 +55,9 @@ describe("convergence and doom-loop guards", () => {
       smallModel: "m",
       async *stream(opts: StreamChatOptions): AsyncIterable<StreamEvent> {
         calls.push(opts);
-        yield { kind: "error", message: "context_length_exceeded" };
+        // A non-size failure must not trigger the bounded serialized retry;
+        // this test pins the single cache-friendly summary request.
+        yield { kind: "error", message: "boom" };
       },
     };
 

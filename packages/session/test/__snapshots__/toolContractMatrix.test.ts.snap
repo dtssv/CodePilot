@@ -29,6 +29,8 @@ exports[`tool contract matrix > concurrency posture snapshot — the audit artif
   "read:tier:session_search",
   "read:tier:skill",
   "read:tier:task",
+  "read:tier:task_batch",
+  "read:tier:task_team",
   "write:tier:apply_patch",
   "write:tier:artifact_create",
   "write:tier:artifact_delete",

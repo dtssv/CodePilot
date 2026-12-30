@@ -6,8 +6,10 @@ import type { ImageAttachment, ToolUseBlock } from "@codepilot/contracts/blocks.
 import type { ProviderMessage } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import type { AgentDeps } from "@codepilot/kernel/agentTypes.js";
+import { capabilitiesForModel } from "@codepilot/context/tokens.js";
+import { resolveReasoningReplayPolicy } from "@codepilot/providers/activeProvider.js";
 import { buildProviderMessages } from "../agentMessages.js";
-import { boundProviderProvenance } from "../providerCall.js";
+import { boundProviderProvenance, boundWireModel } from "../providerCall.js";
 import { emitSupersededInvocationAudit } from "./attemptSealing.js";
 import type { RunTranscriptState } from "./transcriptState.js";
 
@@ -47,9 +49,18 @@ export function createAttemptRegenerationPreparer(
       await base.discardScheduler();
       base.dropDiscardedPartial();
       const provenance = boundProviderProvenance(base.deps, base.deps.provider);
+      const mediaBounds = base.deps.mediaLimits?.bounds();
+      const capabilities = capabilitiesForModel(base.deps.config, boundWireModel(base.deps, base.deps.provider));
+      const mediaPolicy = {
+        ...(capabilities?.modalities ? { modalities: capabilities.modalities } : {}),
+        provider: base.deps.provider.name,
+      };
       return buildProviderMessages(base.transcript.history, base.transcript.produced, base.userText, base.userImages, {
         hardBudget: opts.hardBudget,
         model: provenance.model,
+        reasoningReplay: resolveReasoningReplayPolicy(base.deps.provider, capabilities?.reasoningReplay),
+        mediaPolicy,
+        ...(mediaBounds ? { mediaBounds } : {}),
         ...(provenance.provider ? { provider: provenance.provider } : {}),
         ...(provenance.endpoint ? { endpoint: provenance.endpoint } : {}),
         ...(opts.dropImages ? { dropImages: true } : {}),

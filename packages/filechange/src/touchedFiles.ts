@@ -24,6 +24,59 @@ export interface TouchedFile {
 /** Touched file plus the "whole content is known" flag (internal only). */
 export type Accumulator = TouchedFile & { wholeFile: boolean };
 
+/** Canonicalize a touched-file path into a stable map key + display path.
+ * Tool inputs and workspace snapshots can spell the same file differently
+ * (Windows backslashes, `./`, absolute vs relative, drive-letter case); one
+ * canonical key keeps the ledger deduplicated and displays workspace-relative
+ * posix paths. */
+export function canonicalTouchedPath(rawPath: string, cwd?: string): { key: string; path: string } {
+  const slash = (p: string): string => p.trim().replace(/\\/g, "/");
+  const collapse = (input: string): string => {
+    let p = slash(input);
+    let root = "";
+    if (/^[A-Za-z]:\//.test(p)) {
+      root = `${p[0]!.toUpperCase()}:/`;
+      p = p.slice(3);
+    } else if (p.startsWith("//")) {
+      root = "//";
+      p = p.slice(2).replace(/\/+/g, "/");
+    } else if (p.startsWith("/")) {
+      root = "/";
+      p = p.slice(1).replace(/\/+/g, "/");
+    } else {
+      p = p.replace(/\/+/g, "/");
+    }
+    const out: string[] = [];
+    for (const seg of p.split("/")) {
+      if (!seg || seg === ".") continue;
+      if (seg === "..") {
+        if (out.length > 0 && out[out.length - 1] !== "..") out.pop();
+        else if (!root) out.push("..");
+      } else out.push(seg);
+    }
+    return root + out.join("/");
+  };
+  const isAbs = (p: string): boolean => p.startsWith("/") || /^[A-Za-z]:\//.test(p) || p.startsWith("//");
+  const raw = slash(rawPath);
+  if (!raw) return { key: "", path: "" };
+  const root = cwd ? collapse(cwd) : "";
+  const win = /^[A-Za-z]:\//.test(root) || root.startsWith("//");
+  const abs = root
+    ? isAbs(raw)
+      ? collapse(raw)
+      : collapse(`${root.replace(/\/+$/, "")}/${raw}`)
+    : collapse(raw);
+  const rootNoSlash = root.replace(/\/+$/, "");
+  const under =
+    root !== "" &&
+    (win
+      ? abs.toLowerCase() === root.toLowerCase() || abs.toLowerCase().startsWith(`${rootNoSlash.toLowerCase()}/`)
+      : abs === root || abs.startsWith(`${rootNoSlash}/`));
+  const display = under ? abs.slice(rootNoSlash.length).replace(/^\/+/, "") : abs;
+  const key = win ? abs.toLowerCase() : abs;
+  return { key: key || display, path: display || "." };
+}
+
 /** `write_file` with `append: true` adds lines instead of defining the body. */
 function isAppendWrite(input: unknown): boolean {
   return typeof input === "object" && input !== null && (input as Record<string, unknown>).append === true;
@@ -56,7 +109,19 @@ export interface TouchedFileMutation {
  * is exposed (not hidden inside a one-shot helper) because the client seeds it
  * with the authoritative resume baseline and then keeps feeding live rows —
  * the merge is just continued accumulation. */
-export function accumulateTouchedFiles(byPath: Map<string, Accumulator>, mutations: Iterable<TouchedFileMutation>): void {
+export function accumulateTouchedFiles(
+  byPath: Map<string, Accumulator>,
+  mutations: Iterable<TouchedFileMutation>,
+  opts?: { cwd?: string | undefined },
+): void {
+  const cache = new Map<string, { key: string; path: string }>();
+  const canon = (raw: string): { key: string; path: string } => {
+    const hit = cache.get(raw);
+    if (hit) return hit;
+    const next = canonicalTouchedPath(raw, opts?.cwd);
+    cache.set(raw, next);
+    return next;
+  };
   for (const m of mutations) {
     const c = m.change;
     const expansion: Array<{
@@ -79,9 +144,11 @@ export function accumulateTouchedFiles(byPath: Map<string, Accumulator>, mutatio
           wholeFile,
         }));
       })();
-    for (const { path, added: fileAdded, removed: fileRemoved, wholeFile } of expansion) {
+    for (const { path: rawPath, added: fileAdded, removed: fileRemoved, wholeFile } of expansion) {
+      const { key, path } = canon(rawPath);
+      if (!key) continue;
       const netDelta = fileAdded - fileRemoved;
-      const prev = byPath.get(path);
+      const prev = byPath.get(key);
       const acc: Accumulator = prev ?? {
         path,
         kind: wholeFile ? "written" : "edited",
@@ -91,6 +158,7 @@ export function accumulateTouchedFiles(byPath: Map<string, Accumulator>, mutatio
         lastAt: 0,
         wholeFile: false,
       };
+      acc.path = path;
       acc.edits += 1;
       acc.lastAt = m.at;
       if (wholeFile) {
@@ -104,7 +172,7 @@ export function accumulateTouchedFiles(byPath: Map<string, Accumulator>, mutatio
         acc.added += fileAdded;
         acc.removed += fileRemoved;
       }
-      if (!prev) byPath.set(path, acc);
+      if (!prev) byPath.set(key, acc);
     }
   }
 }
@@ -121,11 +189,14 @@ export function applyWorkspaceFiles(
     removed: number;
   }>,
   at: number,
+  opts?: { cwd?: string | undefined },
 ): void {
   for (const file of files) {
-    if (!file.path || byPath.has(file.path)) continue;
-    byPath.set(file.path, {
-      path: file.path,
+    if (!file.path) continue;
+    const { key, path } = canonicalTouchedPath(file.path, opts?.cwd);
+    if (!key || byPath.has(key)) continue;
+    byPath.set(key, {
+      path,
       kind: file.status === "added" ? "written" : "edited",
       edits: 1,
       added: file.added,
@@ -154,18 +225,44 @@ export function touchedFilesSorted(byPath: Map<string, Accumulator>): TouchedFil
  * server ships at resume — live rows then continue accumulating on top of it.
  * Baseline entries reconstruct the accumulator state exactly (wholeFile rides
  * along on the wire for this reason). */
-export function seedTouchedFiles(baseline: readonly (TouchedFile & { wholeFile?: boolean })[]): Map<string, Accumulator> {
+export function seedTouchedFiles(
+  baseline: readonly (TouchedFile & { wholeFile?: boolean })[],
+  opts?: { cwd?: string | undefined },
+): Map<string, Accumulator> {
   const byPath = new Map<string, Accumulator>();
   for (const f of baseline) {
-    byPath.set(f.path, {
-      path: f.path,
-      kind: f.kind,
-      edits: f.edits,
-      added: f.added,
-      removed: f.removed,
-      lastAt: f.lastAt,
-      wholeFile: f.wholeFile === true || f.kind === "written",
-    });
+    const { key, path } = canonicalTouchedPath(f.path, opts?.cwd);
+    if (!key) continue;
+    const wholeFile = f.wholeFile === true || f.kind === "written";
+    const prev = byPath.get(key);
+    if (!prev) {
+      byPath.set(key, {
+        path,
+        kind: f.kind,
+        edits: f.edits,
+        added: f.added,
+        removed: f.removed,
+        lastAt: f.lastAt,
+        wholeFile,
+      });
+      continue;
+    }
+    // Older servers may have emitted two entries for the same file under
+    // different spellings; merge them into the canonical ledger.
+    if (prev.wholeFile || wholeFile) {
+      const whole = prev.wholeFile ? prev : f;
+      const edit = prev.wholeFile ? f : prev;
+      prev.added = Math.max(0, whole.added + edit.added - edit.removed);
+      prev.removed = Math.max(prev.removed, edit.removed);
+      prev.kind = "written";
+      prev.wholeFile = true;
+    } else {
+      prev.added += f.added;
+      prev.removed += f.removed;
+    }
+    prev.edits += f.edits;
+    prev.lastAt = Math.max(prev.lastAt, f.lastAt);
+    prev.path = path;
   }
   return byPath;
 }
@@ -211,14 +308,15 @@ export function erroredToolCallIds(events: readonly Event[]): Set<string> {
  * excluded — failed writes never touch the file, and the row-based client
  * applies the same filter.
  */
-export function touchedFilesFromEvents(events: readonly Event[]): TouchedFile[] {
+export function touchedFilesFromEvents(events: readonly Event[], cwd?: string): TouchedFile[] {
   const errored = erroredToolCallIds(events);
   const byPath = new Map<string, Accumulator>();
+  const opts = cwd ? { cwd } : undefined;
   let ordinal = 0;
   for (const e of events) {
     ordinal += 1;
-    accumulateTouchedFiles(byPath, mutationsFromEvent(e, ordinal, errored));
-    if (e.type === "workspace_files") applyWorkspaceFiles(byPath, e.files, ordinal);
+    accumulateTouchedFiles(byPath, mutationsFromEvent(e, ordinal, errored), opts);
+    if (e.type === "workspace_files") applyWorkspaceFiles(byPath, e.files, ordinal, opts);
   }
   return touchedFilesSorted(byPath).map((f) => ({
     ...f,

@@ -29,6 +29,7 @@ import {
   SessionEventsSinceResultSchema,
   SessionHistoryResultSchema,
   SessionListResultSchema,
+  SessionMediaResultSchema,
   SessionResumeResultSchema,
   SessionSubagentInterruptResultSchema,
   SessionSubagentListResultSchema,
@@ -256,6 +257,7 @@ export const ConfigGetWireResultSchema = z
       })
       .passthrough(),
     sandbox: SandboxStatusWireSchema,
+    permissionMode: PermissionModeSchema.optional(),
     statusLine: z.unknown().optional(),
     browser: z
       .object({
@@ -518,6 +520,7 @@ export const METHOD_RESULT_SCHEMAS = {
   "session/introspection/usage": SessionUsageSummarySchema,
   "session/resume": SessionResumeResultSchema,
   "session/history": SessionHistoryResultSchema,
+  "session/media": SessionMediaResultSchema,
   "session/eventsSince": SessionEventsSinceResultSchema,
   "session/introspection/invocationLedger": z.object({ entries: z.array(ToolInvocationLedgerEntrySchema) }).passthrough(),
   "session/subagents/list": SessionSubagentListResultSchema,

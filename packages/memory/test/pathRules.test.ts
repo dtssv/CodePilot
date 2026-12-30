@@ -64,6 +64,15 @@ describe("loadPathRules", () => {
   it("missing directory yields no rules, never throws", () => {
     expect(loadPathRules(join(tmpdir(), "cp-rules-nonexistent-xyz"))).toEqual([]);
   });
+
+  it("reloads cached rules when a rule file changes", () => {
+    const cwd = workspace();
+    const file = join(cwd, ".codepilot", "rules", "always.md");
+    writeFileSync(file, "First body.\n");
+    expect(loadPathRules(cwd).map((r) => r.body)).toEqual(["First body."]);
+    writeFileSync(file, "Second body is longer.\n");
+    expect(loadPathRules(cwd).map((r) => r.body)).toEqual(["Second body is longer."]);
+  });
 });
 
 describe("partitionPathRules", () => {

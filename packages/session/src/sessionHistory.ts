@@ -388,6 +388,8 @@ export async function editContext(
     reason: opts.reason,
   };
   await host.persistEvent(ev);
+  // A projection-time edit rewrites the prefix an opaque native window covers.
+  host.compactionState.setNativeWindow(null);
   host.notify(ev);
   return { target, kind };
 }

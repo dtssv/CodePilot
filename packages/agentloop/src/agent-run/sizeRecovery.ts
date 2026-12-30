@@ -9,15 +9,25 @@ import { decideFailedAttempt, type FailedAttemptDecision } from "./stepDecision.
 // Pure size-recovery policy for provider rejections caused by request size.
 
 import { shrinkStepsFor, type ShrinkCause } from "../agentResume.js";
+import type { MediaMeasure } from "../mediaLimit.js";
 import type { ProviderFailureKind } from "@codepilot/providers/transientError.js";
 
+/** Bounded media-trim retries before falling back to broader shrinking. */
+const MAX_MEDIA_RECOVERIES = 2;
+
 /** Size recovery action for one failed attempt. */
-type AttemptSizeRecovery = { kind: "none" } | { kind: "payload-shrink"; step: number } | { kind: "overflow-shrink"; step: number; compact: boolean };
+type AttemptSizeRecovery =
+  | { kind: "none" }
+  | { kind: "media-shrink" }
+  | { kind: "payload-shrink"; step: number }
+  | { kind: "overflow-shrink"; step: number; compact: boolean };
 
 interface AttemptSizeRecoveryInput {
   failureKind: ProviderFailureKind;
   payloadAttempt: number;
   overflowAttempt: number;
+  /** Media-trim attempts already spent this step. */
+  mediaAttempt?: number | undefined;
   /** Whether overflow recovery may use one emergency compaction. */
   emergencyCompactionEnabled: boolean;
   /** Whether the host supplied compactNow. */
@@ -37,6 +47,9 @@ function shrinkAction(cause: ShrinkCause, attempt: number): number | null {
  * keeps rejecting the request cannot loop forever.
  */
 export function decideAttemptSizeRecovery(input: AttemptSizeRecoveryInput): AttemptSizeRecovery {
+  if (input.failureKind === "media_limit") {
+    return (input.mediaAttempt ?? 0) < MAX_MEDIA_RECOVERIES ? { kind: "media-shrink" } : { kind: "none" };
+  }
   if (input.failureKind === "payload_too_large") {
     const step = shrinkAction("payload", input.payloadAttempt);
     return step === null ? { kind: "none" } : { kind: "payload-shrink", step };
@@ -61,6 +74,7 @@ export interface SizeRecoveryState {
   reasoningStripped: boolean;
   payloadAttempt: number;
   overflowAttempt: number;
+  mediaAttempt: number;
   overflowCompacted: boolean;
 }
 
@@ -89,6 +103,8 @@ export async function executeSizeRecovery(args: {
   turnRetries: number;
   emergencyCompactionEnabled: boolean;
   compactNow: AgentDeps["compactNow"];
+  mediaLimits: AgentDeps["mediaLimits"];
+  sentMedia?: MediaMeasure | undefined;
   transcript: import("./transcriptState.js").RunTranscriptState;
   decision?: FailedAttemptDecision | undefined;
 }): Promise<ProviderMessage[] | undefined> {
@@ -108,6 +124,7 @@ export async function executeSizeRecovery(args: {
       shrinkCount: 0,
       payloadAttempt: state.payloadAttempt,
       overflowAttempt: state.overflowAttempt,
+      mediaAttempt: state.mediaAttempt,
       reasoningStripped: state.reasoningStripped,
       emergencyCompactionEnabled: args.emergencyCompactionEnabled,
       compactNowAvailable: args.compactNow !== undefined,
@@ -129,6 +146,43 @@ export async function executeSizeRecovery(args: {
   }
 
   const sizeRecovery = decision.kind === "size" ? decision.recovery : { kind: "none" as const };
+  if (
+    sizeRecovery.kind === "media-shrink" ||
+    (sizeRecovery.kind === "payload-shrink" &&
+      args.mediaLimits !== undefined &&
+      (args.sentMedia?.bytes ?? 0) > 0 &&
+      state.mediaAttempt < MAX_MEDIA_RECOVERIES)
+  ) {
+    const mediaLimits = args.mediaLimits;
+    const sentMedia = args.sentMedia;
+    if (mediaLimits && sentMedia && state.mediaAttempt < MAX_MEDIA_RECOVERIES) {
+      const recorded =
+        failureKind === "media_limit"
+          ? mediaLimits.recordCountFailure(sawError, sentMedia.counts)
+          : failureKind === "payload_too_large"
+            ? mediaLimits.recordPayloadFailure(sentMedia.bytes)
+            : false;
+      if (recorded) {
+        state.mediaAttempt += 1;
+        const retried = await tryRegenerationRetry({
+          prepareRegeneration,
+          regenOpts: { hardBudget: sendHardBudget },
+          emitAux,
+          emitAttempt,
+          failureKind,
+          reason:
+            failureKind === "media_limit"
+              ? "provider rejected media count — trimming older media and retrying"
+              : "request payload too large — trimming older media and retrying",
+          attempt,
+          turnRetries,
+          shrinkStep: "media",
+        });
+        if (retried) return retried;
+      }
+    }
+    if (sizeRecovery.kind === "media-shrink") return undefined;
+  }
   if (sizeRecovery.kind === "payload-shrink") {
     const step = sizeRecovery.step;
     state.payloadAttempt += 1;

@@ -63,17 +63,14 @@ export async function discoverCustomAgents(cwd: string, opts: DiscoverOptions = 
   // plugin agents < user agents < project agents. Each dir is loaded
   // fail-soft inside loadAgentsFromDir (unreadable dir → []), so one bad
   // plugin dir can never abort discovery of the rest.
-  for (const dir of opts.extraDirs ?? []) {
-    const found = await loadAgentsFromDir(dir, "plugin");
-    for (const a of found) out.set(a.name, a);
-  }
   const projectTrusted = opts.trusted ?? projectTrust(cwd).trusted;
-  for (const [source, dir] of [
-    ["user", userDir],
-    ["project", projectDir],
-  ] as const) {
-    if (source === "project" && !projectTrusted) continue;
-    const found = await loadAgentsFromDir(dir, source);
+  const sources: Array<{ dir: string; source: "project" | "user" | "plugin" }> = [
+    ...(opts.extraDirs ?? []).map((dir) => ({ dir, source: "plugin" as const })),
+    { dir: userDir, source: "user" },
+    ...(projectTrusted ? [{ dir: projectDir, source: "project" as const }] : []),
+  ];
+  const loaded = await Promise.all(sources.map(({ dir, source }) => loadAgentsFromDir(dir, source)));
+  for (const found of loaded) {
     for (const a of found) out.set(a.name, a);
   }
   return out;
@@ -86,21 +83,22 @@ async function loadAgentsFromDir(dir: string, source: "project" | "user" | "plug
   } catch {
     return [];
   }
-  const out: CustomAgent[] = [];
-  for (const name of entries) {
-    if (!name.endsWith(".md")) continue;
-    const path = join(dir, name);
-    try {
-      const st = await stat(path);
-      if (!st.isFile()) continue;
-      const text = await readFile(path, "utf-8");
-      const agent = parseAgentFile(text, path, source);
-      if (agent) out.push(agent);
-    } catch {
-      /* skip unreadable file */
-    }
-  }
-  return out;
+  const mdFiles = entries.filter((name) => name.endsWith(".md"));
+  const parsed = await Promise.all(
+    mdFiles.map(async (name) => {
+      const path = join(dir, name);
+      try {
+        const st = await stat(path);
+        if (!st.isFile()) return null;
+        const text = await readFile(path, "utf-8");
+        return parseAgentFile(text, path, source);
+      } catch {
+        /* skip unreadable file */
+        return null;
+      }
+    }),
+  );
+  return parsed.filter((agent): agent is CustomAgent => agent !== null);
 }
 
 /**

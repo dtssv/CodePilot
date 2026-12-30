@@ -180,6 +180,35 @@ describe("browser host executor", () => {
     expect(bytes.length).toBe(5);
   });
 
+  test("real webview capture delegates to the main-process bridge instead of calling toPNG in the sandbox", async () => {
+    const events: unknown[] = [];
+    const seen: number[] = [];
+    const view = {
+      ...fakeWebviewWithEvents(new Map()),
+      getWebContentsId: () => 42,
+      capturePage: async () => {
+        throw new Error("renderer-side NativeImage.toPNG() must not be called");
+      },
+    };
+    const host = createBrowserHost({
+      pushEvent: (event) => {
+        events.push(event);
+      },
+      webviewFactory: () => view,
+      captureBridge: {
+        capturePage: async (id) => {
+          seen.push(id);
+          return { pngBase64: Buffer.from([0x89, 0x50, 7]).toString("base64"), width: 800, height: 600 };
+        },
+      },
+    });
+    await host.execute({ kind: "openTab", tabId: "tab_real", url: "http://fixture/" });
+    const result = (await host.execute({ kind: "capture", tabId: "tab_real" })) as { pngBase64: string; width: number };
+    expect(seen).toEqual([42]);
+    expect(result.width).toBe(800);
+    expect(Buffer.from(result.pngBase64, "base64")).toEqual(Buffer.from([0x89, 0x50, 7]));
+  });
+
   test("webview navigation events are pushed upstream as generation signals", async () => {
     const { host, events, webviews } = makeHost();
     await host.execute({

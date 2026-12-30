@@ -2,6 +2,7 @@
 
 import type { Event } from "@codepilot/core";
 import { describe, expect, it } from "vitest";
+import { getLocale, setLocale } from "../src/i18n.js";
 import { type Action, type AppState, addUsage, initialState, reducer } from "../src/state/reducer.js";
 import type { Row } from "../src/state/rows.js";
 
@@ -368,7 +369,9 @@ describe("side channels", () => {
     });
     expect(rows[0]?.text).toContain("result body");
     expect(messages(state)).toHaveLength(0);
-    expect(state.notice).toBe("Background sub-agent updated");
+    // Control-plane system notices live in the transcript; they are not
+    // transient toasts over the composer.
+    expect(state.notice).toBeUndefined();
   });
 
   it("tracks plan, usage, compaction and mode rows", () => {
@@ -637,6 +640,41 @@ describe("connection and sessions", () => {
     });
     expect(replayed.rows.some((r) => r.kind === "system_notice")).toBe(true);
     expect(replayed.notice).toBeUndefined();
+  });
+
+  it("mutes noisy control-plane toasts and localizes live projection notices", () => {
+    const background = drive([
+      {
+        type: "system_notice",
+        id: "n1",
+        kind: "background_job_completion",
+        text: "job done",
+      },
+    ]);
+    expect(background.notice).toBeUndefined();
+
+    const editProgress = drive([
+      {
+        type: "edit_delta",
+        path: "src/a.ts",
+        index: 0,
+        total: 2,
+        strategy: "exact",
+        occurrences: 1,
+      } as Event,
+    ]);
+    expect(editProgress.notice).toBeUndefined();
+
+    const prev = getLocale();
+    try {
+      setLocale("zh");
+      const mode = drive([{ type: "mode", mode: "plan" }]);
+      expect(mode.notice).toBe("模式 → plan");
+      const goal = drive([{ type: "goal_progress", round: 2, maxRounds: 4, status: "completed", reason: "done" }]);
+      expect(goal.notice).toBe("目标 · 第 2/4 轮 · 已完成 — done");
+    } finally {
+      setLocale(prev);
+    }
   });
 
   it("batched replay yields the same rows as driving events one-by-one (O(N) fold stays equivalent)", () => {
@@ -1157,6 +1195,23 @@ describe("follow-up queue events", () => {
     expect(messages(s).map((m) => m.msg.text)).toEqual(["earlier", "reply earlier", "later", "reply later"]);
     // Prefix usage must merge into the resume-tail totals (not stay on the tail alone).
     expect(s.usage).toEqual({ input: 300, output: 30, cacheRead: 130 });
+  });
+
+  it("history-prepend is ignored when it belongs to a session the user already left", () => {
+    const s = reducer(initialState("/w"), {
+      type: "session-opened",
+      sessionId: "s2",
+      agentMode: "agent",
+      history: [{ type: "message", id: "u2", role: "user", content: [{ type: "text", text: "new" }] }],
+    });
+    const stale = reducer(s, {
+      type: "history-prepend",
+      sessionId: "s1",
+      events: [{ type: "message", id: "old", role: "user", content: [{ type: "text", text: "old page" }] }],
+      historyTruncated: false,
+    });
+    expect(stale).toBe(s);
+    expect(stale.rows).toHaveLength(1);
   });
 
   it("history-prepend restores a plan that lived only on the older page", () => {

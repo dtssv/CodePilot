@@ -473,6 +473,6 @@ describe("task fan-out schema", () => {
   it("exposes a JSON schema that tools/list consumers can read", () => {
     expect(taskTool.name).toBe("task");
     expect(taskTool.description).toContain("only its final conclusion returns");
-    expect(taskTool.description).toMatch(/`tasks` \(parallel/);
+    expect(taskTool.description).toMatch(/`tasks` for parallel/);
   });
 });

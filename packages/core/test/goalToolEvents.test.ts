@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { projectStateRoot } from "@codepilot/platform/projectState.js";
+import { rmTree } from "./helpers/rmTree.js";
 
 import { Session } from "@codepilot/session/session.js";
 import { SESSIONS_DIR, sessionPath } from "@codepilot/session/sessionUtils.js";
@@ -66,8 +67,8 @@ describe("tool-emitted goal events carry persistent goalId", () => {
       }
     }
     if (dir) {
-      rmSync(projectStateRoot(dir), { recursive: true, force: true });
-      rmSync(dir, { recursive: true, force: true });
+      rmTree(projectStateRoot(dir));
+      rmTree(dir);
     }
     void SESSIONS_DIR;
   });

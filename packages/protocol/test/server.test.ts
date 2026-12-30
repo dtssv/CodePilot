@@ -1178,7 +1178,7 @@ describe("server / protocol handlers", () => {
     await expect(client.request("config/setSandbox", { mode: "bogus" })).rejects.toThrow(/invalid params for config\/setSandbox.*workspace-write/);
   });
 
-  it("config/get reports the sandbox mode", async () => {
+  it("config/get reports the sandbox mode and permission mode", async () => {
     registerServer(server, { defaultCwd: "/tmp" });
     await client.request("initialize", {
       protocolVersion: PROTOCOL_VERSION,
@@ -1186,8 +1186,46 @@ describe("server / protocol handlers", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
-    const snap = await client.request<{}, { sandbox: { mode: string } }>("config/get", {});
+    const snap = await client.request<{}, { sandbox: { mode: string }; permissionMode: string }>("config/get", {});
     expect(snap.sandbox.mode).toBe("workspace-write");
+    expect(snap.permissionMode).toBe("auto");
+  });
+
+  it("session/new preserves the config permission mode when initialize omits one", async () => {
+    vi.mocked(loadConfig).mockResolvedValueOnce({
+      provider: "openai",
+      model: "deepseek-chat",
+      permissionMode: "auto",
+      providers: {},
+    } as never);
+    registerServer(server, { defaultCwd: "/tmp" });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: "/tmp",
+      clientInfo: { name: "t", version: "0" },
+    });
+    await client.request("session/new", {});
+    const opts = vi.mocked(createSession).mock.calls.at(-1)?.[0] as { config?: { permissionMode?: string } } | undefined;
+    expect(opts?.config?.permissionMode).toBe("auto");
+  });
+
+  it("initialize permissionMode still overrides the config mode", async () => {
+    vi.mocked(loadConfig).mockResolvedValueOnce({
+      provider: "openai",
+      model: "deepseek-chat",
+      permissionMode: "auto",
+      providers: {},
+    } as never);
+    registerServer(server, { defaultCwd: "/tmp" });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: "/tmp",
+      permissionMode: "ask",
+      clientInfo: { name: "t", version: "0" },
+    });
+    await client.request("session/new", {});
+    const opts = vi.mocked(createSession).mock.calls.at(-1)?.[0] as { config?: { permissionMode?: string } } | undefined;
+    expect(opts?.config?.permissionMode).toBe("ask");
   });
 
   it("config/get lists the search-engine catalog", async () => {
@@ -1515,6 +1553,31 @@ describe("server / protocol handlers", () => {
     expect((toolResult as any)?.event?.isError).toBe(true);
     const msg = events.find((e: any) => e?.event?.type === "message" && e.event.role === "assistant");
     expect((msg as any)?.event?.content?.[0]?.text).toContain("feedback=edit b.txt instead");
+  });
+
+  it("a second permission/respond for an already-approved prompt is an idempotent no-op", async () => {
+    registerServer(server, {
+      defaultCwd: "/work",
+      defaultPermissionMode: "ask",
+    });
+    let requestId = "";
+    client.onRequest<{ requestId: string }, Record<string, never>>("permission/request", async (p) => {
+      requestId = p.requestId;
+      void client.request("permission/respond", { requestId: p.requestId, decision: "allow" });
+      return {};
+    });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: "/work",
+      permissionMode: "ask",
+      clientInfo: { name: "t", version: "0" },
+    });
+    const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
+    await client.request("prompt/send", { sessionId, text: "hi" });
+    await settled();
+    expect(requestId).not.toBe("");
+    // A late approval from a notification/another window must not error.
+    await expect(client.request("permission/respond", { requestId, decision: "deny" })).resolves.toEqual({});
   });
 
   it("permission/respond without a pending request returns -32602", async () => {

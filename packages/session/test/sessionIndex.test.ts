@@ -16,6 +16,7 @@ function writeSession(
     mode?: string;
     messages?: boolean;
     status?: string;
+    displayAs?: string;
   } = {},
 ): void {
   const lines: string[] = [];
@@ -27,6 +28,7 @@ function writeSession(
         id: "u1",
         role: "user",
         content: [{ type: "text", text: opts.user ?? "hi" }],
+        ...(opts.displayAs ? { displayAs: opts.displayAs } : {}),
       }),
     );
     lines.push(
@@ -77,6 +79,15 @@ describe("sessionIndex (SQLite metadata index)", () => {
     expect(s1.model).toBe("m-a");
     expect(s1.mode).toBe("agent");
     expect(s1.messageCount).toBe(2);
+  });
+
+  it("derives the cold title from displayAs for slash-expanded prompts", () => {
+    const i = open();
+    writeSession(dir!, "browser", {
+      user: "The user explicitly invoked browser control. Complete the task below by driving the controlled browser.",
+      displayAs: "/browser 帮我完成bilibili lv6任务",
+    });
+    expect(i.list().find((s) => s.id === "browser")!.title).toBe("帮我完成bilibili lv6任务");
   });
 
   it("excludes drafts (no messages yet)", () => {
@@ -340,13 +351,20 @@ describe("sessionIndex (SQLite metadata index)", () => {
       // Reach into the DB and set a stale user_version so the next open sees a
       // schema mismatch and must rebuild.
       // better-sqlite3 belongs to session-store. Resolving from this test file
-      // misses it under pnpm's isolated node_modules.
+      // misses it under pnpm's isolated node_modules. Use whichever driver is
+      // actually usable on this Node ABI (node:sqlite is the Node fallback).
       const req = createRequire(new URL("../../session-store/package.json", import.meta.url));
-      const DatabaseCtor = req("better-sqlite3") as typeof import("better-sqlite3");
-      const raw = new DatabaseCtor(join(d, "index.db"));
-      raw.pragma("user_version = 0");
-      // Also inject a bogus row that a rebuild must discard (it's not on disk).
-      raw.close();
+      try {
+        const DatabaseCtor = req("better-sqlite3") as typeof import("better-sqlite3");
+        const raw = new DatabaseCtor(join(d, "index.db"));
+        raw.pragma("user_version = 0");
+        raw.close();
+      } catch {
+        const { DatabaseSync } = req("node:sqlite") as { DatabaseSync: new (path: string) => { exec(sql: string): void; close(): void } };
+        const raw = new DatabaseSync(join(d, "index.db"));
+        raw.exec("PRAGMA user_version = 0");
+        raw.close();
+      }
 
       // Reopen: the mismatch drops+recreates the table, then reconcile repopulates
       // from the JSONL on disk. The session must still be listed, exactly once.

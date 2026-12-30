@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { bindScriptContent, hashCommand } from "@codepilot/hooks/hooks.js";
 import { projectStatePath, projectStateRoot } from "@codepilot/platform/projectState.js";
+import { rmTree } from "./helpers/rmTree.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { Session } from "@codepilot/session/session.js";
 import { sessionPath } from "@codepilot/session/sessionUtils.js";
@@ -32,8 +33,8 @@ describe("hook rewrite audit", () => {
     await session?.lifecycle.dispose().catch(() => undefined);
     session = undefined;
     if (dir) {
-      rmSync(projectStateRoot(dir), { recursive: true, force: true });
-      rmSync(dir, { recursive: true, force: true });
+      rmTree(projectStateRoot(dir));
+      rmTree(dir);
       dir = "";
     }
   });

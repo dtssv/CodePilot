@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { enforceToolResultBudget, MAX_TOOL_RESULT_CHARS_PER_MESSAGE, resolveToolResultBudgetPolicy } from "../src/agentToolBudget.js";
+import {
+  DEFAULT_TOOL_RESULT_TOKEN_BUDGET_PER_MESSAGE,
+  enforceToolResultBudget,
+  MAX_TOOL_RESULT_CHARS_PER_MESSAGE,
+  resolveToolResultBudgetPolicy,
+} from "../src/agentToolBudget.js";
 
 describe("enforceToolResultBudget", () => {
   it("leaves small results alone", async () => {
@@ -101,7 +106,37 @@ describe("enforceToolResultBudget", () => {
     });
   });
 
+  it("caps a single oversized result by maxResult before the aggregate budget", async () => {
+    const arts = new Map<string, string>();
+    const estimate = (text: string) => Math.ceil(text.length / 10);
+    const out = await enforceToolResultBudget(
+      [{ content: "x".repeat(20_000), name: "read_file" }],
+      async (text, hint) => {
+        const ref = `art_${arts.size}_${hint}`;
+        arts.set(ref, text);
+        return ref;
+      },
+      { unit: "tokens", budget: 10_000, maxResult: 1_000, omission: "middle", estimate },
+    );
+    expect(estimate(out[0]!.content)).toBeLessThanOrEqual(1_000);
+    expect(out[0]!.artifactRef).toBeTruthy();
+    expect(out[0]!.content).toContain("single tool-result limit");
+    expect(out[0]!.content).toContain("read_artifact");
+  });
+
+  it("resolves model maxResult with a conservative default", () => {
+    expect(
+      resolveToolResultBudgetPolicy({
+        contextWindow: 100_000,
+        modalities: ["text"],
+        truncationPolicy: { toolResults: { unit: "tokens", budget: 24_000, maxResult: 4_000 } },
+      }).maxResult,
+    ).toBe(4_000);
+    expect(resolveToolResultBudgetPolicy(undefined).maxResult).toBe(10_000);
+  });
+
   it("default budget matches the exported constant", () => {
     expect(MAX_TOOL_RESULT_CHARS_PER_MESSAGE).toBe(200_000);
+    expect(DEFAULT_TOOL_RESULT_TOKEN_BUDGET_PER_MESSAGE).toBe(24_000);
   });
 });

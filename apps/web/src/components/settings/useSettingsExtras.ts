@@ -697,7 +697,7 @@ export function useSettingsExtras({ cp, section, onComposePrompt }: UseSettingsE
   const imageGen = useImageGenSettings({ cp, shared });
   const webSearch = useWebSearchSettings({ cp, shared });
   const sandboxLan = useSandboxLanSettings({ cp, shared });
-  const [permissionMode, setPermissionModeState] = useState<PermissionMode>(() => loadPermissionMode());
+  const [permissionMode, setPermissionModeState] = useState<PermissionMode>(() => loadPermissionMode() ?? "auto");
 
   const { loadConnectors } = connectors;
   const { loadSkills } = skillsCatalog;
@@ -781,10 +781,25 @@ export function useSettingsExtras({ cp, section, onComposePrompt }: UseSettingsE
           }
           setSandboxMode(cfg.sandbox?.mode ?? "workspace-write");
           setSandboxStatus(cfg.sandbox ?? null);
+          if (loadPermissionMode() === undefined && cfg.permissionMode) {
+            setPermissionModeState(cfg.permissionMode);
+          }
         })
         .catch(() => {});
     }
-  }, [section, state.connection, reload, loadSkills, loadConnectors, client.getConfig, setImgGen, setSandboxStatus, setSandboxMode, setSearch]);
+  }, [
+    section,
+    state.connection,
+    reload,
+    loadSkills,
+    loadConnectors,
+    client.getConfig,
+    setImgGen,
+    setSandboxStatus,
+    setSandboxMode,
+    setSearch,
+    setPermissionModeState,
+  ]);
 
   // Notices are section-local; clear when switching tabs so QR tips don't leak.
   useEffect(() => {

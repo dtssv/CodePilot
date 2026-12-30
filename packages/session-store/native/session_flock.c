@@ -29,6 +29,68 @@
 #define WIN_LOCK_LENGTH 1u
 #endif
 
+#ifdef _WIN32
+/* Resolve the Node-API entry points from whichever host executable loaded the
+ * addon (node.exe, Electron, or a packaged daemon). Linking node.lib directly
+ * creates a static import of node.exe, which crashes Electron even though the
+ * N-API itself is ABI-stable across both hosts. */
+typedef napi_status(NAPI_CDECL* PfnGetValueStringUtf8)(napi_env, napi_value, char*, size_t, size_t*);
+typedef napi_status(NAPI_CDECL* PfnThrowError)(napi_env, const char*, const char*);
+typedef napi_status(NAPI_CDECL* PfnThrowTypeError)(napi_env, const char*, const char*);
+typedef napi_status(NAPI_CDECL* PfnGetCbInfo)(napi_env, napi_callback_info, size_t*, napi_value*, napi_value*, void**);
+typedef napi_status(NAPI_CDECL* PfnGetNull)(napi_env, napi_value*);
+typedef napi_status(NAPI_CDECL* PfnCreateExternal)(napi_env, void*, napi_finalize, void*, napi_value*);
+typedef napi_status(NAPI_CDECL* PfnGetValueExternal)(napi_env, napi_value, void**);
+typedef napi_status(NAPI_CDECL* PfnGetUndefined)(napi_env, napi_value*);
+typedef napi_status(NAPI_CDECL* PfnCreateFunction)(napi_env, const char*, size_t, napi_callback, void*, napi_value*);
+typedef napi_status(NAPI_CDECL* PfnSetNamedProperty)(napi_env, napi_value, const char*, napi_value);
+
+typedef struct {
+  PfnGetValueStringUtf8 get_value_string_utf8;
+  PfnThrowError throw_error;
+  PfnThrowTypeError throw_type_error;
+  PfnGetCbInfo get_cb_info;
+  PfnGetNull get_null;
+  PfnCreateExternal create_external;
+  PfnGetValueExternal get_value_external;
+  PfnGetUndefined get_undefined;
+  PfnCreateFunction create_function;
+  PfnSetNamedProperty set_named_property;
+} NapiApi;
+
+static NapiApi g_napi;
+
+static int load_napi_api(void) {
+  HMODULE host = GetModuleHandleA(NULL);
+  if (!host) return 0;
+  g_napi.get_value_string_utf8 = (PfnGetValueStringUtf8)GetProcAddress(host, "napi_get_value_string_utf8");
+  g_napi.throw_error = (PfnThrowError)GetProcAddress(host, "napi_throw_error");
+  g_napi.throw_type_error = (PfnThrowTypeError)GetProcAddress(host, "napi_throw_type_error");
+  g_napi.get_cb_info = (PfnGetCbInfo)GetProcAddress(host, "napi_get_cb_info");
+  g_napi.get_null = (PfnGetNull)GetProcAddress(host, "napi_get_null");
+  g_napi.create_external = (PfnCreateExternal)GetProcAddress(host, "napi_create_external");
+  g_napi.get_value_external = (PfnGetValueExternal)GetProcAddress(host, "napi_get_value_external");
+  g_napi.get_undefined = (PfnGetUndefined)GetProcAddress(host, "napi_get_undefined");
+  g_napi.create_function = (PfnCreateFunction)GetProcAddress(host, "napi_create_function");
+  g_napi.set_named_property = (PfnSetNamedProperty)GetProcAddress(host, "napi_set_named_property");
+  return g_napi.get_value_string_utf8 && g_napi.throw_error && g_napi.throw_type_error &&
+         g_napi.get_cb_info && g_napi.get_null && g_napi.create_external &&
+         g_napi.get_value_external && g_napi.get_undefined && g_napi.create_function &&
+         g_napi.set_named_property;
+}
+
+#define napi_get_value_string_utf8 g_napi.get_value_string_utf8
+#define napi_throw_error g_napi.throw_error
+#define napi_throw_type_error g_napi.throw_type_error
+#define napi_get_cb_info g_napi.get_cb_info
+#define napi_get_null g_napi.get_null
+#define napi_create_external g_napi.create_external
+#define napi_get_value_external g_napi.get_value_external
+#define napi_get_undefined g_napi.get_undefined
+#define napi_create_function g_napi.create_function
+#define napi_set_named_property g_napi.set_named_property
+#endif
+
 typedef struct {
 #ifdef _WIN32
   HANDLE handle;
@@ -214,6 +276,9 @@ static napi_value Unlock(napi_env env, napi_callback_info info) {
 }
 
 static napi_value Init(napi_env env, napi_value exports) {
+#ifdef _WIN32
+  if (!load_napi_api()) return NULL;
+#endif
   napi_value try_lock;
   napi_value unlock;
   napi_create_function(env, "tryLock", NAPI_AUTO_LENGTH, TryLock, NULL, &try_lock);

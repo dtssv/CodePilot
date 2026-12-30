@@ -35,12 +35,14 @@ export const ModelCapabilitiesSchema = z
     modalities: z.array(ModelModalitySchema).min(1),
     maxOutputTokens: z.number().int().positive().optional(),
     reasoningEffortChoices: z.array(z.enum(REASONING_EFFORT_CHOICES)).optional(),
+    reasoningReplay: z.enum(["full", "signed", "encrypted", "current-turn"]).optional(),
     truncationPolicy: z
       .object({
         toolResults: z
           .object({
             unit: z.enum(["chars", "tokens"]),
             budget: z.number().int().positive(),
+            maxResult: z.number().int().positive().optional(),
             omission: z.enum(["middle", "tail"]).optional(),
           })
           .strict()

@@ -9,7 +9,7 @@ import { StaticSkillStore } from "@codepilot/tools/skill.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import { ensureProjectState, projectStatePath } from "@codepilot/platform/projectState.js";
 import { readGitBranch } from "@codepilot/session-store/eventMeta.js";
-import { registerSessionBuiltins } from "./sessionBuiltins.js";
+import { activateBrowserTools, browserControlInvokedInEvents, registerSessionBuiltins } from "./sessionBuiltins.js";
 import { ensureSessionFormatHeader, sessionPersistEvent as sessionPersistEventImpl } from "@codepilot/session-store/append.js";
 import { startMcp as startMcpImpl, formatInboundNotification } from "./mcp/sessionBind.js";
 export {
@@ -120,10 +120,9 @@ async function sessionInitAfterLease(host: LifecycleHost): Promise<void> {
   const mark = lcTimer();
   await ensureProjectState(host.cwd, { sessionId: host.id });
   mark("project-state");
-  await host.artifacts.init();
-  mark("artifacts");
-  await startSessionNetProxy(host);
-  mark("netproxy");
+  // Both create independent session-scoped storage/network state.
+  await Promise.all([host.artifacts.init(), startSessionNetProxy(host)]);
+  mark("artifacts+netproxy");
   sessionRegisterBuiltins(host);
   // A fresh fork must persist its parent reference before the first load:
   // fork-prefix composition is discovered from the format header on disk,
@@ -133,6 +132,7 @@ async function sessionInitAfterLease(host: LifecycleHost): Promise<void> {
     await ensureSessionFormatHeader(host);
   }
   await host.loadFromDisk();
+  if (browserControlInvokedInEvents(host.events)) activateBrowserTools(host);
   mark("load-from-disk");
   await restoreInboxState(host);
   sessionEnsureAuditLogger(host);
@@ -179,27 +179,27 @@ async function sessionInitAfterLease(host: LifecycleHost): Promise<void> {
       }),
   );
   const assemble = async (): Promise<void> => {
-    await host.hooks.loadTrustedHashes();
-    mark("hooks");
-    host.setCustomAgents(
-      await discoverCustomAgents(host.cwd, {
+    const skillsCfg = host.config.skills;
+    const configuredDirs = (skillsCfg?.dirs ?? []).filter((d): d is string => typeof d === "string" && d.trim().length > 0);
+    // These three filesystem/config scans are independent; overlap their I/O
+    // instead of paying the sum of their latencies on session startup.
+    const skillsPromise =
+      skillsCfg?.enabled === false
+        ? Promise.resolve([] as Awaited<ReturnType<typeof discoverSkills>>)
+        : discoverSkills(host.cwd, {
+            extraDirs: [...host.pluginSkillDirs, ...configuredDirs],
+            ...(skillsCfg?.disabled ? { disabledNames: skillsCfg.disabled } : {}),
+          }).catch(() => []);
+    const [agents, skills] = await Promise.all([
+      discoverCustomAgents(host.cwd, {
         extraDirs: [...host.pluginAgentDirs],
       }).catch(() => new Map<string, CustomAgent>()),
-    );
-    mark("agents");
-    const skillsCfg = host.config.skills;
-    if (skillsCfg?.enabled === false) {
-      host.setDiscoveredSkills([]);
-    } else {
-      const configuredDirs = (skillsCfg?.dirs ?? []).filter((d): d is string => typeof d === "string" && d.trim().length > 0);
-      host.setDiscoveredSkills(
-        await discoverSkills(host.cwd, {
-          extraDirs: [...host.pluginSkillDirs, ...configuredDirs],
-          ...(skillsCfg?.disabled ? { disabledNames: skillsCfg.disabled } : {}),
-        }).catch(() => []),
-      );
-    }
-    mark("skills");
+      skillsPromise,
+      host.hooks.loadTrustedHashes().then(() => undefined),
+    ]);
+    host.setCustomAgents(agents);
+    host.setDiscoveredSkills(skills);
+    mark("assemble-scans");
     host.skillToolHandle?.setStore(new StaticSkillStore([...host.discoveredSkills]));
     await host.rebuildSystemPrompt();
     mark("system-prompt");

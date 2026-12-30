@@ -1,5 +1,6 @@
 export * from "./bashHardFloor.js";
 export * from "./bashRules.js";
+export * from "./codeModeRisk.js";
 export * from "./commandSafety.js";
 export * from "./enrichForDisplay.js";
 export * from "./escalationScope.js";

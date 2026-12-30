@@ -33,11 +33,32 @@ describe("compactionGeometry per-model trigger scope", () => {
     expect(geometry.softTrigger).toBeGreaterThan(0);
   });
 
+  it("honours a configured background threshold fraction and clamps it below the hard trigger", () => {
+    const geometry = compactionGeometry({
+      window: 200_000,
+      backgroundThresholdFraction: 0.7,
+    });
+    expect(geometry.softTrigger).toBe(140_000);
+    expect(geometry.softTrigger).toBeLessThan(geometry.hardTrigger);
+
+    const clampedHigh = compactionGeometry({
+      window: 100_000,
+      thresholdFraction: 0.8,
+      backgroundThresholdFraction: 0.95,
+    });
+    expect(clampedHigh.softTrigger).toBe(clampedHigh.hardTrigger - 1);
+
+    const clampedLow = compactionGeometry({
+      window: 100_000,
+      backgroundThresholdFraction: 0.01,
+    });
+    expect(clampedLow.softTrigger).toBe(Math.floor(clampedLow.hardTrigger / 2));
+  });
+
   it("absent triggerTokens keeps the fraction-derived trigger unchanged", () => {
     const geometry = compactionGeometry({ window: 100_000 });
-    // min(hardUsable = 100000-8192, floor(100000*0.92) = 92000) — the usable
-    // clamp binds first, which is exactly the pre-existing behavior.
-    expect(geometry.hardTrigger).toBe(91_808);
+    // floor(100000 * 0.88) = 88000 sits below hardUsable (91808).
+    expect(geometry.hardTrigger).toBe(88_000);
   });
 });
 

@@ -3,7 +3,7 @@
 // stripped; a worker crash rejects the pending prompt without taking down
 // the host process.
 
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -12,6 +12,7 @@ import { loadPluginRuntimes } from "@codepilot/plugins/runtime.js";
 import { RuntimeRegistry } from "@codepilot/agentloop/runtime.js";
 import { ALWAYS_TRUSTING_GATE } from "@codepilot/plugins/pluginsTrust.js";
 import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
+import { rmTree } from "./helpers/rmTree.js";
 
 let dir: string;
 
@@ -22,7 +23,7 @@ beforeEach(() => {
   mkdirSync(join(dir, "runtime"), { recursive: true });
 });
 afterEach(() => {
-  rmSync(dir, { recursive: true, force: true });
+  rmTree(dir);
 });
 
 function plant(runtimeSrc: string, permissions: string[] = ["runtime"]): void {

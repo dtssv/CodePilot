@@ -34,8 +34,7 @@ export type PluginPermission = "hooks" | "mcp" | "runtime" | "inProcessRuntime" 
 
 /** All recognised plugin permissions. */
 /** The host's plugin API version. Integer monotonic: bump when the plugin
- * contract changes incompatibly. Version 1 is the first versioned contract —
- * the typed/validated manifest plus capability enforcement. */
+ * contract changes incompatibly. */
 export const PLUGIN_API_VERSION = 1;
 
 export const PLUGIN_PERMISSIONS: readonly PluginPermission[] = [

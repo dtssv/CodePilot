@@ -9,8 +9,8 @@
  * Used by parent `# Doing tasks` and worker `**Errors.**`.
  */
 export const ERROR_CLASSIFY_BOUNDED_PROBES =
-  "**On failure, classify before acting:** logic error (ran, wrong result) → diagnose, fix once; " +
-  "permission/sandbox deny → never re-run with tweaked args, switch tools or request access; " +
-  "transient (timeout/network) → retry **once**, read-only operations only. " +
-  "Command-not-found and connect-refused are environment problems, not logic errors. " +
-  "Bound long-lived probes (`ping -c N`, short timeouts); if omitted, **add bounds** — never open-ended `ping`/`tail -f`/`telnet`/`ssh`/`nc`.";
+  "**On failure, classify first:** logic error (ran, wrong result) — diagnose and fix once; " +
+  "permission/sandbox deny — never re-run with tweaked args, switch tools or request access; " +
+  "transient (timeout/network) — retry **once**, read-only only. " +
+  "Command-not-found and connect-refused are environment issues. " +
+  "If omitted, **add bounds** to probes (`ping -c N`, short timeouts) — never open-ended `ping`/`tail -f`/`telnet`/`ssh`/`nc`.";

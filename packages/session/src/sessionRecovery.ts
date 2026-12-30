@@ -26,6 +26,10 @@ export interface ReconcileSummary {
   /** Candidates skipped — already clean when loaded, or isolated by a
    * per-session error (a live writer's lease, an unreadable file). */
   skipped: number;
+  /** Isolated per-session load failures. `skipped` alone cannot tell a clean
+   * session from one whose load threw, which is the only trace a fail-soft
+   * sweep leaves of an environment problem. */
+  errors: Array<{ id: string; cwd: string; message: string }>;
 }
 
 /** Scan the sessions directory for sessions whose last status is in-flight
@@ -104,6 +108,7 @@ export async function recoverSuspendedSessions(opts?: {
   }
 
   const recovered: RecoveredSession[] = [];
+  const errors: ReconcileSummary["errors"] = [];
   let skipped = 0;
   for (const c of candidates) {
     try {
@@ -147,10 +152,15 @@ export async function recoverSuspendedSessions(opts?: {
       } finally {
         if (!keep) await session.lifecycle.dispose();
       }
-    } catch {
+    } catch (err) {
       // Isolate per-session failure — keep sweeping the rest. A live writer's
       // lease (another process owns recovery) or an unreadable file lands here.
       skipped += 1;
+      errors.push({
+        id: c.id,
+        cwd: c.cwd,
+        message: err instanceof Error ? err.message : String(err),
+      });
     }
   }
   return {
@@ -158,5 +168,6 @@ export async function recoverSuspendedSessions(opts?: {
     scanned: candidates.length,
     sealed: recovered.length,
     skipped,
+    errors,
   };
 }

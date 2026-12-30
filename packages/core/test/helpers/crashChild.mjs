@@ -10,9 +10,10 @@
 // is the expected end state for every scenario; exiting 0 or 3 = harness failure.
 
 import { Session } from "../../src/index.ts";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { sessionPath } from "../../../session-store/src/paths.ts";
+import { projectStatePath } from "../../../platform/src/projectState.ts";
 
 if (process.argv.includes("mid-background-subagent") || process.argv[2]?.includes("mid-background-subagent")) {
   process.env.OPENAI_API_KEY = process.env.OPENAI_API_KEY || "x";
@@ -254,7 +255,9 @@ if (scenario === "before-tool-started" || scenario === "after-tool-started" || s
     },
   });
 }
-console.log("READY");
+// Synchronous write so READY reaches the parent even when the scenario kills
+// the process immediately after the first streamed chunk.
+writeSync(1, "READY\n");
 
 // Safety net: if the tripwire never fires, fail loudly instead of hanging.
 setTimeout(() => {
@@ -262,7 +265,7 @@ setTimeout(() => {
   process.exit(3);
 }, scenario.startsWith("notice-") ? 20000 : 15000).unref();
 
-if (cfg.killAfterMs) {
+if (cfg.killAfterMs && scenario !== "mid-background-subagent") {
   setTimeout(() => { void die(); }, cfg.killAfterMs);
 }
 
@@ -325,4 +328,33 @@ if (scenario === "notice-complete" || scenario === "notice-deliver" || scenario 
     () => console.log("PROMPT_ACCEPTED"),
     (err) => console.error("PROMPT_REJECTED", err?.message ?? String(err)),
   );
+  if (scenario === "mid-background-subagent" && cfg.killAfterMs) {
+    // Wait for the detached member's write-ahead transcript to exist so the
+    // crash lands while the job is actually in flight, independent of host
+    // process-startup speed.
+    const subDir = projectStatePath(cwd, "subagents");
+    const deadline = Date.now() + Math.max(cfg.killAfterMs, 12_000);
+    const poll = setInterval(() => {
+      let ready = false;
+      try {
+        ready =
+          existsSync(subDir) &&
+          readdirSync(subDir)
+            .filter((name) => name.endsWith(".jsonl"))
+            .some((name) => {
+              try {
+                return readFileSync(join(subDir, name), "utf-8").includes("watch the repo forever");
+              } catch {
+                return false;
+              }
+            });
+      } catch {
+        /* directory may be mid-create */
+      }
+      if (ready || Date.now() >= deadline) {
+        clearInterval(poll);
+        void die();
+      }
+    }, 25);
+  }
 }

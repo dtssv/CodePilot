@@ -7,7 +7,7 @@
 // whose owner process is gone.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { projectsStateRoot } from "@codepilot/platform/projectState.js";
@@ -46,12 +46,29 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-function readLedger(): BashProcessRecord[] {
+let ledgerCache: { path: string; mtimeMs: number; size: number; rows: BashProcessRecord[] } | null = null;
+let releaseFlushTimer: ReturnType<typeof setTimeout> | undefined;
+
+function cancelReleaseFlush(): void {
+  if (!releaseFlushTimer) return;
+  clearTimeout(releaseFlushTimer);
+  releaseFlushTimer = undefined;
+}
+
+function readLedger(force = false): BashProcessRecord[] {
+  const path = ledgerPath();
   try {
-    const raw = JSON.parse(readFileSync(ledgerPath(), "utf8")) as LedgerFile;
+    const st = statSync(path);
+    if (!force && ledgerCache && ledgerCache.path === path && ledgerCache.mtimeMs === st.mtimeMs && ledgerCache.size === st.size) {
+      return ledgerCache.rows;
+    }
+    const raw = JSON.parse(readFileSync(path, "utf8")) as LedgerFile;
     if (!Array.isArray(raw.processes)) return [];
-    return raw.processes.filter((row) => row && typeof row.pid === "number" && typeof row.ownerPid === "number" && typeof row.startedAt === "string");
+    const rows = raw.processes.filter((row) => row && typeof row.pid === "number" && typeof row.ownerPid === "number" && typeof row.startedAt === "string");
+    ledgerCache = { path, mtimeMs: st.mtimeMs, size: st.size, rows };
+    return rows;
   } catch {
+    ledgerCache = null;
     return [];
   }
 }
@@ -63,9 +80,20 @@ function writeLedger(records: BashProcessRecord[]): void {
   const body = JSON.stringify({ processes: records } satisfies LedgerFile, null, 2);
   writeFileSync(tmp, body, "utf8");
   renameSync(tmp, path);
+  let mtimeMs = 0;
+  let size = body.length;
+  try {
+    const st = statSync(path);
+    mtimeMs = st.mtimeMs;
+    size = st.size;
+  } catch {
+    /* cache best-effort */
+  }
+  ledgerCache = { path, mtimeMs, size, rows: records.map((row) => ({ ...row })) };
 }
 
 function persistLive(): void {
+  cancelReleaseFlush();
   const disk = readLedger().filter((row) => row.ownerPid !== process.pid && !live.has(row.pid));
   writeLedger([...disk, ...live.values()]);
 }
@@ -112,15 +140,21 @@ export function noteBashProcessJob(pid: number | undefined, metaPath: string): v
   }
 }
 
-/** Drop a child that has exited. */
+/** Drop a child that has exited. Coalesce the cleanup persist off the command's
+ * completion path; a stale dead-pid row is harmless if the process exits first. */
 export function releaseBashProcess(pid: number | undefined): void {
   if (!pid || pid <= 0) return;
   if (!live.delete(pid)) return;
-  try {
-    persistLive();
-  } catch {
-    /* best-effort */
-  }
+  if (releaseFlushTimer) return;
+  releaseFlushTimer = setTimeout(() => {
+    releaseFlushTimer = undefined;
+    try {
+      persistLive();
+    } catch {
+      /* best-effort */
+    }
+  }, 50);
+  releaseFlushTimer.unref?.();
 }
 
 function linuxStartMs(pid: number): number | null {
@@ -292,7 +326,7 @@ function runningJobRecords(): BashProcessRecord[] {
  */
 export async function reapOrphanedBashProcesses(): Promise<number> {
   const candidates = new Map<number, BashProcessRecord>();
-  for (const row of [...readLedger(), ...runningJobRecords()]) {
+  for (const row of [...readLedger(true), ...runningJobRecords()]) {
     if (!candidates.has(row.pid)) candidates.set(row.pid, row);
     else if (row.metaPath && !candidates.get(row.pid)?.metaPath) {
       candidates.set(row.pid, {
@@ -302,8 +336,8 @@ export async function reapOrphanedBashProcesses(): Promise<number> {
     }
   }
 
-  const identities = processIdentities([...candidates.keys()]);
   const kept: BashProcessRecord[] = [];
+  const needsIdentity: BashProcessRecord[] = [];
   let signaled = 0;
 
   for (const row of candidates.values()) {
@@ -316,6 +350,19 @@ export async function reapOrphanedBashProcesses(): Promise<number> {
       kept.push(row);
       continue;
     }
+    // A dead child can neither hold resources nor be killed; drop it without
+    // paying for an OS process-identity query (a spawned shell on Windows).
+    if (!pidAlive(row.pid)) {
+      markJobKilled(row.metaPath);
+      continue;
+    }
+    // Only live children whose owner is gone need creation-time / parent
+    // identity. Keeping this list narrow avoids slow probes on stale rows.
+    needsIdentity.push(row);
+  }
+
+  const identities = processIdentities(needsIdentity.map((row) => row.pid));
+  for (const row of needsIdentity) {
     // Job metadata from an older engine has no owner pid. A live parent means
     // that engine is still running, so this startup must not take its jobs.
     if (row.ownerPid === 0) {
@@ -324,10 +371,6 @@ export async function reapOrphanedBashProcesses(): Promise<number> {
         kept.push(row);
         continue;
       }
-    }
-    if (!pidAlive(row.pid)) {
-      markJobKilled(row.metaPath);
-      continue;
     }
     if (!sameSpawn(row.startedAt, identities.get(row.pid)?.startedMs)) {
       // Live pid, but not the process we started. Drop the stale record.

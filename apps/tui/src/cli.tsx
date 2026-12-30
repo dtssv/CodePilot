@@ -12,7 +12,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clearExitReason, consumeExitReason, installProcessGuards, writeExitReason } from "@codepilot/core";
-import { buildInfoPayload } from "@codepilot/protocol/build-info";
+import { BUILD_TIME, buildInfoPayload } from "@codepilot/protocol/build-info";
 import { cmdRun, runProtocolCli } from "@codepilot/protocol/cli";
 import { render } from "ink";
 import React from "react";
@@ -143,13 +143,15 @@ function resolveDaemonLaunch(_cwd: string): {
   command: string;
   args: string[];
   env: NodeJS.ProcessEnv;
+  callerBuildTime?: number;
 } {
   const base = ["serve", "--daemon", "--port", String(SHARED_DAEMON_PORT)];
   const env: NodeJS.ProcessEnv = { ...process.env, CODEPILOT_CLIENT: "tui" };
   const unified = (globalThis as { __CODEPILOT_UNIFIED__?: boolean }).__CODEPILOT_UNIFIED__ === true;
   const isBunCompiled = typeof (globalThis as { Bun?: unknown }).Bun !== "undefined";
   if (unified && isBunCompiled) {
-    return { command: process.execPath, args: base, env };
+    // Self-execing the same unified binary: its embedded build time is ours.
+    return { command: process.execPath, args: base, env, callerBuildTime: BUILD_TIME };
   }
   // Source/npm: resolve the protocol CLI entry and run it under node.
   try {
@@ -395,6 +397,7 @@ async function attachSharedDaemon(
       args: launch.args,
       cwd: args.cwd,
       env: launch.env,
+      ...(launch.callerBuildTime !== undefined ? { callerBuildTime: launch.callerBuildTime } : {}),
     });
     if (info) {
       const { RemoteSession } = await import("./remoteSession.js");
@@ -418,6 +421,7 @@ async function attachSharedDaemon(
             args: relaunch.args,
             cwd: args.cwd,
             env: relaunch.env,
+            ...(relaunch.callerBuildTime !== undefined ? { callerBuildTime: relaunch.callerBuildTime } : {}),
           });
           return again.info ? { url: again.info.url, token: again.info.token || undefined } : null;
         },

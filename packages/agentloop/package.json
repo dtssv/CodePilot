@@ -26,6 +26,16 @@
       "types": "./dist/agentResume.d.ts",
       "import": "./dist/agentResume.js"
     },
+    "./inputFit.js": {
+      "source": "./src/inputFit.ts",
+      "types": "./dist/inputFit.d.ts",
+      "import": "./dist/inputFit.js"
+    },
+    "./mediaLimit.js": {
+      "source": "./src/mediaLimit.ts",
+      "types": "./dist/mediaLimit.d.ts",
+      "import": "./dist/mediaLimit.js"
+    },
     "./agent-run/assistantSeal.js": {
       "source": "./src/agent-run/assistantSeal.ts",
       "types": "./dist/agent-run/assistantSeal.d.ts",

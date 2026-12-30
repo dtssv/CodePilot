@@ -1,6 +1,6 @@
 // Provider-stream wrapper that annotates error events with the canonical failure kind.
 
-import { classifyProviderFailure } from "./failure.js";
+import { classifyProviderError, classifyProviderFailure } from "./failure.js";
 import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
 import { describeWrappedProviderConfiguration } from "./providerConfigDescription.js";
 
@@ -39,6 +39,20 @@ export function withProviderErrorTaxonomy(provider: ChatProvider): ChatProvider 
   }
   if (provider.countTokens) {
     out.countTokens = (opts) => provider.countTokens!(opts);
+  }
+  if (provider.compactContext) {
+    out.compactContext = async (opts) => {
+      try {
+        return await provider.compactContext!(opts);
+      } catch (err) {
+        const wrappedError = err instanceof Error ? err : new Error(String(err));
+        const failureKind = (wrappedError as { failureKind?: string | undefined }).failureKind ?? classifyProviderError(wrappedError);
+        if (!(wrappedError as { failureKind?: string | undefined }).failureKind) {
+          (wrappedError as { failureKind?: string | undefined }).failureKind = failureKind;
+        }
+        throw wrappedError;
+      }
+    };
   }
   wrapped.set(provider, out);
   wrapped.set(out, out);

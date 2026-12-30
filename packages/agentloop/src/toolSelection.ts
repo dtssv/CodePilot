@@ -65,12 +65,26 @@ function sourceRank(source: ToolDef["source"]): number {
 }
 
 /** Stable sort: builtin → plugin → mcp, then name. */
-export function sortToolsForCache(tools: readonly ToolDef[]): ToolDef[] {
-  return tools.slice().sort((a, b) => {
+export function sortToolsForCache(tools: readonly ToolDef[], advertisedOrder?: ReadonlySet<string>): ToolDef[] {
+  const base = tools.slice().sort((a, b) => {
     const d = sourceRank(a.source) - sourceRank(b.source);
     if (d !== 0) return d;
     return a.name.localeCompare(b.name);
   });
+  if (!advertisedOrder || advertisedOrder.size === 0) return base;
+  const byName = new Map(base.map((t) => [t.name, t]));
+  const ordered: ToolDef[] = [];
+  const placed = new Set<string>();
+  for (const name of advertisedOrder) {
+    const tool = byName.get(name);
+    if (!tool || placed.has(name)) continue;
+    ordered.push(tool);
+    placed.add(name);
+  }
+  for (const tool of base) {
+    if (!placed.has(tool.name)) ordered.push(tool);
+  }
+  return ordered;
 }
 
 /** Mode → lazy → exposure + edit primitive → deferred-wire direct/activated
@@ -121,7 +135,7 @@ export function selectToolsForTurn(tools: ToolRegistry, mode: AgentMode, opts: T
     visible = [...byName.values()];
   }
 
-  return sortToolsForCache(visible);
+  return sortToolsForCache(visible, prev);
 }
 
 /** Names the model is told it can call this turn — the same filter chain as

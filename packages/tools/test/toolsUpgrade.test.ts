@@ -127,7 +127,7 @@ describe("read_artifact byte budget", () => {
       },
     );
     expect(r.isError).toBeFalsy();
-    expect(Buffer.byteLength(r.content, "utf-8")).toBeLessThan(60 * 1024);
+    expect(Buffer.byteLength(r.content, "utf-8")).toBeLessThan(45 * 1024);
     expect(r.content).toMatch(/truncated at .* bytes/);
   });
 

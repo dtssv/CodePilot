@@ -27,12 +27,35 @@ contextBridge.exposeInMainWorld("codepilotDesktop", {
   /** Toggle LAN access; the main process restarts the shared daemon so the
    * change takes effect immediately. Resolves to the new value. */
   setLanAccess: (enabled: boolean): Promise<boolean> => ipcRenderer.invoke("codepilot:set-lan-access", enabled),
+  /** Reflect running/waiting activity on the taskbar/dock icon. */
+  setActivityState: (state: { running: boolean; waiting: boolean; description?: string }): void => {
+    void ipcRenderer.invoke("codepilot:activity-state", state);
+  },
+  /** Native OS notification. Action buttons route a click back to the UI. */
+  showNotification: (payload: {
+    id: string;
+    title: string;
+    body: string;
+    actions?: Array<{ id: string; text: string }>;
+  }): Promise<boolean> => ipcRenderer.invoke("codepilot:notify", payload),
+  /** Notification body/action clicks forwarded from the main process. */
+  onNotificationEvent: (handler: (event: { kind: "click" | "action"; id: string; actionId?: string }) => void): (() => void) => {
+    const listener = (_event: unknown, payload: { kind: "click" | "action"; id: string; actionId?: string }): void => handler(payload);
+    ipcRenderer.on("codepilot:notification-event", listener);
+    return () => ipcRenderer.removeListener("codepilot:notification-event", listener);
+  },
   /** CDP bridge for browser-host network capture. Narrow by design: the main
    * process only attaches webview guests and only forwards Network.* — the
    * bridge must never become a general debugging escape hatch. */
   cdpAttach: (webcontentsId: number): Promise<boolean> => ipcRenderer.invoke("codepilot:cdp-attach", webcontentsId),
   cdpCommand: (webcontentsId: number, method: string, params?: Record<string, unknown>): Promise<unknown> =>
     ipcRenderer.invoke("codepilot:cdp-command", webcontentsId, method, params),
+  /** Capture a webview in the main process: calling NativeImage.toPNG() from
+   * a sandboxed renderer crashes it (Electron <= 42). */
+  browserCaptureGuest: (
+    webcontentsId: number,
+  ): Promise<{ pngBase64: string; width?: number; height?: number } | null> =>
+    ipcRenderer.invoke("codepilot:browser-capture-guest", webcontentsId),
   /** Point the agent browser's dedicated partition at the daemon's tunnel
    * proxy and register the credential answerer for it. Narrow by design: the
    * partition must carry the reserved agent prefix — the main process refuses

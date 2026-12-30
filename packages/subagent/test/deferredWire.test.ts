@@ -99,10 +99,7 @@ describe("exposure self-declaration", () => {
       writeFileTool,
       editFileTool,
       applyPatchTool,
-      readArtifactTool,
       bashTool,
-      bashOutputTool,
-      bashKillTool,
       grepTool,
       globTool,
       taskTool,
@@ -119,18 +116,22 @@ describe("exposure self-declaration", () => {
         "apply_patch",
         "ask_user_question",
         "bash",
-        "bash_kill",
-        "bash_output",
         "edit_file",
         "glob",
         "grep",
         "plan",
-        "read_artifact",
         "read_file",
         "task",
         "write_file",
       ].sort(),
     );
+    // Artifact retrieval and background-job controls activate on demand when
+    // output spills or a job starts; they must not cost every request.
+    for (const t of [readArtifactTool, bashOutputTool, bashKillTool]) {
+      expect(t.exposure, `${t.name} activates on demand`).toBe("deferred");
+      expect(isDirectWireTool(t as ToolDef)).toBe(false);
+      expect(isSearchActivatableTool(t as ToolDef)).toBe(true);
+    }
   });
 
   it("code_mode and the mcp meta-tool declare direct exposure", () => {
@@ -140,8 +141,8 @@ describe("exposure self-declaration", () => {
     expect(meta.exposure).toBe("direct");
   });
 
-  it("deferred builtins declare nothing and stay off the wire", () => {
-    for (const t of [webFetchTool, diagnosticsTool, goalTool, writeStdinTool]) {
+  it("deferred builtins stay off the wire until activated", () => {
+    for (const t of [webFetchTool, diagnosticsTool, goalTool, writeStdinTool, readArtifactTool, bashOutputTool, bashKillTool]) {
       expect(t.exposure ?? "deferred").toBe("deferred");
       expect(isDirectWireTool(t as ToolDef)).toBe(false);
     }
@@ -352,7 +353,7 @@ describe("code_mode deferred tools.*", () => {
     });
   });
 
-  it("tools.search activates positive-query matches for the next wire only", async () => {
+  it("tools.search narrows matches but does not mutate the provider wire", async () => {
     const dir = mkdtempSync(join(realTmpdir(), "dw-"));
     const reg = new ToolRegistry();
     reg.register(mcpTool("mcp__srv__doc"));
@@ -368,21 +369,21 @@ describe("code_mode deferred tools.*", () => {
 
     const search = await cm.execute({ code: 'return await tools.search("doc");' }, ctx);
     expect(search.isError).toBeFalsy();
-    expect(search.content).toContain("Activated for direct calls from the next model call");
     expect(search.content).toContain("mcp__srv__doc");
-    expect(activationCalls).toEqual([["mcp__srv__doc"]]);
+    expect(search.content).toContain("tools.call(name, args)");
+    expect(search.content).not.toContain("Activated for direct calls");
+    expect(activationCalls).toHaveLength(0);
 
     const inventory = await cm.execute({ code: "return await tools.search();" }, ctx);
     expect(inventory.isError).toBeFalsy();
     expect(inventory.content).toContain("mcp__srv__doc");
     expect(inventory.content).not.toContain("Activated for direct calls");
-    expect(activationCalls).toHaveLength(1);
+    expect(activationCalls).toHaveLength(0);
 
     const wire = listAdvertisedToolNames(reg, "agent", {
       deferredWire: true,
-      activatedToolNames: new Set(activationCalls[0]),
     });
-    expect(wire).toContain("mcp__srv__doc");
+    expect(wire).not.toContain("mcp__srv__doc");
 
     rmSync(dir, {
       recursive: true,

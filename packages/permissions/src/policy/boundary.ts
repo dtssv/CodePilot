@@ -68,25 +68,25 @@ export function workspaceBoundaryStep({ req, roots, primary, view, writes }: Pol
   return undefined;
 }
 
-/** Overwriting a file nobody in the loop has read asks first. The built-in
- * file tools validate live disk content themselves and return read-first
- * feedback, so unattended modes need no prompt for them; third-party write
- * tools carry no such guarantee. */
+/** Overwriting a file nobody in the loop has read asks first for third-party
+ * write tools and index-based notebook edits, which have no full-file
+ * live-disk content check. Built-in file editors validate against live disk
+ * (and write_file checks stale prior reads), so they need no unread prompt. */
 export function readBeforeWriteStep({ req, mode, view, writes }: PolicyFacts): StepVerdict | undefined {
   const { tool } = req;
   if (req.unreadWriteTarget && tool.permission === "write" && !view) {
-    const liveDiskValidated =
-      (tool.source === undefined || tool.source === "builtin") &&
-      (tool.name === "write_file" || tool.name === "edit_file" || tool.name === "apply_patch" || tool.name === "notebook_edit");
+    const builtinSource = tool.source === undefined || tool.source === "builtin";
+    if (builtinSource && (tool.name === "write_file" || tool.name === "edit_file" || tool.name === "apply_patch")) {
+      return undefined;
+    }
+    const liveDiskValidated = builtinSource && tool.name === "notebook_edit";
     const unattendedMode = mode === "auto-edit" || mode === "yolo";
     for (const p of writes) {
       const unread = req.unreadWriteTarget(p);
       if (!unread) continue;
-      // Never-observed built-in file writes can safely fall through in
-      // unattended modes because their execution-time guards validate live
-      // disk. A compaction eviction is different: the tool guard may still
-      // carry a byte-level observation even though the model no longer does,
-      // so that case keeps the human prompt.
+      // Notebook cell-index edits require a prior read at execution time; in
+      // unattended modes let that tool-level guard report the unread state
+      // unless compaction evicted the observation (which keeps the prompt).
       if (unattendedMode && liveDiskValidated && unread !== "evicted") continue;
       return ask("write target has not been read this session", {
         kind: "read-before-write",

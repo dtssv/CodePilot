@@ -92,6 +92,8 @@ import type {
   SessionInvocationLedgerResult,
   SessionListParams,
   SessionListResult,
+  SessionMediaParams,
+  SessionMediaResult,
   SessionNewParams,
   SessionResumeParams,
   SessionResumeResult,
@@ -844,6 +846,10 @@ export class WireClient {
 
   sessionList(params: SessionListParams): Promise<SessionListResult> {
     return this.peer.request("session/list", params);
+  }
+
+  sessionMedia(params: SessionMediaParams): Promise<SessionMediaResult> {
+    return this.peer.request("session/media", params);
   }
 
   sessionModelsGetEndpoint(params: { sessionId: string }): Promise<SessionGetEndpointWireResult> {

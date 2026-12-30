@@ -92,10 +92,23 @@ export interface ProjectionNoticeCopy {
   editPrefix: string;
   interruptedToolNoun: string;
   stopReasonMax: number;
+  /** Notice categories a host chooses never to surface as transient toasts. */
+  mutedNoticeKinds?: readonly ProjectionNotice["kind"][] | undefined;
+  /** Optional host-local formatter for goal progress lines. */
+  goalProgress?: ((notice: Extract<ProjectionNotice, { kind: "goal_progress" }>) => string) | undefined;
+  /** Optional host-local formatter for multi-file edit progress lines. */
+  editProgress?:
+    | ((notice: { path: string; name: string; index: number; total: number }) => string)
+    | undefined;
+  /** Optional host-local formatter for interrupted-run recovery notices. */
+  interruptedRun?:
+    | ((notice: Extract<ProjectionNotice, { kind: "interrupted_run" }>) => string)
+    | undefined;
 }
 
 export function formatProjectionNotice(notice: ProjectionNotice | undefined, copy: ProjectionNoticeCopy): string | undefined {
   if (!notice) return undefined;
+  if (copy.mutedNoticeKinds?.includes(notice.kind)) return undefined;
   switch (notice.kind) {
     case "transient_error":
       return copy.transientError;
@@ -115,6 +128,7 @@ export function formatProjectionNotice(notice: ProjectionNotice | undefined, cop
     case "goal_request":
       return copy.goalRequest?.(notice.objective);
     case "goal_progress": {
+      if (copy.goalProgress) return copy.goalProgress(notice);
       const cap = notice.maxRounds ? `/${notice.maxRounds}` : "";
       const tail =
         notice.status === "running"
@@ -128,9 +142,11 @@ export function formatProjectionNotice(notice: ProjectionNotice | undefined, cop
     }
     case "edit_progress": {
       const name = notice.path.split("/").pop() ?? notice.path;
+      if (copy.editProgress) return copy.editProgress({ path: notice.path, name, index: notice.index, total: notice.total });
       return `${copy.editPrefix} ${name} · ${notice.index + 1}/${notice.total}`;
     }
     case "interrupted_run": {
+      if (copy.interruptedRun) return copy.interruptedRun(notice);
       const suffix = notice.names.length > 0 ? `: ${notice.names.join(", ")}${notice.totalInvocations > 3 ? ", …" : ""}` : "";
       const noun = copy.interruptedToolNoun;
       const sealed = notice.sealedToolCalls > 0 ? ` (sealed ${notice.sealedToolCalls} ${noun}${notice.sealedToolCalls === 1 ? "" : "s"}${suffix})` : "";

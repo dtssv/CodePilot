@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { taskTool, type SubagentRunSpec } from "@codepilot/subagent/task.js";
+import { taskBatchTool, taskTool, type SubagentRunSpec } from "@codepilot/subagent/task.js";
 import { dispatchDetachedSubagent, dispatchDetachedTeam } from "../src/taskDetached.js";
 import { BackgroundSubagentRegistry } from "@codepilot/subagent/subagentJobs.js";
 
@@ -162,5 +162,34 @@ describe("task tool control-plane and dispatch edges", () => {
     };
     await tool.execute({ csv: "a,b\nx1,y1" } as never, ctx());
     expect(specs.map((s) => s.objective)).toEqual(["x1 y1"]);
+  });
+
+  it("deferred task_batch tool executes CSV batches", async () => {
+    const specs: SubagentRunSpec[] = [];
+    taskBatchTool.runner = {
+      async run(spec: SubagentRunSpec) {
+        specs.push(spec);
+        return { conclusion: `did: ${spec.objective}`, steps: 1, ok: true };
+      },
+    };
+    taskBatchTool.admission = undefined;
+    try {
+      const r = await taskBatchTool.execute(
+        {
+          csv: "name,lang\nalpha,ts\nbeta,py",
+          csv_template: "migrate {name} in {lang}",
+          agent_type: "worker",
+          maxSteps: 7,
+        },
+        ctx(),
+      );
+      expect(r.isError).toBeFalsy();
+      expect(specs.map((s) => s.objective)).toEqual(["migrate alpha in ts", "migrate beta in py"]);
+      expect(specs.every((s) => s.agentType === "worker" && s.maxSteps === 7)).toBe(true);
+      expect(r.content).toContain("migrate alpha in ts");
+    } finally {
+      taskBatchTool.runner = undefined;
+      taskBatchTool.admission = undefined;
+    }
   });
 });

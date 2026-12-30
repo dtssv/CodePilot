@@ -1,6 +1,6 @@
-// Read-before-write soft gate: overwriting a file whose content is not in the
-// model's working knowledge asks first; read files and new files pass; the
-// writeBaseline concurrency protection is unaffected.
+// Read-before-write soft gate: third-party write tools and index-based
+// notebook edits ask when overwriting a file not read this session; built-in
+// file tools validate live disk themselves and need no unread prompt.
 
 import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -60,7 +60,7 @@ describe("read-before-write soft gate", () => {
     expect(r.provenance.kind).toBe("mode");
   });
 
-  it("unread built-in file writes still ask in interactive ask mode", () => {
+  it("unread built-in file writes do not use the read-before-write step in ask mode", () => {
     const p = seedFile();
     const e = new PermissionEngine({ permissionMode: "ask" });
     e.setUnreadWriteProbe((pp) => {
@@ -70,7 +70,7 @@ describe("read-before-write soft gate", () => {
     });
     const r = e.preflightDetailed(writeFile, { path: p, content: "x" });
     expect(r.decision).toBe("ask");
-    expect(r.provenance.kind).toBe("read-before-write");
+    expect(r.provenance.kind).toBe("default");
   });
 
   it("observed file does not ask", () => {
@@ -81,7 +81,7 @@ describe("read-before-write soft gate", () => {
     expect(r.decision).toBe("allow");
   });
 
-  it("compaction-evicted file asks again in ask mode despite the earlier read", () => {
+  it("compaction-evicted built-in writes do not use the read-before-write step", () => {
     const p = seedFile();
     const st = statSync(p);
     store.observe(p, { mtimeMs: st.mtimeMs, size: st.size });
@@ -95,6 +95,7 @@ describe("read-before-write soft gate", () => {
     });
     const r = e.preflightDetailed(writeFile, { path: p, content: "x" });
     expect(r.decision).toBe("ask");
+    expect(r.provenance.kind).toBe("default");
   });
 
   it("new files (not on disk) never ask", () => {
@@ -115,7 +116,7 @@ describe("read-before-write soft gate", () => {
     expect(r.decision).toBe("allow");
   });
 
-  it("compaction-evicted built-in writes still prompt in auto-edit", () => {
+  it("compaction-evicted built-in writes are allowed in auto-edit", () => {
     const p = seedFile();
     const e = new PermissionEngine({ permissionMode: "auto-edit" });
     e.setUnreadWriteProbe((pp) => {
@@ -124,11 +125,8 @@ describe("read-before-write soft gate", () => {
       return abs === p ? "evicted" : false;
     });
     const r = e.preflightDetailed(writeFile, { path: p, content: "x" });
-    expect(r.decision).toBe("ask");
-    expect(r.provenance).toMatchObject({
-      kind: "read-before-write",
-      detail: "compaction-evicted-write-target",
-    });
+    expect(r.decision).toBe("allow");
+    expect(r.provenance).toMatchObject({ kind: "mode", detail: "auto-edit" });
   });
 
   it("third-party write tools keep the unread-write prompt even in auto-edit", () => {

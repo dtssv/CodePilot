@@ -12,6 +12,7 @@ import { closeSync, existsSync, openSync } from "node:fs";
 import { createRequire } from "node:module";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { claimDetachedOwnership, verifyDetachedOwnership } from "./detachedOwner.js";
 import type { DetachedSubagentSpec } from "./detachedSpec.js";
@@ -65,10 +66,17 @@ function sourceLaunch(entry: string): { command: string; args: string[] } | null
   try {
     const require = createRequire(import.meta.url);
     const tsxPackage = require.resolve("tsx/package.json");
-    const tsxCli = join(tsxPackage.slice(0, -"package.json".length), "dist", "cli.mjs");
+    const tsxRoot = tsxPackage.slice(0, -"package.json".length);
+    // Load via tsx's Node flags directly instead of its CLI wrapper: the
+    // wrapper spawns a second Node process, which on Windows can allocate a
+    // fresh console and be terminated by console control events
+    // (STATUS_CONTROL_C_EXIT) while a detached sub-agent is working.
+    const preflight = join(tsxRoot, "dist", "preflight.cjs");
+    const loader = pathToFileURL(join(tsxRoot, "dist", "loader.mjs")).href;
+    const loaderFlag = process.allowedNodeEnvironmentFlags.has("--import") ? "--import" : "--loader";
     return {
       command: process.execPath,
-      args: [tsxCli, "--conditions=source", entry],
+      args: ["--require", preflight, loaderFlag, loader, "--conditions=source", entry],
     };
   } catch {
     return null;
@@ -156,6 +164,9 @@ export async function spawnDetachedSubagent(input: {
     // Own process group: kill signals the whole tree, matching the
     // in-process abort's reach over nested tool-spawned processes.
     detached: true,
+    // A detached sub-agent is headless; never let Windows allocate a console
+    // whose close event would kill it with STATUS_CONTROL_C_EXIT.
+    windowsHide: true,
     env: process.env,
   });
   closeSync(stderrFd);
@@ -172,7 +183,7 @@ export async function spawnDetachedSubagent(input: {
   return watchDetached({
     pid,
     dir,
-    onChildExit: (cb) => child.on("exit", cb),
+    onChildExit: (cb) => child.on("exit", () => cb()),
     ...(leaseId ? { fence: { leaseId } } : {}),
   });
 }

@@ -2,11 +2,15 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { projectHash } from "./projectState.js";
 
+/** Canonical map/set key for a path, folding case where the filesystem does. */
+export function pathKey(path: string): string {
+  const normalized = resolve(path);
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+
 /** Whether two paths name the same file, ignoring case where the system does. */
 export function samePath(a: string, b: string): boolean {
-  const left = resolve(a);
-  const right = resolve(b);
-  return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
+  return pathKey(a) === pathKey(b);
 }
 
 export function getUserConfigPath(): string {

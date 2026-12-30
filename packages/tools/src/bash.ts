@@ -12,57 +12,71 @@ import type { ResolvedSandbox, SandboxDenialKind, WrappedCommand } from "@codepi
 import { spillHeadTail } from "@codepilot/kernel/spill.js";
 import type { ToolContext, ToolDef, ToolResult } from "@codepilot/kernel/types.js";
 import { isReadOnlyCommand } from "@codepilot/permissions/commandSafety.js";
-import { refreshGitProtectedSubpaths, resolveSandbox, widenSandboxForDenial, windowsIsmInWslHint, wrapCommand } from "@codepilot/sandbox/sandbox.js";
+import { refreshGitProtectedSubpaths, resolveSandbox, widenSandboxForDenial, windowsIsmInWslHint, wrapCommand, detectSandboxBackend } from "@codepilot/sandbox/sandbox.js";
+import { filesystemEnforced } from "@codepilot/sandbox/capabilityMatrix.js";
 import { z } from "zod";
 import { adoptBackgroundJob, spawnBackgroundJob } from "./bashJobs.js";
+import { runPersistentBash } from "./bashPersistent.js";
 import { BashOutputSink } from "./bashOutputSink.js";
 import { createByteTail, defaultShell, defaultShellArgs, elideBinaryLines, runCommand, signalNumber } from "./bashProcess.js";
-import { type StructuredDenial, structuredSandboxDenial } from "./sandboxDenial.js";
+import { type StructuredDenial, structuredSandboxDenial, wslWindowsExecutableDenial } from "./sandboxDenial.js";
 
 /** Foreground wait ceiling. A larger estimate is accepted and capped here so
  * the call still runs; the process continues in the background if it is still
  * going when the wait ends. */
 const FOREGROUND_TIMEOUT_MAX_MS = 600_000;
 const FOREGROUND_TIMEOUT_DEFAULT_MS = 60_000;
+/** Default time a foreground call stays synchronous before yielding a
+ * background job id. */
+const FOREGROUND_YIELD_DEFAULT_MS = 10_000;
 
 function foregroundTimeoutMs(requested: number | undefined): number {
   return Math.min(requested ?? FOREGROUND_TIMEOUT_DEFAULT_MS, FOREGROUND_TIMEOUT_MAX_MS);
 }
 
+function foregroundYieldMs(requested: number | undefined, timeout: number): number {
+  const wanted = requested ?? FOREGROUND_YIELD_DEFAULT_MS;
+  return Math.min(Math.max(1, wanted), timeout);
+}
+
+/** Shell for a one-command jail drop. Under wsl-bwrap the original command was
+ * authored for the WSL Linux shell; running the widened retry through the same
+ * wsl.exe shell (without bwrap) keeps POSIX pipelines/redirection valid while
+ * Windows .exe interop becomes reachable outside the jail. Native Windows
+ * sandboxes escalate to cmd.exe instead. */
+export function hostEscalationShell(
+  previous: WrappedCommand | undefined,
+  widenedPolicy: ResolvedSandbox,
+): { shell: string; shellArgs: string[] } | undefined {
+  if (widenedPolicy.mode !== "off") return undefined;
+  if (previous?.backend === "wsl-bwrap") {
+    return { shell: "wsl.exe", shellArgs: ["-e", "/bin/sh", "-c"] };
+  }
+  return { shell: defaultShell(), shellArgs: defaultShellArgs() };
+}
+
 const schema = z
   .object({
-    command: z.string().describe("Shell command (login shell -c; default $SHELL or /bin/sh)."),
-    timeout: z
+    command: z.string().describe("Shell command."),
+    timeout: z.number().int().positive().optional().describe("Foreground wait ms (default 60s, max 10m)."),
+    yield_time_ms: z
       .number()
       .int()
       .positive()
       .optional()
-      .describe(
-        "Foreground wait in ms (default 60_000, capped at 600_000). A larger value is " +
-          "treated as 600_000. On timeout the process continues as a background job. " +
-          "Ignored when run_in_background is true.",
-      ),
-    cwd: z.string().optional().describe("Override working directory."),
-    shell: z.string().optional().describe("Override shell binary (default: $SHELL, else /bin/sh or COMSPEC)."),
-    run_in_background: z.boolean().optional().describe("Detach as a background job; returns job id. Poll `bash_output`, stop with `bash_kill`."),
-    tty: z
-      .boolean()
-      .optional()
-      .describe("Background only. Allocate a PTY (default false). Set true for " + "interactive prompts; `write_stdin` becomes callable once the job starts."),
+      .describe("Return after this many ms if the command is still running (default 10000ms; capped by timeout); it continues as a background job."),
+    cwd: z.string().optional().describe("Working directory."),
+    shell: z.string().optional().describe("Shell binary override."),
+    run_in_background: z.boolean().optional().describe("Detach as background job (bash_output/bash_kill)."),
+    tty: z.boolean().optional().describe("Background only: allocate PTY for interactive prompts (enables write_stdin)."),
     escalate_sandbox: z
       .boolean()
       .optional()
       .describe(
-        "LAST RESORT: run THIS ONE command without OS sandbox. Do not use this to " +
-          "read or list paths outside the workspace — workspace-write already allows " +
-          "those reads, except credential paths. Use it only when the jail blocks a " +
-          "write, network egress, or another host capability the sandboxed run cannot " +
-          "perform. Prefer running sandboxed first: a genuine jail failure is retried " +
-          "with the missing capability widened. When escalation is denied, retry the " +
-          "same command without this flag. Pair with `justification`; does not change " +
-          "session policy.",
+        "LAST RESORT: run this one command without OS sandbox. Only when the jail blocks a needed write, network, or host capability; " +
+          "retry sandboxed first. Denied escalation: retry without the flag. Pair with justification; does not change session policy.",
       ),
-    justification: z.string().optional().describe("Required with `escalate_sandbox`: one sentence why this command needs host access."),
+    justification: z.string().optional().describe("Required with escalate_sandbox: one sentence why host access is needed."),
   })
   .superRefine((v, ctx) => {
     if (v.escalate_sandbox === true && !(v.justification && v.justification.trim())) {
@@ -129,6 +143,13 @@ function denialAdvice(kind: SandboxDenialKind, writableRoots: readonly string[])
  * spill) is the authoritative output. */
 const PREVIEW_CAP = 4096;
 
+/** Inline result budget for foreground bash. Noisy build/test logs carry most
+ * signal at the end, so the view is tail-biased and spills earlier than the
+ * generic tool default while keeping the first lines for startup failures. */
+const BASH_SPILL_THRESHOLD = 4_500;
+const BASH_INLINE_HEAD = 600;
+const BASH_INLINE_TAIL = 2_800;
+
 /** Minimum interval between live-preview emissions (throttle pattern:
  * output bursts coalesce into one emission per window). */
 const PREVIEW_THROTTLE_MS = 100;
@@ -159,9 +180,13 @@ async function executeBackgroundBash(
     // tty defaults false; opt in for interactive write_stdin.
     tty: input.tty === true,
   });
-  // Interactive jobs are the only ones that need stdin, so the tool joins
-  // the wire here instead of costing every session its schema.
-  if (input.tty === true) await ctx.activateDiscoveredTools?.(["write_stdin"]);
+  // Background job controls join the wire only once a job exists; stdin only
+  // for interactive jobs, so ordinary sessions never pay for those schemas.
+  await ctx.activateDiscoveredTools?.(
+    input.tty === true
+      ? ["bash_output", "bash_kill", "write_stdin"]
+      : ["bash_output", "bash_kill"],
+  );
   const ptyNote = input.tty === true && !job.pty ? "\n[pty unavailable — pipe mode]" : "";
   return {
     content:
@@ -253,19 +278,51 @@ type BashCommandParams = {
   shell: string;
   shellArgs: string[];
   onOutput: (stream: "out" | "err", chunk: Buffer) => void;
+  /** Enables the session-level persistent shell for this foreground call. */
+  policy?: ResolvedSandbox | undefined;
+  rawCommand?: string | undefined;
+  setupPrefix?: string | undefined;
+  allowPersistent?: boolean | undefined;
+  mayOverlap?: boolean | undefined;
+  detachReason?: "timeout" | "yield" | undefined;
 };
 
 function runBashCommand(wrapped: WrappedCommand, params: BashCommandParams): Promise<BashRunResult> {
-  return runCommand(wrapped.command, {
-    cwd: params.cwd,
-    timeout: params.timeout,
-    signal: params.ctx.signal,
-    shell: params.shell,
-    shellArgs: wrapped.shellArgs ?? params.shellArgs,
-    shellEnv: params.ctx.config?.shellEnv,
-    onTimeout: "detach",
-    onOutput: params.onOutput,
-  });
+  const runDetached = (): Promise<BashRunResult> =>
+    runCommand(wrapped.command, {
+      cwd: params.cwd,
+      timeout: params.timeout,
+      signal: params.ctx.signal,
+      shell: params.shell,
+      shellArgs: wrapped.shellArgs ?? params.shellArgs,
+      shellEnv: params.ctx.config?.shellEnv,
+      onTimeout: "detach",
+      ...(params.detachReason ? { detachReason: params.detachReason } : {}),
+      onOutput: params.onOutput,
+    });
+  if (params.allowPersistent !== false && params.policy && params.rawCommand !== undefined) {
+    const persistent = runPersistentBash({
+      sessionId: params.ctx.sessionId,
+      cwd: params.cwd,
+      command: params.rawCommand,
+      ...(params.setupPrefix ? { prefix: params.setupPrefix } : {}),
+      timeout: params.timeout,
+      ...(params.detachReason ? { detachReason: params.detachReason } : {}),
+      signal: params.ctx.signal,
+      shell: params.shell,
+      shellArgs: params.shellArgs,
+      shellEnv: params.ctx.config?.shellEnv,
+      policy: params.policy,
+      wrapped,
+      ...(params.ctx.scratchDir ? { scratchDir: params.ctx.scratchDir } : {}),
+      ...(params.mayOverlap ? { mayOverlap: true } : {}),
+      onOutput: params.onOutput,
+    });
+    if (persistent) {
+      return persistent.then((result) => result ?? runDetached());
+    }
+  }
+  return runDetached();
 }
 
 type ForegroundRun = {
@@ -284,6 +341,7 @@ type ForegroundRunParams = {
   shellArgs: string[];
   cwd: string;
   timeout: number;
+  detachReason: "timeout" | "yield";
   escalated: boolean;
   onOutput: (stream: "out" | "err", chunk: Buffer) => void;
 };
@@ -292,7 +350,8 @@ async function retryNetworkEgress(run: ForegroundRun, freshRefusals: readonly st
   // A refused host is reopened only for the hosts the proxy named. Widening
   // the whole network would skip that approval.
   const egress = params.ctx.networkEgress;
-  if (freshRefusals.length > 0 && run.r.code !== 0 && egress && !params.escalated) {
+  const detached = run.r.reason === "timeout" || run.r.reason === "yield";
+  if (!detached && freshRefusals.length > 0 && run.r.code !== 0 && egress && !params.escalated) {
     const approved = await egress.approve([...freshRefusals], params.input.command).catch(() => false);
     if (approved) {
       try {
@@ -302,6 +361,7 @@ async function retryNetworkEgress(run: ForegroundRun, freshRefusals: readonly st
         const r = await runBashCommand(wrapped, {
           cwd: params.cwd,
           timeout: params.timeout,
+          detachReason: params.detachReason,
           ctx: params.ctx,
           shell: params.shellBin,
           shellArgs: params.shellArgs,
@@ -343,12 +403,17 @@ async function retryAfterSandboxDenial(
   const wrapped = wrapCommand(params.effectiveCommand, widenedPolicy);
   await run.sink.dispose();
   const sink = new BashOutputSink(params.sinkDir);
+  const escalationShell = hostEscalationShell(run.wrapped, widenedPolicy);
+  const inputShell = params.input.shell?.trim();
+  const shell = inputShell || escalationShell?.shell || params.shellBin;
+  const shellArgs = inputShell ? defaultShellArgs() : (escalationShell?.shellArgs ?? params.shellArgs);
   const r = await runBashCommand(wrapped, {
     cwd: params.cwd,
     timeout: params.timeout,
+    detachReason: params.detachReason,
     ctx: params.ctx,
-    shell: params.shellBin,
-    shellArgs: params.shellArgs,
+    shell,
+    shellArgs,
     onOutput: params.onOutput,
   });
   const escalationNote =
@@ -358,6 +423,16 @@ async function retryAfterSandboxDenial(
   return { run: { wrapped, sink, r }, escalatedRetried: true, escalationNote };
 }
 
+function wslHostEscalationDenied(denial: StructuredDenial, source: string, reason?: string): ToolResult {
+  return {
+    content:
+      `[sandbox] denied: ${denial.opened} cannot remain inside the WSL jail. ` +
+      `Host escalation was not approved (${source}${reason ? `: ${reason}` : ""}). ` +
+      `Use Linux-native tools inside the sandbox, or ask the user to allow host access.`,
+    isError: true,
+  };
+}
+
 async function adoptTimedOutBash(
   proc: NonNullable<BashRunResult["proc"]>,
   wrapped: WrappedCommand,
@@ -365,8 +440,9 @@ async function adoptTimedOutBash(
   cwd: string,
   ctx: ToolContext,
   sink: BashOutputSink,
-  timeout: number,
+  waitedMs: number,
   escalated: boolean,
+  reason: "timeout" | "yield",
 ): Promise<ToolResult> {
   const partial = await sink.readCaptured();
   await sink.dispose();
@@ -381,17 +457,25 @@ async function adoptTimedOutBash(
     initialOutput: partial,
     signal: ctx.signal,
   });
+  // A foreground timeout/yield adopted into a background job needs the polling
+  // and stop controls on the next turn's wire.
+  await ctx.activateDiscoveredTools?.(["bash_output", "bash_kill"]);
   const preview = elideBinaryLines(partial).trim();
-  const head = preview.length > 0 ? `\nOutput so far:\n${preview.slice(0, 4000)}` : "";
+  const recent = preview.slice(-4000);
+  const head = recent.length > 0 ? `\nOutput so far${preview.length > recent.length ? ` (last ${recent.length} chars)` : ""}:\n${recent}` : "";
+  const lead =
+    reason === "yield"
+      ? `still running after ${waitedMs}ms; continued as background job ${job.meta.id}`
+      : `timed out after ${waitedMs}ms; continued as background job ${job.meta.id}`;
   return {
     content:
-      `timed out after ${timeout}ms; continued as background job ${job.meta.id}` +
+      lead +
       `${wrapped.sandboxed ? ` [sandboxed: ${wrapped.backend}]` : escalated ? ` [UNSANDBOXED — escalated]` : ""}.` +
       ` Poll with bash_output(job_id="${job.meta.id}") for output/completion;` +
       ` bash_kill to stop it.` +
       head,
     // Not isError: the command is still running — abandoning would waste that work.
-    structuredContent: { timedOut: true, backgroundJobId: job.meta.id },
+    structuredContent: reason === "yield" ? { running: true, backgroundJobId: job.meta.id } : { timedOut: true, backgroundJobId: job.meta.id },
   };
 }
 
@@ -452,12 +536,11 @@ async function finalizeForegroundBash(params: FinalizeBashParams): Promise<ToolR
   if (denialKind && widenedPolicy && !escalatedRetried) {
     content += `\n\n[sandbox] ${denialAdvice(denialKind, policy.writableRoots)}`;
   }
-  const spilled = await spillHeadTail(
-    ctx,
-    content,
-    `bash:${input.command.slice(0, 80)}`,
-    bashTool.spillThreshold !== undefined ? { threshold: bashTool.spillThreshold } : {},
-  );
+  const spilled = await spillHeadTail(ctx, content, `bash:${input.command.slice(0, 80)}`, {
+    threshold: bashTool.spillThreshold ?? BASH_SPILL_THRESHOLD,
+    head: BASH_INLINE_HEAD,
+    tail: BASH_INLINE_TAIL,
+  });
   content = spilled.content;
   const artifactRef = spilled.artifactRef;
   // Non-zero exit is data (grep/diff/test). isError only when the command did
@@ -480,30 +563,27 @@ export const bashTool: ToolDef<typeof schema> = {
   name: "bash",
   exposure: "direct",
   description:
-    "Run a shell command for builds, tests, git, installs, and process control. " +
-    "For reading and searching files prefer read_file, grep and glob over shell " +
-    "cat/head/tail or grep/rg/find/fd. Prefer edit_file/apply_patch over " +
-    "sed/awk and write_file over echo>/heredoc. Independent bash calls in one " +
-    "response run together and cannot depend on each other; file writes still wait. " +
-    "Interactive → run_in_background + `tty: true`, then " +
-    "write_stdin. Do not foreground-`sleep` ≥2s to poll — use run_in_background " +
-    "instead. Default timeout 60s; foreground wait is capped at 10m, and a larger " +
-    "timeout is treated as 10m. On timeout continues as a background job " +
-    "(bash_output / bash_kill). Avoid piping test/build commands through `| tail` or `| head` " +
-    "(hides non-zero exit codes; output truncation and artifact spill are automatic). " +
-    "Large output → artifact. Scratch → scratch_dir.",
+    "Run a shell command for builds, tests, git, installs, and process control. Prefer read_file/grep/glob over shell " +
+    "cat/head/tail/grep/rg/find, edit_file/apply_patch over sed/awk, and write_file over echo/heredoc. " +
+    "Independent calls in one response run in parallel (file writes wait). Interactive: run_in_background + `tty:true`, then write_stdin. " +
+    "Don't foreground-sleep to poll; use run_in_background. Foreground calls yield a background job id after `yield_time_ms` (default 10s); " +
+    "timeout default 60s, max 10m; a still-running command continues as a background job (bash_output/bash_kill). " +
+    "Keep noisy output small: use quiet/progress-suppressed flags or filter to key results, errors and the last few dozen lines " +
+    "(preserve the true exit status when piping; save full logs in scratch_dir). Oversized output spills to an artifact. Scratch → scratch_dir.",
   inputSchema: schema,
   outputSchema: z
     .object({
       exitCode: z.number().nullable().optional(),
       signal: z.string().nullable().optional(),
       timedOut: z.boolean().optional(),
+      running: z.boolean().optional(),
       backgroundJobId: z.string().optional(),
     })
     .strict(),
   permission: "execute",
   permissionDomain: { kind: "content" },
   replay: "never",
+  spillThreshold: BASH_SPILL_THRESHOLD,
   // The foreground wait is input-bounded (default 60s, capped at 10m) and
   // a timeout adopts the process into a background job rather than hanging;
   // the margin covers spawn/teardown and adoption bookkeeping.
@@ -525,6 +605,8 @@ export const bashTool: ToolDef<typeof schema> = {
       }
     }
     const timeout = foregroundTimeoutMs(input.timeout);
+    const yieldMs = foregroundYieldMs(input.yield_time_ms, timeout);
+    const detachReason: "timeout" | "yield" = yieldMs < timeout ? "yield" : "timeout";
     const cwd = input.cwd ?? ctx.cwd;
     const basePolicy = refreshGitProtectedSubpaths(ctx.sandbox ?? resolveSandbox(undefined, cwd));
     // Per-command escalation: run THIS command without the OS jail. The
@@ -532,17 +614,69 @@ export const bashTool: ToolDef<typeof schema> = {
     // prompt — or a matching session escalation Always grant covers this
     // pattern. Ephemeral: we only loosen the policy for this one wrap;
     // ctx.sandbox (the session policy) is untouched, so the next command is
-    // sandboxed again.
-    const escalated = input.escalate_sandbox === true;
-    const policy = escalated ? { ...basePolicy, mode: "off" as const } : basePolicy;
+    // sandboxed again. A read-only command under an open-read OS jail needs
+    // no host access, so a stray escalate_sandbox flag is ignored and the
+    // command runs inside the sandbox instead of prompting.
+    const readOnlyEscalationExempt =
+      input.escalate_sandbox === true &&
+      basePolicy.mode !== "off" &&
+      basePolicy.strictReadModel !== true &&
+      isReadOnlyCommand(input.command) &&
+      filesystemEnforced(detectSandboxBackend());
+    let escalated = input.escalate_sandbox === true && !readOnlyEscalationExempt;
+    let policy: ResolvedSandbox = escalated ? { ...basePolicy, mode: "off" as const } : basePolicy;
+    let priorEscalationWrap: WrappedCommand | undefined;
+    if (escalated && basePolicy.mode !== "off") {
+      // Preserve the original sandbox-backend facts for the escalated command's
+      // shell choice even though the one-command policy is now "off".
+      priorEscalationWrap = { command: "", sandboxed: true, backend: detectSandboxBackend() };
+    }
     // Configured shell setup runs inside the same sandbox wrapper as the
     // command itself; the display string stays the user's own command.
     const prefix = ctx.config?.shellCommandPrefix;
     const effectiveCommand = prefix?.trim() ? `${prefix}\n${input.command}` : input.command;
     let wrapped = wrapCommand(effectiveCommand, policy);
 
-    const shellBin = input.shell?.trim() || wrapped.shell || ctx.config?.shellPath?.trim() || defaultShell();
-    const shellArgs = wrapped.shellArgs ?? defaultShellArgs();
+    // WSL interop launches a Windows .exe on the host outside the Linux
+    // namespaces, so a "sandboxed" run would escape the jail. Send it through
+    // the same failure-driven escalation matrix as an actual jail denial.
+    let preEscalationNote = "";
+    const wslExeDenial = !escalated && wrapped.sandboxed ? wslWindowsExecutableDenial(effectiveCommand, cwd, wrapped.backend) : undefined;
+    if (wslExeDenial) {
+      const evaluate = ctx.evaluateSandboxEscalation;
+      if (!evaluate) {
+        return wslHostEscalationDenied(wslExeDenial, "none", "no approval channel");
+      }
+      const verdict = await evaluate({
+        command: input.command,
+        denialKind: wslExeDenial.kind,
+        outputEvidence:
+          `${wslExeDenial.opened} is a Windows executable: WSL interop runs it on the Windows host outside the Linux ` +
+          `mount/network namespaces, so the jail cannot confine it.`,
+        ...(wslExeDenial.target !== undefined ? { target: wslExeDenial.target } : {}),
+      }).catch(() => undefined);
+      if (!verdict?.approved) {
+        return wslHostEscalationDenied(wslExeDenial, verdict?.source ?? "none", verdict?.reason);
+      }
+      const widened = widenSandboxForDenial(policy, wslExeDenial.kind, wslExeDenial.target);
+      if (!widened) {
+        return wslHostEscalationDenied(wslExeDenial, verdict.source, "no wider policy available");
+      }
+      priorEscalationWrap = wrapped;
+      policy = widened;
+      wrapped = wrapCommand(effectiveCommand, policy);
+      escalated = true;
+      preEscalationNote =
+        `[sandbox escalation: jail opened ${wslExeDenial.opened} ` +
+        `for this one command — approved by ${verdict.source}${verdict.reason ? ` (${verdict.reason})` : ""}. ` +
+        `This output is the native host run.]\n`;
+    }
+
+    const escalationShell = hostEscalationShell(priorEscalationWrap, policy);
+    const inputShell = input.shell?.trim();
+    const shellBin = inputShell || wrapped.shell || escalationShell?.shell || ctx.config?.shellPath?.trim() || defaultShell();
+    const shellArgs =
+      wrapped.shellArgs ?? (inputShell ? defaultShellArgs() : (escalationShell?.shellArgs ?? defaultShellArgs()));
 
     if (input.run_in_background) {
       return executeBackgroundBash(input, ctx, wrapped, shellBin, shellArgs, cwd, escalated);
@@ -566,7 +700,8 @@ export const bashTool: ToolDef<typeof schema> = {
       shellBin,
       shellArgs,
       cwd,
-      timeout,
+      timeout: yieldMs,
+      detachReason,
       escalated,
       onOutput,
     };
@@ -577,11 +712,17 @@ export const bashTool: ToolDef<typeof schema> = {
       sink,
       r: await runBashCommand(wrapped, {
         cwd,
-        timeout,
+        timeout: yieldMs,
+        detachReason,
         ctx,
         shell: shellBin,
         shellArgs,
         onOutput,
+        policy,
+        rawCommand: input.command,
+        setupPrefix: prefix,
+        allowPersistent: !escalated,
+        mayOverlap: isReadOnlyCommand(input.command),
       }),
     };
     preview.finish();
@@ -595,11 +736,12 @@ export const bashTool: ToolDef<typeof schema> = {
     // adjudicate a retry with only the missing capability widened. The
     // retry's result REPLACES the first run's, so timeout adoption and output
     // shaping below operate on it transparently.
-    let escalationNote = "";
+    let escalationNote = preEscalationNote;
     let escalatedRetried = false;
+    const detached = run.r.reason === "timeout" || run.r.reason === "yield";
     const denial =
-      run.r.reason !== "timeout" && run.r.code !== 0 && wrapped.sandboxed && !escalated
-        ? structuredSandboxDenial(input.command, cwd, basePolicy, freshRefusals)
+      !detached && run.r.code !== 0 && wrapped.sandboxed && !escalated
+        ? structuredSandboxDenial(input.command, cwd, basePolicy, freshRefusals, `${run.r.stdout}\n${run.r.stderr}`)
         : undefined;
     const denialKind = denial?.kind;
     const widenedPolicy = denial
@@ -612,22 +754,33 @@ export const bashTool: ToolDef<typeof schema> = {
       wrapped = run.wrapped;
       sink = run.sink;
       escalatedRetried = retried.escalatedRetried;
-      escalationNote = retried.escalationNote;
+      if (retried.escalationNote) escalationNote = retried.escalationNote;
     }
 
     // Windows idioms failing inside the WSL Linux shell: teach the repair on
     // the first failure instead of leaving the model to rediscover POSIX
     // syntax by trial and error. Only the sandboxed Linux run carries the
-    // hint — once the command escalated, it executes in native cmd.exe where
-    // the same idioms are correct.
+    // hint — an escalated wsl-bwrap retry stays in WSL bash, so the same POSIX
+    // syntax rules apply unless the model explicitly invoked a Windows .exe.
     let windowsIsmNote = "";
-    if (run.r.reason !== "timeout" && run.r.code !== 0 && wrapped.sandboxed && wrapped.backend === "wsl-bwrap" && !escalated && !escalatedRetried) {
+    const finalDetached = run.r.reason === "timeout" || run.r.reason === "yield";
+    if (!finalDetached && run.r.code !== 0 && wrapped.sandboxed && wrapped.backend === "wsl-bwrap" && !escalated && !escalatedRetried) {
       const hint = windowsIsmInWslHint(input.command, `${run.r.stdout}\n${run.r.stderr}`);
       if (hint) windowsIsmNote = `${hint}\n`;
     }
 
-    if (run.r.reason === "timeout" && run.r.proc) {
-      return adoptTimedOutBash(run.r.proc, wrapped, input, cwd, ctx, sink, timeout, escalated);
+    if (finalDetached && run.r.proc) {
+      return adoptTimedOutBash(
+        run.r.proc,
+        wrapped,
+        input,
+        cwd,
+        ctx,
+        sink,
+        yieldMs,
+        escalated,
+        run.r.reason === "yield" ? "yield" : "timeout",
+      );
     }
 
     return finalizeForegroundBash({

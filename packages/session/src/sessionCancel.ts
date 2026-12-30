@@ -4,6 +4,7 @@
 
 import type { Event } from "@codepilot/contracts/events.js";
 import { killJobsOwnedBy } from "@codepilot/tools/bashJobs.js";
+import { killPersistentShellsForSession } from "@codepilot/tools/bashPersistent.js";
 
 export type CancelHost = {
   id: string;
@@ -32,6 +33,7 @@ export function sessionCancelImpl(host: CancelHost): void {
   host.backgroundSubagents?.interruptAll();
   host.subagentAdmission?.cancelAll();
   void killJobsOwnedBy(host.cwd, host.id).catch(() => undefined);
+  killPersistentShellsForSession(host.id);
   if (host.cancelController) {
     // Active run: abort it. The agent loop + provider stream observe the
     // signal and unwind; the prompt's own finally emits the idle status.

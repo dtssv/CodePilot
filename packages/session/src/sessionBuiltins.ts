@@ -72,7 +72,10 @@ import {
   sessionSearchTool,
   startNewTaskTool,
   suggestModeTool,
+  taskBatchTool,
+  taskTeamTool,
   taskTool,
+  type TaskToolWiring,
   videoGenTool,
   webFetchTool,
   webSearchTool,
@@ -144,7 +147,6 @@ export function registerSessionBuiltins(host: BuiltinHost): void {
   host.toolRegistry.register(notebookEditTool);
   host.toolRegistry.register(webFetchTool);
   host.toolRegistry.register(webSearchTool);
-  registerBrowserToolsIfEnabled(host);
   // image_gen / video_gen are opt-in: only register when an endpoint is
   // configured (baseURL + apiKey), since not every provider can generate
   // images. Each session gets its own copy carrying its own endpoint/key:
@@ -187,9 +189,9 @@ export function registerSessionBuiltins(host: BuiltinHost): void {
   host.toolRegistry.register(readArtifactTool);
   host.toolRegistry.register(askUserQuestionTool);
 
-  const { memoryWrite, plan, task } = registerPerSessionBuiltinTools(host);
+  const { memoryWrite, plan, task, taskTeam, taskBatch } = registerPerSessionBuiltinTools(host);
   wireMemorySinkAndPlan(host, memoryWrite, plan);
-  createSubagentWiring(host, task, codeModeRefs);
+  createSubagentWiring(host, task, [taskTeam, taskBatch], codeModeRefs);
 }
 
 interface CodeModeRuntimeRefs {
@@ -197,20 +199,56 @@ interface CodeModeRuntimeRefs {
   subagentAdmission?: SubagentAdmission | undefined;
 }
 
-// browser_* tools are opt-in end to end: no registration unless the config
-// enables the feature, so a disabled browser can never launch a process.
-function registerBrowserToolsIfEnabled(host: BuiltinHost): void {
-  if (host.config.browser?.enabled) {
-    if (!host.browserManager) {
-      host.setBrowserManager(
-        new BrowserSessionManager({
-          backendFactory: createDefaultBackendFactory(host.config.browser, {
-            desktopChannel: () => browserHostChannel(host.id),
-          }),
-          seedCookies: () => readCookieJar(),
+export interface BrowserControlHost {
+  config: CodepilotConfig;
+  id: string;
+  browserManager: import("@codepilot/browser/manager.js").BrowserSessionManager | null;
+  setBrowserManager?: ((value: import("@codepilot/browser/manager.js").BrowserSessionManager | null) => void) | undefined;
+  toolRegistry?: ToolRegistry | undefined;
+}
+
+const BROWSER_TASK_PROMPT_PREFIX = "The user explicitly invoked browser control.";
+
+/** True when a prompt carries the explicit user `/browser <task>` command or
+ * its model-facing expansion. Ordinary prompts never activate browser tools. */
+export function isBrowserControlPrompt(displayAs: string | undefined, text: string): boolean {
+  const shown = displayAs?.trim();
+  if (shown && /^[/／]browser(?:\s|$)/i.test(shown)) return true;
+  return text.trimStart().startsWith(BROWSER_TASK_PROMPT_PREFIX);
+}
+
+/** True when a transcript already records explicit browser control use, so a
+ * resumed session restores the same tool surface it had before reload. */
+export function browserControlInvokedInEvents(events: readonly Event[]): boolean {
+  for (const e of events) {
+    if (e.type === "browser_direct") return true;
+    if (e.type !== "message" || e.role !== "user") continue;
+    const first = e.content.find((b) => b.type === "text");
+    const text = first?.type === "text" ? first.text : "";
+    if (isBrowserControlPrompt(e.displayAs, text)) return true;
+  }
+  return false;
+}
+
+/** Lazily attach the session browser manager and its model tools. Called only
+ * for an explicit `/browser` invocation (or when resuming a transcript that
+ * already used it), never merely because `browser.enabled` is true. */
+export function activateBrowserTools(host: BrowserControlHost): boolean {
+  if (!host.config.browser?.enabled) return false;
+  let changed = false;
+  if (!host.browserManager) {
+    if (!host.setBrowserManager) return false;
+    host.setBrowserManager(
+      new BrowserSessionManager({
+        backendFactory: createDefaultBackendFactory(host.config.browser, {
+          desktopChannel: () => browserHostChannel(host.id),
         }),
-      );
-    }
+        seedCookies: () => readCookieJar(),
+      }),
+    );
+    changed = true;
+  }
+  if (host.toolRegistry && !host.toolRegistry.get("browser_open")) {
     for (const tool of createBrowserTools({
       manager: host.browserManager!,
       getConfig: () => {
@@ -221,7 +259,9 @@ function registerBrowserToolsIfEnabled(host: BuiltinHost): void {
     })) {
       host.toolRegistry.register(tool);
     }
+    changed = true;
   }
+  return changed;
 }
 
 // The tools below carry per-session wiring (sink, plan file, sub-agent
@@ -233,10 +273,14 @@ function registerPerSessionBuiltinTools(host: BuiltinHost): {
   memoryWrite: typeof memoryWriteTool;
   plan: typeof planTool;
   task: typeof taskTool;
+  taskTeam: typeof taskTeamTool;
+  taskBatch: typeof taskBatchTool;
 } {
   const memoryWrite = { ...memoryWriteTool };
   const plan = { ...planTool };
   const task = { ...taskTool };
+  const taskTeam = { ...taskTeamTool };
+  const taskBatch = { ...taskBatchTool };
   // start_new_task: model-triggered task boundary → clearWorkingContext.
   const startNewTask = { ...startNewTaskTool };
   startNewTask.onStartNewTask = (reason) => host.compaction.clearWorkingContext(reason);
@@ -281,6 +325,8 @@ function registerPerSessionBuiltinTools(host: BuiltinHost): {
     ),
   );
   host.toolRegistry.register(task);
+  host.toolRegistry.register(taskTeam);
+  host.toolRegistry.register(taskBatch);
   host.toolRegistry.register(plan);
   // When deferredWire is on (default with code_mode), plugin discovery goes
   // through code_mode.tools.* — skip competing plugin meta-tools. The `mcp`
@@ -307,7 +353,7 @@ function registerPerSessionBuiltinTools(host: BuiltinHost): {
       ),
     );
   }
-  return { memoryWrite, plan, task };
+  return { memoryWrite, plan, task, taskTeam, taskBatch };
 }
 
 function wireMemorySinkAndPlan(host: BuiltinHost, memoryWrite: typeof memoryWriteTool, plan: typeof planTool): void {
@@ -332,7 +378,12 @@ function wireMemorySinkAndPlan(host: BuiltinHost, memoryWrite: typeof memoryWrit
 
 // Wire the subagent runner so `task` works. "explore" agents are
 // read-only; "worker" agents additionally get write + bash tools.
-function createSubagentWiring(host: BuiltinHost, task: typeof taskTool, codeModeRefs: CodeModeRuntimeRefs): void {
+function createSubagentWiring(
+  host: BuiltinHost,
+  task: typeof taskTool,
+  extraTaskTools: ReadonlyArray<TaskToolWiring>,
+  codeModeRefs: CodeModeRuntimeRefs,
+): void {
   const treeCostBudget = host.config.subagentTreeMaxCostUSD;
   const treeCostLedger = typeof treeCostBudget === "number" && treeCostBudget > 0 ? createTreeCostLedger(treeCostBudget) : undefined;
   if (treeCostLedger) host.setTreeCostLedger(treeCostLedger);
@@ -342,7 +393,6 @@ function createSubagentWiring(host: BuiltinHost, task: typeof taskTool, codeMode
     maxTotal: host.config.subagentMaxTotal,
     ...(treeCostLedger ? { treeCostLedger } : {}),
   });
-  task.admission = subagentAdmission;
   host.setSubagentAdmission(subagentAdmission);
   codeModeRefs.subagentAdmission = subagentAdmission;
   const runner = createSubagentRunner({
@@ -375,11 +425,10 @@ function createSubagentWiring(host: BuiltinHost, task: typeof taskTool, codeMode
     resolveCustomAgent: async (name) => host.customAgents.get(name),
     postWrite: host.postWrite,
   });
-  task.runner = runner;
   codeModeRefs.codeModeRunner = runner;
-  // Per-sub-agent wall-clock budget (optional). Enforced by the task tool's
+  // Per-sub-agent wall-clock budget (optional). Enforced by the task tools'
   // shared semaphore so a stuck worker can't starve a parallel fan-out.
-  task.detachedContext = {
+  const detachedContext: NonNullable<(typeof taskTool)["detachedContext"]> = {
     enabled: true,
     treeCostLedger: host.treeCostLedger,
     stateDir: projectStatePath(host.cwd),
@@ -409,22 +458,26 @@ function createSubagentWiring(host: BuiltinHost, task: typeof taskTool, codeMode
     timeoutMs: host.config.subagentTimeoutMs,
     maxCostUSD: host.config.subagentMaxCostUSD,
   };
-  task.subagentTimeoutMs = host.config.subagentTimeoutMs;
-  // Scale knobs for large fan-out (config-overridable, conservative defaults):
-  // nesting depth, concurrent threads, and a total-spawn cap that bounds the
-  // whole run regardless of tree shape. See tools/task.ts for the guards.
-  if (typeof host.config.subagentMaxDepth === "number") task.maxDepth = host.config.subagentMaxDepth;
-  if (typeof host.config.subagentMaxThreads === "number") task.maxThreads = host.config.subagentMaxThreads;
-  if (typeof host.config.subagentMaxTotal === "number") task.maxTotal = host.config.subagentMaxTotal;
-  // Background sub-agents (`run: "background"`): a per-session registry so a
-  // dispatched job can be listed / waited / interrupted via task action=…,
-  // and so its one-time completion summary is steered back to the parent.
-  task.backgroundRegistry = host.backgroundSubagents;
+  const runSeqState: { value: number } = { value: task._runSeq ?? 0 };
+  for (const tool of [task, ...extraTaskTools] as TaskToolWiring[]) {
+    tool.runner = runner;
+    tool.admission = subagentAdmission;
+    tool.detachedContext = detachedContext;
+    tool.subagentTimeoutMs = host.config.subagentTimeoutMs;
+    tool.runSeqState = runSeqState;
+    tool.backgroundRegistry = host.backgroundSubagents;
+    // Scale knobs for large fan-out (config-overridable, conservative defaults):
+    // nesting depth, concurrent threads, and a total-spawn cap that bounds the
+    // whole run regardless of tree shape. See tools/task.ts for the guards.
+    if (typeof host.config.subagentMaxDepth === "number") tool.maxDepth = host.config.subagentMaxDepth;
+    if (typeof host.config.subagentMaxThreads === "number") tool.maxThreads = host.config.subagentMaxThreads;
+    if (typeof host.config.subagentMaxTotal === "number") tool.maxTotal = host.config.subagentMaxTotal;
+  }
   host.backgroundSubagents.onCompletion((meta) => {
     host.deliverBackgroundCompletion(meta);
   });
 
-  host.wireHookResolvers(task.runner);
+  host.wireHookResolvers(runner);
 }
 // ---------------------------------------------------------------------------
 // Endpoint-gated media tools: mid-session hot sync
@@ -538,6 +591,8 @@ export function defaultBuiltinToolNames(): string[] {
     "skill",
     "lsp_navigate",
     taskTool.name,
+    taskBatchTool.name,
+    taskTeamTool.name,
     planTool.name,
   ];
 }

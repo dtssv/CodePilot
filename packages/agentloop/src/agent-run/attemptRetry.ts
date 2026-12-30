@@ -96,7 +96,7 @@ export async function tryRegenerationRetry(args: {
   reason: string;
   attempt: number;
   turnRetries: number;
-  shrinkStep?: "payload" | "overflow" | undefined;
+  shrinkStep?: "payload" | "overflow" | "media" | undefined;
   preStep?: (() => Promise<void>) | undefined;
 }): Promise<ProviderMessage[] | undefined> {
   try {

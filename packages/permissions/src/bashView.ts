@@ -2,8 +2,8 @@
 // reads the command exactly as submitted; the shortened form exists only to
 // record and recognise grants.
 
-import { isAbsolute, resolve } from "node:path";
 import { checkDangerousCommand } from "@codepilot/sandbox/sandbox.js";
+import { resolveHostPath } from "@codepilot/sandbox/sandbox.js";
 import { parseShell } from "@codepilot/sandbox/shellParse.js";
 import { effectiveBashCwd, expandHome, extractBashWriteTargets, type ParsedCommand, programWriteTargets } from "./commandSafety.js";
 
@@ -36,7 +36,7 @@ export function bashView(source: string, cwd: string): BashView {
 
 /** Follow directory changes; one only known at runtime is skipped. */
 function enter(from: string, chdir: string[]): string {
-  return chdir.map(expandHome).reduce((dir, next) => (/[$`]/.test(next) ? dir : resolve(dir, next)), from);
+  return chdir.map(expandHome).reduce((dir, next) => (/[$`]/.test(next) ? dir : resolveHostPath(next, dir)), from);
 }
 
 /** Files the command writes, resolved against the directory in effect there. */
@@ -45,7 +45,7 @@ export function bashWritePaths(view: BashView): string[] {
   const add = (target: string, dir: string) => {
     const path = expandHome(target);
     if (!path || /[$`]/.test(path) || /^\/dev\/(?:null|stdout|stderr|tty|fd\/\d+)$/.test(path)) return;
-    out.add(isAbsolute(path) ? resolve(path) : resolve(dir, path));
+    out.add(resolveHostPath(path, dir));
   };
   for (const { argv, chdir } of view.parsed.invocations) {
     for (const target of programWriteTargets(argv)) add(target, enter(view.cwd, chdir));

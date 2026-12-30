@@ -41,6 +41,21 @@ export function registerCdpBridge(): void {
     return true;
   });
 
+  ipcMain.handle("codepilot:browser-capture-guest", async (_ev, id: unknown) => {
+    const target = cdpTarget(id);
+    if (!target) return null;
+    try {
+      const image = await target.capturePage();
+      const size = image.getSize();
+      return {
+        pngBase64: image.toPNG().toString("base64"),
+        ...(size.width > 0 && size.height > 0 ? { width: size.width, height: size.height } : {}),
+      };
+    } catch {
+      return null;
+    }
+  });
+
   ipcMain.handle("codepilot:cdp-command", async (_ev, id: unknown, method: unknown, params: unknown) => {
     const target = cdpTarget(id);
     if (!target || typeof method !== "string") return null;

@@ -72,12 +72,10 @@ export function useCodepilotFoundation(bridge: CodepilotBridge): CodepilotFounda
         }
       },
       onPermission: (req: PendingPermission) => {
-        if (!live.current.sessionId || req.sessionId !== live.current.sessionId) return;
         coalescer.flushNow();
         dispatch({ type: "permission", req });
       },
       onQuestion: (req: PendingQuestion) => {
-        if (!live.current.sessionId || req.sessionId !== live.current.sessionId) return;
         coalescer.flushNow();
         dispatch({ type: "question", req });
       },
@@ -119,6 +117,51 @@ export function useCodepilotFoundation(bridge: CodepilotBridge): CodepilotFounda
   }, [client]);
   // Keep the ref used by onEvent pointed at the latest refreshSessions.
   refreshSessionsRef.current = () => void refreshSessions();
+
+  // Poll cross-session attention/running state so the sidebar and app badge
+  // reflect background sessions, not just the active transcript.
+  const lastSessionsSigRef = useRef("");
+  const lastWaitingSigRef = useRef("");
+  useEffect(() => {
+    if (state.connection !== "connected") return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async (): Promise<void> => {
+      try {
+        const waiting = await client.listWaitingSessions();
+        if (!cancelled) {
+          const sig = JSON.stringify(waiting);
+          if (sig !== lastWaitingSigRef.current) {
+            lastWaitingSigRef.current = sig;
+            dispatch({
+              type: "waiting",
+              waiting: Object.fromEntries(waiting.map((w) => [w.sessionId, w.kinds])),
+            });
+          }
+        }
+      } catch {
+        /* informational poll */
+      }
+      try {
+        const sessions = await client.listSessions();
+        if (!cancelled) {
+          const sig = JSON.stringify(sessions);
+          if (sig !== lastSessionsSigRef.current) {
+            lastSessionsSigRef.current = sig;
+            dispatch({ type: "sessions", sessions });
+          }
+        }
+      } catch {
+        /* informational poll */
+      }
+      if (!cancelled) timer = setTimeout(() => void poll(), 2500);
+    };
+    void poll();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [client, state.connection, dispatch]);
 
   return {
     state,

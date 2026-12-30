@@ -84,6 +84,27 @@ describe("transcript projection message folding", () => {
     });
   });
 
+  it("ignores deltas that arrive after the terminal message sealed the row", () => {
+    let rows: TestRow[] = [];
+    rows = project(rows, messageEvent("a1", "assistant", "final answer")).rows;
+    rows = project(rows, {
+      type: "message_delta",
+      messageId: "a1",
+      delta: { type: "text", text: "final answer" },
+    } as Event).rows;
+    rows = project(rows, {
+      type: "message_delta",
+      messageId: "a1",
+      delta: { type: "reasoning", text: "late reasoning" },
+    } as Event).rows;
+    const assistant = skeletons(rows).find((row) => row.kind === "message" && row.message.id === "a1");
+    expect(assistant).toMatchObject({
+      kind: "message",
+      message: { text: "final answer", streaming: false },
+    });
+    expect((assistant as { message: { reasoning?: string } }).message.reasoning).toBeUndefined();
+  });
+
   it("fills a result-only tool row from the assistant message input", () => {
     let rows: TestRow[] = [];
     rows = project(rows, {

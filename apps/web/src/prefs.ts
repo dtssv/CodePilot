@@ -265,14 +265,14 @@ export function sameCwd(a: string | undefined, b: string | undefined): boolean {
   return normalizeCwd(a) === normalizeCwd(b);
 }
 
-/** Tool permission posture for new connections (ask / auto-edit / yolo / auto /
- * dont-ask). */
-export function loadPermissionMode(): PermissionMode {
+/** Explicitly saved tool permission posture for new connections, or undefined
+ * when the user has not chosen one (the engine's config/default decides). */
+export function loadPermissionMode(): PermissionMode | undefined {
   const v = read(localStorage, PERMISSION_MODE_KEY);
   if (v === "ask" || v === "auto-edit" || v === "yolo" || v === "auto" || v === "dont-ask") {
     return v;
   }
-  return "ask";
+  return undefined;
 }
 
 export function savePermissionMode(mode: PermissionMode): void {

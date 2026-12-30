@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { openSessionIndex, type SessionIndex, type SqliteDriverName } from "../src/derivedIndex.js";
+import { loadSqlite } from "../src/sqlite/driver.js";
 
 function writeSession(dir: string, id: string, user: string): void {
   writeFileSync(join(dir, `${id}.jsonl`), `${JSON.stringify({ type: "message", id: "u1", role: "user", content: [{ type: "text", text: user }] })}\n`, "utf-8");
@@ -60,7 +61,9 @@ function supportsNodeSqlite(): boolean {
   return major > 22 || (major === 22 && minor >= 5);
 }
 
-const drivers: SqliteDriverName[] = supportsNodeSqlite() ? ["better-sqlite3", "node:sqlite"] : ["better-sqlite3"];
+const drivers: SqliteDriverName[] = (supportsNodeSqlite() ? ["better-sqlite3", "node:sqlite"] : ["better-sqlite3"]).filter(
+  (driver) => loadSqlite(driver) !== null,
+) as SqliteDriverName[];
 const hasBun = spawnSync("bun", ["--version"], { encoding: "utf8" }).status === 0;
 
 describe("session index driver contract", () => {

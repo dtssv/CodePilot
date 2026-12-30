@@ -81,7 +81,6 @@ function useWorkspaceFiles(client: CodepilotClient, cwd: string, connected: bool
         setWatchError(params.error);
         return;
       }
-      setWatchError(null);
       void client
         .listWorkspace(path, cwd)
         .then((r) => setEntries(r.entries))
@@ -99,14 +98,27 @@ function useWorkspaceFiles(client: CodepilotClient, cwd: string, connected: bool
   }, [client, path, selected?.path, selected?.originalHash, selected, cwd]);
   useEffect(() => {
     if (!connected) return;
-    void client.watchWorkspace(".", cwd).catch(() => setWatchError("watch unavailable — polling"));
+    let active = true;
+    void client
+      .watchWorkspace(".", cwd)
+      .then(() => {
+        if (active) setWatchError(null);
+      })
+      .catch(() => {
+        if (active) setWatchError("watch unavailable — polling");
+      });
+    return () => {
+      active = false;
+    };
   }, [client, connected, cwd]);
   useEffect(() => {
     setDirty(false);
     setExternalChanged(false);
   }, []);
   useEffect(() => {
-    if (!selected || !connected || saving) return;
+    // The server pushes changes while its recursive watcher is healthy; the
+    // poll is only the fallback after that watcher reports an error.
+    if (!selected || !connected || saving || !watchError) return;
     let active = true;
     let pending = false;
     const timer = window.setInterval(() => {
@@ -126,7 +138,7 @@ function useWorkspaceFiles(client: CodepilotClient, cwd: string, connected: bool
       active = false;
       window.clearInterval(timer);
     };
-  }, [client, connected, saving, selected?.path, selected?.originalHash, selected, cwd]);
+  }, [client, connected, saving, selected?.path, selected?.originalHash, selected, cwd, watchError]);
 
   const saveSelected = (): void => {
     if (!selected) return;

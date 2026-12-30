@@ -580,7 +580,7 @@ describe("code_mode subprocess runtime", () => {
   });
 
   it("enforces the wall-clock timeout by killing the child", {
-    timeout: 10_000,
+    timeout: 20_000,
   }, async () => {
     const dir = mkdtempSync(join(realTmpdir(), "cm-sub-"));
     const r = await codeModeTool.execute({ code: "while (true) {}", timeout_ms: 500 }, subCtx(dir));

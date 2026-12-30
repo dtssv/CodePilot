@@ -308,11 +308,28 @@ describe("evaluateSandboxEscalation", () => {
     it("proxy allowlist widening still adds only the denied host", () => {
       const cwd = mkdtempSync(join(tmpdir(), "cp-proxy-net-"));
       try {
-        const policy = resolveSandbox({ mode: "workspace-write", network: "proxy" }, cwd, { backend: "bwrap", slirpAvailable: true });
+        const policy = {
+          ...resolveSandbox({ mode: "workspace-write", network: "proxy" }, cwd, { backend: "bwrap", slirpAvailable: true }),
+          proxyUrl: "http://127.0.0.1:48100",
+        };
         const widened = widenSandboxForDenial(policy, "network", "api.example.com");
         expect(widened?.networkPolicy.mode).toBe("proxy");
         expect(widened?.networkPolicy.allow).toEqual(["api.example.com"]);
         expect(widened?.mode).toBe("workspace-write");
+      } finally {
+        rmSync(cwd, { recursive: true, force: true });
+      }
+    });
+
+    it("host-network widening opens egress for the one command while keeping the filesystem jail", () => {
+      const cwd = mkdtempSync(join(tmpdir(), "cp-off-net-"));
+      try {
+        const policy = resolveSandbox({ mode: "workspace-write", network: "off" }, cwd, { backend: "wsl-bwrap" });
+        const widened = widenSandboxForDenial(policy, "network", "api.example.com", { networkWidening: "host-network" });
+        expect(widened?.networkPolicy.mode).toBe("full");
+        expect(widened?.network).toBe(true);
+        expect(widened?.mode).toBe("workspace-write");
+        expect(policy.networkPolicy.mode).toBe("off");
       } finally {
         rmSync(cwd, { recursive: true, force: true });
       }

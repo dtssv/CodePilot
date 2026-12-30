@@ -35,7 +35,8 @@ export async function emitToolSurfaceIfDrifted(
   emit: (e: Event) => Promise<void>,
 ): Promise<void> {
   if (!advertisedToolNames || !persistedToolSurface) return;
-  const union = [...advertisedToolNames].sort();
+  // Preserve advertisement order so reload reseeds the same wire tools prefix.
+  const union = [...advertisedToolNames];
   const drifted = union.length !== persistedToolSurface.size || union.some((n) => !persistedToolSurface.has(n));
   if (!drifted) return;
   await emit({ type: "tool_surface", names: union });

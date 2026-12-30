@@ -21,6 +21,7 @@ export const WIRE_VISIBLE_STREAM_OPTION_KEYS = [
   "responseFormat",
   "toolChoice",
   "nativePrefix",
+  "contextManagement",
 ] as const;
 
 export const HOST_ONLY_STREAM_OPTION_KEYS = ["signal", "auxiliary", "onRetry", "onRateLimit", "inputFit", "retryBudget"] as const;
@@ -37,6 +38,7 @@ export const WIRE_CONTROL_STREAM_OPTION_KEYS = [
   "reasoningWire",
   "responseFormat",
   "toolChoice",
+  "contextManagement",
 ] as const;
 
 export type WireVisibleStreamOptionKey = (typeof WIRE_VISIBLE_STREAM_OPTION_KEYS)[number];

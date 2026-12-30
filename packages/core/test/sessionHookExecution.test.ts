@@ -8,6 +8,7 @@ import { bindScriptContent, hashCommand } from "@codepilot/hooks/hooks.js";
 import { Session } from "@codepilot/session/session.js";
 import { sessionPath } from "@codepilot/session/sessionUtils.js";
 import { projectStatePath, projectStateRoot } from "@codepilot/platform/projectState.js";
+import { rmTree } from "./helpers/rmTree.js";
 import { readPersistedEvents, textTurn, ScriptedChatProvider } from "./helpers/sessionTestkit.js";
 import { writeHookScript } from "./helpers/hookScript.js";
 
@@ -19,8 +20,8 @@ describe("session hook execution audit", () => {
     await session?.lifecycle.dispose().catch(() => undefined);
     if (session) rmSync(sessionPath(session.id), { force: true });
     if (dir) {
-      rmSync(projectStateRoot(dir), { recursive: true, force: true });
-      rmSync(dir, { recursive: true, force: true });
+      rmTree(projectStateRoot(dir));
+      rmTree(dir);
     }
   });
 

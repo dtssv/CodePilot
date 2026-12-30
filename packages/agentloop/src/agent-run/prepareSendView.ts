@@ -9,12 +9,13 @@
 // consumed at most once (reported, not cleared here).
 
 import { estimateEventTokens } from "@codepilot/context/compaction.js";
-import { estimateTokens } from "@codepilot/context/tokens.js";
+import { capabilitiesForModel, estimateTokens } from "@codepilot/context/tokens.js";
 import type { ProviderMessage } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import type { AgentDeps, AgentRunInput } from "@codepilot/kernel/agentTypes.js";
+import { resolveReasoningReplayPolicy } from "@codepilot/providers/activeProvider.js";
 import { buildProviderMessages } from "../agentMessages.js";
-import { boundProviderProvenance } from "../providerCall.js";
+import { boundProviderProvenance, boundWireModel } from "../providerCall.js";
 import { computeSendBudgets, runMidTurnCompaction } from "./compactionGate.js";
 import type { SealState } from "./stepDecision.js";
 
@@ -62,17 +63,26 @@ export async function prepareSendView(args: PrepareSendViewInput): Promise<SendV
   let history: readonly Event[] = args.history;
   let produced: readonly Event[] = args.produced;
   let compactedHistory: Event[] | undefined;
+  const reasoningReplay = resolveReasoningReplayPolicy(
+    deps.provider,
+    capabilitiesForModel(deps.config, boundWireModel(deps, deps.provider))?.reasoningReplay,
+  );
+  const nativeMode = deps.nativeCompaction === true;
 
   // Mid-run: summary-compact if the live transcript still presses the window.
-  const midTurn = await runMidTurnCompaction({
-    ...(deps.compactNow ? { compactNow: deps.compactNow } : {}),
-    autoCompactEnabled: deps.config.autoCompact !== false,
-    history,
-    produced,
-    lastInputTokens,
-    hardTrigger: args.autoTrigger,
-    contextWindow: args.contextWindow,
-  });
+  // Native server-side compaction owns prefix rewriting while enabled.
+  const midTurn = nativeMode
+    ? null
+    : await runMidTurnCompaction({
+        ...(deps.compactNow ? { compactNow: deps.compactNow } : {}),
+        autoCompactEnabled: deps.config.autoCompact !== false,
+        history,
+        produced,
+        lastInputTokens,
+        hardTrigger: args.autoTrigger,
+        contextWindow: args.contextWindow,
+        reasoningReplay,
+      });
   if (midTurn) {
     history = midTurn.history;
     produced = [];
@@ -84,7 +94,7 @@ export async function prepareSendView(args: PrepareSendViewInput): Promise<SendV
   // lag vs gateway tokenizers. Re-estimate AFTER any compaction above so the
   // trim calibration reflects the (possibly compacted) history, not the
   // pre-compaction size.
-  const estLive = estimateEventTokens([...history, ...produced], estimateTokens);
+  const estLive = estimateEventTokens([...history, ...produced], estimateTokens, reasoningReplay);
   const budgets = computeSendBudgets({
     estLive,
     lastInputTokens,
@@ -101,32 +111,45 @@ export async function prepareSendView(args: PrepareSendViewInput): Promise<SendV
   // send view would otherwise rewrite already-cached tool_result bodies.
   let attemptedCompact = false;
   const provenance = boundProviderProvenance(deps, deps.provider);
-  const buildSendView = (budget: number) =>
+  const mediaBounds = deps.mediaLimits?.bounds();
+  const modelCapabilities = capabilitiesForModel(deps.config, boundWireModel(deps, deps.provider));
+  const mediaPolicy = {
+    ...(modelCapabilities?.modalities ? { modalities: modelCapabilities.modalities } : {}),
+    provider: deps.provider.name,
+  };
+  const buildSendView = (budget: number | undefined) =>
     buildProviderMessages(history, produced, userText, userImages, {
-      hardBudget: budget,
+      ...(budget !== undefined ? { hardBudget: budget } : {}),
       model: provenance.model,
+      reasoningReplay,
+      mediaPolicy,
+      ...(mediaBounds ? { mediaBounds } : {}),
       ...(provenance.provider ? { provider: provenance.provider } : {}),
       ...(provenance.endpoint ? { endpoint: provenance.endpoint } : {}),
     });
-  let providerMessages = buildSendView(trimBudget);
+  let providerMessages = nativeMode ? buildSendView(undefined) : buildSendView(trimBudget);
   // Spend a shrink owed by a sealed size rejection: the follow-up request
   // must be smaller than the one the provider just refused.
   const sealShrinkStep = sealLadder.takeShrinkStep();
   if (sealShrinkStep) {
     const { kind, step } = sealShrinkStep;
     const hardBudgetStep = Math.max(3_000, Math.floor(sendHardBudget * step));
+    const latestMediaBounds = deps.mediaLimits?.bounds();
     providerMessages = buildProviderMessages(history, produced, userText, userImages, {
       hardBudget: hardBudgetStep,
       model: provenance.model,
+      reasoningReplay,
+      mediaPolicy,
+      ...(latestMediaBounds ? { mediaBounds: latestMediaBounds } : {}),
       ...(provenance.provider ? { provider: provenance.provider } : {}),
       ...(provenance.endpoint ? { endpoint: provenance.endpoint } : {}),
       ...(kind === "payload" ? { dropImages: true } : {}),
     });
   }
-  if (nearWindow && !attemptedCompact && deps.compactNow && deps.config.autoCompact !== false) {
-    // Re-estimate: if hard-trim would fire, compact first then rebuild.
-    const estAfter = estimateEventTokens([...history, ...produced], estimateTokens);
-    if (estAfter > trimBudget) {
+  if (!nativeMode && nearWindow && !attemptedCompact && deps.compactNow && deps.config.autoCompact !== false) {
+    // The send-view build above did not mutate the event arrays; reuse its
+    // estimate instead of re-scanning the full transcript for the same number.
+    if (estLive > trimBudget) {
       attemptedCompact = true;
       try {
         const next = await deps.compactNow({ trigger: "usage-pressure" });
@@ -135,7 +158,7 @@ export async function prepareSendView(args: PrepareSendViewInput): Promise<SendV
           produced = [];
           compactedHistory = next;
           lastInputTokens = 0;
-          providerMessages = buildSendView(Math.max(sendHardBudget, estimateEventTokens([...history, ...produced], estimateTokens) + 1_024));
+          providerMessages = buildSendView(Math.max(sendHardBudget, estimateEventTokens([...history, ...produced], estimateTokens, reasoningReplay) + 1_024));
         }
       } catch {
         /* hard-trim path below still applies */

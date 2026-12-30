@@ -335,11 +335,12 @@ async function applyInteractivePermissionGrant(args: {
     }
     // The grant records EXACTLY the rules the approval card displayed
     // (req.alwaysProposal — server-computed, what-you-see-is-what-you-get).
-    // Legacy special-flow fallback: escalations their exact unsandboxed
-    // pattern, mode switches their tool, and older network requests their
-    // primary host rule. When neither exists the button
-    // could not have been offered by an up-to-date client — a stale one
-    // gets an honest downgrade to allow-once rather than a dead rule.
+    // Without an `alwaysProposal`, the grant records the rule implied by the
+    // request: the exact unsandboxed pattern for an escalation, the tool for a
+    // mode switch, and the primary host rule for a network request. When none
+    // of those exists the approval button could not have been offered by a
+    // current client, so the decision downgrades to allow-once rather than
+    // recording a dead rule.
     const specialRule = req.networkDomain?.rule;
     const escalated = !!req.sandboxEscalation;
     const modeSwitch = tc.name === "suggest_mode" || (tc.name === "plan" && (effectiveInput as { action?: unknown | undefined } | null)?.action === "done");

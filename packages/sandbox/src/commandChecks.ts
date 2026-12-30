@@ -286,6 +286,38 @@ const WGET_RC_UPLOAD = /^\s*(?:post|body)[-_]?(?:data|file)\s*=/i;
 const RAW_UPLOAD_RE =
   /\b(?:curl|wget)\b[\s\S]*?\s(?:-[A-Za-z]*[dFTK]|--(?:data|form|json|upload-file|config|post-|body-))|\b(?:scp|sftp|ssh|nc|ncat|netcat|socat|rsync)\b/;
 
+/** Whether a URL token names only a loopback destination. Non-URL data
+ * arguments are ignored; a request body is never local exfiltration when every
+ * URL target stays on this machine. */
+function isLoopbackUrlToken(token: string): boolean | undefined {
+  const m = /^(?:[a-z][a-z0-9+.-]*):\/\/([^/?#]+)/i.exec(token);
+  if (!m) return undefined;
+  let host = m[1]!;
+  if (host.startsWith("[")) {
+    const end = host.indexOf("]");
+    host = end > 0 ? host.slice(1, end) : host;
+  } else {
+    host = host.split(":")[0]!;
+  }
+  host = host.toLowerCase();
+  if (host === "localhost" || host.endsWith(".localhost") || host === "::1") return true;
+  const m4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (m4 && m4.slice(1).every((p) => Number(p) <= 255)) return Number(m4[1]) === 127;
+  return false;
+}
+
+function curlsOnlyLoopback(args: readonly string[]): boolean {
+  const urls: boolean[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    const candidate = a === "--url" ? args[i + 1] : a.startsWith("--url=") ? a.slice("--url=".length) : a;
+    if (!candidate) continue;
+    const verdict = isLoopbackUrlToken(candidate);
+    if (verdict !== undefined) urls.push(verdict);
+  }
+  return urls.length > 0 && urls.every(Boolean);
+}
+
 /** Inspect one simple command's argv for a curl/wget upload. */
 function networkUploadArgv(rawArgv: string[]): NetworkUploadCheck {
   let start = 0;
@@ -299,40 +331,37 @@ function networkUploadArgv(rawArgv: string[]): NetworkUploadCheck {
   const args = argv.slice(1);
 
   if (prog === "curl") {
+    let uploadWhy: string | undefined;
     for (let i = 0; i < args.length; i++) {
       const a = args[i]!;
       if (a === "--") break;
       if (a.startsWith("--")) {
         if (CURL_UPLOAD_LONG.test(a)) {
-          return {
-            upload: true,
-            why: `curl ${a.split("=")[0]} sends local data`,
-          };
+          uploadWhy ??= `curl ${a.split("=")[0]} sends local data`;
         }
         continue;
       }
       if (a.length < 2 || !a.startsWith("-")) continue;
       for (let j = 1; j < a.length; j++) {
         const c = a[j]!;
-        if (CURL_UPLOAD_SHORT.has(c)) return { upload: true, why: `curl -${c} sends local data` };
+        if (CURL_UPLOAD_SHORT.has(c)) uploadWhy ??= `curl -${c} sends local data`;
         if (CURL_SHORT_WITH_ARG.has(c)) {
           if (j === a.length - 1) i++; // the argument is the next argv
           break;
         }
       }
     }
+    if (uploadWhy && !curlsOnlyLoopback(args)) return { upload: true, why: uploadWhy };
     return { upload: false };
   }
 
   if (prog === "wget") {
+    let uploadWhy: string | undefined;
     for (let i = 0; i < args.length; i++) {
       const a = args[i]!;
       if (a === "--") break;
       if (WGET_UPLOAD_LONG.test(a)) {
-        return {
-          upload: true,
-          why: `wget ${a.split("=")[0]} sends local data`,
-        };
+        uploadWhy ??= `wget ${a.split("=")[0]} sends local data`;
       }
       const rc =
         a === "-e" || a === "--execute"
@@ -343,9 +372,10 @@ function networkUploadArgv(rawArgv: string[]): NetworkUploadCheck {
               ? a.slice(2)
               : undefined;
       if (rc !== undefined && WGET_RC_UPLOAD.test(rc)) {
-        return { upload: true, why: "wget -e sets a request body" };
+        uploadWhy ??= "wget -e sets a request body";
       }
     }
+    if (uploadWhy && !curlsOnlyLoopback(args)) return { upload: true, why: uploadWhy };
     return { upload: false };
   }
 

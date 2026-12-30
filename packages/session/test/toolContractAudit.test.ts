@@ -67,6 +67,8 @@ const TEXTUAL_BY_DESIGN = new Set([
   "start_new_task",
   "suggest_mode",
   "task",
+  "task_batch",
+  "task_team",
   "team_message",
   "tool_catalog",
   "video_gen",

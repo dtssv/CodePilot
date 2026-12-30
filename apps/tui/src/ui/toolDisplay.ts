@@ -385,13 +385,13 @@ export function harnessResultPreview(text: string | undefined): { line: string; 
   if (denied) return { line: `Permission denied for ${denied[1]}`, tone: "error" };
   const unknown = /^unknown tool: (.+)$/.exec(text);
   if (unknown) return { line: `Unknown tool: ${unknown[1]}`, tone: "error" };
-  if (text.startsWith("This tool call was cut off by the output-token limit")) {
+  if (/^This tool call was cut off by the output-token limit/.test(text)) {
     return {
-      line: t("Tool call truncated by output limit — not executed."),
+      line: t("Tool call truncated by output limit — not executed. For large files, split content into chunks with write_file and append: true."),
       tone: "error",
     };
   }
-  if (text.startsWith("This tool call's arguments were not valid JSON")) {
+  if (/^This tool call's arguments were not valid JSON/.test(text)) {
     return {
       line: t("Tool call arguments were not valid JSON — not executed."),
       tone: "error",
@@ -403,7 +403,7 @@ export function harnessResultPreview(text: string | undefined): { line: string; 
     const detail = applyFailed[1]!;
     if (detail.includes("context/removed lines not found")) {
       return {
-        line: `apply failed: hunk context/removed lines not found${detail.includes("Closest in file:") ? t(" (see closest snippet)") : ""}.`,
+        line: `apply failed: hunk context/removed lines not found${/Closest in file:/.test(detail) ? t(" (see closest snippet)") : ""}.`,
         tone: "error",
       };
     }

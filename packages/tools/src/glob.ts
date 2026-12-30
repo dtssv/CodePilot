@@ -6,20 +6,23 @@ import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { toPosixPath } from "@codepilot/platform/posixPath.js";
 import type { ToolDef } from "@codepilot/kernel/types.js";
-import { guardPath, rgDefaultDirExcludeArgs, rgRuntimeExcludeArgs, rgVcsExcludeArgs, stripLeadingDotSlash } from "./shared.js";
+import { guardPath, rgDefaultDirExcludeArgs, rgRuntimeExcludeArgs, rgVcsExcludeArgs, sliceWithinCap, stripLeadingDotSlash } from "./shared.js";
 import { resolveRgBinary } from "./grepRipgrep.js";
 
 /** Wall-clock cap for ripgrep `--files` (aligned with grep). */
 const RG_TIMEOUT_MS = 30_000;
+/** Inline preview cap for a file listing; larger listings spill to an artifact
+ * like grep so a broad glob cannot dump thousands of paths into context. */
+const HEAD_CHARS = 6_000;
 
 const schema = z.object({
   pattern: z.string().describe('Glob pattern (e.g. "src/**/*.ts").'),
-  cwd: z.string().optional().describe("Base directory (default: session cwd)."),
-  path: z.string().optional().describe("Base directory (alias of `cwd`, same as grep)."),
-  maxResults: z.number().int().positive().max(10_000).optional().describe("Cap on number of matches (default 250)."),
-  offset: z.number().int().nonnegative().optional().describe("Skip this many matches before applying maxResults (pagination)."),
-  type: z.string().optional().describe("Ripgrep `--type` filter (e.g. ts, py). Combined with pattern when using rg."),
-  includeIgnored: z.boolean().optional().describe("Also include gitignored / hard-ignored dirs (node_modules, dist, …). Default false."),
+  cwd: z.string().optional().describe("Base directory."),
+  path: z.string().optional().describe("Base directory (alias of cwd)."),
+  maxResults: z.number().int().positive().max(10_000).optional().describe("Max matches (default 250)."),
+  offset: z.number().int().nonnegative().optional().describe("Skip this many matches."),
+  type: z.string().optional().describe("ripgrep --type filter (e.g. ts, py)."),
+  includeIgnored: z.boolean().optional().describe("Include gitignored/hard-ignored dirs."),
 });
 
 const outputSchema = z.object({
@@ -31,14 +34,12 @@ export const globTool: ToolDef<typeof schema> = {
   name: "glob",
   exposure: "direct",
   description:
-    "Find files by glob (e.g. `src/**/*.ts`). Prefer over shell `find`. " +
-    "Uses packaged ripgrep (respects .gitignore, sorted by modified). " +
-    "Use `grep` for contents, `ls` for one directory. " +
-    "Safe to call in parallel with `grep`/`read_file`.",
+    "Find files by glob (`src/**/*.ts`) using packaged ripgrep (gitignore-aware, modified-sorted). Prefer over shell find. Use grep for contents. Parallel-safe.",
   inputSchema: schema,
   outputSchema,
   permission: "read",
   permissionDomain: { kind: "content" },
+  spillThreshold: HEAD_CHARS,
   async execute(input, ctx) {
     const baseIn = input.path ?? input.cwd ?? ".";
     const guard = await guardPath(ctx, baseIn, "read");
@@ -78,9 +79,24 @@ export const globTool: ToolDef<typeof schema> = {
     const paged = offset > 0 ? matches.slice(offset) : matches;
     const capped = paged.length > max;
     const shown = capped ? paged.slice(0, max) : paged;
-    const body = shown.join("\n");
+    const fullBody = shown.join("\n");
+    let body = fullBody;
+    let artifactRef: string | undefined;
+    if (fullBody.length > HEAD_CHARS) {
+      try {
+        artifactRef = await ctx.artifact(fullBody, `glob:${pattern.slice(0, 60)}`);
+      } catch {
+        /* best-effort spill; the capped preview below still bounds context */
+      }
+      const head = sliceWithinCap(fullBody, HEAD_CHARS);
+      const omitted = fullBody.length - head.length;
+      body = artifactRef
+        ? `${shown.length} files (${fullBody.length.toLocaleString()} chars; showing the first ${head.length.toLocaleString()}).\n${head}\n\n[... ${omitted.toLocaleString()} chars omitted; full file list in artifact ${artifactRef} — use read_artifact, or narrow the pattern / maxResults ...]`
+        : `${shown.length} files (${fullBody.length.toLocaleString()} chars; showing the first ${head.length.toLocaleString()}).\n${head}\n\n[... ${omitted.toLocaleString()} chars omitted; narrow the pattern or use maxResults/offset ...]`;
+    }
     const pageNote = offset > 0 || fileType ? `[appliedOffset=${offset}; appliedLimit=${max}${fileType ? `; type=${fileType}` : ""}]\n` : "";
     return {
+      ...(artifactRef ? { artifactRef } : {}),
       content: capped ? `${pageNote}${body}\n\n[truncated at ${max} results; narrow the pattern or raise maxResults]` : `${pageNote}${body}`,
       structuredContent: { files: shown, truncated: capped },
     };

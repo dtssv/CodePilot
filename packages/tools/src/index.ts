@@ -10,6 +10,7 @@ export * from "./askUser.js";
 export * from "./bash.js";
 export * from "./bashJobLogs.js";
 export * from "./bashJobs.js";
+export * from "./bashPersistent.js";
 export * from "./bashProcess.js";
 export * from "./bashKill.js";
 export * from "./bashOutput.js";

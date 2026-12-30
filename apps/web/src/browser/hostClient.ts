@@ -69,9 +69,15 @@ export async function attachBrowserHost(transport: HostClientTransport, sessionI
           readFileBytes: (path: string) => (desktop.browserReadFileBytes ? desktop.browserReadFileBytes(path) : Promise.resolve(null)),
         }
       : undefined;
+  const captureBridge = desktop?.browserCaptureGuest
+    ? {
+        capturePage: (id: number) => desktop.browserCaptureGuest!(id),
+      }
+    : undefined;
   const host = createBrowserHost({
     webviewFactory,
     ...(cdpBridge ? { cdpBridge } : {}),
+    ...(captureBridge ? { captureBridge } : {}),
     ...(downloadBridge ? { downloadBridge } : {}),
     ...(fileBridge ? { fileBridge } : {}),
     pushEvent: (event) => {
@@ -91,7 +97,9 @@ export async function attachBrowserHost(transport: HostClientTransport, sessionI
     host,
     detach: () => {
       attachments.delete(attachmentId);
-      if (attachments.size === 0) setAgentActive(false);
+      if (![...attachments.values()].some((entry) => entry.sessionId === sessionId)) {
+        setAgentActive(sessionId, false);
+      }
     },
   };
 }
@@ -103,11 +111,11 @@ export async function executeBrowserHostCommand(params: { attachmentId?: string;
   const live = params.attachmentId ? attachments.get(params.attachmentId) : undefined;
   if (!live) throw new Error(`unknown browser host attachment: ${params.attachmentId ?? "(missing)"}`);
   if (!params.command) throw new Error("browserHost/command without command");
-  setAgentActive(true);
+  setAgentActive(live.sessionId, true);
   try {
     return await live.host.execute(params.command);
   } finally {
-    if (params.command.kind === "closeBackend") setAgentActive(false);
+    if (params.command.kind === "closeBackend") setAgentActive(live.sessionId, false);
   }
 }
 
@@ -115,22 +123,24 @@ export async function executeBrowserHostCommand(params: { attachmentId?: string;
 export function resetBrowserHostAttachments(): void {
   attachments.clear();
   agentActiveListeners.clear();
-  agentActive = false;
+  activeSessions.clear();
 }
 
 // --- agent-active signal: the visible-consent model's state source --------
 // True from the first daemon command until closeBackend/detach — the panel
 // auto-opens and its banner renders while this holds.
 
-const agentActiveListeners = new Set<(active: boolean) => void>();
-let agentActive = false;
+const agentActiveListeners = new Set<(sessionId: string, active: boolean) => void>();
+const activeSessions = new Set<string>();
 
-function setAgentActive(next: boolean): void {
-  if (agentActive === next) return;
-  agentActive = next;
+function setAgentActive(sessionId: string, next: boolean): void {
+  const was = activeSessions.has(sessionId);
+  if (was === next) return;
+  if (next) activeSessions.add(sessionId);
+  else activeSessions.delete(sessionId);
   for (const listener of agentActiveListeners) {
     try {
-      listener(next);
+      listener(sessionId, next);
     } catch {
       /* a failing consumer must not swallow the state transition */
     }
@@ -138,12 +148,12 @@ function setAgentActive(next: boolean): void {
 }
 
 /** Subscribe to the agent-active signal. Returns the unsubscribe. */
-export function onBrowserHostAgentActive(listener: (active: boolean) => void): () => void {
+export function onBrowserHostAgentActive(listener: (sessionId: string, active: boolean) => void): () => void {
   agentActiveListeners.add(listener);
   return () => agentActiveListeners.delete(listener);
 }
 
 /** Current agent-active state — for components mounting mid-control. */
-export function browserHostAgentActive(): boolean {
-  return agentActive;
+export function browserHostAgentActive(sessionId: string): boolean {
+  return activeSessions.has(sessionId);
 }

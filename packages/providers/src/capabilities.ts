@@ -16,9 +16,10 @@ function capabilitiesFor(config: ProviderCapabilityConfig, model: string | undef
   return resolveConfiguredModelCapabilities(config, model);
 }
 
-/** Wrap a provider so declared per-model input modalities are enforced before
- * the adapter serializes a request. This is intentionally generic: providers
- * and models are not hard-coded, and unknown models keep existing behavior. */
+/** Wrap a provider so declared per-model output and retry capabilities are
+ * enforced before the adapter serializes a request. Media content/modality
+ * preflight runs in the agent loop's request media budget; this wrapper keeps
+ * provider configs/model metadata generic and leaves unknown models unchanged. */
 export function withProviderCapabilities(provider: ChatProvider, config: ProviderCapabilityConfig): ChatProvider {
   const out: ChatProvider = {
     name: provider.name,
@@ -71,6 +72,9 @@ export function withProviderCapabilities(provider: ChatProvider, config: Provide
   }
   if (provider.countTokens) {
     out.countTokens = (opts) => provider.countTokens!(opts);
+  }
+  if (provider.compactContext) {
+    out.compactContext = (opts) => provider.compactContext!(opts);
   }
   return out;
 }

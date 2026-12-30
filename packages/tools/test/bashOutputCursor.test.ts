@@ -111,4 +111,41 @@ describe("bash_output tool cursor", () => {
     const fourth = await bashOutputTool.execute({ job_id: id }, ctx);
     expect(fourth.content).toContain("(no new output)");
   });
+
+  it("spills large poll and tail chunks to an artifact with a bounded tail view", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "cp-bout-spill-"));
+    const id = "job_bout_spill";
+    const head = "HEAD_MARKER\n";
+    const tail = "\nTAIL_MARKER\n";
+    const body = `${head}${"x".repeat(30_000)}${tail}`;
+    seedJobLog(cwd, id, body);
+    setJobLogCursor(cwd, id, 0);
+    const artifacts = new Map<string, string>();
+    const ctx = {
+      cwd,
+      artifact: async (blob: string) => {
+        const ref = `art_${artifacts.size}`;
+        artifacts.set(ref, String(blob));
+        return ref;
+      },
+      readArtifact: async (ref: string) => artifacts.get(ref) ?? "",
+    } as unknown as ToolContext;
+
+    const poll = await bashOutputTool.execute({ job_id: id }, ctx);
+    expect(poll.content).toContain("chars omitted");
+    expect(poll.content).toContain("HEAD_MARKER");
+    expect(poll.content).toContain("TAIL_MARKER");
+    expect(poll.artifactRef).toBeTruthy();
+    expect(artifacts.get(poll.artifactRef!)).toBe(body);
+    expect(poll.content.length).toBeLessThan(4_000);
+    const structured = (poll.structuredContent as { output: string }).output;
+    expect(structured).toContain("HEAD_MARKER");
+    expect(structured).toContain("TAIL_MARKER");
+    expect(structured.length).toBeLessThan(3_800);
+
+    const tailPoll = await bashOutputTool.execute({ job_id: id, tail: 1000 }, ctx);
+    expect(tailPoll.content).toContain("chars omitted");
+    expect(tailPoll.artifactRef).toBeTruthy();
+    expect(tailPoll.content.length).toBeLessThan(4_000);
+  });
 });

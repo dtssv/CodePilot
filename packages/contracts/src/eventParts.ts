@@ -1,5 +1,5 @@
 import type { ProviderFailureKind } from "./provider.js";
-import type { ToolErrorInfo, ToolInvocationInfo } from "./blocks.js";
+import type { ToolErrorInfo, ToolInvocationInfo, UsageInfo } from "./blocks.js";
 /**
  * Optional envelope fields stamped onto every persisted session event so
  * transcripts can be audited (cwd / branch / version / parent chain)
@@ -142,7 +142,7 @@ export interface AttemptEvent {
   failureKind?: ProviderFailureKind | undefined;
   finishReason?: string | undefined;
   sealedToolCalls?: number | undefined;
-  shrinkStep?: "payload" | "overflow" | undefined;
+  shrinkStep?: "payload" | "overflow" | "media" | undefined;
   usage?:
     | {
         input: number;
@@ -233,4 +233,17 @@ export interface CompactionDiagnosticEvent {
   /** Per-stage trace when the local pipeline produced one, including runs
    * that aborted before a compaction boundary existed. */
   rungs?: CompactionRungTrace[] | undefined;
+  /** True when the work ran as background precompute rather than blocking a
+   * turn; lets status surfaces distinguish staged work from applied cuts. */
+  background?: boolean | undefined;
+  /** Lifecycle marker for background work. `started` is emitted transiently
+   * (not persisted in history); terminal states are durable. */
+  state?: "started" | "staged" | "discarded" | "failed" | "native" | undefined;
+  /** Wall-clock duration of the background summariser or endpoint call. */
+  durationMs?: number | undefined;
+  /** Actual provider-reported usage for the auxiliary compaction call, when
+   * the transport returned it. */
+  usage?: UsageInfo | undefined;
+  /** Model that served the auxiliary compaction call. */
+  model?: string | undefined;
 }

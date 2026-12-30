@@ -1,5 +1,6 @@
-import type { SandboxStatus } from "@codepilot/core";
 import { t } from "../../i18n.js";
+import { networkBlockedReason, networkProxyMissingReason } from "@codepilot/ui-kit";
+import type { SandboxStatus } from "@codepilot/core";
 
 function sandboxMissingLabel(missing: string): string {
   switch (missing) {
@@ -30,7 +31,12 @@ function networkLabel(status: SandboxStatus): string | null {
 }
 
 function cooperativeNetworkWarning(status: SandboxStatus): string | null {
-  if (status.network?.reason) return status.network.reason;
+  if (status.network?.reason) {
+    if (status.network.mode === "off") return networkBlockedReason(status.backend);
+    if (status.network.mode === "proxy") return networkProxyMissingReason();
+    const backend = /^Network is blocked because the (.+) sandbox cannot force traffic through the local proxy\.$/.exec(status.network.reason)?.[1];
+    return backend ? networkBlockedReason(backend) : t(status.network.reason);
+  }
   if (status.network?.mode !== "proxy") return null;
   if (status.network.enforcement === "best-effort") {
     return t("Network proxy is cooperative; raw sockets can bypass it.");

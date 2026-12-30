@@ -41,6 +41,8 @@ function attemptCauseClause(a: AttemptEvent): string {
   switch (a.failureKind) {
     case "payload_too_large":
       return "The request was too large";
+    case "media_limit":
+      return "The request carried too many media attachments";
     case "context_overflow":
       return "The conversation is too large for the model";
     case "invalid_reasoning":

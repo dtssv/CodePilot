@@ -84,9 +84,8 @@ describe("autoCompactScope capability wiring", () => {
   it("without a declaration the fraction-derived trigger stands", async () => {
     session = await makeSession();
     const r = await session.compaction.contextReport();
-    // 200k window; typical output need 8_192, so hardUsable = 191_808.
-    // The 0.92 fraction trigger (184_000) binds first.
-    expect(r.triggerThreshold).toBe(Math.floor(200_000 * 0.92));
+    // 200k window; the default 0.88 fraction (176_000) sits below hardUsable.
+    expect(r.triggerThreshold).toBe(Math.floor(200_000 * 0.88));
   });
 
   it("a capability window is used when config leaves the window unset", async () => {

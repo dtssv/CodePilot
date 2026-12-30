@@ -226,6 +226,7 @@ export class SqliteSessionIndex implements SessionIndex {
                 indexedSize: prev.size_bytes,
                 size: st.size,
                 prefixSha: prev.prefix_sha ?? "",
+                parentId,
                 parentChanged,
                 firstUser: prev.first_user,
                 mode: prev.mode,

@@ -3,13 +3,14 @@
 // plus a recoverable error — never a silent truncation. Token counting is
 // provider-independent (every stream reports usage); cost enforcement depends
 // on the provider reporting costUSD.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { Session } from "@codepilot/session/session.js";
 import { projectStateRoot } from "@codepilot/platform/projectState.js";
+import { rmTree } from "./helpers/rmTree.js";
 import { readPersistedEvents, toolCallTurn, ScriptedChatProvider } from "./helpers/sessionTestkit.js";
 import type { StreamEvent } from "../src/types.js";
 
@@ -20,8 +21,8 @@ afterEach(async () => {
   await session?.lifecycle.dispose().catch(() => undefined);
   session = undefined;
   if (dir) {
-    rmSync(projectStateRoot(dir), { recursive: true, force: true });
-    rmSync(dir, { recursive: true, force: true });
+    rmTree(projectStateRoot(dir));
+    rmTree(dir);
     dir = "";
   }
 });

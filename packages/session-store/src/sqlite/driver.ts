@@ -96,7 +96,12 @@ export function loadSqlite(prefer?: SqliteDriverName): typeof Database | null {
       // Lazy require so a missing/unbuildable native addon degrades to the
       // full-scan path instead of crashing the whole module graph.
       const req = createRequire(import.meta.url);
-      return req("better-sqlite3") as typeof Database;
+      const Better = req("better-sqlite3") as typeof Database;
+      // ABI mismatch can surface at construction rather than require (Electron
+      // and Node upgrades), so probe an in-memory database before selecting it.
+      const probe = new Better(":memory:");
+      probe.close();
+      return Better;
     } catch {
       /* fall through to the node:sqlite probe */
     }

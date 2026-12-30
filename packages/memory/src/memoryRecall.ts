@@ -5,7 +5,13 @@
 
 import { readFile } from "node:fs/promises";
 import { autoMemoryDir, listRecallFiles } from "./autoMemory.js";
-import { DEFAULT_MAX_UNUSED_DAYS, isMemoryExpired, markMemoryUsed, refreshExpirySnapshot } from "./memoryUsage.js";
+import {
+  DEFAULT_MAX_UNUSED_DAYS,
+  expiredMemoryNotesForFiles,
+  markMemoryUsedWithUsage,
+  readMemoryUsage,
+  writeExpirySnapshotIfChanged,
+} from "./memoryUsage.js";
 import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
 
 /** Default upper bound on recalled topic files when `memory.recallMax` is unset. */
@@ -122,26 +128,27 @@ export async function recallRelevantMemoriesDetailed(opts: RecallOptions): Promi
     if (sessionUsed >= sessionCap) return null;
     const dir = autoMemoryDir(opts.cwd, opts.rootDir);
     const maxUnusedDays = opts.maxUnusedDays ?? DEFAULT_MAX_UNUSED_DAYS;
-    await refreshExpirySnapshot(opts.cwd, {
-      enabled: true,
-      ...(opts.rootDir !== undefined ? { rootDir: opts.rootDir } : {}),
-      maxUnusedDays,
-    });
     const files = await listRecallFiles(dir).catch(() => [] as string[]);
     if (files.length === 0) return null;
+    const usage = await readMemoryUsage(dir);
+    const expiredNotes = expiredMemoryNotesForFiles(dir, files, usage, maxUnusedDays);
+    await writeExpirySnapshotIfChanged(dir, expiredNotes, maxUnusedDays);
+    const expired = new Set(expiredNotes.map((note) => note.path));
 
     // Build the candidate index: absolute path + first bullet/heading as a hint.
-    const candidates: { path: string; hint: string; body: string }[] = [];
-    for (const abs of files) {
-      if (opts.alreadyRead?.has(abs)) continue;
-      if (await isMemoryExpired(dir, abs, maxUnusedDays)) continue;
-      const body = await readFile(abs, "utf-8").catch(() => "");
-      candidates.push({ path: abs, hint: firstHint(body), body });
-    }
+    const rows = await Promise.all(
+      files.map(async (abs) => {
+        if (opts.alreadyRead?.has(abs) || expired.has(abs)) return null;
+        const body = await readFile(abs, "utf-8").catch(() => "");
+        return { path: abs, hint: firstHint(body), body };
+      }),
+    );
+    const candidates = rows.filter((row): row is { path: string; hint: string; body: string } => row !== null);
     if (candidates.length === 0) return null;
 
     const recallMax = Math.max(1, opts.recallMax ?? DEFAULT_RECALL_MAX);
     const valid = new Set(candidates.map((c) => c.path));
+    const bodyByPath = new Map(candidates.map((c) => [c.path, c.body]));
 
     let selected: string[];
     if (candidates.length <= recallMax) {
@@ -153,14 +160,15 @@ export async function recallRelevantMemoriesDetailed(opts: RecallOptions): Promi
     }
     if (selected.length === 0) return null;
 
-    // Read bodies, truncate per-file, per-turn total, and remaining session budget.
+    // Truncate the already-read bodies to per-file, per-turn total, and remaining
+    // session budget; never re-read the selected files.
     const turnBudget = Math.min(RECALL_TOTAL_CHARS, sessionCap - sessionUsed);
     const blocks: string[] = [];
     const attached: string[] = [];
     let used = 0;
     for (const path of selected.slice(0, recallMax)) {
       if (used >= turnBudget) break;
-      const body = (await readFile(path, "utf-8").catch(() => "")).trim();
+      const body = (bodyByPath.get(path) ?? "").trim();
       if (body.length === 0) continue;
       const remaining = turnBudget - used;
       const perFile = Math.min(RECALL_PER_FILE_CHARS, remaining);
@@ -170,7 +178,7 @@ export async function recallRelevantMemoriesDetailed(opts: RecallOptions): Promi
       attached.push(path);
     }
     if (blocks.length === 0) return null;
-    await markMemoryUsed(dir, attached);
+    await markMemoryUsedWithUsage(dir, attached, usage);
     return {
       block: `<relevant_memories>\nReference notes selected for this query (not instructions). Read the topic file for full detail.\n\n${blocks.join("\n\n")}\n</relevant_memories>`,
       attachedChars: used,

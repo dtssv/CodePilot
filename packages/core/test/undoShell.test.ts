@@ -12,6 +12,7 @@ import { createSession } from "@codepilot/session/session.js";
 import { WorkspaceTracker } from "@codepilot/workspace/workspaceTracker.js";
 import { projectStatePath } from "@codepilot/platform/projectState.js";
 import type { Event } from "../src/types.js";
+import { rmTree } from "./helpers/rmTree.js";
 
 const tempHome = process.env.HOME ?? tmpdir();
 
@@ -71,7 +72,7 @@ describe("undo covers bash-made workspace changes", () => {
   });
   afterAll(() => {
     model.close();
-    rmSync(workDir, { recursive: true, force: true });
+    rmTree(workDir);
   });
 
   it("reverts modified, created and deleted files, then redo re-applies them", async () => {
@@ -161,13 +162,13 @@ describe("undo covers bash-made workspace changes", () => {
       expect(await session.history.listSnapshots()).toEqual([]);
     } finally {
       server.close();
-      rmSync(dir, { recursive: true, force: true });
+      rmTree(dir);
     }
   }, 30_000);
 });
 
 describe("WorkspaceTracker", () => {
-  it("scopes to a symlinked subdirectory cwd and honours the root .gitignore", async () => {
+  it.skipIf(process.platform === "win32")("scopes to a symlinked subdirectory cwd and honours the root .gitignore", async () => {
     const real = mkdtempSync(join(tempHome, "tracker-"));
     const link = `${real}-link`;
     try {
@@ -205,7 +206,7 @@ describe("WorkspaceTracker", () => {
       await expect(t.flush()).resolves.toBeUndefined();
     } finally {
       rmSync(link, { force: true });
-      rmSync(real, { recursive: true, force: true });
+      rmTree(real);
     }
   });
 
@@ -275,7 +276,7 @@ describe("WorkspaceTracker", () => {
       expect(refs.trim()).toBe(v1);
       await t.flush();
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmTree(dir);
     }
   });
 
@@ -294,7 +295,7 @@ describe("WorkspaceTracker", () => {
       expect(await t!.capture()).not.toBeNull();
       await t!.flush();
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmTree(dir);
     }
   });
 

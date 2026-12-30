@@ -99,7 +99,7 @@ export function StepGroup({ items, live }: { items: StepItemState[]; live: boole
   return (
     <div className="animate-fade-in">
       {tools.length > 2 || running ? (
-        <TrackRow>
+        <TrackRow className="sticky top-0 z-10 bg-[var(--color-bg)]">
           <button
             type="button"
             onClick={() => setUserOpen(false)}
@@ -157,7 +157,7 @@ function SubagentChips({ toolCallId }: { toolCallId: string }): React.ReactEleme
         const statusLabel =
           r.state === "running" ? t("Running") : r.state === "failed" ? t("failed") : r.state === "interrupted" ? t("interrupted") : t("done");
         // Same token semantics as the trajectory footers and usage rows:
-        // deriveUsageMetrics' total (cache-aware, provider-shape-corrected).
+        // deriveUsageMetrics' total over the normalized cache lanes.
         // Showing input/output only here underreported cache-heavy runs by
         // ~10x next to the trajectory totals — one number, breakdown in the
         // tooltip, keeps every surface consistent.

@@ -9,6 +9,19 @@ import type { ReasoningEffort } from "./reasoningEffort.js";
 
 export type { ProviderFailureKind } from "./provider.js";
 
+/** How a provider replays earlier assistant reasoning on later requests.
+ * Context estimates must mirror this so they neither undercount replayed
+ * thinking nor bill blocks the provider will drop. */
+export type ReasoningReplayPolicy =
+  /** Every reasoning block with text/signature is replayed (Gemini). */
+  | "full"
+  /** Only signed blocks replay, carrying text + signature (Anthropic). */
+  | "signed"
+  /** Only signed + id-bearing encrypted items replay (Responses). */
+  | "encrypted"
+  /** Only reasoning inside the latest user turn replays, text only (Chat). */
+  | "current-turn";
+
 /** Description of a single tool exposed to a provider. */
 export interface ProviderToolDef {
   name: string;
@@ -177,6 +190,10 @@ export interface StreamChatOptions {
    * were sent.
    */
   nativePrefix?: { coversMessages: number; items: unknown[] } | undefined;
+  /** Provider-native server-side context management. Currently bound by the
+   * OpenAI Responses dialect: the server compacts past the threshold and emits
+   * an opaque compaction item the session adopts as the next nativePrefix. */
+  contextManagement?: { type: "compaction"; compactThreshold?: number | undefined } | undefined;
 }
 
 export type StreamEvent =
@@ -241,6 +258,14 @@ export type StreamEvent =
       capability: string;
       detail: string;
       model?: string | undefined;
+    }
+  /** Server-side compaction item from provider-native context management.
+   * `item` is the opaque provider payload adopted as the replacement window;
+   * the agent loop itself treats it as observational. */
+  | {
+      kind: "native_compaction";
+      messageId: string;
+      item: Record<string, unknown>;
     };
 
 /** Which provider generation a prepared call binds: the primary model that
@@ -289,6 +314,13 @@ export interface ChatProvider {
    * or to drive compaction. Providers without the API fall back to the heuristic.
    */
   countTokens?(opts: CountTokensOptions): Promise<CountTokensResult>;
+  /**
+   * OPTIONAL provider-native explicit compaction. Returns a replacement input
+   * window for the full sent history plus how many base messages it covers.
+   * Used by manual/background native compaction; providers without it keep
+   * local summary compaction.
+   */
+  compactContext?(opts: CompactContextOptions): Promise<CompactContextResult>;
   /** JSON-serializable, secret-free description of the adapter generation and
    * construction-time wire behavior (endpoints, dialect, cache policy, retry
    * policy, wrapper/failover composition). Credentials and credential-bearing
@@ -302,6 +334,29 @@ export interface CountTokensOptions {
   messages: ProviderMessage[];
   tools?: ProviderToolDef[] | undefined;
   signal?: AbortSignal | undefined;
+}
+
+export interface CompactContextOptions {
+  model: string;
+  messages: ProviderMessage[];
+  systemPrompt?: string | undefined;
+  systemPromptBlocks?: string[] | undefined;
+  tools?: ProviderToolDef[] | undefined;
+  promptCacheKey?: string | undefined;
+  reasoningEffort?: ReasoningEffort | undefined;
+  reasoningWire?: ReasoningWire | undefined;
+  /** Existing opaque prefix already covering the leading base messages. */
+  nativePrefix?: { coversMessages: number; items: unknown[] } | undefined;
+  signal?: AbortSignal | undefined;
+}
+
+export interface CompactContextResult {
+  /** Wire input items that replace the covered leading messages verbatim. */
+  items: unknown[];
+  /** Number of trailing base messages out of `messages` replaced by `items`.
+   * Defaults to `messages.length` (full replacement window). */
+  coversMessages?: number | undefined;
+  usage?: UsageInfo | undefined;
 }
 
 export interface CountTokensResult {

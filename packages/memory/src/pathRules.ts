@@ -19,7 +19,7 @@
  */
 
 import { projectTrust } from "@codepilot/trust/projectTrust.js";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { frontmatterLines, stripQuotes } from "@codepilot/contracts/frontmatter.js";
 
@@ -189,6 +189,22 @@ export interface PathRuleLoad {
   errors: string[];
 }
 
+const pathRuleCache = new Map<string, { signature: string; result: PathRuleLoad }>();
+const PATH_RULE_CACHE_MAX = 64;
+
+function pathRuleDirSignature(dir: string, entries: readonly string[]): string {
+  const parts: string[] = [];
+  for (const entry of entries) {
+    try {
+      const st = statSync(join(dir, entry));
+      parts.push(`${entry}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`);
+    } catch {
+      parts.push(`${entry}:missing`);
+    }
+  }
+  return parts.join("|");
+}
+
 /** Load every rule under `.codepilot/rules/`, sorted by file name so the
  * injected order is deterministic (byte-stable prompt assembly). Rules instruct
  * the agent, so an untrusted project has none. A `paths` parse failure skips
@@ -202,8 +218,12 @@ export function loadPathRulesDetailed(cwd: string, trusted = projectTrust(cwd).t
       .filter((f) => f.endsWith(".md"))
       .sort();
   } catch {
+    pathRuleCache.delete(dir);
     return { rules: [], errors: [] };
   }
+  const signature = pathRuleDirSignature(dir, entries);
+  const cached = pathRuleCache.get(dir);
+  if (cached && cached.signature === signature) return cached.result;
   const rules: PathRule[] = [];
   const errors: string[] = [];
   for (const entry of entries) {
@@ -218,7 +238,13 @@ export function loadPathRulesDetailed(cwd: string, trusted = projectTrust(cwd).t
       /* unreadable files are skipped */
     }
   }
-  return { rules, errors };
+  const result: PathRuleLoad = { rules, errors };
+  pathRuleCache.set(dir, { signature, result });
+  if (pathRuleCache.size > PATH_RULE_CACHE_MAX) {
+    const oldest = pathRuleCache.keys().next().value;
+    if (oldest !== undefined) pathRuleCache.delete(oldest);
+  }
+  return result;
 }
 
 export function loadPathRules(cwd: string, trusted = projectTrust(cwd).trusted): PathRule[] {

@@ -106,23 +106,32 @@ async function scanDirForSkills(dir: string, source: SkillSource): Promise<Skill
     } catch {
       continue;
     }
-    for (const entry of entries) {
-      if (entry.startsWith(".")) continue;
-      const child = join(cur, entry);
-      let st: Awaited<ReturnType<typeof stat>>;
-      try {
-        st = await stat(child);
-      } catch {
-        continue;
-      }
-      if (!st.isDirectory()) continue;
-      const skillPath = join(child, "SKILL.md");
-      let text: string | null = null;
-      try {
-        text = await readFile(skillPath, "utf-8");
-      } catch {
-        text = null;
-      }
+    // Probe sibling directories together; keep merge/queue order identical to
+    // the sequential walk so discovery output stays deterministic.
+    const children = await Promise.all(
+      entries.map(async (entry) => {
+        if (entry.startsWith(".")) return null;
+        const child = join(cur, entry);
+        let st: Awaited<ReturnType<typeof stat>>;
+        try {
+          st = await stat(child);
+        } catch {
+          return null;
+        }
+        if (!st.isDirectory()) return null;
+        const skillPath = join(child, "SKILL.md");
+        let text: string | null = null;
+        try {
+          text = await readFile(skillPath, "utf-8");
+        } catch {
+          text = null;
+        }
+        return { entry, child, skillPath, text };
+      }),
+    );
+    for (const info of children) {
+      if (!info) continue;
+      const { entry, child, skillPath, text } = info;
       if (text !== null) {
         let fm: ReturnType<typeof parseSkillMd>;
         try {
@@ -191,7 +200,8 @@ function builtinSkillObjects(): Skill[] {
 
 /** Discover skills from all sources. First definition of a name wins
  * (project > user > compat > extraDirs/plugins > builtin). Built-ins prefer
- * on-disk `packages/core/skills/`, falling back to the embedded table. */
+ * the skills package's on-disk `skills/` directory, falling back to the
+ * embedded table. */
 export async function discoverSkills(cwd: string, extraDirs: string[] | string | DiscoverOptions = []): Promise<Skill[]> {
   const opts: DiscoverOptions =
     typeof extraDirs === "string" || Array.isArray(extraDirs) ? { extraDirs: Array.isArray(extraDirs) ? extraDirs : [extraDirs] } : extraDirs;
@@ -216,12 +226,9 @@ export async function discoverSkills(cwd: string, extraDirs: string[] | string |
   // project dir and every project-local compat dir — loads only for trusted
   // projects. Self-resolved so a mid-session trust grant applies on rediscovery.
   const projectTrusted = opts.trusted ?? projectTrust(cwd).trusted;
-  if (projectTrusted) {
-    const projectSkills = await scanDirForSkills(projectDir, "project");
-    for (const s of projectSkills) add(s);
-  }
-  const userSkills = await scanDirForSkills(userDir, "user");
-  for (const s of userSkills) add(s);
+  const scans: Array<{ dir: string; source: SkillSource }> = [];
+  if (projectTrusted) scans.push({ dir: projectDir, source: "project" });
+  scans.push({ dir: userDir, source: "user" });
 
   // Ecosystem-compatible skill roots.
   if (opts.includeCompatDirs !== false) {
@@ -236,26 +243,28 @@ export async function discoverSkills(cwd: string, extraDirs: string[] | string |
       // user-level compat root; its project-level counterpart is .agents/skills above.
       join(home, ".codex", "skills"),
     ];
-    for (const d of compatDirs) {
-      const more = await scanDirForSkills(d, "compat");
-      for (const s of more) add(s);
-    }
+    for (const d of compatDirs) scans.push({ dir: d, source: "compat" });
   }
 
   // Plugin / config extra dirs (before builtins so they can override builtins).
   for (const ed of extra) {
     if (!ed) continue;
     const abs = isAbsolute(ed) ? ed : resolve(cwd, ed);
-    const more = await scanDirForSkills(abs, "project");
-    for (const s of more) add(s);
+    scans.push({ dir: abs, source: "project" });
   }
   // Built-ins: prefer on-disk (lets the source tree override), fall back to
   // the embedded table.
-  const onDiskBuiltins = await scanDirForSkills(builtinDir, "builtin");
-  if (onDiskBuiltins.length > 0) {
-    for (const s of onDiskBuiltins) add(s);
-  } else {
-    for (const s of builtinSkillObjects()) add(s);
+  const builtinScanIndex = scans.length;
+  scans.push({ dir: builtinDir, source: "builtin" });
+  const disabledPromise = opts.applyConfigDisabled !== false ? readDisabledSkillNames() : Promise.resolve([] as string[]);
+  const [scannedGroups, configDisabled] = await Promise.all([Promise.all(scans.map(({ dir, source }) => scanDirForSkills(dir, source))), disabledPromise]);
+  for (let i = 0; i < scannedGroups.length; i++) {
+    const group = scannedGroups[i]!;
+    if (i === builtinScanIndex && group.length === 0) {
+      for (const s of builtinSkillObjects()) add(s);
+      continue;
+    }
+    for (const s of group) add(s);
   }
 
   // Stable order: by source priority, then alphabetically by name.
@@ -272,9 +281,7 @@ export async function discoverSkills(cwd: string, extraDirs: string[] | string |
   });
 
   const disabled = new Set<string>((opts.disabledNames ?? []).map((n) => n.trim()).filter(Boolean));
-  if (opts.applyConfigDisabled !== false) {
-    for (const n of await readDisabledSkillNames()) disabled.add(n);
-  }
+  for (const n of configDisabled) disabled.add(n);
   if (disabled.size === 0) return collected;
   return collected.filter((s) => !disabled.has(s.name));
 }
@@ -351,7 +358,7 @@ export function skillsPromptSection(skills: Skill[], opts?: SkillsPromptSectionO
     "Reusable instruction sets, loaded on demand with the `skill` tool (if it is not in your tool list: " +
     '`code_mode` → `tools.call("skill", { name })`). Load when the user request matches a description — pick the ' +
     "**single best** match (a second only if scopes do not overlap); **no match → do not load**. The tool returns " +
-    "the full body: **append** it to your instructions. Core Safety / Evidence / Git always win over any skill; " +
+    "the full body: **append** it to your instructions. Core Safety / Git always win over any skill; " +
     "if two loaded skills conflict, the later load wins for workflow steps only.";
   const lines: string[] = [`<skills>`, header];
   let used = 0;
@@ -400,10 +407,11 @@ export function findSkill(skills: Skill[], name: string): Skill | null {
 // Built-in skill body (embedded so the package is self-contained).
 // ---------------------------------------------------------------------------
 //
-// The SKILL.md files also live in `packages/core/skills/` for on-disk reading,
-// but we embed the markdown so discovery doesn't depend on installation layout
-// (pnpm flattening / npm hoisting). Discovery falls back to the on-disk copy
-// if present, else constructs the Skill from these.
+// The same SKILL.md files live in the skills package's `skills/` directory for
+// on-disk reading, but the markdown is embedded here so discovery does not
+// depend on installation layout (pnpm flattening / npm hoisting). Discovery
+// uses the on-disk copy when present and constructs the Skill from this table
+// otherwise.
 
 export const BUILTIN_SKILLS: ReadonlyArray<{ name: string; markdown: string }> = [
   {

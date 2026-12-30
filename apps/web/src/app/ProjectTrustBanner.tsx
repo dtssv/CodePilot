@@ -8,12 +8,26 @@ type TrustState = {
   resourcesPresent: boolean;
 };
 
-export function ProjectTrustBanner({ cp }: { cp: Codepilot }): ReactElement | null {
+/** Workspaces the user deferred this app session. Module scope survives
+ * layout remounts so "Decide later" stays dismissed until the next launch. */
+const deferredTrust = new Set<string>();
+
+function trustKey(cwd: string): string {
+  return cwd.replace(/[\\/]+$/, "").toLowerCase();
+}
+
+/** Desktop opens a project as an explicit user action, so an undecided project
+ * is trusted automatically there; only the TUI prompts for new directories. */
+export function shouldAutoTrustProject(trust: TrustState | undefined, autoTrust: boolean): boolean {
+  return autoTrust && trust?.undecided === true && trust.resourcesPresent === true;
+}
+
+export function ProjectTrustBanner({ cp, autoTrust = false }: { cp: Codepilot; autoTrust?: boolean }): ReactElement | null {
   const cwd = cp.state.cwd;
   const connected = cp.state.connection === "connected";
   const [trust, setTrust] = useState<TrustState | undefined>();
   const [error, setError] = useState<string | undefined>();
-  const [later, setLater] = useState(false);
+  const [later, setLater] = useState(() => (cwd ? deferredTrust.has(trustKey(cwd)) : false));
 
   useEffect(() => {
     if (!connected || !cwd) {
@@ -21,10 +35,20 @@ export function ProjectTrustBanner({ cp }: { cp: Codepilot }): ReactElement | nu
       return;
     }
     let cancelled = false;
-    setLater(false);
+    setLater(deferredTrust.has(trustKey(cwd)));
     void cp.client.workspaceTrust(cwd).then(
       (next) => {
-        if (!cancelled) setTrust(next);
+        if (cancelled) return;
+        setTrust(next);
+        if (!shouldAutoTrustProject(next, autoTrust)) return;
+        void cp.client.workspaceSetTrust(cwd, true).then(
+          (updated) => {
+            if (!cancelled) setTrust(updated);
+          },
+          (err: unknown) => {
+            if (!cancelled) cp.notify?.(projectTrustFailedCopy(err));
+          },
+        );
       },
       () => {
         if (!cancelled) setTrust(undefined);
@@ -33,9 +57,9 @@ export function ProjectTrustBanner({ cp }: { cp: Codepilot }): ReactElement | nu
     return () => {
       cancelled = true;
     };
-  }, [connected, cwd, cp.client]);
+  }, [connected, cwd, cp.client, autoTrust]);
 
-  if (later || !trust?.undecided || !trust.resourcesPresent) return null;
+  if (autoTrust || later || !trust?.undecided || !trust.resourcesPresent) return null;
 
   const decide = (trusted: boolean): void => {
     setError(undefined);
@@ -57,7 +81,14 @@ export function ProjectTrustBanner({ cp }: { cp: Codepilot }): ReactElement | nu
         <button type="button" className="cp-btn px-2.5 py-0.5 text-[11px]" onClick={() => decide(false)}>
           {PROJECT_TRUST_COPY.decline}
         </button>
-        <button type="button" className="cp-btn px-2.5 py-0.5 text-[11px]" onClick={() => setLater(true)}>
+        <button
+          type="button"
+          className="cp-btn px-2.5 py-0.5 text-[11px]"
+          onClick={() => {
+            deferredTrust.add(trustKey(cwd));
+            setLater(true);
+          }}
+        >
           {PROJECT_TRUST_COPY.later}
         </button>
       </div>

@@ -5,6 +5,7 @@ import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
 
+import { BUILD_TIME } from "@codepilot/protocol/build-info";
 import { readLiveServeInfo, type ServeInfo } from "@codepilot/protocol/serve-info";
 import { discoverOrSpawnDaemon, stopRecordedDaemon } from "@codepilot/protocol/engine-connect";
 
@@ -155,7 +156,7 @@ export async function discoverOrStartDaemon(cwd: string): Promise<ServeInfo> {
     env: launch.env,
     ...(script
       ? {
-          candidates: [{ command: launch.command, prefixArgs: [script], label: "desktop" }],
+          candidates: [{ command: launch.command, prefixArgs: [script], label: "desktop", buildTime: BUILD_TIME }],
         }
       : {}),
   });

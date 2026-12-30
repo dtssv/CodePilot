@@ -1275,11 +1275,17 @@ describe("Session tool wiring", () => {
         toolRegistry: { get(n: string): Record<string, unknown> | undefined };
       };
       const tool = (s: unknown, name: string) => (s as Reg).toolRegistry.get(name)!;
-      for (const name of ["task", "plan", "memory_write", "goal"]) {
+      for (const name of ["task", "task_batch", "task_team", "plan", "memory_write", "goal"]) {
         expect(tool(a, name)).not.toBe(tool(b, name));
       }
-      expect(tool(a, "task").runner).toBeDefined();
-      expect(tool(a, "task").runner).not.toBe(tool(b, "task").runner);
+      for (const name of ["task", "task_batch", "task_team"]) {
+        expect(tool(a, name).runner).toBeDefined();
+        expect(tool(a, name).runner).not.toBe(tool(b, name).runner);
+        expect(tool(a, name).runner).toBe(tool(a, "task").runner);
+        expect(tool(a, name).admission).toBe(tool(a, "task").admission);
+        expect(tool(a, name).runSeqState).toBe(tool(a, "task").runSeqState);
+        expect(tool(a, name).backgroundRegistry).toBe(tool(a, "task").backgroundRegistry);
+      }
       // Creating sessions must not rewire the shared module object.
       expect(taskTool.runner).toBe(before);
     } finally {

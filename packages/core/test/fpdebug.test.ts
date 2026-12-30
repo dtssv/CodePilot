@@ -5,6 +5,7 @@ import { describe, it } from "vitest";
 import { Session } from "@codepilot/session/session.js";
 import { sessionPath } from "@codepilot/session/sessionUtils.js";
 import { projectStateRoot } from "@codepilot/platform/projectState.js";
+import { rmTree } from "./helpers/rmTree.js";
 import { textTurn, ScriptedChatProvider } from "./helpers/sessionTestkit.js";
 
 describe("fp debug", () => {
@@ -36,8 +37,8 @@ describe("fp debug", () => {
       runs.push(JSON.stringify(call).split(dir).join("<cwd>"));
       rmSync(sessionPath(session.id), { force: true });
       await session.lifecycle.dispose().catch(() => undefined);
-      rmSync(projectStateRoot(dir), { recursive: true, force: true });
-      rmSync(dir, { recursive: true, force: true });
+      rmTree(projectStateRoot(dir));
+      rmTree(dir);
     }
     // field-by-field diff at top level
     const a = JSON.parse(runs[0]);

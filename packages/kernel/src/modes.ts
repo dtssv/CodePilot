@@ -52,6 +52,8 @@ const ALWAYS_DENIED: ReadonlySet<string> = new Set([
   "write_file",
   "edit_file",
   "task",
+  "task_batch",
+  "task_team",
   "code_mode",
   "harness_bridge",
   // Goal loop: agent-only.

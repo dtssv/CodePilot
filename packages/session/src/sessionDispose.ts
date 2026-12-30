@@ -4,6 +4,7 @@
 
 import { getTracer } from "@codepilot/telemetry/telemetry.js";
 import { killJobsOwnedBy } from "@codepilot/tools/bashJobs.js";
+import { killPersistentShellsForSession } from "@codepilot/tools/bashPersistent.js";
 import type { LifecycleHost } from "./sessionLifecycleTypes.js";
 import { closeSkillWatch } from "./skillWatchBind.js";
 import { clearPathTriggeredSkills } from "./skillPathTrigger.js";
@@ -26,6 +27,7 @@ export async function sessionDispose(host: LifecycleHost): Promise<void> {
   host.inbox.clearMemoryQueues();
   host.backgroundSubagents.interruptAll();
   host.subagentAdmission?.cancelAll();
+  killPersistentShellsForSession(host.id);
   await killJobsOwnedBy(host.cwd, host.id).catch(() => undefined);
   await getTracer()
     .flush()
@@ -44,6 +46,7 @@ export async function sessionDispose(host: LifecycleHost): Promise<void> {
   }
   host.cancelCacheWarm();
   host.cancelPrecompact();
+  (host as { clearMediaLimits?: () => void }).clearMediaLimits?.();
   host.lifecycle.cancel();
   // Shadow-git maintenance starts in the background when the tracker opens;
   // wait for it so disposal never outlives a git process holding project state.

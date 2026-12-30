@@ -14,7 +14,7 @@ export {
   shouldReplaceDaemonByBuildTime,
   type ServeInfo,
 } from "./serveInfo.js";
-export { buildInfoPayload } from "./buildInfo.js";
+export { BUILD_SHA, BUILD_TIME, buildInfoPayload } from "./buildInfo.js";
 export {
   discoverOrSpawnDaemon,
   spawnOrphanDaemon,

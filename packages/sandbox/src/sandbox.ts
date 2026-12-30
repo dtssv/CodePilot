@@ -69,6 +69,7 @@ export {
   formatShellEnvironment,
   shellEnvironmentNote,
 } from "./shellEnvironment.js";
+export { resolveHostPath, wslMountToHostPath } from "./pathUtils.js";
 export {
   buildSeatbeltProfile,
   bwrapSensitiveMasks,

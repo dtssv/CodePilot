@@ -285,6 +285,7 @@ export function resolveModelCapabilities(
     modalities: normalized,
     maxOutputTokens,
     ...(existing?.reasoningEffortChoices?.length ? { reasoningEffortChoices: existing.reasoningEffortChoices } : {}),
+    ...(existing?.reasoningReplay ? { reasoningReplay: existing.reasoningReplay } : {}),
     ...(existing?.truncationPolicy ? { truncationPolicy: existing.truncationPolicy } : {}),
     ...(existing?.retryBudget ? { retryBudget: existing.retryBudget } : {}),
     ...(existing?.autoCompactScope ? { autoCompactScope: existing.autoCompactScope } : {}),

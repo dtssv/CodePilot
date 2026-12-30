@@ -16,8 +16,13 @@ import { levelForPressure } from "@codepilot/context/transcriptLevels.js";
 import { compactionKeepFrom, newCompactionEvents } from "@codepilot/session-store/compactionDiff.js";
 import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
 import { emitCompactionDiagnostic } from "../compactionDiagnostics.js";
+import { effectiveContextTokens } from "../compactionMeasure.js";
+import { effectiveTranscriptTokens } from "../nativeAccounting.js";
 import { DEFAULT_AUTOCOMPACT_MAX_FAILURES } from "../sessionHelpers.js";
 import { historyArchivePath } from "../sessionUtils.js";
+import { nativeCompactionTriggerActive } from "../nativeCompaction.js";
+import { nativeCompactionRunnable, runNativeCompaction } from "./nativeRun.js";
+import { reasoningReplayPolicyForHost } from "../reasoningPolicy.js";
 import { collectCompactionActiveWork, type CompactHost } from "./host.js";
 
 /** The window is authoritative only when the operator or the provider preset
@@ -50,8 +55,9 @@ type CompactionBudget = {
 };
 
 async function evaluateCompactionBudget(host: CompactHost, force: boolean): Promise<CompactionBudget | null> {
+  const localTokens = effectiveTranscriptTokens(host);
   if (!force && !contextWindowKnown(host.config, host.model)) {
-    if (!host.unknownWindowNoticeSent && estimateEventTokens(host.events, estimateTokens) >= 160_000) {
+    if (!host.unknownWindowNoticeSent && localTokens >= 160_000) {
       host.unknownWindowNoticeSent = true;
       const ev: Event = {
         type: "system_notice",
@@ -71,36 +77,25 @@ async function evaluateCompactionBudget(host: CompactHost, force: boolean): Prom
   }
   const modelCaps = capabilitiesForModel(host.config, host.model);
   const modelWindow = lookupContextWindow(host.model, undefined, modelCaps);
-  const window = host.config.contextWindow ?? modelCaps?.contextWindow ?? estimateEventTokens(host.events, estimateTokens);
-  const trigger = resolveCompactionPolicy({
+  const window = host.config.contextWindow ?? modelCaps?.contextWindow ?? localTokens;
+  const policy = resolveCompactionPolicy({
     window,
     thresholdFraction: host.config.compactionThreshold,
+    backgroundThresholdFraction: host.config.backgroundCompactionThreshold,
     maxTokens: host.config.maxTokens,
     maxOutputTokens: modelWindow.maxOutputTokens,
     ...(modelCaps?.autoCompactScope?.triggerTokens !== undefined ? { triggerTokens: modelCaps.autoCompactScope.triggerTokens } : {}),
     outputNeedTokens: lastObservedOutputTokens(host.events),
-  }).hardTrigger;
-  if (!force) {
-    const { countPromptTokensForCompaction } = await import("../compactionMeasure.js");
-    const counted = await countPromptTokensForCompaction(host);
-    const tokens = counted?.inputTokens ?? estimateEventTokens(host.events, estimateTokens);
-    if (tokens < trigger) return null;
-  }
+  });
+  const trigger = policy.hardTrigger;
+  if (!force && effectiveContextTokens(host, localTokens) < trigger) return null;
   const pressureLevel = levelForPressure({
-    estimatedTokens: estimateEventTokens(host.events, estimateTokens),
+    estimatedTokens: localTokens,
     hardTrigger: trigger,
-    softTrigger: resolveCompactionPolicy({
-      window,
-      thresholdFraction: host.config.compactionThreshold,
-      maxTokens: host.config.maxTokens,
-      maxOutputTokens: modelWindow.maxOutputTokens,
-      outputNeedTokens: lastObservedOutputTokens(host.events),
-      ...(modelCaps?.autoCompactScope?.triggerTokens !== undefined ? { triggerTokens: modelCaps.autoCompactScope.triggerTokens } : {}),
-    }).softTrigger,
+    softTrigger: policy.softTrigger,
     forcedRung: host.compactionState.failStreak(),
   });
-  const tokensBefore = estimateEventTokens(host.events, estimateTokens);
-  return { trigger, window, pressureLevel, tokensBefore };
+  return { trigger, window, pressureLevel, tokensBefore: localTokens };
 }
 
 /** Compaction instructions: project memory, per-invocation focus, and the
@@ -178,6 +173,8 @@ type CompactionCommit = CompactionBudget & {
 
 async function applyCompactionResult(host: CompactHost, result: CompactionResult, commit: CompactionCommit): Promise<void> {
   const { trigger, window, pressureLevel, tokensBefore, diagnosticTrigger, hookTrigger, baseEventCount, force } = commit;
+  // A local rewrite replaces the prefix the opaque native window covered.
+  host.compactionState.setNativeWindow(null);
   // The prompt prefix just changed, so the next turn's input re-bill is
   // expected content, not broken caching — flag it for cache-waste attribution.
   host.usageState.setContextChanged(true);
@@ -218,7 +215,8 @@ async function applyCompactionResult(host: CompactHost, result: CompactionResult
   // compaction only rewrote the prefix, so they remain valid continuations.
   const concurrentTail = host.events.slice(baseEventCount);
   host.setEvents(concurrentTail.length > 0 ? [...result.events, ...concurrentTail] : result.events);
-  const tokensAfter = estimateEventTokens(host.events, estimateTokens);
+  host.clearMediaLimits?.();
+  const tokensAfter = estimateEventTokens(host.events, estimateTokens, reasoningReplayPolicyForHost(host));
   const summarizeFired = result.rungs?.some((r) => r.rung === "summarize" && r.fired) === true;
   const hardTrimFired = result.rungs?.some((r) => r.rung === "hard-trim" && r.fired) === true;
   emitCompactionDiagnostic(host, {
@@ -232,6 +230,8 @@ async function applyCompactionResult(host: CompactHost, result: CompactionResult
     ...(result.summaryFailure?.outcome === "hard-trim-fallback" && result.level ? { fallbackLevel: result.level } : {}),
     ...(result.summaryFailure ? { summaryFailure: result.summaryFailure } : {}),
     ...(result.rungs ? { rungs: result.rungs } : {}),
+    ...(result.auxiliaryUsage ? { usage: result.auxiliaryUsage.usage } : {}),
+    ...(result.auxiliaryUsage?.model ? { model: result.auxiliaryUsage.model } : {}),
   });
   // Notify listeners of the new compaction event.
   // The retained tail can still contain an earlier compaction. Notify the
@@ -269,7 +269,7 @@ async function applyCompactionResult(host: CompactHost, result: CompactionResult
   // under budget — real thrashing. Count it and trip the breaker at the
   // threshold. Otherwise the compaction worked: clear both streaks (and
   // re-enable auto when a manual /compact rescued the session).
-  const after = estimateEventTokens(host.events, estimateTokens);
+  const after = estimateEventTokens(host.events, estimateTokens, reasoningReplayPolicyForHost(host));
   if (after >= trigger) {
     host.compactionState.bumpNoopStreak();
     const limit = host.config.autoCompactMaxConsecutiveFailures ?? DEFAULT_AUTOCOMPACT_MAX_FAILURES;
@@ -298,6 +298,20 @@ export async function sessionMaybeCompact(
   const force = opts.force === true;
   const diagnosticTrigger = opts.trigger ?? (force ? ("manual" as const) : ("auto" as const));
   if (host.config.autoCompact === false && diagnosticTrigger !== "manual") return;
+  // Provider-native compaction owns automatic prefix rewriting. Explicit
+  // manual compaction and the prompt-boundary usage-pressure guard use the
+  // native endpoint when available; size-rejection recovery (overflow/payload)
+  // still falls back to a local rewrite because the in-turn agent loop must
+  // receive a rewritten transcript immediately.
+  if (
+    nativeCompactionTriggerActive(host) &&
+    diagnosticTrigger !== "manual" &&
+    diagnosticTrigger !== "usage-pressure" &&
+    diagnosticTrigger !== "overflow" &&
+    diagnosticTrigger !== "payload"
+  ) {
+    return;
+  }
   // Circuit breaker: once auto-compaction has thrashed, stop auto attempts so
   // we don't burn API calls in a compact→still-full→compact loop. A manual
   // `/compact` (force) always runs and can clear the breaker.
@@ -309,15 +323,54 @@ export async function sessionMaybeCompact(
   const instructions = await collectCompactionInstructions(host, opts, hookTrigger);
   if (instructions.blocked) return;
   const extraInstructions = instructions.extraInstructions;
+  // Explicit manual compaction and the prompt-boundary pressure guard use the
+  // provider's native endpoint when the selected wire supports it; a failure
+  // falls through to the local summary path.
+  if (
+    (diagnosticTrigger === "manual" || diagnosticTrigger === "usage-pressure" || diagnosticTrigger === "auto") &&
+    nativeCompactionRunnable(host)
+  ) {
+    try {
+      const nativeResult = await runNativeCompaction(host, {
+        trigger: diagnosticTrigger,
+        tokensBefore,
+        hookTrigger,
+      });
+      if (nativeResult) {
+        host.compactionState.setFailStreak(0);
+        host.compactionState.resetBreaker();
+        host.compactionState.setDisabled(false);
+        return;
+      }
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      const failureKind = (err as { failureKind?: string | undefined } | null)?.failureKind;
+      emitCompactionDiagnostic(host, {
+        trigger: diagnosticTrigger,
+        phase: "summarize",
+        implementation: "provider-native",
+        reason: `native compaction error${failureKind ? ` (${failureKind})` : ""}: ${detail}; falling back to local summary`,
+        tokensBefore,
+        tokensAfter: tokensBefore,
+        cachePreserved: true,
+      });
+    }
+  }
   // Compaction below is async (a summariser round-trip). Events appended
   // concurrently — background subagent completions, system notices — land at
   // the tail of host.events while it runs. The commit must splice that tail
   // onto the compacted view instead of discarding it with a wholesale swap.
   const baseEventCount = host.events.length;
+  // A request that already overflowed should target below its rejected size
+  // on the first summary pass instead of retrying at the full ceiling.
+  const summaryTrigger =
+    diagnosticTrigger === "overflow" || diagnosticTrigger === "payload"
+      ? Math.max(4_000, Math.floor(trigger * 0.85))
+      : trigger;
   let result: CompactionResult;
   try {
     result = await host.runCompaction(
-      trigger,
+      summaryTrigger,
       force,
       extraInstructions,
       !!(opts.focus && opts.focus.trim().length > 0),
@@ -356,6 +409,8 @@ export async function sessionMaybeCompact(
       cachePreserved: true,
       summaryFailure: result.summaryFailure,
       ...(result.rungs ? { rungs: result.rungs } : {}),
+      ...(result.auxiliaryUsage ? { usage: result.auxiliaryUsage.usage } : {}),
+      ...(result.auxiliaryUsage?.model ? { model: result.auxiliaryUsage.model } : {}),
     });
     host.recordCompactionFailure(trigger, `summary error: ${result.summaryFailure.detail}`, force);
     const ev: Event = withRecoveryHint({
@@ -380,6 +435,8 @@ export async function sessionMaybeCompact(
       tokensAfter: tokensBefore,
       cachePreserved: true,
       ...(result.rungs ? { rungs: result.rungs } : {}),
+      ...(result.auxiliaryUsage ? { usage: result.auxiliaryUsage.usage } : {}),
+      ...(result.auxiliaryUsage?.model ? { model: result.auxiliaryUsage.model } : {}),
     });
     host.recordCompactionFailure(trigger, "no-change", force);
     return;

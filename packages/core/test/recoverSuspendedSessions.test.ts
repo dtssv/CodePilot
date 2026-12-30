@@ -7,14 +7,15 @@
 // re-enters the agent loop. A real prompt writes an opening `running` status
 // carrying the claim so the sweep (and later resumers) can key off it.
 
-import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
 import { Session } from "@codepilot/session/session.js";
-import { sessionPath, SESSIONS_DIR, recoverSuspendedSessions } from "@codepilot/session/sessionUtils.js";
-import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
+import { recoverSuspendedSessions, SESSIONS_DIR, sessionPath } from "@codepilot/session/sessionUtils.js";
+import { sessionLockPath } from "@codepilot/session-store/sessionLock.js";
+import { afterEach, describe, expect, it } from "vitest";
 import type { Event } from "../src/types.js";
 
 const silentProvider: ChatProvider = {
@@ -245,5 +246,34 @@ describe("recoverSuspendedSessions boot sweep", () => {
 
     const second = await recoverSuspendedSessions();
     expect(second.recovered.some((r) => r.id === id)).toBe(false);
+  });
+
+  it("reports a per-session load failure in `errors` instead of a silent skip", async () => {
+    const stamp = Date.now();
+    const id = `recover_${stamp}_error`;
+    ids.push(id);
+    seedSession(id, [
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "go" }],
+      },
+      { type: "status", status: "running" },
+    ]);
+    // A directory where the writer lease file belongs makes the load throw.
+    const lockPath = sessionLockPath(id);
+    mkdirSync(lockPath, { recursive: true });
+
+    try {
+      const summary = await recoverSuspendedSessions();
+      const failure = summary.errors.find((e) => e.id === id);
+      expect(failure).toBeDefined();
+      expect(failure!.message.length).toBeGreaterThan(0);
+      expect(summary.recovered.some((r) => r.id === id)).toBe(false);
+      expect(summary.skipped).toBeGreaterThanOrEqual(1);
+    } finally {
+      rmSync(lockPath, { recursive: true, force: true });
+    }
   });
 });

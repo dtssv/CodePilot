@@ -1,33 +1,29 @@
 // bash_output: poll a background job started with bash(run_in_background).
 
+import { spillHeadTail } from "@codepilot/kernel/spill.js";
 import { z } from "zod";
-import type { ToolDef } from "@codepilot/kernel/types.js";
+import type { ToolContext, ToolDef } from "@codepilot/kernel/types.js";
 import { getJob, describeUnknownJob, assertJobOwner, suppressJobCompletionSteer } from "./bashJobs.js";
 import { readJobLog, consumeJobLog } from "./bashJobLogs.js";
 
+/** Keep background poll results bounded too: long chunks spill to an artifact
+ * with a tail-weighted inline view so the end of a build log stays visible. */
+const OUTPUT_SPILL_THRESHOLD = 4_000;
+const OUTPUT_INLINE_HEAD = 400;
+const OUTPUT_INLINE_TAIL = 2_800;
+
+function boundOutput(ctx: ToolContext, text: string, hint: string) {
+  return spillHeadTail(ctx, text, hint, {
+    threshold: OUTPUT_SPILL_THRESHOLD,
+    head: OUTPUT_INLINE_HEAD,
+    tail: OUTPUT_INLINE_TAIL,
+  });
+}
+
 const schema = z.object({
-  job_id: z.string().describe('Job id returned by bash (e.g. "job_1a2b3c4d").'),
-  offset: z
-    .number()
-    .int()
-    .nonnegative()
-    .optional()
-    .describe(
-      "Byte offset into the job log. Omit to resume from the last poll " +
-        "(server-side consumption cursor). Pass the previous `next_offset` " +
-        "to re-read or skip ahead. Ignored when `tail` is set.",
-    ),
-  tail: z
-    .number()
-    .int()
-    .positive()
-    .max(2000)
-    .optional()
-    .describe(
-      "Return the last N lines of the *full* log (diagnostic). Does not " +
-        "advance the consumption cursor. Prefer omitting `tail` when polling " +
-        "so each call returns only new output.",
-    ),
+  job_id: z.string().describe('Job id from bash (e.g. "job_1a2b3c4d").'),
+  offset: z.number().int().nonnegative().optional().describe("Byte offset; omit to resume last cursor; ignored with tail."),
+  tail: z.number().int().positive().max(2000).optional().describe("Last N lines of full log (diagnostic); does not advance cursor."),
 });
 
 const outputSchema = z.object({
@@ -41,13 +37,11 @@ const outputSchema = z.object({
 
 export const bashOutputTool: ToolDef<typeof schema> = {
   name: "bash_output",
-  exposure: "direct",
+  exposure: "deferred",
   description:
-    "Status + output for a background `bash` job (`job_id`). Default polls are " +
-    "incremental: each call returns only bytes since the previous poll and " +
-    "reports `next_offset` for the next read. Pass `tail` only when you need " +
-    "a diagnostic snapshot of the end of the full log. Do not tight-loop " +
-    "sleep/poll — between polls prefer other independent work.",
+    "Poll a background bash job (`job_id`): status + new output since the previous poll, with `next_offset`. " +
+    "Pass `tail` for a diagnostic tail (does not advance cursor). Large chunks spill to an artifact with a bounded tail view. " +
+    "Don't tight-loop; do other work between polls.",
   inputSchema: schema,
   outputSchema,
   permission: "read",
@@ -80,26 +74,30 @@ export const bashOutputTool: ToolDef<typeof schema> = {
 
     if (input.tail !== undefined) {
       const log = await readJobLog(ctx.cwd, input.job_id, input.tail);
+      const bounded = await boundOutput(ctx, log, `bash_output:${m.id}:tail`);
       return {
-        content: `${statusLine}\n${log}`,
+        content: `${statusLine}\n${bounded.content}`,
+        artifactRef: bounded.artifactRef,
         structuredContent: {
           jobId: m.id,
           status: m.status,
           exitCode: m.exitCode ?? null,
-          output: log,
+          output: bounded.content,
         },
       };
     }
 
     const slice = await consumeJobLog(ctx.cwd, input.job_id, input.offset);
+    const bounded = await boundOutput(ctx, slice.text, `bash_output:${m.id}`);
     const cursorLine = `offset ${slice.fromOffset} → next_offset ${slice.nextOffset} / ${slice.totalBytes} bytes`;
     return {
-      content: `${statusLine}\n${cursorLine}\n${slice.text}`,
+      content: `${statusLine}\n${cursorLine}\n${bounded.content}`,
+      artifactRef: bounded.artifactRef,
       structuredContent: {
         jobId: m.id,
         status: m.status,
         exitCode: m.exitCode ?? null,
-        output: slice.text,
+        output: bounded.content,
         nextOffset: slice.nextOffset,
         totalBytes: slice.totalBytes,
       },

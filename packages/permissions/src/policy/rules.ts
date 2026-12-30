@@ -4,7 +4,7 @@ import type { PermissionRuleScope, PolicyProvenance } from "@codepilot/contracts
 import { checkDangerousCommand } from "@codepilot/sandbox/sandbox.js";
 import { bashAllowRule, firstMatch, firstSegmentMatch, firstUndecidableRule, isSandboxEscalation, literalRule, READ_ONLY_RULE } from "../bashRules.js";
 import { normalizeBashPrimary } from "../bashView.js";
-import { type ParsedCommand, parseCommand } from "../commandSafety.js";
+import { type ParsedCommand, isReadOnlyCommand, parseCommand } from "../commandSafety.js";
 import { allHostsCoveredByDomainRules, domainRuleFor, firstDomainRuleMatchAnyHost } from "../networkDomains.js";
 import { allow, ask, deny, type PolicyDecisionInput, type PolicyFacts, type StepVerdict } from "./request.js";
 
@@ -98,10 +98,21 @@ export function askRulesStep(facts: PolicyFacts): StepVerdict | undefined {
   });
 }
 
+/** A read-only command that the jail already runs safely needs no host jail
+ * drop; a model-supplied `escalate_sandbox` flag must not turn a harmless
+ * probe into an approval prompt. */
+export function escalationRequestUnneeded(req: PolicyDecisionInput, view: PolicyFacts["view"]): boolean {
+  if (!view || !isSandboxEscalation(req.input)) return false;
+  if (req.sandboxOsEnforced !== true || req.sandboxStrictRead === true) return false;
+  return isReadOnlyCommand(view.source, req.extraReadOnlyPrograms);
+}
+
 /** A session grant drops the jail for this command, so this runs only after
  * every step that could stop it. */
-export function escalationStep({ req, view }: PolicyFacts): StepVerdict | undefined {
+export function escalationStep(facts: PolicyFacts): StepVerdict | undefined {
+  const { req, view } = facts;
   if (!view || !isSandboxEscalation(req.input)) return undefined;
+  if (escalationRequestUnneeded(req, view)) return undefined;
   return req.escalationGranted
     ? allow("matched session escalation grant", {
         kind: "escalation",

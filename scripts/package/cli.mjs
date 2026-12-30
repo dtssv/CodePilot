@@ -17,7 +17,7 @@
  * target package installed (gen-ripgrep-vfs.mjs fails clearly when absent).
  */
 
-import { chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join, relative } from "node:path";
 import { buildSync } from "esbuild";
@@ -268,6 +268,7 @@ function packageBinaries() {
     if (r.status !== 0) {
       fail(`bun compile ${bunTarget}: exited ${r.status}`);
     }
+    const targetKey = t.binarySuffix.replace(/\.exe$/, "");
     if (t.family === "win") {
       const exe = `${base}.exe`;
       if (existsSync(exe) && exe !== wanted) renameSync(exe, wanted);
@@ -277,6 +278,24 @@ function packageBinaries() {
       } catch {
         /* ignore */
       }
+    }
+    // The session writer lock is a native N-API addon; a compiled binary
+    // cannot embed an external `.node` sidecar, so ship it beside the binary
+    // under a target-suffixed name for the installer to place next to the
+    // executable as `session_flock.node`.
+    const nativePlatform = t.family === "win" ? "win32" : t.family === "mac" ? "darwin" : "linux";
+    const flockPrebuild = join(
+      REPO_ROOT,
+      "packages",
+      "session-store",
+      "prebuilds",
+      `${nativePlatform}-${t.arch}`,
+      "session_flock.node",
+    );
+    if (existsSync(flockPrebuild)) {
+      const flockOut = join(outDir, `codepilot-${targetKey}-session_flock.node`);
+      copyFileSync(flockPrebuild, flockOut);
+      log(`session lock sidecar ready: ${flockOut}`);
     }
     log(`binary ready: ${wanted}`);
   }

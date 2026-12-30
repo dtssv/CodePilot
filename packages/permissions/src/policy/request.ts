@@ -58,6 +58,8 @@ export interface PolicyDecisionInput {
   sandboxWriteAllowed?: ((path: string) => boolean) | undefined;
   /** True when an active OS sandbox jails `bash` execution. */
   sandboxOsEnforced?: boolean | undefined;
+  /** True when the active sandbox uses the deny-default strict read model. */
+  sandboxStrictRead?: boolean | undefined;
   /** True when the active sandbox restricts egress (network "off" / "proxy").
    * Absent or false = full egress, so curl/wget uploads are not auto-allowed. */
   sandboxNetworkRestricted?: boolean | undefined;
@@ -116,7 +118,7 @@ export function policyFacts(req: PolicyDecisionInput): PolicyFacts {
     roots: req.workingSetRoots ?? [cwd],
     primary,
     view,
-    writes: view || paths.length > 0 || !primary ? paths : [primary],
+    writes: view || paths.length > 0 || !primary || tool.permission === "execute" ? paths : [primary],
     network: networkOf(req),
   };
 }

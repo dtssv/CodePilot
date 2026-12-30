@@ -25,7 +25,8 @@ export interface ServerContext {
   peer: Peer;
   sessions: Map<string, Session>;
   defaultCwd: string;
-  defaultPermissionMode: PermissionMode;
+  /** Client-supplied default mode; when absent the loaded config decides. */
+  defaultPermissionMode?: PermissionMode | undefined;
   configProfile?: string | undefined;
   configPatch?: Record<string, unknown> | undefined;
   capabilities: ServerCapabilities;

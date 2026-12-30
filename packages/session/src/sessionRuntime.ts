@@ -4,7 +4,8 @@
 import { type AgentDeps } from "@codepilot/agentloop/agent.js";
 import { createSubagentRunner } from "./subagent/subagent.js";
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
-import type { SystemNoticeEvent } from "@codepilot/contracts/events.js";
+import type { Event, SystemNoticeEvent } from "@codepilot/contracts/events.js";
+import { isAlwaysGrant } from "@codepilot/contracts/permissionResolution.js";
 import type { PermissionResolution, PermissionRequest } from "@codepilot/contracts/permissions.js";
 import type { SessionOptions } from "@codepilot/contracts/session.js";
 import type { HookEngine } from "@codepilot/hooks/hooks.js";
@@ -36,6 +37,11 @@ export type RuntimeHost = {
     },
   ): void;
   deletePendingPermissionWaiter(id: string): boolean;
+  notify?(e: Event): void;
+  permissionEngine?: { readonly policyVersion: number };
+  setPendingAlwaysBasis?(
+    basis: { toolName: string; input: unknown; escalation: boolean } | undefined,
+  ): void;
   hooks: HookEngine;
   mcp: McpManager | null;
   mcpRequestHandler: McpServerRequestHandler | null;
@@ -100,21 +106,53 @@ export function onPermissionRequestWithBatch(host: RuntimeHost, req: PermissionR
   const tool = host.toolRegistry.get(req.toolName);
   return new Promise<PermissionResolution>((resolve) => {
     let settled = false;
-    const done = (r: PermissionResolution): void => {
+    const done = (r: PermissionResolution, auto = false): void => {
       if (settled) return;
       settled = true;
       host.deletePendingPermissionWaiter(req.requestId);
+      if (
+        !auto &&
+        typeof r === "string" &&
+        isAlwaysGrant(r) &&
+        (req.sandboxEscalation === true || (req.alwaysProposal?.rules.length ?? 0) > 0)
+      ) {
+        host.setPendingAlwaysBasis?.({
+          toolName: req.toolName,
+          input: req.input,
+          escalation: req.sandboxEscalation === true,
+        });
+      }
       resolve(r);
+      if (auto) {
+        // Unlocked by another Always grant rather than a human answer: emit
+        // an ephemeral decision carrying the prompt id so clients/routers can
+        // retire the now-unanswerable card. Without this, special-flow
+        // prompts (e.g. failure-driven escalation) leave a stale card behind.
+        host.notify?.({
+          type: "permission_decision",
+          invocationId: `prompt:${req.requestId}`,
+          requestId: req.requestId,
+          tool: req.toolName,
+          decision: r === "deny" ? "deny" : "allow",
+          source: "rule",
+          scope: "session",
+          reason: "auto-resolved by a covering allow grant",
+          policyVersion: host.permissionEngine?.policyVersion ?? 0,
+        } as Event);
+      }
     };
     // Only track waiters we can re-preflight (need the ToolDef + input).
     if (tool) {
       host.setPendingPermissionWaiter(req.requestId, {
         tool,
         input: req.input,
-        resolve: done,
+        resolve: (r) => done(r, true),
       });
     }
-    handler(req).then(done, () => done("deny" as PermissionResolution));
+    handler(req).then(
+      (r) => done(r),
+      () => done("deny" as PermissionResolution),
+    );
   });
 }
 

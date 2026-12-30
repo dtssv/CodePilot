@@ -88,8 +88,8 @@ export function formatSandboxPromptNote(opts: {
   if (opts.networkMode === "proxy") {
     lines.push(
       `bash egress goes through an allowlist proxy: a download/install refused by it (403 / proxy error) ` +
-        `needs \`escalate_sandbox\` (user-approved) or a sandbox.network.allow entry; do not retry blindly. ` +
-        `web_fetch / web_search are gated by per-domain approval instead.`,
+        `needs a one-command widening (\`escalate_sandbox\` after the sandboxed run fails) or a sandbox.network.allow entry; ` +
+        `do not set it preemptively or retry blindly. web_fetch / web_search are gated by per-domain approval instead.`,
     );
     if (opts.proxyEnforcement === "best-effort") {
       lines.push("WARNING: the network proxy is cooperative on this backend; proxy environment variables are set, but raw sockets can bypass it.");
@@ -98,6 +98,11 @@ export function formatSandboxPromptNote(opts: {
         "WARNING: the network proxy cannot be enforced on this backend; sandboxed bash runs with ALL egress denied (or is refused on filesystem-only backends) rather than running with unrestricted egress.",
       );
     }
+  } else if (opts.networkMode === "off" || (!opts.networkMode && opts.network === false)) {
+    lines.push(
+      `bash egress is blocked by the OS jail. Run commands sandboxed first; if the jail blocks one, the sandbox ` +
+        `failure path adjudicates a one-command widening — do not set \`escalate_sandbox\` preemptively.`,
+    );
   }
   if (opts.enforcement === "partial") {
     const missing = opts.missing && opts.missing.length > 0 ? [...opts.missing] : ["network-namespace"];

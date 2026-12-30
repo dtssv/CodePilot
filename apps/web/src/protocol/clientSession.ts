@@ -76,6 +76,15 @@ export async function resumeSession(
   });
 }
 
+/** Lazily fetch one offloaded history attachment. */
+export async function sessionMedia(host: ClientRpcHost, sessionId: string, mediaId: string): Promise<{ mediaType: string; base64: string } | null> {
+  try {
+    return await host.wire.sessionMedia({ sessionId, mediaId });
+  } catch {
+    return null;
+  }
+}
+
 /** Older history page for a resumed session (`before` from a prior resume). */
 export async function sessionHistory(
   host: ClientRpcHost,

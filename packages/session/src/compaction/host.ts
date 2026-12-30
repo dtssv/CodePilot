@@ -53,6 +53,10 @@ export interface CompactHostPart2 {
   restoreDroppedFiles(dropped: Event[], retained: Event[], window: number): Promise<string>;
   recordCompactionFailure(trigger: number, reason: string, force: boolean): void;
   tripAutoCompactBreaker(reason: string, detail: { streak: number; before: number; after: number }): void;
+  /** Clear session-scoped learned media caps after compaction shrinks history. */
+  clearMediaLimits?: (() => void) | undefined;
+  /** Learned media bounds for the active route, when any were recorded. */
+  mediaBounds?: (() => import("@codepilot/contracts/provider.js").MediaBounds | undefined) | undefined;
   /** Workspace key for the bash-job registry. Optional only so narrow test
    * doubles can exercise compaction without job machinery. */
   cwd?: string | undefined;

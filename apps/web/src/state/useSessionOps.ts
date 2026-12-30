@@ -354,7 +354,10 @@ function useFollowUpOps({ client, live, dispatch }: SessionOpsParams) {
         const feedback = typeof resolution === "string" || resolution.decision === "abort" ? undefined : resolution.feedback;
         await client.respondPermission(req.requestId, decision, feedback);
       } catch (err) {
-        dispatch({ type: "notice", text: describeError(err) });
+        const message = describeError(err);
+        // Another client / an Always grant already settled this prompt; the
+        // optimistic removal was correct, so don't surface a stale error.
+        if (!/no pending permission request/i.test(message)) dispatch({ type: "notice", text: message });
       }
     },
     [client, live.current.permission, live.current.pending?.permissions.find, dispatch],
@@ -368,7 +371,8 @@ function useFollowUpOps({ client, live, dispatch }: SessionOpsParams) {
       try {
         await client.respondQuestion(req.requestId, answers);
       } catch (err) {
-        dispatch({ type: "notice", text: describeError(err) });
+        const message = describeError(err);
+        if (!/no pending (?:permission|question) request|unknown session/i.test(message)) dispatch({ type: "notice", text: message });
       }
     },
     [client, live.current.question, dispatch],

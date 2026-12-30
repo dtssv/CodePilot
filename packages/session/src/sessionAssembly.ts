@@ -348,7 +348,7 @@ export function wireSessionPermissions(host: AssemblyHost): void {
   host.permissionEngine.setUnreadWriteProbe((p) => {
     const abs = pathResolve(host.cwd, p);
     if (!existsSync(abs)) return false;
-    if (host.compactionState.droppedPaths().has(abs)) return "evicted";
+    if (host.compactionState.hasDroppedPath(abs)) return "evicted";
     return !host.fileObservations.has(abs) ? "unobserved" : false;
   });
   host.permissionEngine.setDeliveryRoots(host.deliveryRoots);

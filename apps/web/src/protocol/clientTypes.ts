@@ -82,6 +82,7 @@ export interface ContextReport {
   autoCompactEnabled: boolean;
   byEventType: { type: string; tokens: number; count: number }[];
   byCategory?: { category: string; tokens: number; isDeferred?: boolean }[];
+  nativeCompaction?: { coversMessages: number; coveredTokens?: number; itemsTokens?: number };
   topFileReads: { path: string; reads: number; tokens: number }[];
   duplicateReads: { path: string; reads: number }[];
 }
@@ -266,6 +267,7 @@ export interface ConfigSnapshot {
     engines: SearchEngineInfo[];
   };
   sandbox?: SandboxStatusInfo;
+  permissionMode?: PermissionMode;
   browser: {
     enabled: boolean;
     backend: "auto" | "playwright" | "desktop";

@@ -137,6 +137,14 @@ export function localizeWriteGuard(raw: string, t: (key: string) => string): str
   const wrapped = /^edit_file failed: ([\s\S]+)$/.exec(raw) ?? /^apply_patch failed \(no files written\): ([\s\S]+)$/.exec(raw);
   const body = wrapped?.[1] ?? raw;
 
+  const compacted = /^fs_guard: refusing to modify (.+?) — its earlier content was dropped during context compaction\./.exec(body);
+  if (compacted) {
+    return t("Could not change $PATH: its earlier content was dropped during context compaction. Re-read it first.").replace(
+      "$PATH",
+      compacted[1]!,
+    );
+  }
+
   const unread = /^fs_guard: refusing to modify (.+?) — you have not read it in this session\./.exec(body);
   if (unread) {
     return t("Could not change $PATH: this session has not read the file yet.").replace("$PATH", unread[1]!);
@@ -176,8 +184,10 @@ export function localizeWriteGuard(raw: string, t: (key: string) => string): str
 
 /** Localize apply_patch failure bodies; returns null when not a match. */
 export function localizeApplyPatchResult(raw: string, t: (key: string) => string): string | null {
-  const failed = /^apply failed \(no files written\): ([\s\S]+)$/.exec(raw);
+  const failed = /^(?:apply|apply_patch) failed \(no files written\): ([\s\S]+)$/.exec(raw);
   if (failed) {
+    const guard = localizeWriteGuard(failed[1]!, t);
+    if (guard !== null) return guard;
     return t("apply failed (no files written): $1").replace("$1", localizeApplyPatchDetail(failed[1]!, t));
   }
   return null;
@@ -254,6 +264,12 @@ const RESULT_RULES: Rule[] = [
     labelKey: "result",
   },
   {
+    match: /^write_file: no changes to apply on (.+) \(content already matched\)\.\s*$/,
+    key: "write_file: no changes to apply on $PATH (content already matched).",
+    kind: "raw",
+    labelKey: "result",
+  },
+  {
     match: /^no results for "(.+)"\.$/,
     key: 'no results for "$1".',
     kind: "raw",
@@ -293,24 +309,24 @@ const RESULT_RULES: Rule[] = [
     key: "Could not write $1: it is outside the writable folders ($2).",
   },
   {
-    match: /^EISDIR: (.+) is a directory\. Use `ls` for one directory or `glob` to find files\.$/,
-    key: "EISDIR: $1 is a directory. Use ls for one directory or glob to find files.",
+    match: /^EISDIR: (.+) is a directory\. Use `glob` to find files\.$/,
+    key: "EISDIR: $1 is a directory. Use glob to find files.",
   },
   // ENOENT may append a sibling-hint newline — localize the first line only via prefix rules below.
   {
-    match: /^binary file: (.+) \((\d+) bytes\)\. Not displayed\. For images use `read_image`; otherwise inspect with bash \(`file`, `xxd`, `strings`\)\.$/,
-    key: "binary file: $1 ($2 bytes). Not displayed. Use read_image for images, or bash to inspect.",
+    match: /^binary file: (.+) \((\d+) bytes\)\. Not displayed\. For images use `read_image` when available; otherwise inspect with a shell or other available tools\.$/,
+    key: "binary file: $1 ($2 bytes). Not displayed. Use read_image for images when available, or inspect with a shell or other available tools.",
   },
   {
     match: /^UTF-16 encoded file: (.+)\. Convert to UTF-8 before reading with read_file\.$/,
     key: "UTF-16 encoded file: $1. Convert to UTF-8 before reading with read_file.",
   },
   {
-    match: /^startLine (\d+) is past end of file \((.+)\)\.$/,
+    match: /^startLine (\d+) is past end of file \(([^)]+)\)/,
     key: "startLine $1 is past end of file ($2).",
   },
   {
-    match: /^startLine (\d+) produced an empty window$/,
+    match: /^startLine (\d+) produced an empty window/,
     key: "startLine $1 produced an empty window",
   },
   { match: /^read_artifact failed: (.+)$/, key: "read_artifact failed: $1" },
@@ -322,12 +338,16 @@ const RESULT_RULES: Rule[] = [
     key: "patch contained no file operations",
   },
   {
-    match: /^apply_patch: "Add File (.+)" targets a file that already exists\./s,
+    match: /^apply_patch: "Add File (.+?)" targets a file that already exists\.[\s\S]*$/,
     key: 'apply_patch: "Add File $1" targets a file that already exists.',
   },
   {
-    match: /^apply_patch: Move to (.+) already exists\./s,
+    match: /^apply_patch: Move to (.+?) already exists\.[\s\S]*$/,
     key: "apply_patch: Move to $1 already exists.",
+  },
+  {
+    match: /^patch aborted: ([\s\S]+)$/,
+    key: "patch aborted: $1",
   },
   { match: /^partial failure: ([\s\S]+)$/, key: "partial failure: $1" },
 
@@ -376,7 +396,7 @@ const RESULT_RULES: Rule[] = [
 
   // --- jobs / subagents ---
   {
-    match: /^job (.+) is not running \(status: (.+)\)$/,
+    match: /^job (\S+) is not running \(status: ([^)]+)\)[\s\S]*$/,
     key: "job $1 is not running (status: $2)",
   },
   {
@@ -504,8 +524,271 @@ const RESULT_RULES: Rule[] = [
   },
   { match: /^team run failed: (.+)$/, key: "team run failed: $1" },
   {
-    match: /^image is still (.+) bytes after downscale$/,
+    match: /^image is still (.+) bytes after downscale(?: \(> .+ limit\))?\.?$/,
     key: "image is still $1 bytes after downscale",
+  },
+
+  // --- capability / environment failures ---
+  {
+    match: /^ripgrep is required for (glob|search); the packaged binary is missing or failed its integrity check$/,
+    key: "ripgrep is required for $1; the packaged binary is missing or failed its integrity check",
+  },
+  {
+    match: /^malformed glob pattern "(.+?)": ([\s\S]+)$/,
+    key: 'malformed glob pattern "$1": $2',
+  },
+  {
+    match: /^malformed include glob "(.+?)": ([\s\S]+)$/,
+    key: 'malformed include glob "$1": $2',
+  },
+  {
+    match: /^invalid pattern: ([\s\S]+)$/,
+    key: "invalid pattern: $1",
+  },
+  {
+    match: /^grep timed out after (\d+)ms[\s\S]*$/,
+    key: "grep timed out after $1ms",
+  },
+  {
+    match: /^grep aborted$/,
+    key: "grep aborted",
+  },
+  {
+    match: /^permission denied for tool (\S+): ([\s\S]+)$/,
+    key: "Permission denied for tool $1: $2",
+  },
+  {
+    match: /^The user denied `(.+?)` and stopped the turn\.$/,
+    key: "The user denied $1 and stopped the turn.",
+  },
+  {
+    match: /^refusing to read device\/special path: ([\s\S]+)$/,
+    key: "refusing to read device/special path: $1",
+  },
+  {
+    match: /^PDF too large: ([\s\S]+)$/,
+    key: "PDF too large: $1",
+  },
+  {
+    match: /^PDF is ([\s\S]+) bytes \(> ([\s\S]+) limit\)\.$/,
+    key: "PDF is $1 bytes (> $2 limit).",
+  },
+  {
+    match: /^unsupported format "(.+?)"\. Accepted: ([\s\S]+)$/,
+    key: 'unsupported format "$1". Accepted: $2',
+  },
+  {
+    match: /^write_file failed: ([\s\S]+)$/,
+    key: "write_file failed: $1",
+  },
+  {
+    match: /^edit_file failed: ([\s\S]+)$/,
+    key: "edit_file failed: $1",
+  },
+  {
+    match: /^notebook_edit failed: ([\s\S]+)$/,
+    key: "notebook_edit failed: $1",
+  },
+  {
+    match: /^cell_index (\d+) out of range for insert \(notebook has (\d+) cells, valid insert range 0\.\.(\d+)\)$/,
+    key: "cell_index $1 out of range for insert (notebook has $2 cells, valid insert range 0..$3)",
+  },
+  {
+    match: /^job (\S+) belongs to a different agent and cannot be accessed from here$/,
+    key: "job $1 belongs to a different agent and cannot be accessed from here",
+  },
+  {
+    match: /^job (\S+) has no writable stdin \(it was restored after a restart, or the process closed stdin\)$/,
+    key: "job $1 has no writable stdin (it was restored after a restart, or the process closed stdin)",
+  },
+  {
+    match: /^failed to write to stdin of job (\S+): ([\s\S]+)$/,
+    key: "failed to write to stdin of job $1: $2",
+  },
+  {
+    match: /^api_request refused: ([\s\S]+)$/,
+    key: "api_request refused: $1",
+  },
+  {
+    match: /^api_request failed: ([\s\S]+)$/,
+    key: "api_request failed: $1",
+  },
+  {
+    match: /^api_request ([\s\S]+)$/,
+    key: "api_request $1",
+  },
+  {
+    match: /^artifact (publish|update|delete) failed: ([\s\S]+)$/,
+    key: "artifact $1 failed: $2",
+  },
+  {
+    match: /^session (\S+) is empty or unknown$/,
+    key: "session $1 is empty or unknown",
+  },
+  {
+    match: /^cannot read session (\S+)$/,
+    key: "cannot read session $1",
+  },
+  {
+    match: /^session (\S+) has no messages$/,
+    key: "session $1 has no messages",
+  },
+  {
+    match: /^no turn (\d+) [\s\S]*session has (\d+) turns$/,
+    key: "no turn $1 in this session (it has $2 turns)",
+  },
+  {
+    match: /^code_mode timed out after (\d+)ms$/,
+    key: "code_mode timed out after $1ms",
+  },
+  {
+    match: /^code_mode exceeded its instruction budget$/,
+    key: "code_mode exceeded its instruction budget",
+  },
+  {
+    match: /^code_mode subprocess exited without a result$/,
+    key: "code_mode subprocess exited without a result",
+  },
+  {
+    match: /^browser error \((\S+)\): ([\s\S]+)$/,
+    key: "browser error ($1): $2",
+  },
+  {
+    match: /^browser error: ([\s\S]+)$/,
+    key: "browser error: $1",
+  },
+  {
+    match: /^browser automation is disabled\.[\s\S]*$/,
+    key: "browser automation is disabled. Enable it explicitly with `browser.enabled: true` in the CodePilot config.",
+  },
+  {
+    match: /^browser_(open|navigate) refused: ([\s\S]+)$/,
+    key: "browser_$1 refused: $2",
+  },
+  {
+    match: /^video generation is not configured\.[\s\S]*$/,
+    key: "video generation is not configured. Set `videoGen.baseURL` and `videoGen.apiKey` in your CodePilot config.",
+  },
+  {
+    match: /^No MCP prompts match "(.+?)"\. Omit `query` to list all\.$/,
+    key: 'No MCP prompts match "$1". Omit `query` to list all.',
+  },
+  {
+    match: /^No MCP resources match "(.+?)"\. Omit `query` to list all\.$/,
+    key: 'No MCP resources match "$1". Omit `query` to list all.',
+  },
+  {
+    match: /^No MCP tools match "(.+?)"\. Omit `query` to list all\.([\s\S]*)$/,
+    key: 'No MCP tools match "$1". Omit `query` to list all.$2',
+  },
+  {
+    match: /^No tools match "(.+?)"\. Omit `query` to list all\.$/,
+    key: 'No tools match "$1". Omit `query` to list all.',
+  },
+  {
+    match: /^`([^`]+)` requires `name`\. Run action:"list" first\.$/,
+    key: '`$1` requires `name`. Run action:"list" first.',
+  },
+  // --- schedule tool validation ---
+  {
+    match: /^(pause|resume|remove) requires id$/,
+    key: "$1 requires id",
+  },
+  {
+    match: /^no scheduled task with id (\S+)$/,
+    key: "no scheduled task with id $1",
+  },
+  {
+    match: /^create requires prompt or shell_command$/,
+    key: "create requires prompt or shell_command",
+  },
+  {
+    match: /^shell_command tasks deliver nowhere[\s\S]*$/,
+    key: "shell_command tasks deliver nowhere — drop delivery",
+  },
+  {
+    match: /^unknown timezone: ([\s\S]+)$/,
+    key: "unknown timezone: $1",
+  },
+  {
+    match: /^unparseable time: ([\s\S]+)$/,
+    key: "unparseable time: $1",
+  },
+  {
+    match: /^ISO\/relative times only apply to kind=once$/,
+    key: "ISO/relative times only apply to kind=once",
+  },
+  {
+    match: /^kind=once needs at [\s\S]*$/,
+    key: 'kind=once needs at ("HH:MM", ISO, or "in …")',
+  },
+  {
+    match: /^kind=(\S+) needs at as "HH:MM"$/,
+    key: 'kind=$1 needs at as "HH:MM"',
+  },
+  {
+    match: /^kind=weekly needs daysOfWeek [\s\S]*$/,
+    key: "kind=weekly needs daysOfWeek (0 = Sunday — 6 = Saturday)",
+  },
+  {
+    match: /^kind=interval needs every [\s\S]*$/,
+    key: 'kind=interval needs every (e.g. "30 minutes")',
+  },
+  {
+    match: /^unparseable duration: ([\s\S]+)$/,
+    key: "unparseable duration: $1",
+  },
+  {
+    match: /^malformed cron expression: ([\s\S]+)$/,
+    key: "malformed cron expression: $1",
+  },
+  {
+    match: /^kind=cron needs a cron expression$/,
+    key: "kind=cron needs a cron expression",
+  },
+  {
+    match: /^unparseable endsAt: ([\s\S]+)$/,
+    key: "unparseable endsAt: $1",
+  },
+  {
+    match: /^interval must be at least 1 minute$/,
+    key: "interval must be at least 1 minute",
+  },
+  {
+    match: /^no (\S+)\+ diagnostics in ([\s\S]+)$/,
+    key: "no $1+ diagnostics in $2",
+  },
+  {
+    match: /^diagnostics are not available in this host[\s\S]*$/,
+    key: "diagnostics are not available in this host — no IDE or language server answered. Use `bash` to run the type-checker / linter directly (e.g. `tsc --noEmit`, `eslint .`).",
+  },
+  {
+    match: /^unknown dependency task ([\s\S]+)$/,
+    key: "unknown dependency task $1",
+  },
+  {
+    match: /^task (\S+) is already claimed by ([\s\S]+)$/,
+    key: "task $1 is already claimed by $2",
+  },
+  {
+    match: /^task (\S+) is already done$/,
+    key: "task $1 is already done",
+  },
+  {
+    match: /^task (\S+) is blocked by unfinished dependencies: ([\s\S]+)$/,
+    key: "task $1 is blocked by unfinished dependencies: $2",
+  },
+  {
+    match: /^task (\S+) is not claimed by you$/,
+    key: "task $1 is not claimed by you",
+  },
+  {
+    match: /^task (\S+) is not claimed$/,
+    key: "task $1 is not claimed",
+  },
+  {
+    match: /^create requires title$/,
+    key: "create requires title",
   },
 ];
 
@@ -574,6 +857,17 @@ function localizeByPrefix(raw: string, t: (key: string) => string): ToolResultDi
   }
 
   // Refused: … family (task nesting / harness_bridge depth)
+  if (first.startsWith("unknown job: ")) {
+    const m = /^unknown job: ([^.\s]+)\.?([\s\S]*)$/.exec(first);
+    if (m) {
+      return {
+        text: t("unknown job: $1").replace("$1", m[1]!) + m[2]! + rest,
+        kind: "harness_error",
+        labelKey: "error",
+      };
+    }
+  }
+
   if (first.startsWith("Refused: ")) {
     return {
       text: t("Refused: $1").replace("$1", first.slice("Refused: ".length)) + rest,
@@ -757,7 +1051,7 @@ export function collapseStructuredReport(text: string, max = 40): string {
   return out.join("\n");
 }
 
-const SUBAGENT_REPORT_TOOLS = new Set(["task", "team"]);
+const SUBAGENT_REPORT_TOOLS = new Set(["task", "task_batch", "task_team", "team"]);
 
 export function formatToolResultForDisplay(
   content: string | undefined,
@@ -837,7 +1131,7 @@ export function formatToolResultForDisplay(
 
   if (raw.startsWith(TRUNCATED_CALL_PREFIX)) {
     return {
-      text: t("Tool call truncated by output limit — not executed. Re-issue with smaller arguments."),
+      text: t("Tool call truncated by output limit — not executed. For large files, split content into chunks with write_file and append: true."),
       kind: "harness_error",
       labelKey: "error",
     };

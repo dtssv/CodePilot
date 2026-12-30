@@ -65,6 +65,20 @@ function serverJsonPath(): string {
   return join(codepilotHome(), "server.json");
 }
 
+async function writeIfChanged(path: string, body: string, dir: string): Promise<void> {
+  try {
+    if ((await readFile(path, "utf-8")) === body) return;
+  } catch {
+    /* absent or unreadable: write below */
+  }
+  await mkdir(dir, { recursive: true });
+  // The file carries a bearer token that authorizes arbitrary command
+  // execution as this user, so it is owner-only even on a shared host. The
+  // writeFile mode applies only at creation; chmod tightens existing files.
+  await writeFile(path, body, { encoding: "utf-8", mode: 0o600 });
+  await chmod(path, 0o600).catch(() => undefined);
+}
+
 /** Serialize discovery-file mutations so overlapping writers and clears can
  * never interleave the two alias files or land out of order. Best-effort
  * callers remain fail-soft: the queue itself never rejects. */
@@ -83,13 +97,8 @@ export async function writeServeInfo(info: ServeInfo): Promise<void> {
   const paths = [serveInfoPath(), serverJsonPath()];
   await enqueueMutation(async () => {
     try {
-      await mkdir(dir, { recursive: true });
-      // The file carries a bearer token that authorizes arbitrary command
-      // execution as this user, so it is owner-only even on a shared host. The
-      // writeFile mode applies only at creation; chmod tightens existing files.
       for (const path of paths) {
-        await writeFile(path, body, { encoding: "utf-8", mode: 0o600 });
-        await chmod(path, 0o600).catch(() => undefined);
+        await writeIfChanged(path, body, dir);
       }
     } catch {
       /* best-effort */

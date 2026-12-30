@@ -54,6 +54,18 @@ describe("read_file unchanged stub", () => {
     expect(other.content).toMatch(/c/);
   });
 
+  it("re-reads when compaction dropped the earlier result", async () => {
+    await writeFile(join(dir, "a.ts"), "line1\nline2\n");
+    const base = ctx();
+    await readFileTool.execute({ path: "a.ts" }, base);
+    const again = await readFileTool.execute(
+      { path: "a.ts" },
+      { ...base, isCompactedDroppedPath: () => true },
+    );
+    expect(again.content).not.toContain(FILE_UNCHANGED_STUB);
+    expect(again.content).toContain("line1");
+  });
+
   it("re-reads after the file changes on disk", async () => {
     const path = join(dir, "a.ts");
     await writeFile(path, "v1\n");

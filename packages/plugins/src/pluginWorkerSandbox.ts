@@ -52,8 +52,14 @@ export function pluginWorkerSpawnSpec(workerPath: string, isolation: PluginWorke
     policy.writableRoots = policy.writableRoots.filter((root) => keep.has(root));
   }
   const win = process.platform === "win32";
+  const helper = win ? jobObjectLauncherPath() : null;
+  if (win && !helper) {
+    throw new Error("plugin worker sandbox unavailable on Windows: codepilot-jobobject helper is not installed");
+  }
   const line = win ? [process.execPath, workerPath].map(windowsQuote).join(" ") : ["exec", shellQuote(process.execPath), shellQuote(workerPath)].join(" ");
-  const wrapped = wrapCommand(line, policy, win && jobObjectLauncherPath() ? { backend: "win32-acl" } : undefined);
+  // Host node.exe cannot run inside wsl-bwrap; Windows workers always use the
+  // native restricted-token jail and fail closed when its helper is absent.
+  const wrapped = wrapCommand(line, policy, win && helper ? { backend: "win32-acl", jobobjectPath: helper } : undefined);
   if (!wrapped.sandboxed) {
     throw new Error(`plugin worker sandbox unavailable: ${wrapped.warning ?? wrapped.command}`);
   }

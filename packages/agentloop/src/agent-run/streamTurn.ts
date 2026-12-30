@@ -16,6 +16,7 @@ import { fingerprintProviderCalls } from "@codepilot/providers/requestFingerprin
 import { DEFAULT_FETCH_MAX_RETRIES } from "@codepilot/providers/retry.js";
 import { getTracer } from "@codepilot/telemetry/telemetry.js";
 import { isAbortError } from "../agentBarrier.js";
+import { selectRetainedUserMessages } from "../agentMessages.js";
 import { boundProviderProvenance, boundWireModel } from "../providerCall.js";
 import { streamOnce, type WireRequestProvenance } from "../streamOnce.js";
 import type { ToolScheduler } from "../toolScheduler.js";
@@ -483,9 +484,11 @@ async function applyStreamEvent(args: {
   llmUsage: RequestUsage;
   degenGuard: ReturnType<typeof createDegenerationGuard>;
   markFirstToken: () => void;
+  nativeCoverage: number;
+  sendMessages: readonly ProviderMessage[];
   signals: StreamSignals;
 }): Promise<void> {
-  const { ev, id, deps, emit, emitAux, state, callIds, toolScheduler, execLedger, inputPrepermission, llmUsage, degenGuard, markFirstToken, signals } = args;
+  const { ev, id, deps, emit, emitAux, state, callIds, toolScheduler, execLedger, inputPrepermission, llmUsage, degenGuard, markFirstToken, nativeCoverage, sendMessages, signals } = args;
   switch (ev.kind) {
     case "text_delta": {
       const delta = await handleTextDeltaEvent({
@@ -547,6 +550,11 @@ async function applyStreamEvent(args: {
     }
     case "provider_capability_degraded":
       await emitCapabilityDegradedEvent(ev, emitAux);
+      break;
+    case "native_compaction":
+      // Server-side compaction: the session validates and adopts the opaque
+      // item as the replacement prefix; the loop itself stays observation-only.
+      deps.onNativeCompaction?.(ev.item, nativeCoverage, selectRetainedUserMessages(sendMessages));
       break;
     case "done":
       signals.finishReason = ev.finishReason;
@@ -703,6 +711,8 @@ export async function streamProviderTurn(id: string, params: StreamTurnParams): 
         llmUsage,
         degenGuard,
         markFirstToken,
+        nativeCoverage: sendMessages.length,
+        sendMessages,
         signals,
       });
       // Steers wait for this stream + tool batch to finish (no mid-stream

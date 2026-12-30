@@ -169,6 +169,38 @@ describe("precompute lifecycle guards", () => {
     expect(summariserCalls).toBe(2);
   });
 
+  it("waits for an in-flight local background summary and reuses it instead of duplicating", async () => {
+    let summariserCalls = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.stubGlobal("fetch", async () => {
+      summariserCalls++;
+      await gate;
+      return sseResponse(SUMMARY_SSE);
+    });
+
+    const id = "precompute-inflight-reuse";
+    seedHistory(id, 60);
+    const { session } = await makeSession(id, workDir);
+    const internal = session as unknown as Internals;
+
+    const precompute = internal.precomputeCompaction();
+    const deadline = Date.now() + 2_000;
+    while (Date.now() < deadline && summariserCalls === 0) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(summariserCalls).toBe(1);
+    const compacting = session.maybeCompact({ force: true });
+    await new Promise((r) => setTimeout(r, 50));
+    // The foreground path is waiting on the in-flight background summary.
+    expect(summariserCalls).toBe(1);
+    release();
+    await Promise.all([precompute, compacting]);
+    expect(summariserCalls).toBe(1);
+  });
+
   it("refreshes a held precompact only once the verbatim tail outgrows the tail share", async () => {
     let summariserCalls = 0;
     vi.stubGlobal("fetch", async () => {

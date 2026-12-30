@@ -333,7 +333,8 @@ export interface PermissionRequest {
    *   semantic prefix — parameter variation will re-prompt.
    * - `triggers`: the command segments whose missing coverage forced this
    *   prompt — the "which command triggered this" display.
-   * - `why`: optional human-readable reason the grant narrowed to exact.
+   * - `why`: optional human-readable reason the grant narrowed to exact or a
+   *   detected capability profile (e.g. code_mode script effects).
    */
   alwaysProposal?:
     | {

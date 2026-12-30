@@ -205,9 +205,15 @@ export function mcpSpawnSpec(config: McpStdioServerConfig, ctx?: McpTransportCon
   const line = win
     ? [config.command!, ...(config.args ?? [])].map(windowsQuote).join(" ")
     : ["exec", ...[config.command!, ...(config.args ?? [])].map(shellQuote)].join(" ");
-  // Host node.exe cannot run inside wsl-bwrap; Windows stdio servers enter
-  // the native restricted-token jail instead.
-  const wrapped = wrapCommand(line, policy, win && jobObjectLauncherPath() ? { backend: "win32-acl" } : undefined);
+  // Host executables cannot run inside wsl-bwrap; Windows stdio servers enter
+  // the native restricted-token jail when its helper exists, otherwise run
+  // plain under the policy's allow-unsandboxed fallback rather than WSL.
+  const winAclHelper = win ? jobObjectLauncherPath() : null;
+  const wrapped = wrapCommand(
+    line,
+    policy,
+    win ? (winAclHelper ? { backend: "win32-acl", jobobjectPath: winAclHelper } : { backend: "none" }) : undefined,
+  );
   if (!wrapped.sandboxed) return plain;
   if (win) {
     return {

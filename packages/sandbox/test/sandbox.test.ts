@@ -781,6 +781,8 @@ describe("modelShellEnv", () => {
     expect(env.GIT_TERMINAL_PROMPT).toBe("0");
     // Base env is carried through.
     expect(env.PATH).toBe("/usr/bin");
+    if (process.platform === "win32") expect(env.WSL_UTF8).toBe("1");
+    else expect(env.WSL_UTF8).toBeUndefined();
   });
 
   it("overlays the guards on top of the base env (agent context wins)", () => {
@@ -1278,6 +1280,8 @@ describe("formatSandboxPromptNote", () => {
     });
     expect(note).toContain("network=blocked");
     expect(note).toContain("Writable: cwd + project-private TMPDIR + project scratch (~/.codepilot itself is read-only).");
+    expect(note).toContain("bash egress is blocked by the OS jail");
+    expect(note).toContain("do not set `escalate_sandbox` preemptively");
     expect(note).not.toContain("Extra writable roots");
     expect(note).not.toMatch(/\+ \d+ extra/);
   });
@@ -1406,9 +1410,9 @@ describe("formatShellEnvironment", () => {
     expect(text).toContain("Linux /bin/sh inside WSL2");
     expect(text).toContain("/mnt/<drive>/...");
     expect(text).toContain("File tools keep Windows paths");
-    expect(text).toContain("run as <name>.exe");
-    expect(text).toContain("Missing in WSL: node — use the Windows <name>.exe.");
-    expect(text).toContain("escalate_sandbox runs that one command in native cmd.exe");
+    expect(text).toContain("Windows .exe interop runs outside the jail");
+    expect(text).toContain("Missing in WSL: node — Windows toolchains require host access.");
+    expect(text).toContain("escalate_sandbox");
   });
 
   it("omits interop and toolchain lines the probe did not establish", () => {
@@ -1427,7 +1431,7 @@ describe("formatShellEnvironment", () => {
       platform: "win32",
       wsl: { interop: false, missingTools: ["node"] },
     });
-    expect(noInterop).toContain("Missing in WSL: node.");
+    expect(noInterop).toContain("Missing in WSL: node — Windows toolchains require host access.");
     expect(noInterop).not.toContain("<name>.exe");
   });
 

@@ -7,9 +7,17 @@ import { formatProviderError, isTransientError } from "./failure.js";
 import { fetchWithRetry, parseRateLimitHeaders } from "./retry.js";
 import { DEFAULT_STREAM_IDLE_TIMEOUT_MS, parseSse, StreamReadError, StreamStallError, StreamTruncatedError } from "./sse.js";
 import { retryBudgetStreamOpts, streamWithBodyRetry } from "./streamRetry.js";
-import type { ChatProvider, FimCompletionOptions, FimCompletionResult, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
+import type {
+  ChatProvider,
+  CompactContextOptions,
+  CompactContextResult,
+  FimCompletionOptions,
+  FimCompletionResult,
+  StreamChatOptions,
+  StreamEvent,
+} from "@codepilot/contracts/chatProvider.js";
 import { buildChatBody } from "./openaiChatApi.js";
-import { buildResponsesBody, streamResponses } from "./openaiResponsesApi.js";
+import { buildResponsesBody, buildResponsesCompactBody, streamResponses } from "./openaiResponsesApi.js";
 import { ResponsesWsFallbackError, ResponsesWsSession, shouldAttemptResponsesWebSocket, type ResponsesTransportStats } from "./openaiResponsesWs.js";
 import { mapOpenAIUsage } from "./openaiUsage.js";
 import type { OpenAIUsagePayload } from "./openaiUsage.js";
@@ -305,6 +313,57 @@ export class OpenAIProvider implements ChatProvider {
       },
       retry,
     );
+  }
+
+  /** Explicit provider-native compaction via `/responses/compact`. The endpoint
+   * returns a replacement input window (retained items + opaque compaction). */
+  async compactContext(opts: CompactContextOptions): Promise<CompactContextResult> {
+    if (this.apiStyle !== "responses") {
+      throw new Error(`provider-native compaction is not supported on the "${this.apiStyle}" wire`);
+    }
+    const url = `${this.baseURL}${this.versionPath()}/responses/compact`;
+    const body = buildResponsesCompactBody(opts);
+    const key = await this.keyForCall();
+    const res = await fetchWithRetry(
+      url,
+      {
+        method: "POST",
+        headers: this.requestHeaders(key),
+        body: JSON.stringify(body),
+        ...(opts.signal ? { signal: opts.signal } : {}),
+      },
+      {
+        ...(opts.signal ? { signal: opts.signal } : {}),
+        maxRetries: this.retryOpts.maxRetries,
+        baseDelayMs: this.retryOpts.baseDelayMs,
+        maxDelayMs: this.retryOpts.maxDelayMs,
+        abortOnDelayMs: this.retryOpts.abortOnDelayMs,
+        fetch: this.fetchImpl,
+      },
+    );
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(`OpenAI ${res.status}: ${text.slice(0, 800)}`);
+    }
+    const payload = (await res.json().catch(() => null)) as
+      | { output?: unknown; usage?: OpenAIUsagePayload }
+      | null;
+    if (!payload || !Array.isArray(payload.output) || payload.output.length === 0) {
+      throw new Error("OpenAI compact response did not include output items");
+    }
+    // The endpoint may echo the instructions as a developer item; replay
+    // already supplies instructions separately, so keep only conversation items.
+    const items = payload.output.filter((item) => {
+      if (!item || typeof item !== "object") return true;
+      const record = item as Record<string, unknown>;
+      return !(record.type === "message" && record.role === "developer");
+    });
+    if (items.length === 0) throw new Error("OpenAI compact response contained no usable items");
+    return {
+      items,
+      coversMessages: opts.messages.length,
+      ...(payload.usage ? { usage: mapOpenAIUsage(payload.usage) } : {}),
+    };
   }
 
   /** One Chat Completions body. Stream transport failures (read errors, or an

@@ -32,6 +32,11 @@
       "types": "./dist/commandSafety.d.ts",
       "import": "./dist/commandSafety.js"
     },
+    "./codeModeRisk.js": {
+      "source": "./src/codeModeRisk.ts",
+      "types": "./dist/codeModeRisk.d.ts",
+      "import": "./dist/codeModeRisk.js"
+    },
     "./configSchema.js": {
       "source": "./src/configSchema.ts",
       "types": "./dist/configSchema.d.ts",

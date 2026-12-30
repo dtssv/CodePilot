@@ -339,7 +339,12 @@ export class TaskBoard {
         await mkdir(this.lockDir);
         break;
       } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+        const code = (err as NodeJS.ErrnoException).code;
+        // Windows reports EPERM/EACCES/EBUSY when a competing holder removes
+        // the lock directory between mkdir attempts; all are contention, not
+        // a fatal path error, and the stat below distinguishes stale/vanished.
+        const contended = code === "EEXIST" || code === "EPERM" || code === "EACCES" || code === "EBUSY";
+        if (!contended) throw err;
         try {
           const st = await stat(this.lockDir);
           if (Date.now() - st.mtimeMs > LOCK_STALE_MS) {
@@ -347,7 +352,9 @@ export class TaskBoard {
             continue;
           }
         } catch {
-          continue; // lock vanished between mkdir and stat — retry immediately
+          // lock vanished between mkdir and stat — retry after yielding.
+          if (code !== "EEXIST") await new Promise((r) => setTimeout(r, 5));
+          continue;
         }
         if (Date.now() > deadline) {
           throw new Error("task board lock timeout — another process is holding it");

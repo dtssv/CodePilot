@@ -1,6 +1,6 @@
-import { dirname, isAbsolute, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { assertPathAllowed } from "./pathEnforcement.js";
-import { isUnder, normPath } from "./pathUtils.js";
+import { resolveHostPath, isUnder, normPath } from "./pathUtils.js";
 import { type ResolvedSandbox } from "@codepilot/contracts/sandbox.js";
 
 /**
@@ -8,7 +8,7 @@ import { type ResolvedSandbox } from "@codepilot/contracts/sandbox.js";
  * parent of the file path (so sibling files work).
  */
 export function writableRootForTarget(inputPath: string, cwd: string): string {
-  const abs = isAbsolute(inputPath) ? resolve(inputPath) : resolve(cwd, inputPath);
+  const abs = resolveHostPath(inputPath, cwd);
   const parent = dirname(abs);
   return parent === abs ? abs : parent;
 }
@@ -25,7 +25,7 @@ export function isWriteOutsideSandbox(inputPath: string, policy: ResolvedSandbox
  * the async guard).
  */
 export function isInsideWorkingSet(inputPath: string, cwd: string, roots: readonly string[]): boolean {
-  const abs = isAbsolute(inputPath) ? resolve(inputPath) : resolve(cwd, inputPath);
+  const abs = resolveHostPath(inputPath, cwd);
   if (isUnder(abs, cwd)) return true;
   for (const r of roots) {
     if (r && isUnder(abs, r)) return true;

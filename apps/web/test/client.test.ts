@@ -140,6 +140,7 @@ async function connected() {
     cwd: "/repo",
   });
   await tick();
+  await vi.dynamicImportSettled();
   const socket = FakeWebSocket.instances.at(-1)!;
   await tick();
   socket.reply("initialize", {
@@ -235,8 +236,26 @@ describe("CodepilotClient", () => {
     expect(req.params).toMatchObject({
       protocolVersion: 1,
       cwd: "/repo",
-      permissionMode: "ask",
     });
+    expect(req.params).not.toHaveProperty("permissionMode");
+  });
+
+  it("forwards an explicit permissionMode when the user chose one", async () => {
+    const harness = callbacks();
+    const client = new CodepilotClient(harness.cb);
+    const connecting = client.connect({
+      url: "ws://127.0.0.1:1/rpc",
+      token: "t",
+      cwd: "/repo",
+      permissionMode: "auto-edit",
+    });
+    await tick();
+    await vi.dynamicImportSettled();
+    const socket = FakeWebSocket.instances.at(-1)!;
+    await tick();
+    socket.reply("initialize", { protocolVersion: 1, capabilities: CAPABILITIES });
+    await connecting;
+    expect(socket.lastRequest("initialize")!.params).toMatchObject({ permissionMode: "auto-edit" });
   });
 
   it("reports a handshake failure with actionable advice", async () => {
@@ -491,6 +510,31 @@ describe("CodepilotClient", () => {
     await expect(pending).rejects.toThrow(/session not found/);
   });
 
+  it("keeps the newest live event cursor and captures seqs for reconnect dedupe", async () => {
+    const { client, socket } = await connected();
+    const capture = client.captureLiveSeqs("s1");
+    socket.deliver({
+      jsonrpc: "2.0",
+      method: "event",
+      params: {
+        sessionId: "s1",
+        instanceId: "i1",
+        seq: 5,
+        event: { type: "status", status: "running" },
+      },
+    });
+    await tick();
+    expect(client.eventCursor("s1")).toEqual({ instanceId: "i1", seq: 5 });
+    expect([...capture.seqs]).toEqual([5]);
+
+    const resume = client.resumeSession("s1");
+    await tick();
+    socket.reply("session/resume", { sessionId: "s1", events: [], instanceId: "i1", currentSeq: 3 });
+    await resume;
+    expect(client.eventCursor("s1")).toEqual({ instanceId: "i1", seq: 5 });
+    capture.dispose();
+  });
+
   it("disconnect closes the socket and is safe to repeat", async () => {
     const { client, socket } = await connected();
     await client.disconnect();
@@ -518,6 +562,7 @@ describe("automatic reconnect", () => {
       ...extra,
     });
     await vi.advanceTimersByTimeAsync(0);
+    await vi.dynamicImportSettled();
     const socket = FakeWebSocket.instances.at(-1)!;
     await vi.advanceTimersByTimeAsync(0);
     socket.reply("initialize", {

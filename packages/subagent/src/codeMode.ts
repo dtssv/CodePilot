@@ -37,11 +37,6 @@ import { DEFAULT_SUBAGENT_MAX_DEPTH, delegationDepthRefusal } from "./subagentPr
 /** Cap on `tools.search` output so huge MCP catalogs can't flood the turn. */
 const TOOLS_SEARCH_CHAR_BUDGET = 4000;
 
-/** Cap on one query's direct-wire activations. A broad query can match a
- * large catalog; without a bound discovery would recreate the schema explosion
- * the deferred wire exists to prevent. */
-const TOOLS_SEARCH_ACTIVATION_LIMIT = 8;
-
 // ---------------------------------------------------------------------------
 // Schema
 // ---------------------------------------------------------------------------
@@ -53,10 +48,7 @@ const schema = z.object({
   code: z
     .string()
     .describe(
-      "JavaScript code to execute (run as plain JS with no transpile — do not " +
-        "use TypeScript-only syntax such as type annotations). Use `await` for " +
-        "async API calls. The last expression value is returned. Use " +
-        "console.log() for intermediate output.",
+      "JavaScript to execute (plain JS, no TS); `await` allowed; last expression value returned; console.log for output.",
     ),
   timeout_ms: z.number().int().positive().max(MAX_TIMEOUT).optional().describe(`Max wall-clock time in ms (default ${DEFAULT_TIMEOUT}, max ${MAX_TIMEOUT}).`),
 });
@@ -255,11 +247,6 @@ function buildDeferredToolsApi(
       if (ranked.length === 0) {
         return `No deferred tools match "${q}". Omit the query to list all.${latentSection}`;
       }
-      // Queryless inventory is informational only; a positive query is the
-      // model's explicit selection signal. Activation is capped and mediated
-      // by the host, which filters trust-strict entries such as plugin tools.
-      const activated =
-        q && ctx.activateDiscoveredTools ? await ctx.activateDiscoveredTools(ranked.slice(0, TOOLS_SEARCH_ACTIVATION_LIMIT).map((t) => t.name)) : [];
       const out: string[] = [];
       let used = 0;
       let shown = 0;
@@ -278,9 +265,9 @@ function buildDeferredToolsApi(
       const omitted = ranked.length - shown;
       const header = q ? `Deferred tools matching "${q}" (${ranked.length}):` : `Deferred tools (${tools.length}):`;
       const footer = omitted > 0 ? `\n…and ${omitted} more — narrow with tools.search(query).` : "";
-      const activationSection =
-        activated.length > 0 ? `\n\nActivated for direct calls from the next model call (${activated.length}): ${activated.join(", ")}` : "";
-      return `${header}\n${out.join("\n")}${footer}${activationSection}${latentSection}`;
+      const callHint =
+        "\nInvoke a result with tools.call(name, args); use tools.describe(name) for its schema. Deferred tools stay off the provider tool list so the prompt prefix stays stable.";
+      return `${header}\n${out.join("\n")}${footer}${callHint}${latentSection}`;
     },
     async describe(name: string | { name: string }) {
       const n = namedStringArg(name, "name", "tools.describe(name)");
@@ -691,34 +678,15 @@ function codeModeDescription(sandboxActive: boolean): string {
     ? "in a sandbox"
     : "WITHOUT OS sandbox isolation (this session's sandbox is off — the script executes with the full authority of the user account; treat every side effect as irreversible)";
   return (
-    `Run plain JavaScript (no TypeScript) ${isolation} with async helpers: ` +
-    "readFile(path), writeFile(path, content), editFile(path, oldStr, newStr), " +
-    "bash(command, timeoutMs?), grep(pattern, path?), glob(pattern), ls(path?), " +
-    "readArtifact(ref, startLine?, maxLines?), store(key, value) / load(key) " +
-    "to keep JSON values across executions (store(key, undefined) deletes; " +
-    "writes persist only when the script succeeds), exit() to finish early, " +
-    "plus tools.search/describe/call " +
-    "for deferred (off-wire) tools such as MCP: search(query?) and describe(name) " +
-    "take a bare string or { query } / { name }; a positive search query activates " +
-    "up to 8 eligible matches as direct tools from the next model call, while an " +
-    "omitted query only lists; call(name, argsObject) invokes with an args object " +
-    "matching the tool's input schema. " +
-    "Nested helper calls use the same permission and hooks path as top-level tools; " +
-    "OS sandbox/path guards still apply (agent mode only). " +
-    "agent(prompt, { schema, agent, model, retries }?) spawns a one-shot sub-agent and resolves " +
-    "with its result — parsed JSON when schema is given, text otherwise; use for parallel or " +
-    "schema-checked work inside one script. " +
-    "llm(prompt, { model }?) makes one bare model call — no tools, no history; cheap enough " +
-    "to use whenever a script needs a judgment, a rewrite, or a classification mid-flow. " +
-    "agents.start({ agent, model }?) opens a multi-turn worker that keeps its conversation " +
-    "across ask() calls — use when one worker should implement, then fix what tests reveal; " +
-    "ask(prompt, { schema }?) per turn, always close() in a finally. " +
-    "fetch(url, { method, headers, body, timeout_ms }?) makes a raw HTTP request for API " +
-    "composition — returns a plain envelope { ok, status, headers, bodyText | bodyBase64, " +
-    "truncated, finalUrl }; JSON.parse(bodyText) for the dominant case. " +
+    `Run plain JavaScript ${isolation} with async helpers: readFile(path), writeFile, editFile, ` +
+    "bash, grep, glob, ls, readArtifact, store(key, value)/load (JSON persists across runs; writes commit only on success), exit, fetch(url, opts). " +
+    "tools.search/describe/call reach deferred (off-wire) tools such as MCP: bare string or { query }/{ name }; " +
+    "narrow with a search query, then call(name, args) invokes with the tool's input schema without changing the provider wire. " +
+    "agent(prompt, { schema, agent, model, retries }?) runs a one-shot sub-agent (JSON when schema is given); " +
+    "llm(prompt, { model }?) is one tool-less model call; agents.start/ask/close keeps a multi-turn worker. " +
+    "Nested calls use the same permission and hooks path; OS sandbox/path guards still apply (agent mode only). " +
     "Use for multi-step control flow; prefer dedicated tools for a single direct call. " +
-    "Large output spills to an artifact — read slices with readArtifact " +
-    "(not the top-level read_artifact tool)."
+    "Large output spills to an artifact — read slices with readArtifact (not the top-level read_artifact tool)."
   );
 }
 
@@ -854,6 +822,13 @@ export function makeCodeModeTool(
           runtime === "vm"
             ? await runInVm(input.code, timeout, api, tree.signal, storeSnapshot, maxToolCalls)
             : await runInSubprocess(input.code, timeout, api, runCtx, storeSnapshot, maxToolCalls);
+        // When the OS-sandboxed subprocess cannot launch (for example native
+        // Windows ACL grants are unavailable on a workspace directory), run
+        // the same script in the in-process QuickJS-WASM sandbox instead of
+        // leaking host execution or failing a harmless discovery script.
+        if (runtime !== "vm" && outcome.sandboxDenied === true) {
+          outcome = await runInVm(input.code, timeout, api, tree.signal, storeSnapshot, maxToolCalls);
+        }
       } finally {
         tree.abort();
         // A finished or stopped script stops its workers: abort any in-flight

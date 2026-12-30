@@ -31,7 +31,7 @@ const fakeEnv: EnvironmentProvider = {
       cwd,
       now: "2025-01-01T00:00:00Z",
       timezone: "UTC",
-      git: { inRepo: false },
+      git: { inRepo: true, root: "/work", branch: "main" },
     };
   },
 };
@@ -51,12 +51,19 @@ describe("buildSystemPrompt static prefix", () => {
   it("starts with the CodePilot role header", async () => {
     const out = await buildSystemPrompt(baseCtx);
     expect(out.staticPrefix).toMatch(/^# CodePilot/);
-    expect(out.staticPrefix).toMatch(/Software Engineering Agent/);
+    expect(out.staticPrefix).toMatch(/General-Purpose Agent/);
   });
 
-  it("requires researching the target before mutating", async () => {
-    const out = await buildSystemPrompt(baseCtx);
-    expect(out.staticPrefix).toMatch(/Research before you mutate/);
+  it("fixes the root cause and proceeds on reasonable assumptions", async () => {
+    const out = await buildSystemPrompt({
+      ...baseCtx,
+      toolNames: ["read_file", "edit_file", "bash"],
+    });
+    expect(out.staticPrefix).toMatch(/Fix the underlying problem/);
+    expect(out.staticPrefix).toMatch(/Make reasonable assumptions and proceed/);
+    expect(out.staticPrefix).toMatch(/answer it first/);
+    expect(out.staticPrefix).toMatch(/Make changes and verify them/);
+    expect(out.staticPrefix).not.toMatch(/Research before you mutate/);
     expect(out.staticPrefix).not.toMatch(/study phase/);
     expect(out.staticPrefix).not.toMatch(/study → implement/);
   });
@@ -64,9 +71,9 @@ describe("buildSystemPrompt static prefix", () => {
   it("subagent prompts use dedicated specialist templates, not parent block assembly", async () => {
     const parent = await buildSystemPrompt({ ...baseCtx, mode: "agent" });
     expect(parent.volatileSuffix).toContain("Collaboration Modes");
-    expect(parent.volatileSuffix).toMatch(/Keep calling tools while work remains/);
-    expect(parent.staticPrefix).toMatch(/Do not yield early just to wait/);
-    expect(parent.staticPrefix).toMatch(/Unclear asks in a code workspace/);
+    expect(parent.volatileSuffix).toMatch(/Use them as needed/);
+    expect(parent.staticPrefix).toMatch(/a text-only reply \(no tool calls\) ends the turn/);
+    expect(parent.staticPrefix).toMatch(/Fix the underlying problem/);
     expect(parent.staticPrefix).toMatch(/Git Etiquette/);
     expect(parent.staticPrefix).toMatch(/Tone and style/);
 
@@ -93,8 +100,8 @@ describe("buildSystemPrompt static prefix", () => {
     expect(explore.staticPrefix).not.toMatch(/# Doing tasks/);
     expect(explore.staticPrefix).not.toMatch(/Git Etiquette/);
     expect(explore.staticPrefix).not.toMatch(/Tone and style/);
-    expect(explore.staticPrefix).not.toMatch(/Code Conventions/);
-    expect(explore.staticPrefix).not.toMatch(/Testing and Verification/);
+    expect(explore.staticPrefix).not.toMatch(/File and Artifact Conventions/);
+    expect(explore.staticPrefix).not.toMatch(/## Verification/);
     expect(explore.staticPrefix).not.toMatch(/Research before you mutate/);
     expect(explore.staticPrefix).not.toMatch(/## Sub-Agent Role/);
     expect(explore.staticPrefix.length).toBeLessThan(2200);
@@ -108,8 +115,8 @@ describe("buildSystemPrompt static prefix", () => {
     });
     expect(worker.staticPrefix).toMatch(/Worker sub-agent/);
     expect(worker.staticPrefix).toMatch(/Verify/);
-    expect(worker.staticPrefix).not.toMatch(/Code Conventions/);
-    expect(worker.staticPrefix).not.toMatch(/Testing and Verification/);
+    expect(worker.staticPrefix).not.toMatch(/File and Artifact Conventions/);
+    expect(worker.staticPrefix).not.toMatch(/## Verification/);
     expect(worker.staticPrefix.length).toBeGreaterThan(explore.staticPrefix.length);
     expect(worker.staticPrefix.length).toBeLessThan(2800);
 
@@ -134,7 +141,7 @@ describe("buildSystemPrompt static prefix", () => {
     expect(out.staticPrefix).toMatch(/Use `task` conclusions/);
     expect(out.staticPrefix).toMatch(/verify the key claims only before a high-risk change/);
     expect(out.staticPrefix).toMatch(/continue_session_id/);
-    expect(out.staticPrefix).toMatch(/Ask vs explore/);
+    expect(out.staticPrefix).toMatch(/Ask only when needed/);
     expect(out.staticPrefix).toMatch(/Instruction priority/);
     expect(out.staticPrefix).toMatch(/sandbox \/ permission \/ mode marks/);
     expect(out.staticPrefix).toMatch(/If the user asks for a subagent, use one/);
@@ -148,7 +155,7 @@ describe("buildSystemPrompt static prefix", () => {
     expect(out.staticPrefix).not.toMatch(/do not re-grep to double-check/);
     // API knobs belong on the task tool description (single home).
     expect(taskTool.description).toMatch(/omit_memory: true/);
-    expect(taskTool.description).toMatch(/subagentMaxThreads/);
+    expect(taskTool.description).not.toMatch(/subagentMaxThreads/);
     expect(taskTool.description).toMatch(/cannot grant parent-only/);
     expect(taskTool.description).toMatch(/fork_max_tokens/);
   });
@@ -166,13 +173,43 @@ describe("buildSystemPrompt static prefix", () => {
     }
   });
 
+  it("keeps tool descriptions self-contained and free of retired prompt concepts", async () => {
+    const [{ planTool }, { writeFileTool }, { readFileTool }, { globTool }, { bashTool }, { askUserQuestionTool }, { createSkillTool }] =
+      await Promise.all([
+        import("@codepilot/tools/plan.js"),
+        import("@codepilot/tools/writeFile.js"),
+        import("@codepilot/tools/readFile.js"),
+        import("@codepilot/tools/glob.js"),
+        import("@codepilot/tools/bash.js"),
+        import("@codepilot/tools/askUser.js"),
+        import("@codepilot/tools/skill.js"),
+      ]);
+    const descriptions = [
+      planTool.description,
+      writeFileTool.description,
+      readFileTool.description,
+      globTool.description,
+      bashTool.description,
+      askUserQuestionTool.description,
+      createSkillTool().tool.description,
+    ];
+    for (const description of descriptions) {
+      expect(description).not.toMatch(/system \w+( \w+)* section/i);
+      expect(description).not.toMatch(/Safety\/Evidence|Evidence\/Git/);
+    }
+    expect(writeFileTool.description).not.toMatch(/out-of-workspace paths/);
+    expect(createSkillTool().tool.description).not.toMatch(/Evidence/);
+  });
+
   it("points at off-wire tools only when code_mode can reach them", async () => {
     const withCodeMode = await buildSystemPrompt({
       ...baseCtx,
       toolNames: ["bash", "code_mode"],
     });
     expect(withCodeMode.staticPrefix).toMatch(/More tools exist than are listed/);
-    expect(withCodeMode.staticPrefix).toContain("`tools.search`");
+    expect(withCodeMode.staticPrefix).toMatch(/tools\.search\(\)` with no query to list every deferred tool/);
+    expect(withCodeMode.staticPrefix).toContain("tools.describe(name)");
+    expect(withCodeMode.staticPrefix).toMatch(/skills, web, media generation, artifacts/);
     const without = await buildSystemPrompt({
       ...baseCtx,
       toolNames: ["bash", "web_search"],
@@ -180,31 +217,34 @@ describe("buildSystemPrompt static prefix", () => {
     expect(without.staticPrefix).not.toMatch(/More tools exist than are listed/);
   });
 
-  it("carries the evidence/honesty discipline (anti-laziness rules)", async () => {
+  it("keeps honesty concise without the old mandatory-research rules", async () => {
     const out = await buildSystemPrompt(baseCtx);
     expect(out.staticPrefix).toMatch(/Evidence and Honesty/);
-    expect(out.staticPrefix).toMatch(/Evidence before synthesis/);
-    expect(out.staticPrefix).toMatch(/Never infer this repo lacks X/);
-    expect(out.staticPrefix).toMatch(/Code beats comments/);
-    expect(out.staticPrefix).not.toMatch(/Comparisons are two-sided/);
-    expect(out.staticPrefix).toMatch(/Obey named paths\/commands exactly/);
-    expect(out.staticPrefix).toMatch(/prefer "unverified" over guessing/);
+    expect(out.staticPrefix).toMatch(/Don't guess/);
+    expect(out.staticPrefix).toMatch(/Stop researching once the evidence supports an answer or action/);
+    expect(out.staticPrefix).not.toMatch(/non-negotiable/);
+    expect(out.staticPrefix).not.toMatch(/Evidence before synthesis/);
+    expect(out.staticPrefix).not.toMatch(/Code beats comments/);
+    expect(out.staticPrefix).not.toMatch(/prefer "unverified" over guessing/);
   });
 
-  it("splits brownfield vs greenfield conventions", async () => {
+  it("splits existing vs new work conventions without dropping code-file guidance", async () => {
     const out = await buildSystemPrompt({
       ...baseCtx,
       toolNames: ["read_file", "edit_file"],
     });
-    expect(out.staticPrefix).toMatch(/brownfield default/);
-    expect(out.staticPrefix).toMatch(/Greenfield/);
-    expect(out.staticPrefix).toMatch(/gates are concrete/);
-    expect(out.staticPrefix).toMatch(/something real to exercise/);
+    expect(out.staticPrefix).toMatch(/File and Artifact Conventions/);
+    expect(out.staticPrefix).toMatch(/Match the existing context/);
+    expect(out.staticPrefix).toMatch(/New work:/);
+    expect(out.staticPrefix).toMatch(/smallest concrete deliverable/);
+    expect(out.staticPrefix).toMatch(/something real to check/);
+    expect(out.staticPrefix).toMatch(/Code files:/);
+    expect(out.staticPrefix).toMatch(/unused exports/);
     const readOnly = await buildSystemPrompt({
       ...baseCtx,
       toolNames: ["read_file", "grep"],
     });
-    expect(readOnly.staticPrefix).not.toContain("Code Conventions");
+    expect(readOnly.staticPrefix).not.toContain("File and Artifact Conventions");
   });
 
   it("keeps planning principles in the static prefix; field detail on plan", async () => {
@@ -225,18 +265,36 @@ describe("buildSystemPrompt static prefix", () => {
     expect(out.staticPrefix).not.toMatch(/`done`/);
   });
 
+  it("guides concise command output while keeping the real exit status", async () => {
+    const out = await buildSystemPrompt({
+      ...baseCtx,
+      toolNames: ["read_file", "edit_file", "bash", "read_artifact"],
+    });
+    expect(out.staticPrefix).toMatch(/Keep output small/);
+    expect(out.staticPrefix).toMatch(/last few dozen lines \(keep the true exit status\)/);
+    const readOnly = await buildSystemPrompt({
+      ...baseCtx,
+      toolNames: ["read_file", "grep"],
+    });
+    expect(readOnly.staticPrefix).not.toMatch(/run noisy commands/);
+    const { bashTool } = await import("@codepilot/tools/bash.js");
+    expect(bashTool.description).toMatch(/Keep noisy output small/);
+    expect(bashTool.description).toMatch(/preserve the true exit status/);
+  });
+
   it("gates testing guidance on mutating tools", async () => {
     const readOnly = await buildSystemPrompt({
       ...baseCtx,
       toolNames: ["read_file", "grep", "glob"],
     });
-    expect(readOnly.staticPrefix).not.toContain("Testing and Verification");
+    expect(readOnly.staticPrefix).not.toContain("## Verification");
     const withMutators = await buildSystemPrompt({
       ...baseCtx,
       toolNames: ["read_file", "edit_file", "bash"],
     });
-    expect(withMutators.staticPrefix).toContain("Testing and Verification");
-    expect(withMutators.staticPrefix).toMatch(/Structure ≠ behaviour/);
+    expect(withMutators.staticPrefix).toContain("## Verification");
+    expect(withMutators.staticPrefix).toMatch(/tests, build, lint, run commands/);
+    expect(withMutators.staticPrefix).toMatch(/Check the outcome, not just the representation/);
     expect(withMutators.staticPrefix).toMatch(/Verify at milestones/);
     expect(withMutators.staticPrefix).toMatch(/Done when:/);
     expect(withMutators.staticPrefix).not.toMatch(/No automated behaviour tests/);
@@ -248,12 +306,12 @@ describe("buildSystemPrompt static prefix", () => {
       toolNames: ["read_file", "edit_file", "bash"],
     });
     for (const heading of [
-      "CodePilot — Software Engineering Agent",
+      "CodePilot — General-Purpose Agent",
       "# System",
       "# Doing tasks",
       "Tool-Use Policy",
-      "Code Conventions",
-      "Testing and Verification",
+      "File and Artifact Conventions",
+      "## Verification",
       "Git Etiquette",
       "# Tone and style",
       "Safety and Security",
@@ -479,14 +537,14 @@ describe("buildSystemPrompt mode paragraphs", () => {
     expect(out.volatileSuffix).toMatch(/read-only exploration/);
   });
 
-  it("agent mode adds the full-autonomy guidance", async () => {
+  it("agent mode adds the normal-tools guidance", async () => {
     const out = await buildSystemPrompt({
       ...baseCtx,
       mode: "agent",
       toolNames: ["bash"],
     });
     expect(out.volatileSuffix).toMatch(/Mode: `agent`/);
-    expect(out.volatileSuffix).toMatch(/Least surprise/);
+    expect(out.volatileSuffix).toMatch(/Normal tools are available/);
   });
 
   it("defaults to agent when omitted", async () => {
@@ -585,9 +643,16 @@ describe("buildSystemPrompt dynamic suffix", () => {
     expect(out.dynamicSuffix).not.toContain("working_tree:");
   });
 
-  it("falls back to a not-a-git message when git.inRepo is false", async () => {
-    const out = await buildSystemPrompt(baseCtx);
+  it("falls back to a not-a-git message and omits git etiquette outside a repo", async () => {
+    const notRepo: EnvironmentProvider = {
+      async snapshot(cwd) {
+        const base = await fakeEnv.snapshot(cwd);
+        return { ...base, git: { inRepo: false } };
+      },
+    };
+    const out = await buildSystemPrompt({ ...baseCtx, environmentProvider: notRepo });
     expect(out.dynamicSuffix).toContain("not a git working tree");
+    expect(out.staticPrefix).not.toContain("Git Etiquette");
   });
 
   it("injects a progressive stub and advertises project/user memory paths (not full text)", async () => {
@@ -879,7 +944,7 @@ describe("buildSystemPrompt contracts", () => {
         mode,
         toolNames: ["read_file"],
       });
-      expect(out.staticPrefix, `identity missing in ${mode}`).toContain("CodePilot — Software Engineering Agent");
+      expect(out.staticPrefix, `identity missing in ${mode}`).toContain("CodePilot — General-Purpose Agent");
       expect(out.staticPrefix, `evidence/honesty missing in ${mode}`).toContain("Evidence and Honesty");
       expect(out.staticPrefix, `safety missing in ${mode}`).toContain("Safety and Security");
     }
@@ -929,7 +994,7 @@ describe("buildSystemPrompt contracts", () => {
   // Consolidated red lines + decidable conditions:
   // negative rules are collected into a `Never:` line per section, and vague
   // qualifiers are replaced by decidable conditions.
-  it("red lines: convention, testing and git sections carry a consolidated Never: line", async () => {
+  it("red lines: conventions, verification and git sections carry a consolidated Never: line", async () => {
     const out = await buildSystemPrompt({
       ...baseCtx,
       toolNames: ["read_file", "edit_file", "bash"],
@@ -955,15 +1020,17 @@ describe("buildSystemPrompt contracts", () => {
   });
 
   // Re-read-when-gone / unread-after-compaction lives once in Tool-Use Policy.
-  it("dedup: the unread-after-compaction re-read rule appears once", async () => {
+  it("dedup: unread-after-compaction and ask-only-when-needed rules appear once", async () => {
     const out = await buildSystemPrompt({
       ...baseCtx,
-      toolNames: ["read_file", "edit_file", "bash", "read_artifact"],
+      toolNames: ["read_file", "edit_file", "bash", "read_artifact", "ask_user_question"],
     });
     const unreadMentions = out.staticPrefix.match(/no longer visible is unread/g) ?? [];
     expect(unreadMentions.length).toBe(1);
-    expect(out.staticPrefix).toMatch(/Do not yield early just to wait/);
-    expect(out.staticPrefix).toMatch(/Ask when the answer would change the plan or risk profile/);
+    const askMentions = out.staticPrefix.match(/Ask only when needed/g) ?? [];
+    expect(askMentions.length).toBe(1);
+    expect(out.staticPrefix).toMatch(/Batch related questions \(≤4\)/);
+    expect(out.staticPrefix).toMatch(/a text-only reply \(no tool calls\) ends the turn/);
   });
 });
 

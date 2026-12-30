@@ -196,7 +196,7 @@ describe("wire dialect (anthropic)", () => {
 });
 
 describe("native compaction wire shape (responses dialect)", () => {
-  it("omits context_management on every Responses request", () => {
+  it("omits context_management unless the session opts in", () => {
     const body = buildResponsesBody({
       model: "gpt-5",
       systemPrompt: "s",

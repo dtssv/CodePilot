@@ -41,8 +41,8 @@ export interface Agent {
 export interface AgentFactoryOptions {
   /** Convergence/heuristic policy set. Undefined = all default policies. */
   readonly policies?: readonly StepPolicy[] | undefined;
-  /** Headless specialization: suppresses interactive wrap-up guidance once
-   * the consuming policies are migrated. Wiring only; default behavior is unchanged. */
+  /** Non-interactive run (print/headless mode): forwarded to the step
+   * runner, which suppresses interactive wrap-up guidance. */
   readonly headless?: boolean | undefined;
 }
 

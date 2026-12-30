@@ -432,7 +432,7 @@ describe("provider transcript", () => {
       role: "user",
       content: [{ type: "text", text: "see" }],
     };
-    const msgs = buildProviderMessages([], [user], "see", [{ mediaType: "image/png", base64: "AAA" }]);
+    const msgs = buildProviderMessages([], [user], "see", [{ mediaType: "image/png", base64: "AAAA" }]);
     expect(shape(msgs)).toEqual(["user:text,image"]);
   });
 

@@ -25,7 +25,6 @@ import type {
 } from "@codepilot/protocol";
 import { Peer, PROTOCOL_VERSION, RpcError } from "@codepilot/protocol/rpc";
 import { WireClient } from "@codepilot/protocol/wire-client";
-import { installClientWireValidation } from "@codepilot/protocol/wire-validation";
 import { executeBrowserHostCommand } from "../browser/hostClient.js";
 import * as clientConfig from "./clientConfig.js";
 import { buildUrl } from "./clientErrors.js";
@@ -59,15 +58,28 @@ export * from "./clientTypes.js";
 // local literal that could drift on a version bump. Re-exported for callers.
 export { PROTOCOL_VERSION };
 
+// Client-side wire validation pulls the Zod schema registries into its own
+// chunk; load it alongside the socket instead of bloating the initial shell.
+let wireValidationPromise: Promise<typeof import("@codepilot/protocol/wire-validation")> | null = null;
+function loadWireValidation(): Promise<typeof import("@codepilot/protocol/wire-validation")> {
+  wireValidationPromise ??= import("@codepilot/protocol/wire-validation");
+  return wireValidationPromise;
+}
+
 export class CodepilotClient extends ClientSurfaceMethods {
   private peer: Peer | null = null;
   private transport: OpenedTransport | null = null;
+  private hostTransportCache: {
+    peer: Peer;
+    transport: { request(method: string, params: unknown): Promise<unknown>; notify(method: string, params: unknown): void };
+  } | null = null;
   private capabilities: InitializeResult["capabilities"] | null = null;
   private lastConnect: { open: TransportOpener; opts: SessionOptions } | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
   private manualDisconnect = false;
   private eventCursors = new Map<string, { instanceId: string; seq: number }>();
+  private seqCaptures = new Map<string, Set<Set<number>>>();
   /** UI-level workspace-change sink (the panel swaps this per render). */
   private workspaceChangedHandler: ((p: WorkspaceChangedParams) => void) | null = null;
   private mcpOauthRequiredHandler: ((p: { name: string; url: string }) => void) | null = null;
@@ -139,7 +151,7 @@ export class CodepilotClient extends ClientSurfaceMethods {
       },
       {
         cwd: opts.cwd,
-        permissionMode: opts.permissionMode,
+        ...(opts.permissionMode !== undefined ? { permissionMode: opts.permissionMode } : {}),
         rediscover: opts.rediscover
           ? async () => {
               const next = await opts.rediscover?.();
@@ -162,18 +174,16 @@ export class CodepilotClient extends ClientSurfaceMethods {
     this.lastConnect = { open, opts: { ...opts } };
     this.clearReconnectTimer();
     await this.disconnect({ markManual: false });
-    const opened = await open();
+    const [opened, validation] = await Promise.all([open(), loadWireValidation()]);
     const peer = new Peer({ transport: opened.transport, debug: false });
-    installClientWireValidation(peer);
+    validation.installClientWireValidation(peer);
     this.transport = opened;
     this.peer = peer;
 
     peer.onNotification<EventParams>("event", (p) => {
       if (typeof p.seq === "number" && typeof p.instanceId === "string" && p.instanceId.length > 0) {
-        this.eventCursors.set(p.sessionId, {
-          instanceId: p.instanceId,
-          seq: p.seq,
-        });
+        this.recordEventCursor(p.sessionId, p.instanceId, p.seq);
+        for (const captured of this.seqCaptures.get(p.sessionId) ?? []) captured.add(p.seq);
       }
       this.callbacks.onEvent(p.sessionId, p.event);
     });
@@ -256,7 +266,7 @@ export class CodepilotClient extends ClientSurfaceMethods {
     const init = await new WireClient(peer).initialize({
       protocolVersion: PROTOCOL_VERSION,
       cwd: opts.cwd,
-      permissionMode: opts.permissionMode ?? "ask",
+      ...(opts.permissionMode !== undefined ? { permissionMode: opts.permissionMode } : {}),
       clientInfo: {
         name: opts.clientName ?? "codepilot-web",
         version: "2.0.0",
@@ -335,19 +345,48 @@ export class CodepilotClient extends ClientSurfaceMethods {
     return clientSession.newSession(this.rpcHost(), params);
   }
 
+  /** Cursor updates never move backward within the same daemon instance: a
+   * live notification can carry a higher seq than a resume/history response
+   * that was already in flight. A new instance (daemon restart) resets it. */
+  private recordEventCursor(sessionId: string, instanceId: string, seq: number): void {
+    const prev = this.eventCursors.get(sessionId);
+    if (prev && prev.instanceId === instanceId && prev.seq > seq) return;
+    this.eventCursors.set(sessionId, { instanceId, seq });
+  }
+
   async resumeSession(sessionId: string, opts?: { readOnly?: boolean; historyLimit?: number }): Promise<SessionResumeResult> {
     const res = await clientSession.resumeSession(this.rpcHost(), sessionId, opts);
     if (res.instanceId && res.currentSeq !== undefined) {
-      this.eventCursors.set(sessionId, {
-        instanceId: res.instanceId,
-        seq: res.currentSeq,
-      });
+      this.recordEventCursor(sessionId, res.instanceId, res.currentSeq);
     }
     return res;
   }
 
   eventCursor(sessionId: string): { instanceId: string; seq: number } | undefined {
     return this.eventCursors.get(sessionId);
+  }
+
+  /** Record the seqs of live event notifications delivered while a capture
+   * is active. A reconnect fetches missed events with a cursor taken before
+   * `session/resume`; notifications that arrived during registration are both
+   * streamed live and present in that catch-up response, so the caller filters
+   * them out instead of folding them into the transcript twice. */
+  captureLiveSeqs(sessionId: string): { readonly seqs: ReadonlySet<number>; dispose(): void } {
+    const own = new Set<number>();
+    let captures = this.seqCaptures.get(sessionId);
+    if (!captures) {
+      captures = new Set();
+      this.seqCaptures.set(sessionId, captures);
+    }
+    captures.add(own);
+    return {
+      seqs: own,
+      dispose: () => {
+        const current = this.seqCaptures.get(sessionId);
+        current?.delete(own);
+        if (current?.size === 0) this.seqCaptures.delete(sessionId);
+      },
+    };
   }
 
   async sessionEventsSince(
@@ -365,10 +404,7 @@ export class CodepilotClient extends ClientSurfaceMethods {
       sinceSeq,
       ...(instanceId ? { instanceId } : {}),
     });
-    this.eventCursors.set(sessionId, {
-      instanceId: res.instanceId,
-      seq: res.currentSeq,
-    });
+    this.recordEventCursor(sessionId, res.instanceId, res.currentSeq);
     return res;
   }
 
@@ -392,6 +428,11 @@ export class CodepilotClient extends ClientSurfaceMethods {
     event: import("@codepilot/contracts/pluginUi.js").PluginUiEvent,
   ): Promise<{ refusal?: string }> {
     return clientSession.sessionPluginUiEvent(this.rpcHost(), sessionId, plugin, panelId, event);
+  }
+
+  /** Lazily fetch one offloaded history attachment by content id. */
+  async sessionMedia(sessionId: string, mediaId: string): Promise<{ mediaType: string; base64: string } | null> {
+    return clientSession.sessionMedia(this.rpcHost(), sessionId, mediaId);
   }
 
   /** Older history page for a resumed session (`before` from a prior resume). */
@@ -597,7 +638,7 @@ export class CodepilotClient extends ClientSurfaceMethods {
     await new WireClient(peer).initialize({
       protocolVersion: PROTOCOL_VERSION,
       cwd,
-      permissionMode: last?.opts.permissionMode ?? "ask",
+      ...(last?.opts.permissionMode !== undefined ? { permissionMode: last.opts.permissionMode } : {}),
       clientInfo: {
         name: last?.opts.clientName ?? "codepilot-web",
         version: "2.0.0",
@@ -889,10 +930,16 @@ export class CodepilotClient extends ClientSurfaceMethods {
   } | null {
     const peer = this.peer;
     if (!peer) return null;
-    return {
-      request: (method, params) => peer.request(method, params),
-      notify: (method, params) => void peer.notify(method, params),
+    // One stable wrapper per live peer: callers compare transport identity to
+    // detect a real reconnect, so returning a fresh object per call would make
+    // every render look like a swapped connection.
+    if (this.hostTransportCache?.peer === peer) return this.hostTransportCache.transport;
+    const transport = {
+      request: (method: string, params: unknown) => peer.request(method, params),
+      notify: (method: string, params: unknown) => void peer.notify(method, params),
     };
+    this.hostTransportCache = { peer, transport };
+    return transport;
   }
 
   private async call<R>(method: string, params?: unknown): Promise<R> {
@@ -905,6 +952,7 @@ export class CodepilotClient extends ClientSurfaceMethods {
     if (!this.peer && !this.transport) return;
     this.peer = null;
     this.transport = null;
+    this.hostTransportCache = null;
     this.capabilities = null;
     this.callbacks.onClose(reason);
     this.scheduleReconnect();

@@ -77,6 +77,7 @@ function widenedCapability(kind: SandboxDenialKind, opts?: { networkWidening?: S
     return "network access widened";
   }
   if (kind === "read") return "host reads reopened while writes stay jailed";
+  if (kind === "other" && opts?.target) return `native host execution of ${opts.target}`;
   return "the jail dropped";
 }
 

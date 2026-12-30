@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 
 import type { Codepilot } from "../../state/useCodepilot.js";
 import { t } from "../../i18n.js";
@@ -9,10 +9,12 @@ import type { Layout, ThemeName, ThemePreference } from "../../surface.js";
 import type { PanelPosition } from "./GeneralSection.js";
 import { SettingsExtras } from "./SettingsExtras.js";
 import type { SettingsNav } from "./panelTypes.js";
+import { consumePendingSettingsNav } from "./settingsNav.js";
 
 /** Provider + model settings drawer — endpoints are independent of vendor templates. */
 import { useModelsSection } from "./useModelsSection.js";
-import { ModelsSection } from "./ModelsSection.js";
+
+const ModelsSection = lazy(() => import("./ModelsSection.js").then((m) => ({ default: m.ModelsSection })));
 
 function SettingsNavList({
   compact,
@@ -32,7 +34,7 @@ function SettingsNavList({
       className={
         compact
           ? "flex shrink-0 gap-1 overflow-x-auto border-b border-[var(--color-edge-subtle)] px-3 py-2"
-          : "flex w-48 shrink-0 flex-col gap-3 overflow-y-auto border-r border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2 py-3"
+          : "flex w-48 shrink-0 flex-col gap-2 overflow-y-auto border-r border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2 py-3"
       }
     >
       {!compact && (
@@ -65,14 +67,26 @@ function SettingsNavList({
             ],
           },
         ] as const
-      ).map((block) => {
-        const q = navQuery.trim().toLowerCase();
-        const items = block.items.filter(([, label]) => !q || label.toLowerCase().includes(q));
-        if (items.length === 0) return null;
-        return (
-          <div key={block.group} className={compact ? "flex shrink-0 gap-1" : "flex flex-col gap-0.5"}>
-            {!compact && <div className="px-3 pb-0.5 text-[11px] font-medium tracking-wide text-[var(--color-ink-faint)]">{block.group}</div>}
-            {items.map(([id, label]) => (
+      )
+        .map((block) => {
+          const q = navQuery.trim().toLowerCase();
+          const items = block.items.filter(([, label]) => !q || label.toLowerCase().includes(q));
+          return { ...block, items };
+        })
+        .filter((block) => block.items.length > 0)
+        .map((block, blockIndex) => (
+          <div
+            key={block.group}
+            className={
+              compact
+                ? "flex shrink-0 gap-1"
+                : `flex flex-col gap-0.5 ${blockIndex > 0 ? "mt-1 border-t border-[var(--color-edge-subtle)] pt-3" : ""}`
+            }
+          >
+            {!compact && (
+              <div className="px-3 pb-1 text-[11px] font-semibold tracking-wider text-[var(--color-accent)] uppercase">{block.group}</div>
+            )}
+            {block.items.map(([id, label]) => (
               <button
                 key={id}
                 type="button"
@@ -87,8 +101,7 @@ function SettingsNavList({
               </button>
             ))}
           </div>
-        );
-      })}
+        ))}
     </nav>
   );
 }
@@ -131,8 +144,7 @@ export function SettingsPanel({
   const [widePane, setWidePane] = useState(() => (typeof window !== "undefined" ? window.matchMedia("(min-width: 720px)").matches : true));
 
   useEffect(() => {
-    const onNav = (ev: Event): void => {
-      const section = (ev as CustomEvent<{ section?: string }>).detail?.section;
+    const applyNav = (section: string | undefined): void => {
       // Capabilities live in FeatureDialog; Settings only keeps config + plugins.
       if (
         section === "general" ||
@@ -147,6 +159,12 @@ export function SettingsPanel({
         setNav(section);
       }
     };
+    const onNav = (ev: Event): void => {
+      consumePendingSettingsNav();
+      applyNav((ev as CustomEvent<{ section?: string }>).detail?.section);
+    };
+    // Apply a section requested before this lazily loaded panel mounted.
+    applyNav(consumePendingSettingsNav());
     window.addEventListener("codepilot:settings-nav", onNav);
     return () => window.removeEventListener("codepilot:settings-nav", onNav);
   }, []);
@@ -240,7 +258,11 @@ export function SettingsPanel({
                 />
               </ErrorBoundary>
             ) : (
-              <ModelsSection m={models} sheet={sheet} nav={nav} />
+              <Suspense
+                fallback={<div className="p-4 text-[12px] text-[var(--color-ink-faint)]">{t("Loading…")}</div>}
+              >
+                <ModelsSection m={models} sheet={sheet} nav={nav} />
+              </Suspense>
             )}
           </div>
         </div>

@@ -28,10 +28,10 @@ const schema = z.preprocess(
   },
   z
     .object({
-      action: z.enum(["update", "done"]).describe('Required. `"update"` replaces plan steps; `"done"` submits for approval.'),
-      steps: z.array(stepSchema).optional().describe("Replacement plan steps (required for action=update). Titles must be non-empty and unique."),
-      explanation: z.string().optional().describe("Optional one-line reason for this plan update — shown to the user when the plan changes shape."),
-      summary: z.string().optional().describe("One-paragraph summary when submitting for approval (action=done)."),
+      action: z.enum(["update", "done"]).describe('Required: "update" | "done".'),
+      steps: z.array(stepSchema).optional().describe("Replacement steps (required for update; unique non-empty titles)."),
+      explanation: z.string().optional().describe("One-line reason when plan shape changes."),
+      summary: z.string().optional().describe("Summary for action=done."),
     })
     .superRefine((v, ctx) => {
       if (v.action === "update" && (!v.steps || v.steps.length === 0)) {
@@ -164,19 +164,11 @@ export const planTool: PlanTool = {
   name: "plan",
   exposure: "direct",
   description:
-    "Update or submit the structured plan. " +
-    'Example update: `{ "action": "update", "steps": [{ "title": "…", "status": "in_progress" }] }`. ' +
-    "`action` is required (`update` | `done`) — never send `steps` alone. " +
-    "When the plan changes shape (steps added/dropped/reordered), set `explanation` with the one-line reason. " +
-    "`update` replaces the plan with `steps:[{id?, title, status}]` — pending|in_progress|completed; " +
-    "prefer one in_progress; when the user listed several bugs, one step per issue and " +
-    "finish the in_progress step before the next; `completed` when the deliverable exists (file or " +
-    "non-file outcome) and was verified if claimed; omit steps you are no longer doing. Titles name " +
-    "path + check when useful. " +
-    "`done` is ONLY for plan mode: submit the design (writes under plans/; user approves via the " +
-    "permission card → agent). In agent/chat mode never call `done` to finish work — keep using " +
-    "`update` until steps are completed. When/how to plan: system Planning section; `goal` is the " +
-    "multi-round alternative.",
+    'Maintain the structured plan. `action` is required (`update` | `done`) — never send `steps` alone. ' +
+    "`update` replaces the plan with `steps:[{id?, title, status: pending|in_progress|completed}]`; keep one in_progress and finish it before the next; " +
+    "`explanation` for shape changes; mark `completed` when the deliverable exists (file or non-file outcome) and was verified if claimed; omit abandoned steps. " +
+    "`done` is ONLY for plan mode: submit the design (writes under plans/; user approves via the permission card → agent); " +
+    "in agent/chat mode keep using `update`. `goal` is the multi-round alternative.",
   inputSchema: schema,
   permission: "read",
   permissionDomain: { kind: "content" },

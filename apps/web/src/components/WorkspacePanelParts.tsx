@@ -6,12 +6,22 @@ import type { Row } from "../state/rows.js";
 import { formatToolResultForDisplay } from "../state/toolResultDisplay.js";
 import { t } from "../i18n.js";
 import { FileIcon, FolderIcon, GitIcon, PanelRightIcon, RefreshIcon, SaveIcon, SearchIcon, TerminalIcon, XIcon } from "./Icons.js";
-import { InteractiveTerminal } from "./InteractiveTerminal.js";
 import type { CodepilotClient } from "../protocol/client.js";
 
-// CodeMirror is heavy and only needed once a file is opened — load it on demand
-// so the chat-only flow never pays for it.
-const CodeEditor = lazy(() => import("./CodeEditor.js").then((m) => ({ default: m.CodeEditor })));
+// CodeMirror and xterm are heavy and only needed once their panels open —
+// load them on demand so the chat-only flow never pays for either.
+const loadCodeEditor = () => import("./CodeEditor.js");
+const loadInteractiveTerminal = () => import("./InteractiveTerminal.js");
+const CodeEditor = lazy(() => loadCodeEditor().then((m) => ({ default: m.CodeEditor })));
+const InteractiveTerminal = lazy(() => loadInteractiveTerminal().then((m) => ({ default: m.InteractiveTerminal })));
+
+/** Warm the heavy editor/terminal chunks on hover or keyboard focus. */
+export function preloadCodeEditor(): void {
+  void loadCodeEditor().catch(() => undefined);
+}
+export function preloadInteractiveTerminal(): void {
+  void loadInteractiveTerminal().catch(() => undefined);
+}
 
 export type WorkspaceEntry = {
   name: string;
@@ -58,7 +68,7 @@ export function WorkspacePanelHeader({
               <span className="ml-1 text-[11px]">{maximized ? t("Show chat") : t("Workspace only")}</span>
             </HeaderButton>
           )}
-          <HeaderButton onClick={onToggleTerminal} active={terminalOpen} title={t("Open terminal")}>
+          <HeaderButton onClick={onToggleTerminal} active={terminalOpen} title={t("Open terminal")} prefetch={preloadInteractiveTerminal}>
             <TerminalIcon className="h-3.5 w-3.5" />
             <span className="ml-1 text-[11px]">{t("Terminal")}</span>
           </HeaderButton>
@@ -88,17 +98,21 @@ function HeaderButton({
   onClick,
   active,
   title,
+  prefetch,
   children,
 }: {
   onClick: () => void;
   active?: boolean;
   title: string;
+  prefetch?: () => void;
   children: React.ReactNode;
 }): React.ReactElement {
   return (
     <button
       type="button"
       onClick={onClick}
+      onMouseEnter={prefetch}
+      onFocus={prefetch}
       title={title}
       aria-pressed={active}
       className={`inline-flex items-center rounded-sm border px-1.5 py-1 transition-colors ${
@@ -200,6 +214,8 @@ export function WorkspaceSearchArea({
               key={`${m.path}:${m.line}:${i}`}
               type="button"
               onClick={() => void onOpenFile(m.path, m.line)}
+              onMouseEnter={preloadCodeEditor}
+              onFocus={preloadCodeEditor}
               className="block w-full truncate px-3 py-1 text-left transition-colors hover:bg-[var(--color-surface-raised)]"
             >
               <span className="font-mono text-[11px] text-[var(--color-ink-dim)]">
@@ -338,6 +354,8 @@ export function WorkspaceFileTree({
           key={e.path}
           type="button"
           onClick={() => onEntryClick(e)}
+          onMouseEnter={e.kind === "file" ? preloadCodeEditor : undefined}
+          onFocus={e.kind === "file" ? preloadCodeEditor : undefined}
           className={`flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--color-surface-hover)] ${
             selectedPath === e.path ? "bg-[var(--color-surface-raised)] text-[var(--color-ink)]" : "text-[var(--color-ink-dim)]"
           }`}
@@ -567,7 +585,13 @@ export function WorkspaceTerminalDock({
       </div>
       {terminalTab === "pty" ? (
         <div className="min-h-0 flex-1">
-          <InteractiveTerminal client={client} cwd={cwd} connected={connected} />
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center text-[11px] text-[var(--color-ink-faint)]">{t("Loading…")}</div>
+            }
+          >
+            <InteractiveTerminal client={client} cwd={cwd} connected={connected} />
+          </Suspense>
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-auto bg-[var(--color-surface-sunken)] p-3 font-mono text-[11px]">

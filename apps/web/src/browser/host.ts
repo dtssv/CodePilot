@@ -27,6 +27,13 @@ export interface CdpBridge {
   onEvent(handler: (webcontentsId: number, method: string, params: unknown) => void): void;
 }
 
+/** Narrow screenshot bridge. NativeImage.toPNG() crashes a sandboxed renderer
+ * holding a webview.capturePage() result, so the main process performs the
+ * capture and returns base64 PNG bytes. */
+export interface CaptureBridge {
+  capturePage(webcontentsId: number): Promise<{ pngBase64: string; width?: number; height?: number } | null>;
+}
+
 /** Narrow download bridge the desktop main process exposes through the
  * preload. Capture is partition-scoped main-process machinery (Electron's
  * will-download), unreachable from the renderer — the bridge carries the
@@ -59,6 +66,7 @@ export interface BrowserHostDeps {
    * attachment into the browser panel's container; tests substitute fakes. */
   webviewFactory: () => WebviewLike;
   cdpBridge?: CdpBridge;
+  captureBridge?: CaptureBridge;
   downloadBridge?: DownloadBridge;
   fileBridge?: FileBridge;
 }
@@ -371,10 +379,26 @@ class BrowserHostImpl implements BrowserHost {
   }
 
   private async capture(tabId: string): Promise<unknown> {
-    const image = await this.requireTab(tabId).capturePage();
+    const view = this.requireTab(tabId);
+    if (typeof view.getWebContentsId === "function") {
+      if (!this.deps.captureBridge) {
+        throw new Error("screenshot capture is unsupported on this host — the desktop capture bridge is unavailable");
+      }
+      let wcId: number;
+      try {
+        wcId = view.getWebContentsId();
+      } catch {
+        throw new Error("the tab's guest is not ready; wait for the page to load and retry");
+      }
+      const outcome = await this.deps.captureBridge.capturePage(wcId);
+      if (!outcome?.pngBase64) throw new Error("the desktop host returned no capture");
+      return outcome;
+    }
+    // Fake / non-Electron hosts only; a real sandboxed webview must take the
+    // main-process bridge path above because NativeImage.toPNG() there crashes
+    // the renderer.
+    const image = await view.capturePage();
     const png = image.toPNG();
-    // Renderer-side conversion: the production surface is sandboxed
-    // without nodeIntegration, so Node's Buffer never exists here.
     let binary = "";
     const step = 0x8000;
     for (let i = 0; i < png.length; i += step) {

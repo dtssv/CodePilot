@@ -168,10 +168,10 @@ export const EVENT_SCHEMAS = {
     turn: z.number(),
     attemptIndex: z.number(),
     outcome: z.enum(["retry", "sealed", "aborted", "error"]),
-    failureKind: z.enum(["payload_too_large", "context_overflow", "invalid_reasoning", "content_policy", "transient", "fatal"]).optional(),
+    failureKind: z.enum(["payload_too_large", "media_limit", "context_overflow", "invalid_reasoning", "content_policy", "transient", "fatal"]).optional(),
     finishReason: z.string().optional(),
     sealedToolCalls: z.number().optional(),
-    shrinkStep: z.enum(["payload", "overflow"]).optional(),
+    shrinkStep: z.enum(["payload", "overflow", "media"]).optional(),
     usage: z.object({ input: z.number(), output: z.number(), cacheRead: z.number().optional(), cacheWrite: z.number().optional() }).passthrough().optional(),
     ts: z.number(),
   }),
@@ -226,6 +226,7 @@ export const EVENT_SCHEMAS = {
           .passthrough(),
       )
       .optional(),
+    stripReasoningMessageIds: z.array(z.string()).optional(),
     rungs: z.array(compactionRungTraceSchema).optional(),
     summaryFailure: compactionSummaryFailureSchema.optional(),
     activeWork: compactionActiveWorkSchema.optional(),
@@ -242,6 +243,11 @@ export const EVENT_SCHEMAS = {
     fallbackLevel: z.enum(["verbatim", "fold", "summarize", "hard-trim"]).optional(),
     summaryFailure: compactionSummaryFailureSchema.optional(),
     rungs: z.array(compactionRungTraceSchema).optional(),
+    background: z.boolean().optional(),
+    state: z.enum(["started", "staged", "discarded", "failed", "native"]).optional(),
+    durationMs: z.number().nonnegative().optional(),
+    usage: UsageInfoSchema.optional(),
+    model: z.string().optional(),
   }),
   content_replacement: eventObject({
     type: z.literal("content_replacement"),
@@ -439,6 +445,15 @@ export const EVENT_SCHEMAS = {
     model: z.string(),
     providerId: z.string().optional(),
   }),
+  native_compaction: eventObject({
+    type: z.literal("native_compaction"),
+    action: z.enum(["adopt", "clear"]),
+    items: z.array(z.unknown()).optional(),
+    coversMessages: z.number().int().positive().optional(),
+    identityHash: z.string(),
+    model: z.string().optional(),
+    provider: z.string().optional(),
+  }),
   net_proxy: eventObject({
     type: z.literal("net_proxy"),
     kind: z.enum(["refusal", "tunnel", "secret_failure"]),
@@ -533,7 +548,7 @@ export const EVENT_SCHEMAS = {
     cacheBreakpoints: z.number().optional(),
     ok: z.boolean(),
     systemNoticeIds: z.array(z.string()).optional(),
-    failureKind: z.enum(["payload_too_large", "context_overflow", "invalid_reasoning", "content_policy", "transient", "fatal"]).optional(),
+    failureKind: z.enum(["payload_too_large", "media_limit", "context_overflow", "invalid_reasoning", "content_policy", "transient", "fatal"]).optional(),
     inputFingerprint: z.string().optional(),
     traceId: z.string().optional(),
     spanId: z.string().optional(),
@@ -765,6 +780,7 @@ export const EVENT_SCHEMAS = {
       })
       .passthrough()
       .optional(),
+    auxiliary: z.enum(["compaction", "title", "branch-summary"]).optional(),
   }),
   user_bash: eventObject({
     type: z.literal("user_bash"),

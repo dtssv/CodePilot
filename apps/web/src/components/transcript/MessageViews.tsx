@@ -28,31 +28,80 @@ import {
 import { Markdown } from "../Markdown.js";
 import { ImageLightbox, type PreviewImage } from "../ImageLightbox.js";
 import { ThinkingText } from "../ThinkingText.js";
-import { EditUserMessageContext, ForkUserMessageContext, MediaImageFetchContext, UndoUserMessageContext } from "./contexts.js";
+import {
+  EditUserMessageContext,
+  ForkUserMessageContext,
+  HistoryMediaFetchContext,
+  MediaImageFetchContext,
+  UndoUserMessageContext,
+} from "./contexts.js";
 import { TrackRow } from "./Track.js";
 import type { Density } from "./types.js";
 import { USER_PROMPT_FOLD_SHOW, userPromptLineCount, userPromptNeedsFold } from "./userPromptFold.js";
+
+/** One inline image, lazily fetching offloaded history bytes on mount. */
+function ImageThumb({ img }: { img: ImageAttachment }): React.ReactElement {
+  const fetchHistory = useContext(HistoryMediaFetchContext);
+  const [loaded, setLoaded] = useState<{ mediaType: string; base64: string } | null | undefined>(() =>
+    img.base64 ? { mediaType: img.mediaType, base64: img.base64 } : undefined,
+  );
+  useEffect(() => {
+    if (img.base64) {
+      setLoaded((prev) => (prev && prev.mediaType === img.mediaType && prev.base64 === img.base64 ? prev : { mediaType: img.mediaType, base64: img.base64 }));
+      return;
+    }
+    if (!img.mediaId || !fetchHistory) {
+      setLoaded(null);
+      return;
+    }
+    let alive = true;
+    setLoaded(undefined);
+    void fetchHistory(img.mediaId)
+      .then((result) => {
+        if (alive) setLoaded(result);
+      })
+      .catch(() => {
+        if (alive) setLoaded(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [fetchHistory, img.base64, img.mediaId, img.mediaType]);
+  if (loaded === undefined) {
+    return <div className="h-24 w-24 animate-pulse rounded-[10px] bg-[var(--color-surface-sunken)]" aria-hidden="true" />;
+  }
+  if (loaded === null) {
+    return (
+      <div className="flex h-24 w-24 items-center justify-center rounded-[10px] border border-[var(--color-edge-subtle)] px-2 text-center text-[11px] text-[var(--color-ink-faint)]">
+        {t("Image unavailable")}
+      </div>
+    );
+  }
+  const dataUrl = imageDataUrl({ ...img, mediaType: loaded.mediaType, base64: loaded.base64 });
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        const w = window.open();
+        if (!w) return;
+        const full = w.document.createElement("img");
+        full.src = dataUrl;
+        full.style.maxWidth = "100%";
+        w.document.body.appendChild(full);
+      }}
+      className="overflow-hidden rounded-[10px] border border-[var(--color-edge-subtle)]"
+    >
+      <img src={dataUrl} alt="" className="max-h-48 max-w-72 object-contain" />
+    </button>
+  );
+}
 
 /** Thumbnails; click opens the full image in a new tab. */
 export function ImageStrip({ images }: { images: ImageAttachment[] }): React.ReactElement {
   return (
     <div className="flex max-w-[88%] flex-wrap justify-end gap-2">
       {images.map((img, i) => (
-        <button
-          key={i}
-          type="button"
-          onClick={() => {
-            const w = window.open();
-            if (!w) return;
-            const full = w.document.createElement("img");
-            full.src = imageDataUrl(img);
-            full.style.maxWidth = "100%";
-            w.document.body.appendChild(full);
-          }}
-          className="overflow-hidden rounded-[10px] border border-[var(--color-edge-subtle)]"
-        >
-          <img src={imageDataUrl(img)} alt="" className="max-h-48 max-w-72 object-contain" />
-        </button>
+        <ImageThumb key={img.mediaId ?? i} img={img} />
       ))}
     </div>
   );
@@ -440,9 +489,21 @@ function MediaImageCard({ paths, width, height, label }: { paths: string[]; widt
   );
 }
 
+function localizedRecoveryHint(message: string, recoveryHint: string | undefined): string | undefined {
+  const raw = recoveryHint ?? errorRecoveryCopy(message);
+  return raw ? t(raw) : undefined;
+}
+
+function localizedSystemNoticeText(noticeKind: string, text: string): string {
+  if (noticeKind === "unknown_context_window" && text.startsWith("Context window unknown for this model")) {
+    return t("Context window unknown for this model — automatic compaction is off. Set `contextWindow` in config (or pick a provider preset with window metadata) to enable it; manual /compact still works.");
+  }
+  return text;
+}
+
 function SystemNotice({
   noticeKind,
-  text,
+  text: rawText,
   mediaKind,
   mediaPaths,
   mediaWidth,
@@ -456,12 +517,13 @@ function SystemNotice({
   mediaHeight?: number;
 }): React.ReactElement {
   const [open, setOpen] = useState(false);
+  const text = localizedSystemNoticeText(noticeKind, rawText);
   const lines = text
     .split("\n")
     .map((line) => line.trimEnd())
     .filter((line) => line.trim().length > 0);
   const head = lines[0] ?? t("System notice");
-  const label = noticeKindLabel(noticeKind);
+  const label = t(noticeKind === "unknown_context_window" ? "Context window" : noticeKindLabel(noticeKind));
   const media =
     mediaKind === "image" && mediaPaths !== undefined && mediaPaths.length > 0 ? { paths: mediaPaths, width: mediaWidth, height: mediaHeight } : undefined;
   if (media) {
@@ -538,9 +600,10 @@ export function MiscRow({
             <div className="min-w-0 flex-1">
               <div className="font-medium">{t("Something went wrong")}</div>
               <div className="mt-0.5 break-words whitespace-pre-wrap opacity-90">{row.message}</div>
-              {(row.recoveryHint ?? errorRecoveryCopy(row.message)) && (
-                <div className="mt-1 text-[12px] opacity-80">{row.recoveryHint ?? errorRecoveryCopy(row.message)}</div>
-              )}
+              {(() => {
+                const hint = localizedRecoveryHint(row.message, row.recoveryHint);
+                return hint ? <div className="mt-1 text-[12px] opacity-80">{hint}</div> : null;
+              })()}
             </div>
             {canRetry && (
               <button type="button" onClick={onRetry} className="cp-btn-ghost shrink-0">
@@ -592,17 +655,17 @@ function BrowserDirectNote({ command, output, ok }: { command: string; output: s
       <button type="button" onClick={() => setOpen((v) => !v)} className="w-full" aria-expanded={open}>
         <Divider icon={<CheckIcon className="h-3 w-3" />}>
           <span className="truncate">
-            <span className="font-medium text-[var(--color-ink-dim)]">Browser</span>
+            <span className="font-medium text-[var(--color-ink-dim)]">{t("Browser")}</span>
             <span className="mx-1.5">·</span>
             {command}
-            {!ok ? <span className="ml-1.5 text-[var(--color-warn)]">(failed)</span> : null}
+            {!ok ? <span className="ml-1.5 text-[var(--color-warn)]">{t("(failed)")}</span> : null}
           </span>
         </Divider>
       </button>
       {shown.length > 0 ? (
         <pre className="mx-2 mt-1 whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-[var(--color-ink-faint)]">
           {shown.join("\n")}
-          {hidden > 0 ? `\n… ${hidden} more lines` : ""}
+          {hidden > 0 ? `\n… ${t("{n} more lines").replace("{n}", String(hidden))}` : ""}
         </pre>
       ) : null}
     </div>

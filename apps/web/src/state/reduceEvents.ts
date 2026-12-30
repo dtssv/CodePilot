@@ -6,7 +6,7 @@
 
 import type { Event, FollowUpItem } from "@codepilot/core";
 import { clearTransientProjectionRows, type ProjectionNoticeCopy, projectTranscriptIntoState, upsertSubagentRun } from "@codepilot/ui-kit";
-import { t } from "../i18n.js";
+import { getLocale, t } from "../i18n.js";
 import type { PendingPermission, PendingQuestion } from "../protocol/client.js";
 import type { AppState, SubagentRun } from "./reduceCore.js";
 import { initialState } from "./reduceCore.js";
@@ -57,22 +57,78 @@ function applySubagent(state: AppState, e: Extract<Event, { type: "subagent" }>)
   };
 }
 
-const webNoticeCopy: ProjectionNoticeCopy = {
-  transientError: t("Connection hiccup, retrying"),
-  providerCapabilityDegraded: t("Provider capability degraded"),
-  switchedProvider: t("Switched provider"),
-  verifyingContinuing: t("Verifying… continuing"),
-  previousRunInterrupted: t("Previous run was interrupted — you can continue"),
-  backgroundSubagentUpdated: t("Background sub-agent updated"),
-  systemNotice: t("System notice"),
-  mode: (mode) => `mode → ${mode}`,
-  model: (model) => `model → ${model}`,
-  goalRequest: (objective) => `goal loop requested: ${objective}`,
-  goalPrefix: "goal",
-  editPrefix: "editing",
-  interruptedToolNoun: "interrupted tool call",
-  stopReasonMax: 160,
-};
+let cachedNoticeLocale: string | undefined;
+let cachedNoticeCopy: ProjectionNoticeCopy | undefined;
+
+/** Structured projection notice copy in the active locale. Rebuilt when the
+ * locale changes so a language switch also localizes later toasts. */
+function webNoticeCopy(): ProjectionNoticeCopy {
+  const locale = getLocale();
+  if (cachedNoticeLocale === locale && cachedNoticeCopy) return cachedNoticeCopy;
+  const copy: ProjectionNoticeCopy = {
+    transientError: t("Connection hiccup, retrying"),
+    providerCapabilityDegraded: t("Provider capability degraded"),
+    switchedProvider: t("Switched provider"),
+    verifyingContinuing: t("Verifying… continuing"),
+    previousRunInterrupted: t("Previous run was interrupted — you can continue"),
+    backgroundSubagentUpdated: t("Background sub-agent updated"),
+    systemNotice: t("System notice"),
+    mode: (mode) => t("mode → {mode}").replaceAll("{mode}", mode),
+    model: (model) => t("model → {model}").replaceAll("{model}", model),
+    goalRequest: (objective) => t("goal loop requested: {objective}").replaceAll("{objective}", objective),
+    goalPrefix: t("goal"),
+    editPrefix: t("editing"),
+    interruptedToolNoun: t("interrupted tool call"),
+    stopReasonMax: 160,
+    // These are progress/control-plane facts already visible in the
+    // transcript (or hidden completion wakes the agent reports in prose).
+    // Turning every one into a transient toast over the window is noise.
+    mutedNoticeKinds: ["system_notice", "edit_progress"],
+    goalProgress: (notice) => {
+      const cap = notice.maxRounds ? `/${notice.maxRounds}` : "";
+      const status =
+        notice.status === "running"
+          ? t("running…")
+          : notice.status === "completed"
+            ? notice.reason
+              ? t("completed — {reason}").replaceAll("{reason}", notice.reason)
+              : t("completed")
+            : notice.status === "blocked"
+              ? notice.blockedReason
+                ? t("blocked — {reason}").replaceAll("{reason}", notice.blockedReason)
+                : t("blocked")
+              : notice.reason
+                ? t("round limit — {reason}").replaceAll("{reason}", notice.reason)
+                : t("round limit");
+      return t("Goal · round {round}{cap} · {status}")
+        .replaceAll("{round}", String(notice.round))
+        .replaceAll("{cap}", cap)
+        .replaceAll("{status}", status);
+    },
+    editProgress: (notice) =>
+      t("Editing {name} · {index}/{total}")
+        .replaceAll("{name}", notice.name)
+        .replaceAll("{index}", String(notice.index + 1))
+        .replaceAll("{total}", String(notice.total)),
+    interruptedRun: (notice) => {
+      if (notice.sealedToolCalls <= 0) return t("Previous run was interrupted — you can continue");
+      const noun = t("interrupted tool call");
+      const names = notice.names.length > 0 ? `${notice.names.join(", ")}${notice.totalInvocations > 3 ? ", …" : ""}` : "";
+      const sealed = names
+        ? t(" (sealed {count} {noun}: {names})")
+            .replaceAll("{count}", String(notice.sealedToolCalls))
+            .replaceAll("{noun}", noun)
+            .replaceAll("{names}", names)
+        : t(" (sealed {count} {noun})")
+            .replaceAll("{count}", String(notice.sealedToolCalls))
+            .replaceAll("{noun}", noun);
+      return `${t("Previous run was interrupted — you can continue")}${sealed}`;
+    },
+  };
+  cachedNoticeLocale = locale;
+  cachedNoticeCopy = copy;
+  return copy;
+}
 
 function closeSubagentsForToolResult(state: AppState, e: Extract<Event, { type: "tool_result" }>): AppState["subagents"] {
   const runsForCall = state.subagents?.[e.toolCallId];
@@ -158,7 +214,25 @@ export function applyEvent(state: AppState, e: Event, replay = false): AppState 
     };
   }
 
-  const hostProjection = projectTranscriptIntoState(state, e, webTranscriptProjection, webNoticeCopy, {
+  if (e.type === "compaction_diagnostic" && (e.background === true || e.state !== undefined || e.trigger === "precompute")) {
+    if (replay) return state;
+    return {
+      ...state,
+      backgroundCompaction: {
+        inFlight: e.state === "started",
+        ...(e.state !== undefined ? { state: e.state } : {}),
+        reason: e.reason,
+        ...(e.tokensBefore !== undefined ? { tokensBefore: e.tokensBefore } : {}),
+        ...(e.tokensAfter !== undefined ? { tokensAfter: e.tokensAfter } : {}),
+        ...(e.durationMs !== undefined ? { durationMs: e.durationMs } : {}),
+        ...(e.usage !== undefined ? { usage: e.usage } : {}),
+        ...(e.model !== undefined ? { model: e.model } : {}),
+        at: e.ts ?? Date.now(),
+      },
+    };
+  }
+
+  const hostProjection = projectTranscriptIntoState(state, e, webTranscriptProjection, webNoticeCopy(), {
     replay,
     platform: {
       requestStartedAt: state.requestStartedAt,
@@ -225,6 +299,15 @@ export function applyEvent(state: AppState, e: Event, replay = false): AppState 
       break;
   }
 
+  const streamingOnly =
+    e.type === "message_delta" ||
+    e.type === "bash_output" ||
+    e.type === "activity" ||
+    e.type === "turn_budget" ||
+    e.type === "edit_delta";
+  if (!streamingOnly && next.rows !== state.rows) {
+    next.rowsRevision = (state.rowsRevision ?? 0) + 1;
+  }
   if (e.type === "permission_decision" && e.requestId) {
     const q = pendingOf(next);
     if (q.permissions.some((p) => p.requestId === e.requestId)) {

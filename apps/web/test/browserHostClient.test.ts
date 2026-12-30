@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, test } from "vitest";
-import { attachBrowserHost, executeBrowserHostCommand, resetBrowserHostAttachments, onBrowserHostAgentActive } from "../src/browser/hostClient.js";
+import {
+  attachBrowserHost,
+  browserHostAgentActive,
+  executeBrowserHostCommand,
+  onBrowserHostAgentActive,
+  resetBrowserHostAttachments,
+} from "../src/browser/hostClient.js";
 import type { WebviewLike } from "../src/browser/host.js";
 
 function fakeWebview(): WebviewLike {
@@ -62,6 +68,16 @@ describe("browser host client wiring", () => {
     expect(attachment.host.tabs()).toEqual(["t1"]);
   });
 
+  test("multiple sessions keep independent host attachments", async () => {
+    const { transport } = fakeTransport();
+    const first = await attachBrowserHost(transport, "s1", fakeWebview);
+    const second = await attachBrowserHost(transport, "s2", fakeWebview);
+    await executeBrowserHostCommand({ attachmentId: first.attachmentId, command: { kind: "openTab", tabId: "t1", url: "http://one/" } });
+    await executeBrowserHostCommand({ attachmentId: second.attachmentId, command: { kind: "openTab", tabId: "t2", url: "http://two/" } });
+    expect(first.host.tabs()).toEqual(["t1"]);
+    expect(second.host.tabs()).toEqual(["t2"]);
+  });
+
   test("commands for unknown attachments reject loudly", async () => {
     await expect(
       executeBrowserHostCommand({
@@ -111,31 +127,43 @@ describe("agent-active signal", () => {
   test("a listener fires when the first command arrives and stops after closeBackend", async () => {
     const { transport } = fakeTransport();
     const attachment = await attachBrowserHost(transport, "s1", fakeWebview);
-    const states: boolean[] = [];
-    const off = onBrowserHostAgentActive((active) => states.push(active));
+    const states: Array<[string, boolean]> = [];
+    const off = onBrowserHostAgentActive((sessionId, active) => states.push([sessionId, active]));
     await executeBrowserHostCommand({
       attachmentId: attachment.attachmentId,
       command: { kind: "openTab", tabId: "t1", url: "http://x/" },
     });
+    expect(browserHostAgentActive("s1")).toBe(true);
     await executeBrowserHostCommand({
       attachmentId: attachment.attachmentId,
       command: { kind: "closeBackend" },
     });
+    expect(browserHostAgentActive("s1")).toBe(false);
     off();
-    expect(states).toEqual([true, false]);
+    expect(states).toEqual([
+      ["s1", true],
+      ["s1", false],
+    ]);
   });
 
-  test("detach also ends the active state", async () => {
+  test("detach also ends the active state for that session only", async () => {
     const { transport } = fakeTransport();
-    const attachment = await attachBrowserHost(transport, "s1", fakeWebview);
-    const states: boolean[] = [];
-    const off = onBrowserHostAgentActive((active) => states.push(active));
-    await executeBrowserHostCommand({
-      attachmentId: attachment.attachmentId,
-      command: { kind: "openTab", tabId: "t1", url: "http://x/" },
-    });
-    attachment.detach();
+    const first = await attachBrowserHost(transport, "s1", fakeWebview);
+    const second = await attachBrowserHost(transport, "s2", fakeWebview);
+    const states: Array<[string, boolean]> = [];
+    const off = onBrowserHostAgentActive((sessionId, active) => states.push([sessionId, active]));
+    await executeBrowserHostCommand({ attachmentId: first.attachmentId, command: { kind: "openTab", tabId: "t1", url: "http://x/" } });
+    await executeBrowserHostCommand({ attachmentId: second.attachmentId, command: { kind: "openTab", tabId: "t2", url: "http://y/" } });
+    first.detach();
+    expect(browserHostAgentActive("s1")).toBe(false);
+    expect(browserHostAgentActive("s2")).toBe(true);
+    second.detach();
     off();
-    expect(states).toEqual([true, false]);
+    expect(states).toEqual([
+      ["s1", true],
+      ["s2", true],
+      ["s1", false],
+      ["s2", false],
+    ]);
   });
 });

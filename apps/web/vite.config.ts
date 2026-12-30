@@ -58,7 +58,11 @@ function writePlainOutputs(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), writePlainOutputs()],
+  // Tailwind v4's bundled Lightning CSS optimizer flags the valid CSS Custom
+  // Highlight API selectors `::highlight(cp-find*)` as unknown pseudo-elements.
+  // The build already keeps CSS unminified (`build.minify: false`), so skip
+  // that optimizer rather than fail/warn on valid highlight rules.
+  plugins: [react(), tailwindcss({ optimize: false }), writePlainOutputs()],
   // Relative base so the built SPA works both when served over http
   // (`codepilot serve --web`) from `/` and when loaded via `file://` in the
   // desktop app (assets resolve next to index.html either way).

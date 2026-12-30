@@ -141,6 +141,29 @@ describe("session_read tool", () => {
     expect(full.content).toMatch(/total 42 files/);
   });
 
+  it("spills a large read window to an artifact with a retrieval pointer", async () => {
+    const big = "z".repeat(30_000);
+    writeSession("big1", process.cwd(), [
+      ["user", big],
+      ["assistant", big],
+    ]);
+    let stored = "";
+    const artifactCtx = {
+      cwd: process.cwd(),
+      sessionId: "current-session",
+      artifact: async (blob: string) => {
+        stored = blob;
+        return "art_big";
+      },
+    } as never;
+    const r = await sessionReadTool.execute({ sessionId: "big1", full: true }, artifactCtx);
+    expect(r.artifactRef).toBe("art_big");
+    expect(r.content).toContain("full output in artifact art_big");
+    expect(r.content).toContain("chars omitted");
+    expect(stored).toContain(big);
+    expect(stored.length).toBeGreaterThan(60_000);
+  });
+
   it("honest errors for unknown session and out-of-range turn", async () => {
     const missing = await sessionReadTool.execute({ sessionId: "never-existed" }, ctx);
     expect(missing.isError).toBeTruthy();

@@ -33,7 +33,8 @@
     "copyright": "CodePilot",
     "asar": true,
     "asarUnpack": [
-      "dist/preload.cjs"
+      "dist/preload.cjs",
+      "node_modules/@vscode/ripgrep-*/bin/*"
     ],
     "files": [
       "dist/**/*",

@@ -111,7 +111,7 @@ export function evaluateStallLadder(streak: number, ladder: Pick<StallLadderDef,
  * are NOT treated as durable progress. */
 export const EXPLORATION_READ_TOOLS = new Set(["read_file", "grep", "glob", "ls", "bash", "lsp_navigate"]);
 
-export const DURABLE_PROGRESS_TOOLS = new Set(["task", "memory_write"]);
+export const DURABLE_PROGRESS_TOOLS = new Set(["task", "task_batch", "task_team", "memory_write"]);
 
 /**
  * Whether a successful read-only tool result is NEW evidence (fresh ground) vs
@@ -169,16 +169,22 @@ const ENGINE_NOTICE_PREFIXES = ["<undo_notice>", "<redo_notice>", "<system_notic
  */
 export function windowEventsForProgressLedger(events: readonly Event[], turnWindow: number = LEDGER_USER_TURN_WINDOW): readonly Event[] {
   if (turnWindow <= 0 || events.length === 0) return events;
-  const userAt: number[] = [];
-  for (let i = 0; i < events.length; i++) {
+  const found: number[] = [];
+  let cut = -1;
+  // Scan backward only as far as the window plus one earlier real user turn;
+  // engine notices never consume a slot.
+  for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]!;
     if (e.type !== "message" || e.role !== "user") continue;
     const text = e.content.map((b) => (b.type === "text" ? b.text : "")).join("");
     if (ENGINE_NOTICE_PREFIXES.some((p) => text.startsWith(p))) continue;
-    userAt.push(i);
+    found.push(i);
+    if (found.length === turnWindow + 1) {
+      cut = found[turnWindow - 1]!;
+      break;
+    }
   }
-  if (userAt.length <= turnWindow) return events;
-  return events.slice(userAt[userAt.length - turnWindow]!);
+  return cut === -1 ? events : events.slice(cut);
 }
 
 /**

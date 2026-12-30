@@ -5,7 +5,7 @@
 
 import { randomBytes } from "node:crypto";
 import { unlinkSync } from "node:fs";
-import { createServer, type IncomingMessage, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createTunnelProxy } from "./tunnelProxy.js";
 import { resolve } from "node:path";
 import { type CodepilotConfig, killAllJobs, loadConfig, reapOrphanedBashProcesses, type RemoteGrant } from "@codepilot/core";
@@ -73,7 +73,11 @@ export interface WebSocketServerOptions extends ServerOptions {
    * the server token as its credential — it forwards to arbitrary destinations
    * by design (that is the feature), so it only exists when the browser
    * feature is configured to share the daemon network position. */
+  /** Gate the shared-listener browser tunnel proxy. */
   browserTunnel?: boolean | undefined;
+  /** Resolve browserTunnel lazily on the first proxy request so daemon startup
+   * does not have to read the full config before the listener is ready. */
+  resolveBrowserTunnel?: (() => boolean | Promise<boolean>) | undefined;
 }
 
 export interface WebSocketServerHandle {
@@ -129,12 +133,25 @@ export async function startWebSocketServer(opts: WebSocketServerOptions = {}): P
     },
   });
 
-  const tunnelProxy = opts.browserTunnel && token ? createTunnelProxy({ token }) : undefined;
+  const eagerTunnelProxy = opts.browserTunnel === true && token ? createTunnelProxy({ token }) : undefined;
+  const lazyTunnelGate = opts.browserTunnel === undefined && typeof opts.resolveBrowserTunnel === "function";
+  let lazyTunnelProxy: ReturnType<typeof createTunnelProxy> | null = null;
+  let lazyTunnelPromise: Promise<ReturnType<typeof createTunnelProxy> | null> | null = null;
+  const resolveLazyTunnelProxy = (): Promise<ReturnType<typeof createTunnelProxy> | null> => {
+    if (lazyTunnelPromise) return lazyTunnelPromise;
+    lazyTunnelPromise = (async () => {
+      try {
+        const enabled = (await opts.resolveBrowserTunnel?.()) === true;
+        if (enabled && token) lazyTunnelProxy = createTunnelProxy({ token });
+      } catch {
+        lazyTunnelProxy = null;
+      }
+      return lazyTunnelProxy;
+    })();
+    return lazyTunnelPromise;
+  };
 
-  const http = createServer((req, res) => {
-    // Absolute-URI requests are forward-proxy traffic from a tunneled browser,
-    // never the daemon's own API — the proxy decides them before anything else.
-    if (tunnelProxy?.handleProxyRequest(req, res)) return;
+  const handleHttpRequest = (req: IncomingMessage, res: ServerResponse): void => {
     const url = new URL(req.url ?? "/", "http://localhost");
     if ((req.method === "GET" || req.method === "HEAD") && url.pathname === "/remote/pair") {
       void serveRemotePair(req, res, url, () => boundPort(http));
@@ -173,6 +190,27 @@ export async function startWebSocketServer(opts: WebSocketServerOptions = {}): P
           res.end();
         }
       });
+  };
+
+  const http = createServer((req, res) => {
+    // Absolute-URI requests are forward-proxy traffic from a tunneled browser,
+    // never the daemon's own API — the proxy decides them before anything else.
+    const rawUrl = req.url ?? "";
+    if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
+      if (eagerTunnelProxy) {
+        if (eagerTunnelProxy.handleProxyRequest(req, res)) return;
+        handleHttpRequest(req, res);
+        return;
+      }
+      if (lazyTunnelGate) {
+        void resolveLazyTunnelProxy().then((proxy) => {
+          if (proxy?.handleProxyRequest(req, res)) return;
+          handleHttpRequest(req, res);
+        });
+        return;
+      }
+    }
+    handleHttpRequest(req, res);
   });
   const wss = new WebSocketServer({
     noServer: true,
@@ -183,11 +221,23 @@ export async function startWebSocketServer(opts: WebSocketServerOptions = {}): P
     socket: WebSocket;
     handle: ServerHandle;
     alive: boolean;
+    missed: number;
   }>();
+  /** Missed pong rounds tolerated before dropping a connection. Heavy history
+   * replay can block a tab's event loop for one round; a second round gives
+   * the socket a chance to answer instead of flashing reconnect UI. */
+  const MAX_MISSED_PONGS = 2;
 
-  if (tunnelProxy) {
+  if (eagerTunnelProxy) {
     http.on("connect", (req, socket, head) => {
-      tunnelProxy.handleConnect(req, socket as never, head);
+      eagerTunnelProxy.handleConnect(req, socket as never, head);
+    });
+  } else if (lazyTunnelGate) {
+    http.on("connect", (req, socket, head) => {
+      void resolveLazyTunnelProxy().then((proxy) => {
+        if (proxy) proxy.handleConnect(req, socket as never, head);
+        else socket.destroy();
+      });
     });
   }
 
@@ -215,10 +265,15 @@ export async function startWebSocketServer(opts: WebSocketServerOptions = {}): P
       ? setInterval(() => {
           for (const entry of connections) {
             if (!entry.alive) {
-              // Missed the previous round trip: terminate (not close) so a
-              // half-open socket cannot hold sessions open indefinitely.
-              entry.socket.terminate();
-              continue;
+              entry.missed += 1;
+              if (entry.missed >= MAX_MISSED_PONGS) {
+                // Missed every tolerated round trip: terminate (not close) so
+                // a half-open socket cannot hold sessions open indefinitely.
+                entry.socket.terminate();
+                continue;
+              }
+            } else {
+              entry.missed = 0;
             }
             entry.alive = false;
             try {
@@ -292,14 +347,14 @@ function acceptConnection(
   ws: WebSocket,
   req: IncomingMessage,
   opts: WebSocketServerOptions,
-  connections: Set<{ socket: WebSocket; handle: ServerHandle; alive: boolean }>,
+  connections: Set<{ socket: WebSocket; handle: ServerHandle; alive: boolean; missed: number }>,
   remoteGrant?: RemoteGrant,
 ): void {
   const transport = new WebSocketTransport(ws);
   const peer = new Peer({ transport, debug: false });
   const handle = registerServer(peer, { ...opts, remoteGrant });
   void peer.loopDone.catch(() => {});
-  const entry = { socket: ws, handle, alive: true };
+  const entry = { socket: ws, handle, alive: true, missed: 0 };
   connections.add(entry);
   opts.onConnection?.({
     count: connections.size,
@@ -308,6 +363,7 @@ function acceptConnection(
 
   ws.on("pong", () => {
     entry.alive = true;
+    entry.missed = 0;
   });
   const cleanup = (): void => {
     if (!connections.delete(entry)) return;

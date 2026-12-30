@@ -38,13 +38,19 @@ export type {
   SubagentRunSpec,
 } from "./subagentPrimitives.js";
 
+import type { z } from "zod";
 import type { ToolContext, ToolDef, ToolResult } from "@codepilot/kernel/types.js";
 import { isTransientError } from "@codepilot/providers/transientError.js";
 import { BackgroundSubagentRegistry } from "./subagentJobs.js";
-import { taskInputSchema } from "@codepilot/tools/taskSchema.js";
+import {
+  taskBatchInputSchema,
+  taskInputSchema,
+  taskTeamInputSchema,
+  type TaskExecutionInput,
+} from "@codepilot/tools/taskSchema.js";
 import { spillHeadTail } from "@codepilot/kernel/spill.js";
 
-export const taskTool: ToolDef<typeof taskInputSchema> & {
+export interface TaskToolWiring {
   runner?: SubagentRunner | undefined;
   /** Max sub-agent nesting depth (default 3). Set by the session. */
   maxDepth?: number | undefined;
@@ -64,6 +70,8 @@ export const taskTool: ToolDef<typeof taskInputSchema> & {
   /** Session-global monotonic counter so every dispatched sub-agent gets a
    * unique display sequence (`#3`), unlike the per-fan-out `index`. */
   _runSeq?: number | undefined;
+  /** Shared monotonic counter across task/task_batch/task_team in one session. */
+  runSeqState?: { value?: number | undefined } | undefined;
   /** Per-session registry of background sub-agents (`run: "background"`). Set by
    * the session; also read by the `subagent_list`/`wait`/`interrupt` control
    * tools. Absent → background dispatch is unavailable (falls back to await). */
@@ -72,84 +80,120 @@ export const taskTool: ToolDef<typeof taskInputSchema> & {
    * everything the spec serializer needs that the task tool does not itself
    * hold. Wired by the session composition root. */
   detachedContext?: import("./taskDetached.js").DetachedContext | undefined;
-} = {
+}
+
+export type TaskTool = ToolDef & TaskToolWiring;
+
+function makeTaskTool<S extends z.ZodTypeAny>(opts: {
+  name: string;
+  exposure: "direct" | "deferred";
+  description: string;
+  inputSchema: S;
+}): ToolDef<S> & TaskToolWiring {
+  return {
+    ...opts,
+    // Dispatching is not itself an action: each tool a sub-agent calls goes
+    // through the parent's permission engine and prompts (see subagent.ts).
+    permission: "read",
+    permissionDomain: { kind: "content" },
+    // The permission tier is read because dispatch itself writes no files, but
+    // the side effect is spawning a sub-agent tree whose members perform
+    // arbitrary work. After a crash mid-dispatch, blindly re-issuing duplicates
+    // all of it — recovery must inspect the durable sub-agent transcript first.
+    replay: "never",
+    interrupt: { behavior: "cancel", termination: "terminating", graceMs: 2_000 },
+    async execute(rawInput, ctx) {
+      return executeTask(this as unknown as TaskTool, rawInput as TaskExecutionInput, ctx);
+    },
+  } as ToolDef<S> & TaskToolWiring;
+}
+
+export const taskTool = makeTaskTool({
   name: "task",
   exposure: "direct",
   description:
-    "Dispatch a sub-agent; only its final conclusion returns. " +
-    "**When:** broad multi-hop search, parallel independent workstreams, or the user asked for a subagent/`task`. " +
-    "**When not:** a single read/grep/one-file fix — do that yourself. " +
-    "**Briefing:** write the objective as if they have zero chat context — paths/lines, what you already ruled out, and the acceptance bar. " +
-    'Never "based on your findings, fix…" (you synthesise; they search or execute). ' +
-    "Modes: `objective` (one), `tasks` (parallel), `csv`+`csv_template`, or `objective`+`team`. " +
-    "Background control: `action: list|wait|interrupt|steer` (+ `session_id`; steer also takes `text`). " +
-    "agent_type: explore | plan | worker — `tools` narrows only (cannot grant parent-only tools). " +
-    "Knobs: isolation=worktree (git only), context=fresh|fork (`fork_max_tokens`), " +
-    "omit_memory: true, run=background, continue_session_id. Pool: `subagentMaxThreads` (default 6).",
+    "Delegate to a sub-agent; only its final conclusion returns. " +
+    "Use for broad search, parallel work, or when asked for a subagent; not single-read/one-file fixes. " +
+    "Brief with zero chat context: paths/lines, ruled-out options, acceptance bar; never delegate synthesis. " +
+    "Use `objective` for one or `tasks` for parallel (CSV/team via deferred `task_batch`/`task_team`, discovered with code_mode `tools.search`). " +
+    "Background control: `action: list|wait|interrupt|steer` (+ `session_id`; steer + `text`). " +
+    "`agent_type`: explore | plan | worker; `tools` narrows only (cannot grant parent-only tools). " +
+    "Options: isolation=worktree (git only), context=fresh|fork (`fork_max_tokens`), omit_memory: true, run=background, continue_session_id.",
   inputSchema: taskInputSchema,
-  // Dispatching is not itself an action: each tool a sub-agent calls goes
-  // through the parent's permission engine and prompts (see subagent.ts).
-  permission: "read",
-  permissionDomain: { kind: "content" },
-  // The permission tier is read because dispatch itself writes no files, but
-  // the side effect is spawning a sub-agent tree whose members perform
-  // arbitrary work. After a crash mid-dispatch, blindly re-issuing duplicates
-  // all of it — recovery must inspect the durable sub-agent transcript first.
-  replay: "never",
-  interrupt: { behavior: "cancel", termination: "terminating", graceMs: 2_000 },
-  async execute(input, ctx) {
-    if (input.action === "list" || input.action === "wait" || input.action === "interrupt" || input.action === "steer") {
-      return executeTaskControl(this, input);
-    }
+});
 
-    if (!this.runner) {
-      return {
-        content: "subagent runner not configured for this session",
-        isError: true,
-      };
-    }
-    // Recursion guard: refuse to spawn beyond the max nesting depth. The
-    // top-level call is depth 0; a sub-agent calling task is depth 1, etc.
-    // Default max 3 (coordinator → orchestrator → worker), configurable via the
-    // runner's `maxDepth` option (set on the factory).
-    const currentDepth = ctx.subagentDepth ?? 0;
-    const admission = ensureAdmission(this);
-    const depthRefusal = delegationDepthRefusal(currentDepth, this.maxDepth ?? DEFAULT_SUBAGENT_MAX_DEPTH, "spawning a sub-agent");
-    if (depthRefusal) {
-      return { content: depthRefusal, isError: true };
-    }
-    // `context: "fork"` inherits the parent conversation; `continue_session_id`
-    // resumes a sub-agent that already has its own — they can't both apply.
-    if (input.context === "fork" && input.continue_session_id) {
-      return {
-        content:
-          'Refused: `context: "fork"` and `continue_session_id` are mutually ' +
-          "exclusive. Fork to seed a new sub-agent with this conversation, or " +
-          "continue an existing one — not both.",
-        isError: true,
-      };
-    }
-    const sem = admission.semaphore;
+export const taskBatchTool = makeTaskTool({
+  name: "task_batch",
+  exposure: "deferred",
+  description: "Run one sub-agent per CSV row (`csv` header + rows; optional `csv_template` with {column}); returns per-row results. Use `task` for simple dispatch.",
+  inputSchema: taskBatchInputSchema,
+});
 
-    // Background dispatch (single-task mode): launch detached, return a handle
-    // immediately, deliver a one-time completion summary later. Fan-out/team/csv
-    // always await. A permit + spawn slot are held for the run's real lifetime
-    // and released on settle.
-    if (input.run === "background" && input.objective && !(input.team && input.team.length > 0) && !input.tasks && !input.csv) {
-      return executeBackgroundTask(this, input, ctx, admission, sem, currentDepth);
-    }
+export const taskTeamTool = makeTaskTool({
+  name: "task_team",
+  exposure: "deferred",
+  description:
+    "Run a role-based team (leader | worker | specialist) toward one `objective`, returning the merged result. " +
+    "Supports `merge_strategy`, `team_isolation`, `team_board`, `run: background`. Use `task`/`task_batch` for simple or CSV dispatch.",
+  inputSchema: taskTeamInputSchema,
+});
 
-    // Team mode: one goal, several roles, merged result. See ../teams.ts.
-    if (input.team && input.team.length > 0) {
-      return executeTeamMode(this, input, ctx, admission, sem, currentDepth);
-    }
-    const specs = buildRunSpecs(input, ctx, currentDepth);
-    return executeFanout(this, ctx, admission, sem, currentDepth, specs);
-  },
-};
+type TaskInput = TaskExecutionInput;
 
-type TaskTool = typeof taskTool;
-type TaskInput = Parameters<TaskTool["execute"]>[0];
+function nextRunSeq(tool: TaskTool): number {
+  if (tool.runSeqState) return (tool.runSeqState.value = (tool.runSeqState.value ?? 0) + 1);
+  return (tool._runSeq = (tool._runSeq ?? 0) + 1);
+}
+
+async function executeTask(tool: TaskTool, input: TaskInput, ctx: ToolContext): Promise<ToolResult> {
+  if (input.action === "list" || input.action === "wait" || input.action === "interrupt" || input.action === "steer") {
+    return executeTaskControl(tool, input);
+  }
+
+  if (!tool.runner) {
+    return {
+      content: "subagent runner not configured for this session",
+      isError: true,
+    };
+  }
+  // Recursion guard: refuse to spawn beyond the max nesting depth. The
+  // top-level call is depth 0; a sub-agent calling task is depth 1, etc.
+  // Default max 3 (coordinator → orchestrator → worker), configurable via the
+  // runner's `maxDepth` option (set on the factory).
+  const currentDepth = ctx.subagentDepth ?? 0;
+  const admission = ensureAdmission(tool);
+  const depthRefusal = delegationDepthRefusal(currentDepth, tool.maxDepth ?? DEFAULT_SUBAGENT_MAX_DEPTH, "spawning a sub-agent");
+  if (depthRefusal) {
+    return { content: depthRefusal, isError: true };
+  }
+  // `context: "fork"` inherits the parent conversation; `continue_session_id`
+  // resumes a sub-agent that already has its own — they can't both apply.
+  if (input.context === "fork" && input.continue_session_id) {
+    return {
+      content:
+        'Refused: `context: "fork"` and `continue_session_id` are mutually ' +
+        "exclusive. Fork to seed a new sub-agent with this conversation, or " +
+        "continue an existing one — not both.",
+      isError: true,
+    };
+  }
+  const sem = admission.semaphore;
+
+  // Background dispatch (single-task mode): launch detached, return a handle
+  // immediately, deliver a one-time completion summary later. Fan-out/team/csv
+  // always await. A permit + spawn slot are held for the run's real lifetime
+  // and released on settle.
+  if (input.run === "background" && input.objective && !(input.team && input.team.length > 0) && !input.tasks && !input.csv) {
+    return executeBackgroundTask(tool, input, ctx, admission, sem, currentDepth);
+  }
+
+  // Team mode: one goal, several roles, merged result. See ../teams.ts.
+  if (input.team && input.team.length > 0) {
+    return executeTeamMode(tool, input, ctx, admission, sem, currentDepth);
+  }
+  const specs = buildRunSpecs(input, ctx, currentDepth);
+  return executeFanout(tool, ctx, admission, sem, currentDepth, specs);
+}
 
 async function executeTaskControl(tool: TaskTool, input: TaskInput): Promise<ToolResult> {
   const { executeSubagentList, executeSubagentWait, executeSubagentInterrupt, executeSubagentSteer } = await import("./subagentControl.js");
@@ -191,7 +235,7 @@ async function executeBackgroundTask(
   if (!detachedAdmit.ok) {
     return { content: detachedAdmit.reason, isError: true };
   }
-  const runSeq = (tool._runSeq = (tool._runSeq ?? 0) + 1);
+  const runSeq = nextRunSeq(tool);
   const ownerId = input.continue_session_id ?? `sub_${randomUUID()}`;
   // Abort wire for `subagent_interrupt`. Independent of the parent turn's
   // signal: a background job outlives the turn that dispatched it.
@@ -364,7 +408,7 @@ async function executeTeamMode(
     }
     const teamController = new AbortController();
     const teamId = `team_${randomUUID()}`;
-    const teamRunSeq = (tool._runSeq = (tool._runSeq ?? 0) + 1);
+    const teamRunSeq = nextRunSeq(tool);
     if (tool.detachedContext?.enabled) {
       const { dispatchDetachedTeam } = await import("./taskDetached.js");
       const detached = await dispatchDetachedTeam({
@@ -430,7 +474,7 @@ async function executeTeamMode(
             registry.register({
               sessionId: launch.ownerId,
               objective: launch.objective,
-              runSeq: (tool._runSeq = (tool._runSeq ?? 0) + 1),
+              runSeq: nextRunSeq(tool),
               controller: launch.controller,
               done: launch.done,
               mailbox: launch.mailbox,
@@ -597,7 +641,7 @@ async function executeFanout(
     const results = await Promise.all(
       specs.map(async (spec, i) => {
         // Session-global unique sequence for this dispatch (for UI labels).
-        const runSeq = (tool._runSeq = (tool._runSeq ?? 0) + 1);
+        const runSeq = nextRunSeq(tool);
         // The sub-agent's stable id: a resumed run keeps its id; a fresh run
         // gets one now so the progress events (and the parent's returned
         // `session_id`) carry it from the very first "running" marker.

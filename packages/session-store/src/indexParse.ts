@@ -7,13 +7,17 @@ import { forkParentIdSync, loadSessionEventsSync } from "./forkChain.js";
 import { parseSessionLines } from "./forkMerge.js";
 import { normalizeCwd, resolveSessionDir } from "./paths.js";
 
-export function readSidecar(dir: string, id: string, ext: string): string | null {
+function readSidecarIn(familyDir: string, id: string, ext: string): string | null {
   try {
-    const v = readFileSync(join(resolveSessionDir(id, dir), `${id}${ext}`), "utf-8").trim();
+    const v = readFileSync(join(familyDir, `${id}${ext}`), "utf-8").trim();
     return v || null;
   } catch {
     return null;
   }
+}
+
+export function readSidecar(dir: string, id: string, ext: string): string | null {
+  return readSidecarIn(resolveSessionDir(id, dir), id, ext);
 }
 
 export function encodeCursor(updatedAt: number, id: string): string {
@@ -126,7 +130,13 @@ export function foldEvents(
       if (role === "user" || role === "assistant") seed.messageCount++;
       if (role === "user" && !seed.firstUserText) {
         const first = e.content.find((b) => b.type === "text");
-        if (first && first.type === "text") seed.firstUserText = first.text;
+        const shown = e.displayAs?.trim();
+        const text = shown
+          ? shown.replace(/^\/[a-zA-Z][\w-]*\s+/, "").trim()
+          : first?.type === "text"
+            ? first.text.trim()
+            : "";
+        if (text) seed.firstUserText = text;
       }
       if (role === "assistant" && e.model) seed.model = e.model;
       if (seed.bodyChars < FTS_BODY_CHAR_CAP) {
@@ -218,12 +228,13 @@ export function sidecars(
   pinned: number;
   archived: number;
 } {
-  const sidecarTitle = readSidecar(dir, id, ".title");
+  const familyDir = resolveSessionDir(id, dir);
+  const sidecarTitle = readSidecarIn(familyDir, id, ".title");
   const title = sidecarTitle ?? (firstUserText ? firstUserText.slice(0, 80) : "(untitled)");
-  const cwd = storedCwd(readSidecar(dir, id, ".cwd") ?? "(unknown)");
+  const cwd = storedCwd(readSidecarIn(familyDir, id, ".cwd") ?? "(unknown)");
   let pinned = 0;
   let archived = 0;
-  const stateRaw = readSidecar(dir, id, ".state");
+  const stateRaw = readSidecarIn(familyDir, id, ".state");
   if (stateRaw) {
     try {
       const s = JSON.parse(stateRaw) as {
@@ -247,6 +258,7 @@ export function parseSession(
     indexedSize: number;
     size: number;
     prefixSha: string;
+    parentId?: string | null | undefined;
     parentChanged: boolean;
     firstUser: string | null;
     mode: string | null;
@@ -256,7 +268,7 @@ export function parseSession(
     body: string;
   },
 ): ParsedIndexMeta {
-  const parentId = forkParentIdSync(dir, id) ?? null;
+  const parentId = prev && prev.parentId !== undefined ? prev.parentId : (forkParentIdSync(dir, id) ?? null);
   let seed = {
     firstUserText: "",
     mode: undefined as AgentMode | undefined,

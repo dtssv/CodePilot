@@ -23,7 +23,7 @@ function useSessionLifecycleActions(foundation: CodepilotFoundation, runtime: Co
     async (mode?: AgentMode) => {
       const cwd = live.current.cwd;
       if (!cwd) {
-        dispatch({ type: "notice", text: "Open a workspace folder first." });
+        dispatch({ type: "notice", text: t("Open a workspace folder first.") });
         return undefined;
       }
       const agentMode = mode ?? live.current.agentMode;
@@ -155,7 +155,7 @@ function useSessionFileActions(foundation: CodepilotFoundation, runtime: Codepil
     if (!id) return;
     try {
       const r = await client.undoSession(id);
-      dispatch({ type: "notice", text: `undo: ${r.label}` });
+      dispatch({ type: "notice", text: t("undo: {label}").replaceAll("{label}", r.label) });
     } catch {
       dispatch({ type: "notice", text: t("Nothing to undo.") });
     }
@@ -166,7 +166,7 @@ function useSessionFileActions(foundation: CodepilotFoundation, runtime: Codepil
     if (!id) return;
     try {
       const r = await client.redoSession(id);
-      dispatch({ type: "notice", text: `redo: ${r.label}` });
+      dispatch({ type: "notice", text: t("redo: {label}").replaceAll("{label}", r.label) });
     } catch {
       dispatch({ type: "notice", text: t("Nothing to redo.") });
     }
@@ -244,7 +244,7 @@ function useSessionMessagingActions(foundation: CodepilotFoundation, newSession:
       if (live.current.readOnly) {
         dispatch({
           type: "notice",
-          text: "This session is read-only (held by another process). Re-open it on the holding daemon to send.",
+          text: t("This session is read-only (held by another process). Re-open it on the holding daemon to send."),
         });
         throw new Error("session is read-only");
       }
@@ -278,14 +278,14 @@ function useSessionMessagingActions(foundation: CodepilotFoundation, newSession:
     } catch {
       dispatch({
         type: "notice",
-        text: "Could not resume the last turn. Try again or send a new message.",
+        text: t("Could not resume the last turn. Try again or send a new message."),
       });
       return;
     }
     if (endsInError(live.current.rows)) {
       dispatch({
         type: "notice",
-        text: "Resume was unavailable for this error. Send a new message if you want to continue.",
+        text: t("Resume was unavailable for this error. Send a new message if you want to continue."),
       });
       return;
     }

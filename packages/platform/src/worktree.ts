@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, normalize, resolve } from "node:path";
 import { promisify } from "node:util";
 import { machineryGitArgs } from "./gitMachinery.js";
+import { readGitWorkTree } from "./gitBranch.js";
 
 /** Host-side machinery git: repo hooks never apply to runtime-internal
  * snapshot/worktree operations (and must not execute at host privilege). */
@@ -74,14 +75,19 @@ type WorktreeRemoveResult = { ok: true } | { ok: false; message: string };
  * repo / git unavailable. */
 export async function resolveRepoRoot(cwd: string): Promise<string | null> {
   try {
-    const { stdout } = await execFileGit(["rev-parse", "--show-toplevel"], {
-      cwd,
-      timeout: GIT_TIMEOUT_MS,
-    });
-    const root = stdout.trim();
-    // git reports `--show-toplevel` with forward slashes even on Windows;
-    // handle paths are absolute native paths.
-    return root.length > 0 ? (process.platform === "win32" ? normalize(root) : root) : null;
+    // Honor explicit Git environment overrides with git itself; normal
+    // workspaces resolve from `.git`/`gitdir` files without a process spawn.
+    if (process.env.GIT_DIR || process.env.GIT_WORK_TREE) {
+      const { stdout } = await execFileGit(["rev-parse", "--show-toplevel"], {
+        cwd,
+        timeout: GIT_TIMEOUT_MS,
+      });
+      const root = stdout.trim();
+      return root.length > 0 ? (process.platform === "win32" ? normalize(root) : root) : null;
+    }
+    const tree = readGitWorkTree(cwd);
+    if (!tree) return null;
+    return process.platform === "win32" ? normalize(tree.root) : tree.root;
   } catch {
     return null;
   }

@@ -15,30 +15,18 @@ const HEAD_CHARS = 6_000;
 /** Wall-clock cap for a ripgrep child. */
 
 const schema = z.object({
-  pattern: z
-    .string()
-    .describe(
-      "Regular expression (ripgrep / Rust regex syntax). Use a leading `(?i)` or " +
-        "`caseSensitive: false` for case-insensitive search. Lookaround/backreferences " +
-        "need a PCRE2-capable `rg` and are not guaranteed.",
-    ),
-  cwd: z.string().optional().describe("Directory to search in."),
-  path: z.string().optional().describe("Directory or single file to search (alias of `cwd`)."),
-  include: z
-    .string()
-    .optional()
-    .describe('Glob to limit files (e.g. "*.ts", "*.{ts,tsx}", "src/**/*.ts"). A glob without `/` matches the file name at any depth.'),
-  maxResults: z.number().int().positive().max(10_000).optional().describe("Max matches / files / count lines (default 200), depending on output_mode."),
-  offset: z.number().int().nonnegative().optional().describe("Skip this many matches before applying maxResults (pagination)."),
-  type: z.string().optional().describe("Ripgrep `--type` filter (e.g. ts, py, rust). Prefer over crafting include globs."),
-  context: z.number().int().nonnegative().max(20).optional().describe("Lines of context around each match (content mode only; default 0)."),
-  output_mode: z
-    .enum(["content", "files_with_matches", "count"])
-    .optional()
-    .describe("`content` (default): `file:line: snippet`. `files_with_matches`: unique paths. " + "`count`: `file:N` match counts."),
-  caseSensitive: z.boolean().optional().describe("Case-sensitive search (default true). false → ripgrep `--ignore-case`."),
-  literal: z.boolean().optional().describe("Treat pattern as a fixed string (ripgrep `--fixed-strings`), not a regex."),
-  includeIgnored: z.boolean().optional().describe("Also search gitignored / hidden / hard-ignored dirs (node_modules, dist, …). Default false."),
+  pattern: z.string().describe("Rust regex (ripgrep); (?i) or caseSensitive:false for ignore-case; lookaround needs PCRE2."),
+  cwd: z.string().optional().describe("Search root."),
+  path: z.string().optional().describe("Search root (alias of cwd)."),
+  include: z.string().optional().describe('Glob filter, e.g. "*.{ts,tsx}" or "src/**/*.ts"; without `/` matches basename at any depth.'),
+  maxResults: z.number().int().positive().max(10_000).optional().describe("Max matches/files/counts (default 200)."),
+  offset: z.number().int().nonnegative().optional().describe("Skip this many matches."),
+  type: z.string().optional().describe("ripgrep --type filter (e.g. ts, py)."),
+  context: z.number().int().nonnegative().max(20).optional().describe("Context lines around matches (content mode; default 0)."),
+  output_mode: z.enum(["content", "files_with_matches", "count"]).optional().describe("content (default) | files_with_matches | count."),
+  caseSensitive: z.boolean().optional().describe("Case-sensitive (default true)."),
+  literal: z.boolean().optional().describe("Fixed-string match."),
+  includeIgnored: z.boolean().optional().describe("Include gitignored/hidden dirs."),
 });
 
 export interface GrepHit {
@@ -71,10 +59,9 @@ export const grepTool: ToolDef<typeof schema> = {
   name: "grep",
   exposure: "direct",
   description:
-    "Search file contents with ripgrep (`file:line: snippet` by default). Prefer over " +
-    "shell `grep`/`rg` and over reading whole files. `output_mode`: content | files_with_matches | count. " +
-    "Optional `include` glob; `context` (content only, default 0); `literal` / `caseSensitive: false`. " +
-    "Parallelise independent greps/reads in one turn. Use `glob` for names only.",
+    "Search file contents with ripgrep (`file:line: snippet`). Prefer over shell grep/rg and whole-file reads. " +
+    "`output_mode`: content | files_with_matches | count; optional `include`, `context`, `type`, `literal`, `caseSensitive:false`; " +
+    "paginate with `maxResults`/`offset`. Parallelise independent greps/reads. Use `glob` for names only.",
   inputSchema: schema,
   outputSchema,
   permission: "read",

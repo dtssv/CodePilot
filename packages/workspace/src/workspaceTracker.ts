@@ -22,6 +22,7 @@ import { homedir } from "node:os";
 import { join, parse, resolve, sep } from "node:path";
 import { projectStatePath } from "@codepilot/platform/projectState.js";
 import { toPosixPath } from "@codepilot/platform/posixPath.js";
+import { readGitWorkTree } from "@codepilot/platform/gitBranch.js";
 
 const GIT_TIMEOUT_MS = 20_000;
 const GITLINK_MODE = "160000";
@@ -128,24 +129,12 @@ export class WorkspaceTracker {
     let top: string;
     let commonDir = "";
     let prefix = "";
-    try {
-      // --show-prefix (not relative(top, cwd)): top is a realpath, cwd may be
-      // reached through a symlink (macOS /var → /private/var).
-      const out = await run(["rev-parse", "--show-toplevel", "--git-common-dir", "--show-prefix"], {
-        cwd,
-        env: base,
-      });
-      const parsed = out.split("\n");
-      top = parsed[0] ?? "";
-      commonDir = parsed[1] ?? "";
-      prefix = parsed[2] ?? "";
-      if (!top || !commonDir) return null;
-    } catch (err) {
-      // Missing/non-executable git is terminal. Any other rev-parse failure
-      // means git works and this folder simply is not a work tree — don't pay
-      // for an extra `git --version` spawn to confirm it.
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === "ENOENT" || code === "EACCES") return null;
+    const tree = readGitWorkTree(cwd);
+    if (tree) {
+      top = tree.root;
+      commonDir = tree.commonDir;
+      prefix = tree.prefix;
+    } else {
       const folder = await realpath(cwd).catch(() => resolve(cwd));
       if (await tooBroad(folder)) return null;
       top = folder;

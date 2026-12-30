@@ -45,6 +45,107 @@ export function buildSandboxUnavailable(platform: NodeJS.Platform = process.plat
 }
 
 let cachedBackend: SandboxBackend | null = null;
+let cachedBackendExpiresAt = 0;
+
+// Backend detection on Windows can involve multiple WSL round-trips (several
+// seconds on a cold utility VM). Persist the expensive verdict across process
+// restarts so opening the app / requesting config does not pay it every time.
+// Tests remain hermetic (no disk cache) and cheap per-process probes stay
+// authoritative through their own short-lived cache.
+const PROBE_CACHE_VERSION = 1;
+const PERSISTED_POSITIVE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const PERSISTED_NEGATIVE_TTL_MS = 60_000;
+const SANDBOX_BACKENDS: readonly SandboxBackend[] = [
+  "seatbelt",
+  "bwrap",
+  "landlock",
+  "wsl-bwrap",
+  "win32-acl",
+  "win32-jobobject",
+  "none",
+];
+
+interface PersistedSandboxProbe {
+  v: number;
+  platform: string;
+  backend?: { value: SandboxBackend; at: number };
+  fs?: Record<string, { at: number; enforces: boolean }>;
+  net?: { at: number; ok: boolean };
+}
+
+let persistedProbe: PersistedSandboxProbe | null | undefined;
+
+function probeCachePath(): string | null {
+  if (process.platform !== "win32" || process.env.VITEST) return null;
+  const home = process.env.CODEPILOT_HOME?.trim() || homedir();
+  if (!home) return null;
+  return join(home, ".codepilot", "sandbox-probe.json");
+}
+
+function readPersistedProbe(): PersistedSandboxProbe | null {
+  if (persistedProbe !== undefined) return persistedProbe;
+  persistedProbe = null;
+  const file = probeCachePath();
+  if (!file) return null;
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf8")) as {
+      v?: unknown;
+      platform?: unknown;
+      backend?: { value?: unknown; at?: unknown };
+      fs?: Record<string, { at?: unknown; enforces?: unknown }>;
+      net?: { at?: unknown; ok?: unknown };
+    };
+    if (!raw || raw.v !== PROBE_CACHE_VERSION || raw.platform !== process.platform) return null;
+    const clean: PersistedSandboxProbe = { v: PROBE_CACHE_VERSION, platform: process.platform };
+    if (
+      raw.backend &&
+      typeof raw.backend.at === "number" &&
+      Number.isFinite(raw.backend.at) &&
+      typeof raw.backend.value === "string" &&
+      (SANDBOX_BACKENDS as readonly string[]).includes(raw.backend.value)
+    ) {
+      clean.backend = { value: raw.backend.value as SandboxBackend, at: raw.backend.at };
+    }
+    if (raw.fs && typeof raw.fs === "object") {
+      const fsEntries: Record<string, { at: number; enforces: boolean }> = {};
+      for (const [key, value] of Object.entries(raw.fs)) {
+        if (!(SANDBOX_BACKENDS as readonly string[]).includes(key)) continue;
+        if (!value || typeof value.at !== "number" || !Number.isFinite(value.at) || typeof value.enforces !== "boolean") continue;
+        fsEntries[key] = { at: value.at, enforces: value.enforces };
+      }
+      clean.fs = fsEntries;
+    }
+    if (raw.net && typeof raw.net.at === "number" && Number.isFinite(raw.net.at) && typeof raw.net.ok === "boolean") {
+      clean.net = { at: raw.net.at, ok: raw.net.ok };
+    }
+    persistedProbe = clean;
+  } catch {
+    /* absent or corrupt: probe fresh */
+  }
+  return persistedProbe;
+}
+
+function updatePersistedProbe(patch: PersistedSandboxProbe): void {
+  const file = probeCachePath();
+  if (!file) return;
+  const prev = readPersistedProbe();
+  const next: PersistedSandboxProbe = {
+    ...(prev ?? {}),
+    ...patch,
+    v: PROBE_CACHE_VERSION,
+    platform: process.platform,
+  };
+  if (prev?.fs || patch.fs) next.fs = { ...(prev?.fs ?? {}), ...(patch.fs ?? {}) };
+  persistedProbe = next;
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(next), "utf8");
+    renameSync(tmp, file);
+  } catch {
+    /* a cache write failure must never affect sandbox behavior */
+  }
+}
 
 /** True when WSL is installed and has bubblewrap inside the default distro. */
 function probeWslBwrap(): boolean {
@@ -149,7 +250,7 @@ export function jobObjectLauncherPath(): string | null {
 }
 
 let cachedNetProvisioned: boolean | undefined;
-let cachedNetProvisionedAt = 0;
+let cachedNetProvisionedUntil = 0;
 
 /** True when the sandbox network provisioning is complete on this machine:
  * the dedicated sandbox account exists, its credential is sealed, and the WFP
@@ -168,8 +269,18 @@ export function winAclNetProvisioned(helper: string): boolean {
   if (netProvisionedOverride !== null) return netProvisionedOverride;
   if (process.platform !== "win32") return false;
   const now = Date.now();
-  if (cachedNetProvisioned !== undefined && now - cachedNetProvisionedAt < 30_000) {
+  if (cachedNetProvisioned !== undefined && now < cachedNetProvisionedUntil) {
     return cachedNetProvisioned;
+  }
+  const persisted = readPersistedProbe()?.net;
+  if (persisted) {
+    const ttl = persisted.ok ? PERSISTED_POSITIVE_TTL_MS : PERSISTED_NEGATIVE_TTL_MS;
+    const age = now - persisted.at;
+    if (age >= 0 && age < ttl) {
+      cachedNetProvisioned = persisted.ok;
+      cachedNetProvisionedUntil = persisted.at + ttl;
+      return cachedNetProvisioned;
+    }
   }
   let ok = false;
   try {
@@ -182,13 +293,15 @@ export function winAclNetProvisioned(helper: string): boolean {
     ok = false;
   }
   cachedNetProvisioned = ok;
-  cachedNetProvisionedAt = now;
+  cachedNetProvisionedUntil = now + 30_000;
+  updatePersistedProbe({ v: PROBE_CACHE_VERSION, platform: process.platform, net: { at: now, ok } });
   return ok;
 }
 
 /** Test hook: drop the cached provisioning verdict. */
 export function resetWinAclNetProvisionedCache(): void {
   cachedNetProvisioned = undefined;
+  cachedNetProvisionedUntil = 0;
 }
 
 /** Whether the win32-acl backend can enforce network confinement on this
@@ -339,7 +452,6 @@ const BACKEND_PROBE_TTL_MS = 60_000;
  * window even after the host recovers. Positive verdicts are stable by
  * comparison: a binary that exists keeps existing. */
 const BACKEND_PROBE_NEGATIVE_TTL_MS = 10_000;
-let cachedBackendAt = 0;
 
 /** Probe the host for an available sandbox backend. Cached per process with
  * a {@link BACKEND_PROBE_TTL_MS} refresh — never permanent.
@@ -347,9 +459,16 @@ let cachedBackendAt = 0;
  * the native restricted-token helper (win32-acl), then lifecycle-only
  * win32-jobobject. No backend → "none" (fail-closed). */
 export function detectSandboxBackend(): SandboxBackend {
-  if (cachedBackend) {
-    const ttl = cachedBackend === "none" ? BACKEND_PROBE_NEGATIVE_TTL_MS : BACKEND_PROBE_TTL_MS;
-    if (Date.now() - cachedBackendAt < ttl) return cachedBackend;
+  if (cachedBackend && Date.now() < cachedBackendExpiresAt) return cachedBackend;
+  const persisted = readPersistedProbe()?.backend;
+  if (persisted) {
+    const ttl = persisted.value === "none" ? PERSISTED_NEGATIVE_TTL_MS : PERSISTED_POSITIVE_TTL_MS;
+    const age = Date.now() - persisted.at;
+    if (age >= 0 && age < ttl) {
+      cachedBackend = persisted.value;
+      cachedBackendExpiresAt = persisted.at + ttl;
+      return cachedBackend;
+    }
   }
   if (process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec")) {
     cachedBackend = "seatbelt";
@@ -369,7 +488,10 @@ export function detectSandboxBackend(): SandboxBackend {
   } else {
     cachedBackend = "none";
   }
-  cachedBackendAt = Date.now();
+  const now = Date.now();
+  const ttl = cachedBackend === "none" ? BACKEND_PROBE_NEGATIVE_TTL_MS : BACKEND_PROBE_TTL_MS;
+  cachedBackendExpiresAt = now + ttl;
+  updatePersistedProbe({ v: PROBE_CACHE_VERSION, platform: process.platform, backend: { value: cachedBackend, at: now } });
   return cachedBackend;
 }
 
@@ -401,6 +523,15 @@ export function probeFilesystemEnforcement(backend: SandboxBackend = detectSandb
   const hit = fsProbeCache.get(backend);
   if (hit && Date.now() - hit.at < BACKEND_PROBE_TTL_MS) {
     return hit.enforces;
+  }
+  const persistedFs = readPersistedProbe()?.fs?.[backend];
+  if (persistedFs) {
+    const ttl = persistedFs.enforces ? PERSISTED_POSITIVE_TTL_MS : PERSISTED_NEGATIVE_TTL_MS;
+    const age = Date.now() - persistedFs.at;
+    if (age >= 0 && age < ttl) {
+      fsProbeCache.set(backend, { at: Date.now(), enforces: persistedFs.enforces });
+      return persistedFs.enforces;
+    }
   }
   let enforces = false;
   try {
@@ -506,7 +637,9 @@ export function probeFilesystemEnforcement(backend: SandboxBackend = detectSandb
   } catch {
     enforces = false;
   }
-  fsProbeCache.set(backend, { at: Date.now(), enforces });
+  const probedAt = Date.now();
+  fsProbeCache.set(backend, { at: probedAt, enforces });
+  updatePersistedProbe({ v: PROBE_CACHE_VERSION, platform: process.platform, fs: { [backend]: { at: probedAt, enforces } } });
   return enforces;
 }
 
@@ -600,11 +733,14 @@ export function detectSandboxEnforcement(
 /** Test hook: reset the cached probe. */
 export function resetSandboxBackendCache(): void {
   cachedBackend = null;
-  cachedBackendAt = 0;
+  cachedBackendExpiresAt = 0;
   cachedSlirp = null;
   cachedLandlock = undefined;
   landlockCapabilityCache.clear();
   cachedJobObject = undefined;
+  cachedNetProvisioned = undefined;
+  cachedNetProvisionedUntil = 0;
+  persistedProbe = undefined;
   wslEnvCache = null;
   fsProbeCache.clear();
 }

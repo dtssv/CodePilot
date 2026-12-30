@@ -26,6 +26,36 @@ describe("eventMeta", () => {
     expect(linkIdForEvent(stamped)).toBe("m1");
   });
 
+  it("stamps fresh node metadata when a loaded event is persisted again", () => {
+    const loaded: Event = {
+      type: "message",
+      id: "m2",
+      role: "assistant",
+      content: [],
+      ts: 100,
+      nodeId: "old-node",
+      treeParent: "old-parent",
+      parentId: "old-link",
+    } as Event;
+    const stamped = stampEventMeta(loaded, {
+      cwd: "/tmp/proj",
+      parentId: "new-link",
+      nodeId: "new-node",
+      treeParent: "new-parent",
+      now: 200,
+    });
+    expect(stamped.nodeId).toBe("new-node");
+    expect(stamped.treeParent).toBe("new-parent");
+    expect(stamped.parentId).toBe("new-link");
+
+    const branchMarker = stampEventMeta(
+      { type: "branch", toNodeId: "dst", treeParent: "chosen-parent" } as Event,
+      { cwd: "/tmp/proj", parentId: "marker-link", nodeId: "marker-node", treeParent: "leaf" },
+    );
+    expect(branchMarker.treeParent).toBe("chosen-parent");
+    expect(branchMarker.nodeId).toBe("marker-node");
+  });
+
   it("replays reasoning blocks to the provider", () => {
     const events: Event[] = [
       {

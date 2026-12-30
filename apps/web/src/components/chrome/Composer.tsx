@@ -121,7 +121,7 @@ export function Composer({
     if (!el) return;
     el.style.height = "0px";
     el.style.height = `${Math.min(el.scrollHeight, size === "lg" ? 260 : 220)}px`;
-  }, [size]);
+  }, [size, value]);
 
   useEffect(() => {
     if (autoFocus && !disabled) ref.current?.focus();

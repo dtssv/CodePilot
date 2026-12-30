@@ -2,18 +2,17 @@
 // pass the prompt, and return its final output. Unlike `task` (in-process
 // sub-agent), this spawns another binary. Security: wrapped in the session's
 // OS sandbox (same as bash), no stdin (no interactive hangs), wall-clock
-// timeout (default 2 min, max 10 min), output truncated at 100 KB.
+// timeout (default 2 min, max 10 min), oversized output spills to an artifact.
 
 import { z } from "zod";
 import { spawn } from "node:child_process";
 import type { ToolDef } from "@codepilot/kernel/types.js";
+import { spillHeadTail } from "@codepilot/kernel/spill.js";
 import { wrapCommand, resolveSandbox, refreshGitProtectedSubpaths } from "@codepilot/sandbox/sandbox.js";
 import { terminateTree } from "@codepilot/sandbox/terminateTree.js";
 import { runCodexAppServerTurn } from "@codepilot/tools/harnessCodexProto.js";
 import { DEFAULT_SUBAGENT_MAX_DEPTH, delegationDepthRefusal } from "./subagentPrimitives.js";
 
-/** Hard cap on combined stdout+stderr returned to the model. */
-const MAX_OUTPUT_CHARS = 100 * 1024; // 100 KB
 /** Safety cap on buffered output; the child is killed beyond this. */
 const SOFT_CAP_BYTES = 5 * 1024 * 1024; // 5 MB
 const DEFAULT_TIMEOUT_MS = 120_000; // 2 min
@@ -293,7 +292,7 @@ export const harnessBridgeTool: ToolDef<typeof schema> = {
     "Use for a self-contained second opinion / in-house CLI — not for work you can do with built-in tools, " +
     "and not for interactive stdin. " +
     "`claude-code` → `claude -p --output-format json` (result field); `codex` → `codex exec` stdout; " +
-    "`custom` → `custom_command … <prompt>` stdout. Output capped at 100KB; timeout default 2m (max 10). " +
+    "`custom` → `custom_command … <prompt>` stdout. Large output spills to an artifact; timeout default 2m (max 10). " +
     'Optional `backend:"protocol"` with `harness:"codex"` when enabled in config; otherwise CLI scrape.',
   inputSchema: schema,
   permission: "execute",
@@ -325,6 +324,14 @@ export const harnessBridgeTool: ToolDef<typeof schema> = {
       envKeep: bridgeCfg?.envKeep,
       envScrub: bridgeCfg?.envScrub,
     });
+    const finish = async (result: { content: string; isError: boolean }) => {
+      const spilled = await spillHeadTail(ctx, result.content, `harness_bridge:${input.harness}`);
+      return {
+        content: spilled.content,
+        isError: result.isError,
+        ...(spilled.artifactRef ? { artifactRef: spilled.artifactRef } : {}),
+      };
+    };
     if (input.backend === "protocol") {
       if (input.harness === "codex" && bridgeCfg?.allowProtocol) {
         const res = await runCodexAppServerTurn(input.prompt, {
@@ -335,10 +342,10 @@ export const harnessBridgeTool: ToolDef<typeof schema> = {
           signal: ctx.signal,
         });
         if (res.timedOut) {
-          return {
+          return finish({
             content: `harness_bridge: codex app-server timed out after ${timeout}ms.`,
             isError: true,
-          };
+          });
         }
         if (!res.ok || res.finalText.length === 0) {
           // Fall back to the CLI path rather than failing outright — the
@@ -348,15 +355,15 @@ export const harnessBridgeTool: ToolDef<typeof schema> = {
               ? `[protocol backend unavailable: ${res.diagnostics.join("; ")}; using CLI]\n`
               : "[protocol backend produced no answer; using CLI]\n";
           const cli = await runCliHarness(input, cwd, timeout, ctx, childEnv);
-          return { ...cli, content: note + cli.content };
+          return finish({ ...cli, content: note + cli.content });
         }
-        return { content: res.finalText, isError: false };
+        return finish({ content: res.finalText, isError: false });
       }
       // Protocol requested but not available → transparent CLI fallback.
     }
 
     const cli = await runCliHarness(input, cwd, timeout, ctx, childEnv);
-    return cli;
+    return finish(cli);
   },
 };
 
@@ -396,7 +403,7 @@ async function runCliHarness(
     return {
       content:
         `harness_bridge: ${input.harness} timed out after ${timeout}ms ` +
-        `(pid killed). Partial output:\n${truncate(r.stdout + (r.stderr ? `\n${r.stderr}` : ""))}`,
+        `(pid killed). Partial output:\n${r.stdout + (r.stderr ? `\n${r.stderr}` : "")}`,
       isError: true,
     };
   }
@@ -420,7 +427,6 @@ async function runCliHarness(
   if (r.code !== 0) {
     output = `[exit ${r.code ?? "?"}]\n${output}`;
   }
-  output = truncate(output);
   if (output.trim().length === 0) {
     output = "(harness produced no output)";
   }
@@ -429,9 +435,4 @@ async function runCliHarness(
     content: output,
     isError: failed,
   };
-}
-
-function truncate(s: string): string {
-  if (s.length <= MAX_OUTPUT_CHARS) return s;
-  return `${s.slice(0, MAX_OUTPUT_CHARS)}\n\n[... output truncated at ${MAX_OUTPUT_CHARS.toLocaleString()} chars (${s.length.toLocaleString()} total) ...]`;
 }

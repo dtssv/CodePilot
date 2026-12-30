@@ -194,6 +194,64 @@ describe("runAgent context window enforcement", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it("compacts instead of sending a one-token request when the input leaves no usable output budget", async () => {
+    // Reproduction of the empty-response loop: input estimate plus the safety
+    // margin left no room for output, so the stream sent max_tokens=1 and the
+    // truncation ladder replayed it as empty reasoning-only replies. The local
+    // fit guard must refuse the request and let overflow recovery compact it.
+    const provider = new ScriptedProvider([
+      [
+        { kind: "text_delta", messageId: "m", text: "recovered after compact" },
+        { kind: "done", finishReason: "stop" },
+      ],
+    ]);
+    const history: Event[] = [];
+    for (let i = 0; i < 4; i++) {
+      history.push({
+        type: "message",
+        id: `u${i}`,
+        role: "user",
+        content: [{ type: "text", text: "history ".repeat(200) }],
+      });
+      history.push({
+        type: "message",
+        id: `a${i}`,
+        role: "assistant",
+        content: [{ type: "text", text: "history ".repeat(200) }],
+      });
+    }
+    const system = "token ".repeat(7_000);
+    const compactNow = vi.fn(async () => [
+      {
+        type: "compaction" as const,
+        kind: "summary" as const,
+        summary: "short summary",
+      },
+    ]);
+    const { deps, dir } = makeDeps(provider, {
+      compactNow,
+      systemPrompt: {
+        staticPrefix: system,
+        dynamicSuffix: "",
+        full: system,
+      },
+      config: {
+        provider: "openai",
+        model: "gpt-4o",
+        contextWindow: 8_000,
+        maxTokens: 8_192,
+        compactionThreshold: 0.99,
+      },
+    });
+    const r = await runAgent({ history, userText: "go" }, deps);
+    expect(compactNow).toHaveBeenCalledWith({ trigger: "overflow" });
+    expect(provider.calls.length).toBe(1);
+    expect(provider.calls[0]!.maxTokens).toBeGreaterThanOrEqual(1_024);
+    expect(r.finalText).toContain("recovered after compact");
+    expect(r.events.some((e) => e.type === "error")).toBe(false);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it("uses emergency overflow compaction when automatic compaction is disabled", async () => {
     const provider = new ScriptedProvider([
       [{ kind: "error", message: "context_length_exceeded" }],

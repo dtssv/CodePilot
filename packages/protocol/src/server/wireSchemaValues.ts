@@ -184,6 +184,7 @@ export const ImageAttachmentSchema = z
   .object({
     mediaType: z.string(),
     base64: z.string(),
+    mediaId: optionalString,
     fileName: optionalString,
     displayOnly: z.boolean().optional(),
   })
@@ -284,6 +285,7 @@ export const RichSessionSummarySchema: z.ZodType<RichSessionSummary> = z
     messageCount: z.number().int(),
     forkedFromId: optionalString,
     liveWriterPid: z.number().int().optional(),
+    running: z.boolean().optional(),
   })
   .passthrough() as unknown as z.ZodType<RichSessionSummary>;
 

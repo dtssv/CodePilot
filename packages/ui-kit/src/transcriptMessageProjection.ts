@@ -76,6 +76,11 @@ export function projectMessageDelta<R, P>(
     const skeleton = skeletonAt(next, index, adapter);
     if (skeleton?.kind !== "message") return next;
     const current = skeleton.message;
+    // A terminal message already carries the authoritative full text. Late or
+    // replayed deltas for the same id must not append the streamed text a
+    // second time (for example after a reconnect overlaps live and replayed
+    // events).
+    if (!current.streaming) return next;
     const message: MessageSkeleton =
       event.delta.type === "reasoning"
         ? {

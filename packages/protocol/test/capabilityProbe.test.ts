@@ -12,7 +12,7 @@ afterEach(() => {
 
 function facts(overrides: Partial<FeatureProbeFacts> = {}): FeatureProbeFacts {
   const base = collectFeatureFacts({
-    builtinTools: ["task", "goal", "memory_write"],
+    builtinTools: ["task", "task_batch", "task_team", "goal", "memory_write"],
     git: true,
     pty: true,
     workspaceWatch: true,
@@ -84,6 +84,20 @@ describe("derived feature capability table", () => {
     // Capabilities not tied to those tools stay available.
     expect(flags.mcp).toBe(true);
     expect(flags.hooks).toBe(true);
+  });
+
+  it("scopes task, team, and background capabilities to their own tools", () => {
+    const taskOnly = resolveFeatureFlags(facts({ builtinTools: new Set(["task"]) }));
+    expect(taskOnly.task).toBe(true);
+    expect(taskOnly.team).toBe(false);
+    expect(taskOnly.teamIsolation).toBe(false);
+    expect(taskOnly.backgroundSubagents).toBe(true);
+
+    const teamOnly = resolveFeatureFlags(facts({ builtinTools: new Set(["task_team"]) }));
+    expect(teamOnly.task).toBe(false);
+    expect(teamOnly.team).toBe(true);
+    expect(teamOnly.teamIsolation).toBe(true);
+    expect(teamOnly.backgroundSubagents).toBe(true);
   });
 
   it("missing host/runtime implementations disable their own feature only", () => {

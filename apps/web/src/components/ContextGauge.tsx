@@ -4,7 +4,16 @@ import { createPortal } from "react-dom";
 import type { CodepilotClient, ContextReport } from "../protocol/client.js";
 import type { AppState } from "../state/reducer.js";
 import { formatTokens } from "../state/selectors.js";
-import { contextFraction, contextSeverity, effectiveContextTokens, severityColor, type ContextSeverity } from "../state/context.js";
+import {
+  contextCategoryColor,
+  contextFraction,
+  contextRefreshKey,
+  contextSeverity,
+  effectiveContextTokens,
+  loadSessionContextReport,
+  severityColor,
+  type ContextSeverity,
+} from "../state/context.js";
 import { t } from "../i18n.js";
 import { useAnchoredMenu } from "./useAnchoredMenu.js";
 
@@ -15,27 +24,11 @@ const CATEGORY_LABELS: Record<string, string> = {
   tools: "Tool definitions",
   mcp: "MCP tools",
   mcp_deferred: "MCP tools (deferred)",
+  native_compaction: "Native compaction",
   conversation: "Conversation",
   lastMessage: "Current message",
   subagent: "Sub-agents",
 };
-
-/** Stable per-category tint so a category keeps the same colour across the
- * stacked bar and the legend. */
-const CATEGORY_TINTS: Record<string, string> = {
-  system: "var(--color-ink)",
-  skills: "var(--color-ink-dim)",
-  tools: "color-mix(in srgb, var(--color-ink) 62%, var(--color-bg))",
-  mcp: "color-mix(in srgb, var(--color-ink) 48%, var(--color-bg))",
-  mcp_deferred: "var(--color-ink-faint)",
-  conversation: "color-mix(in srgb, var(--color-ink-dim) 70%, var(--color-bg))",
-  lastMessage: "color-mix(in srgb, var(--color-ink-faint) 80%, var(--color-bg))",
-  subagent: "color-mix(in srgb, var(--color-ink-faint) 55%, var(--color-bg))",
-};
-
-function tintFor(category: string): string {
-  return CATEGORY_TINTS[category] ?? "var(--color-ink-faint)";
-}
 
 /** Small SVG ring showing the fraction of the context window in use. */
 function Ring({ fraction, color, size = 15 }: { fraction: number; color: string; size?: number }): React.ReactElement {
@@ -93,11 +86,13 @@ export function ContextGauge({
   // report the instant the session changes, without flickering on in-session
   // refreshes (which share this effect via `refreshKey`).
   const reportSessionRef = useRef<string | undefined>(undefined);
+  const refreshKey = contextRefreshKey(state);
 
-  // Trigger-only key: refetch when the transcript grows, the run status
-  // changes (a turn just settled → the new send cost is known), or the
-  // model/endpoint changes (window caps come from the active model).
+  // Trigger-only key: refetch when the transcript grows, a tool result or run
+  // settles, usage moves, or the model/endpoint/mode changes (window caps come
+  // from the active model).
   useEffect(() => {
+    void refreshKey;
     if (!sessionId || state.connection !== "connected") {
       setReport(null);
       return;
@@ -112,8 +107,7 @@ export function ContextGauge({
       setReport(null);
     }
     let alive = true;
-    client
-      .sessionContextReport(sessionId)
+    loadSessionContextReport(client, sessionId, refreshKey)
       .then((r) => {
         if (alive) setReport(r);
       })
@@ -124,7 +118,7 @@ export function ContextGauge({
       alive = false;
     };
     // refreshKey is the intentional trigger dependency.
-  }, [client, sessionId, state.connection]);
+  }, [client, sessionId, state.connection, refreshKey]);
 
   if (!sessionId || !report || report.window <= 0) return null;
 
@@ -171,7 +165,7 @@ export function ContextGauge({
                 title={`${t(CATEGORY_LABELS[c.category] ?? c.category)} · ${formatTokens(c.tokens)}`}
                 style={{
                   width: `${widthPct}%`,
-                  background: tintFor(c.category),
+                  background: contextCategoryColor(c.category),
                 }}
               />
             );
@@ -182,13 +176,46 @@ export function ContextGauge({
           {estimated ? ` · ${t("estimated")}` : ""}
           {report.autoCompactEnabled ? ` · ${t("auto-compact at")} ${(report.triggerFraction * 100).toFixed(0)}%` : ""}
         </div>
+        {report.nativeCompaction ? (
+          <div className="mb-2 text-[11px] text-[var(--color-ink-dim)]">
+            {t("Native compaction active · covers {n} messages").replace("{n}", String(report.nativeCompaction.coversMessages))}
+          </div>
+        ) : null}
+        {state.backgroundCompaction ? (
+          <div className="mb-2 text-[11px] text-[var(--color-ink-dim)]">
+            {state.backgroundCompaction.inFlight
+              ? t("Background summary in progress")
+              : state.backgroundCompaction.state === "staged"
+                ? t("Background summary ready (staged)")
+                : state.backgroundCompaction.state === "failed"
+                  ? t("Background summary failed")
+                  : t("Background summary skipped")}
+            {state.backgroundCompaction.tokensBefore !== undefined
+              ? ` · ${formatTokens(state.backgroundCompaction.tokensBefore)}${state.backgroundCompaction.tokensAfter !== undefined ? ` → ${formatTokens(state.backgroundCompaction.tokensAfter)}` : ""}`
+              : ""}
+            {state.backgroundCompaction.durationMs !== undefined
+              ? ` · ${(state.backgroundCompaction.durationMs / 1000).toFixed(1)}s`
+              : ""}
+            {state.backgroundCompaction.usage
+              ? ` · ${formatTokens(
+                  (state.backgroundCompaction.usage.input ?? 0) +
+                    (state.backgroundCompaction.usage.output ?? 0) +
+                    (state.backgroundCompaction.usage.cacheRead ?? 0) +
+                    (state.backgroundCompaction.usage.cacheWrite ?? 0),
+                )} ${t("tokens")}`
+              : ""}
+            {state.backgroundCompaction.usage?.costUSD !== undefined
+              ? ` · $${state.backgroundCompaction.usage.costUSD.toFixed(4)}`
+              : ""}
+          </div>
+        ) : null}
 
         <ul className="space-y-1">
           {cats.map((c) => {
             const share = catTotal > 0 ? (c.tokens / catTotal) * 100 : 0;
             return (
               <li key={c.category} className="flex items-center gap-2 text-[11px]">
-                <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: tintFor(c.category) }} />
+                <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: contextCategoryColor(c.category) }} />
                 <span className="min-w-0 flex-1 truncate text-[var(--color-ink-dim)]">{t(CATEGORY_LABELS[c.category] ?? c.category)}</span>
                 <span className="shrink-0 tabular-nums text-[var(--color-ink-faint)]">
                   {share.toFixed(0)}% · {formatTokens(c.tokens)}
@@ -239,6 +266,12 @@ export function ContextGauge({
         className="flex items-center gap-1 rounded-sm px-1 py-0.5 tabular-nums transition-colors hover:bg-[var(--color-surface-hover)]"
       >
         <Ring fraction={frac} color={ringColor} />
+        {state.backgroundCompaction?.inFlight ? (
+          <span
+            className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--color-ink-faint)]"
+            title={t("Background summary in progress")}
+          />
+        ) : null}
         <span className="text-[11px] font-medium" style={{ color: SEVERITY_TEXT[sev] }}>
           {pct.toFixed(0)}%
         </span>

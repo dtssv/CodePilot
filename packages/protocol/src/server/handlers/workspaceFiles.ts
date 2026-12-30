@@ -4,7 +4,7 @@
  */
 
 import { readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
-import { watch, type FSWatcher } from "node:fs";
+import { createReadStream, watch, type FSWatcher } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
@@ -35,22 +35,56 @@ import {
 } from "../wireTypes.js";
 import { execFileAsync } from "./workspaceShared.js";
 
+/** Generated/metadata trees skipped by workspace search, basename fallback,
+ * and watcher notifications so build/install churn never triggers UI storms. */
+const WORKSPACE_IGNORED_DIRS = new Set([
+  ".git",
+  ".hg",
+  ".svn",
+  "node_modules",
+  ".pnpm-store",
+  ".yarn",
+  "dist",
+  "build",
+  "out",
+  "target",
+  ".next",
+  ".nuxt",
+  ".turbo",
+  ".cache",
+  "coverage",
+  ".venv",
+  "venv",
+  "__pycache__",
+  ".pytest_cache",
+  ".mypy_cache",
+  ".idea",
+  ".gradle",
+  ".codepilot",
+]);
+
 /** One level of `abs`, with entry paths expressed relative to the workspace
  * root (`rel` is the directory's own workspace-relative path). Shared by
  * workspace/list and the directory case of workspace/read so both list a
  * folder identically. */
 async function readDirEntries(abs: string, rel: string): Promise<WorkspaceEntry[]> {
+  const names = await readdir(abs);
+  const raw = await Promise.all(
+    names.map(async (name) => {
+      const child = join(abs, name);
+      const info = await stat(child).catch(() => null);
+      if (!info) return null; // dangling symlink / raced removal
+      return {
+        name,
+        path: join(rel, name).replaceAll("\\", "/"),
+        kind: info.isDirectory() ? ("directory" as const) : ("file" as const),
+        size: info.isFile() ? info.size : undefined,
+      };
+    }),
+  );
   const entries: WorkspaceEntry[] = [];
-  for (const name of await readdir(abs)) {
-    const child = join(abs, name);
-    const info = await stat(child).catch(() => null);
-    if (!info) continue; // dangling symlink / raced removal
-    entries.push({
-      name,
-      path: join(rel, name).replaceAll("\\", "/"),
-      kind: info.isDirectory() ? "directory" : "file",
-      size: info.isFile() ? info.size : undefined,
-    });
+  for (const entry of raw) {
+    if (entry) entries.push(entry);
   }
   entries.sort((a, b) => Number(b.kind === "directory") - Number(a.kind === "directory") || a.name.localeCompare(b.name));
   return entries;
@@ -116,17 +150,22 @@ export async function handleWorkspaceBrowse(ctx: ServerContext, params: Workspac
   if (!info?.isDirectory()) {
     throw new RpcError(ErrorCode.InvalidRequest, `not a directory: ${abs}`);
   }
+  const names = (await readdir(abs)).filter((name) => !name.startsWith("."));
+  const raw = await Promise.all(
+    names.map(async (name) => {
+      const child = join(abs, name);
+      const childInfo = await stat(child).catch(() => null);
+      if (!childInfo) return null;
+      return {
+        name,
+        path: child,
+        kind: childInfo.isDirectory() ? ("directory" as const) : ("file" as const),
+      };
+    }),
+  );
   const entries: WorkspaceBrowseResult["entries"] = [];
-  for (const name of await readdir(abs)) {
-    if (name.startsWith(".")) continue;
-    const child = join(abs, name);
-    const childInfo = await stat(child).catch(() => null);
-    if (!childInfo) continue;
-    entries.push({
-      name,
-      path: child,
-      kind: childInfo.isDirectory() ? "directory" : "file",
-    });
+  for (const entry of raw) {
+    if (entry) entries.push(entry);
   }
   entries.sort((a, b) => Number(b.kind === "directory") - Number(a.kind === "directory") || a.name.localeCompare(b.name));
   const parent = abs === "/" ? undefined : dirname(abs);
@@ -143,6 +182,34 @@ const IMAGE_EXT_MIME: Record<string, string> = {
   ".bmp": "image/bmp",
   ".ico": "image/x-icon",
 };
+
+async function readBoundedWithHash(path: string, maxBytes: number): Promise<{ data: Buffer; hash: string; size: number }> {
+  const hash = createHash("sha256");
+  const chunks: Buffer[] = [];
+  let captured = 0;
+  let size = 0;
+  for await (const chunk of createReadStream(path)) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buf.length;
+    hash.update(buf);
+    if (captured < maxBytes) {
+      const take = buf.subarray(0, maxBytes - captured);
+      if (take.length > 0) {
+        chunks.push(take);
+        captured += take.length;
+      }
+    }
+  }
+  return { data: Buffer.concat(chunks, captured), hash: hash.digest("hex"), size };
+}
+
+async function hashFileStream(path: string): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path)) {
+    hash.update(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  return hash.digest("hex");
+}
 
 export async function handleWorkspaceRead(ctx: ServerContext, params: WorkspaceReadParams): Promise<WorkspaceReadResult> {
   assertInitialized(ctx);
@@ -166,9 +233,24 @@ export async function handleWorkspaceRead(ctx: ServerContext, params: WorkspaceR
       entries: await readDirEntries(abs, rel),
     };
   }
-  let data: Buffer;
+  const readPayload = async (): Promise<{ data: Buffer; hash: string; size: number; truncated: boolean }> => {
+    const ext = rel.includes(".") ? rel.slice(rel.lastIndexOf(".")).toLowerCase() : "";
+    if (IMAGE_EXT_MIME[ext]) {
+      // Images over the cap are downscaled from the full bytes, not sliced.
+      const data = await readFile(abs);
+      return {
+        data,
+        hash: createHash("sha256").update(data).digest("hex"),
+        size: data.byteLength,
+        truncated: data.byteLength > WORKSPACE_MAX_BYTES,
+      };
+    }
+    const payload = await readBoundedWithHash(abs, WORKSPACE_MAX_BYTES);
+    return { ...payload, truncated: payload.size > WORKSPACE_MAX_BYTES };
+  };
+  let payload: { data: Buffer; hash: string; size: number; truncated: boolean };
   try {
-    data = await readFile(abs);
+    payload = await readPayload();
   } catch (err) {
     // The path didn't resolve. Common case: the model referenced a file by a
     // bare name or repo-relative path. Search the workspace for a file whose
@@ -180,11 +262,10 @@ export async function handleWorkspaceRead(ctx: ServerContext, params: WorkspaceR
     if (!found) throw err;
     abs = found;
     rel = (relative(root, abs) || abs).replaceAll("\\", "/");
-    data = await readFile(abs);
+    payload = await readPayload();
   }
-  const truncated = data.byteLength > WORKSPACE_MAX_BYTES;
+  const { data, hash, size, truncated } = payload;
   const slice = data.subarray(0, WORKSPACE_MAX_BYTES);
-  const hash = createHash("sha256").update(data).digest("hex");
   const ext = rel.includes(".") ? rel.slice(rel.lastIndexOf(".")).toLowerCase() : "";
   const mediaType = IMAGE_EXT_MIME[ext];
   if (mediaType) {
@@ -197,7 +278,7 @@ export async function handleWorkspaceRead(ctx: ServerContext, params: WorkspaceR
         return {
           path: rel,
           content: scaled.buf.toString("base64"),
-          size: data.byteLength,
+          size,
           hash,
           truncated: false,
           encoding: "base64",
@@ -208,7 +289,7 @@ export async function handleWorkspaceRead(ctx: ServerContext, params: WorkspaceR
     return {
       path: rel,
       content: slice.toString("base64"),
-      size: data.byteLength,
+      size,
       hash,
       truncated,
       encoding: "base64",
@@ -218,7 +299,7 @@ export async function handleWorkspaceRead(ctx: ServerContext, params: WorkspaceR
   return {
     path: rel,
     content: slice.toString("utf8"),
-    size: data.byteLength,
+    size,
     hash,
     truncated,
     encoding: "utf8",
@@ -253,37 +334,6 @@ export async function handleWorkspaceResolve(ctx: ServerContext, params: Workspa
   return { path: target.rel, absolute: target.abs, exists: false };
 }
 
-/** Directory names the basename fallback never walks: VCS metadata, package
- * stores, build output and caches. A root-level `.pnpm-store` alone can hold
- * more entries than the visit budget, which starved the rest of the tree and
- * made a valid bare-name preview report ENOENT. Kept in step with the core
- * search walker (`DEFAULT_IGNORED_DIRS`) so preview and glob agree on noise. */
-const RESOLVE_IGNORED_DIRS = new Set([
-  ".git",
-  ".hg",
-  ".svn",
-  "node_modules",
-  ".pnpm-store",
-  ".yarn",
-  "dist",
-  "build",
-  "out",
-  "target",
-  ".next",
-  ".nuxt",
-  ".turbo",
-  ".cache",
-  "coverage",
-  ".venv",
-  "venv",
-  "__pycache__",
-  ".pytest_cache",
-  ".mypy_cache",
-  ".idea",
-  ".gradle",
-  ".codepilot",
-]);
-
 interface WorkspaceFileRecord {
   abs: string;
   rel: string;
@@ -317,7 +367,7 @@ async function walkWorkspaceFiles(root: string): Promise<WorkspaceFileRecord[]> 
     }
     for (const name of names) {
       if (visited >= MAX_VISIT) break;
-      if (RESOLVE_IGNORED_DIRS.has(name)) continue;
+      if (WORKSPACE_IGNORED_DIRS.has(name)) continue;
       const abs = join(dir, name);
       let info: Awaited<ReturnType<typeof stat>>;
       try {
@@ -398,7 +448,9 @@ export async function handleWorkspaceSearch(ctx: ServerContext, params: Workspac
   }
   const query = params.query.trim();
   if (!query) return { matches: [], truncated: false };
+  const queryLower = query.toLowerCase();
   const max = Math.min(Math.max(params.maxResults ?? 100, 1), 1000);
+  const defaultRoot = resolve(ctx.defaultCwd);
   const matches: Array<{ path: string; line: number; text: string }> = [];
   let stopped = false;
   async function walk(dir: string): Promise<void> {
@@ -409,24 +461,29 @@ export async function handleWorkspaceSearch(ctx: ServerContext, params: Workspac
     } catch {
       return;
     }
-    for (const name of names) {
-      if (name === ".git" || name === "node_modules" || name === ".codepilot") continue;
-      const abs = join(dir, name);
-      let info: Awaited<ReturnType<typeof stat>>;
-      try {
-        info = await stat(abs);
-      } catch {
-        continue;
-      }
-      if (info.isDirectory()) await walk(abs);
-      else if (info.isFile() && info.size <= WORKSPACE_MAX_BYTES) {
+    // Stat the whole directory concurrently, then traverse in entry order so
+    // results stay deterministic while avoiding one serial round-trip per file.
+    const entries = await Promise.all(
+      names.map(async (name) => {
+        if (WORKSPACE_IGNORED_DIRS.has(name)) return null;
+        const abs = join(dir, name);
+        const info = await stat(abs).catch(() => null);
+        return info ? { name, abs, info } : null;
+      }),
+    );
+    for (const entry of entries) {
+      if (!entry || stopped) continue;
+      const { abs, info } = entry;
+      if (info.isDirectory()) {
+        await walk(abs);
+      } else if (info.isFile() && info.size <= WORKSPACE_MAX_BYTES) {
         try {
           const text = await readFile(abs, "utf8");
           const lines = text.split(/\r?\n/);
           for (let i = 0; i < lines.length; i++) {
-            if (lines[i]!.toLowerCase().includes(query.toLowerCase())) {
+            if (lines[i]!.toLowerCase().includes(queryLower)) {
               matches.push({
-                path: relative(resolve(ctx.defaultCwd), abs).replaceAll("\\", "/"),
+                path: relative(defaultRoot, abs).replaceAll("\\", "/"),
                 line: i + 1,
                 text: lines[i]!,
               });
@@ -440,12 +497,21 @@ export async function handleWorkspaceSearch(ctx: ServerContext, params: Workspac
           /* binary/unreadable files are skipped */
         }
       }
-      if (stopped) return;
     }
   }
   await walk(root);
   return { matches, truncated: stopped };
 }
+
+interface WorkspaceStatHashEntry {
+  size: number;
+  mtimeMs: number;
+  ctimeMs: number;
+  hash: string;
+}
+
+const workspaceStatHashCache = new Map<string, WorkspaceStatHashEntry>();
+const WORKSPACE_STAT_CACHE_MAX = 64;
 
 export async function handleWorkspaceStat(ctx: ServerContext, params: WorkspaceStatParams): Promise<WorkspaceStatResult> {
   assertInitialized(ctx);
@@ -455,15 +521,27 @@ export async function handleWorkspaceStat(ctx: ServerContext, params: WorkspaceS
   try {
     const info = await stat(target.abs);
     if (!info.isFile()) return { path: target.rel, exists: false, size: 0, hash: "" };
-    const data = await readFile(target.abs);
+    const cached = workspaceStatHashCache.get(target.abs);
+    let hash: string;
+    if (cached && cached.size === info.size && cached.mtimeMs === info.mtimeMs && cached.ctimeMs === info.ctimeMs) {
+      hash = cached.hash;
+    } else {
+      hash = await hashFileStream(target.abs);
+      workspaceStatHashCache.set(target.abs, { size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, hash });
+      if (workspaceStatHashCache.size > WORKSPACE_STAT_CACHE_MAX) {
+        const oldest = workspaceStatHashCache.keys().next().value;
+        if (oldest !== undefined) workspaceStatHashCache.delete(oldest);
+      }
+    }
     return {
       path: target.rel,
       exists: true,
       size: info.size,
-      hash: createHash("sha256").update(data).digest("hex"),
+      hash,
       modifiedAt: info.mtimeMs,
     };
   } catch {
+    workspaceStatHashCache.delete(target.abs);
     return { path: target.rel, exists: false, size: 0, hash: "" };
   }
 }
@@ -497,8 +575,7 @@ export async function handleWorkspaceWatch(ctx: ServerContext, params: Workspace
       if (!filename) return;
       const rel = relative(root, resolve(target.abs, filename)).replaceAll("\\", "/");
       if (!rel || rel.startsWith("..")) return;
-      const top = rel.split("/")[0];
-      if (top === ".git" || top === "node_modules" || top === ".codepilot") return;
+      if (rel.split("/").some((segment) => WORKSPACE_IGNORED_DIRS.has(segment))) return;
       const entry = ctx.watcher;
       if (!entry) return;
       entry.kinds.add(kind === "rename" ? "rename" : "change");

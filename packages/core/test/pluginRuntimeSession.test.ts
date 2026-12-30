@@ -2,7 +2,7 @@
 // manifest on disk → module import → registry → the session actually using it.
 
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join, dirname } from "node:path";
@@ -21,6 +21,7 @@ import { ALWAYS_TRUSTING_GATE } from "@codepilot/plugins/pluginsTrust.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import { redactSecrets } from "@codepilot/trust/redact.js";
 import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
+import { rmTree } from "./helpers/rmTree.js";
 
 /** Absolute path to the repo's shipped `plugins/` directory. */
 const REPO_PLUGINS = fileURLToPath(new URL("../../../plugins", import.meta.url));
@@ -61,7 +62,7 @@ beforeEach(() => {
   base = mkdtempSync(join(tmpdir(), "codepilot-plug-sess-"));
 });
 afterEach(() => {
-  rmSync(base, { recursive: true, force: true });
+  rmTree(base);
   for (const name of ["demo-runtime", "primer", "broken-runtime", "shared-runtime", "collision-runtime", "tool-runtime", "transform-runtime", "sink-runtime"]) {
     runtimeRegistry.unregister(name);
   }

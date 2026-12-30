@@ -14,6 +14,7 @@ import type { NetworkTarget } from "./networkDomains.js";
 import { domainRuleFor } from "./networkDomains.js";
 import type { RuleBuckets } from "./permissionEngine.js";
 import { suggestPermissionRule } from "./suggestRule.js";
+import { analyzeCodeModeInput, codeModeCapabilityRule } from "./codeModeRisk.js";
 
 /** Everything request construction needs from the live engine — evaluation
  * reads only, never mutation. */
@@ -71,6 +72,7 @@ export function buildPermissionRequest(
 ): PermissionRequest {
   const primary = extractPrimaryArg(tool.name, input);
   const writePaths = extractWritePaths(tool.name, input);
+  const codeModeProfile = tool.name === "code_mode" ? analyzeCodeModeInput(input) : undefined;
   let reason = describeReason(tool.permission, tool.name, input);
   // Plugin origin attribution: plugin tool names are
   // arbitrary — not self-namespacing like MCP — so say who is asking.
@@ -159,7 +161,7 @@ export function buildPermissionRequest(
   {
     const candidates = view
       ? possibleBashWrites(view)
-      : (writePaths.length > 0 ? writePaths : primary ? [primary] : []).map((target) => ({ target, dir: cwd }));
+      : (writePaths.length > 0 ? writePaths : tool.permission === "write" && primary ? [primary] : []).map((target) => ({ target, dir: cwd }));
     for (const { target, dir } of candidates) {
       const hit = sensitivePathHit(target, "write", dir);
       if (hit) {
@@ -228,9 +230,22 @@ export function buildPermissionRequest(
           ...(d.reason ? { why: d.reason } : {}),
         };
       }
+    } else if (tool.name === "code_mode" && codeModeProfile) {
+      const rule = codeModeCapabilityRule(codeModeProfile);
+      if (rule) {
+        alwaysProposal = {
+          rules: [rule],
+          why: "matches scripts with the same detected effects",
+        };
+      }
     } else {
       alwaysProposal = { rules: [suggestPermissionRule(tool, input)] };
     }
+  }
+  if (codeModeProfile) {
+    reason += codeModeProfile.opaque
+      ? " Detected script effects: dynamic or obfuscated calls; always-allow is unavailable for this script."
+      : ` Detected script effects: ${codeModeProfile.summary}.`;
   }
   return {
     requestId,

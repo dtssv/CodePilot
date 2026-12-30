@@ -114,6 +114,17 @@ describe("classifyProviderFailure", () => {
     expect(classifyProviderFailure("OpenAI 413: payload too large")).toBe("payload_too_large");
   });
 
+  it("classifies media-count rejections as media_limit instead of fatal", () => {
+    for (const msg of [
+      "400: too many images: at most 20 images per request",
+      "400: maximum number of PDFs is 5",
+      "400: too many attachments per message",
+    ]) {
+      expect(classifyProviderFailure(msg), msg).toBe("media_limit");
+    }
+    expect(classifyProviderFailure("400: image exceeds 5 MB maximum")).toBe("fatal");
+  });
+
   it("classifies deterministic reasoning-signature and content-policy rejections separately", () => {
     expect(classifyProviderFailure("400: Invalid signature in thinking block 2")).toBe("invalid_reasoning");
     expect(classifyProviderFailure("400: thinking block is bound to a different conversation")).toBe("invalid_reasoning");

@@ -5,9 +5,15 @@
 export type ModelFamily = "anthropic" | "gpt" | "kimi" | "gemini" | "generic";
 
 const FAMILY_DELTAS: Record<Exclude<ModelFamily, "generic">, string> = {
-  anthropic: "Issue independent tools together in one turn. Keep the cached system prefix intact; put turn-local state only in the trailing runtime context.",
-  gpt: "When apply_patch is advertised, send one patch for a multi-hunk edit instead of several search-replace calls. Follow each tool schema exactly.",
-  kimi: "Call tools with the declared argument object. Do not wrap tool calls in extra XML or markdown fences.",
+  anthropic:
+    "Issue independent tool calls together in one turn. Match the surrounding comment density; keep comments sparse outside code. " +
+    "Keep the cached system prefix intact; put turn-local state only in the trailing runtime context.",
+  gpt:
+    "When apply_patch is advertised, send one patch for a multi-hunk edit instead of several search-replace calls. " +
+    "Prefer concise, outcome-first answers and follow each tool schema exactly.",
+  kimi:
+    "Call tools with the declared argument object. Do not wrap tool calls in extra XML or markdown fences. " +
+    "Handle brief checks yourself unless asked to use a subagent; once you start one, wait for its result instead of repeating its work.",
   gemini: "Use the advertised tool names verbatim. Do not wrap tool calls in markdown fences or invent parameters.",
 };
 

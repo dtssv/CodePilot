@@ -440,9 +440,6 @@ export class Peer {
   private readonly dispatchHardCap = 64;
 
   private async dispatchLine(line: string): Promise<void> {
-    // Cheap pre-parse: responses and notifications never wait on the gate.
-    // Parse cost here is trivial next to the per-line JSON.parse in handleLine.
-    let isRequest = false;
     let probe:
       | {
           id?: unknown | undefined;
@@ -451,19 +448,19 @@ export class Peer {
           error?: unknown | undefined;
         }
       | undefined;
+    let parseFailed = false;
     try {
-      probe = JSON.parse(line) as {
-        id?: unknown | undefined;
-        method?: unknown | undefined;
-        result?: unknown | undefined;
-        error?: unknown | undefined;
-      };
-      isRequest = typeof probe?.method === "string" && probe.id !== undefined && !("result" in probe) && !("error" in probe);
+      probe = JSON.parse(line) as typeof probe;
     } catch {
-      // Unparseable lines go straight through — handleLine emits the parse error.
+      parseFailed = true;
     }
+    if (parseFailed) {
+      await this.handleLine(line, undefined, true);
+      return;
+    }
+    const isRequest = typeof probe?.method === "string" && probe.id !== undefined && !("result" in probe) && !("error" in probe);
     if (!isRequest) {
-      await this.handleLine(line);
+      await this.handleLine(line, probe as JsonRpcMessage | undefined);
       return;
     }
     if (this.dispatchInFlight >= this.dispatchHardCap) {
@@ -475,17 +472,15 @@ export class Peer {
     }
     this.dispatchInFlight += 1;
     try {
-      await this.handleLine(line);
+      await this.handleLine(line, probe as JsonRpcMessage | undefined);
     } finally {
       this.dispatchInFlight -= 1;
     }
   }
 
-  private async handleLine(line: string): Promise<void> {
-    let msg: JsonRpcMessage;
-    try {
-      msg = JSON.parse(line) as JsonRpcMessage;
-    } catch {
+  private async handleLine(line: string, parsed?: JsonRpcMessage, parseFailed = false): Promise<void> {
+    let msg = parsed;
+    if (parseFailed) {
       // Parse error → reply with id:null per JSON-RPC 2.0.
       await this.sendWire(
         new RpcError(ErrorCode.ParseError, "Parse error", {
@@ -493,6 +488,18 @@ export class Peer {
         }).toWire(null),
       );
       return;
+    }
+    if (msg === undefined) {
+      try {
+        msg = JSON.parse(line) as JsonRpcMessage;
+      } catch {
+        await this.sendWire(
+          new RpcError(ErrorCode.ParseError, "Parse error", {
+            line: line.length > 200 ? `${line.slice(0, 200)}…` : line,
+          }).toWire(null),
+        );
+        return;
+      }
     }
     if (!msg || typeof msg !== "object" || (msg as { jsonrpc?: unknown | undefined }).jsonrpc !== JSON_RPC_VERSION) {
       await this.sendWire(new RpcError(ErrorCode.InvalidRequest, "Invalid Request").toWire(null));

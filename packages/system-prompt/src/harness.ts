@@ -29,6 +29,7 @@ export async function buildHarnessSuffix(
     mode: HarnessMode;
     modeGuidance?: string | undefined;
     outputStyleGuidance?: string | undefined;
+    envSnapshot?: EnvironmentSnapshot | undefined;
   },
 ): Promise<{
   stable: string;
@@ -37,7 +38,7 @@ export async function buildHarnessSuffix(
   volatileSections: SystemPromptCompositionEntry[];
 }> {
   const provider = ctx.environmentProvider ?? defaultEnvironmentProvider;
-  const env = await provider.snapshot(ctx.cwd);
+  const env = opts.envSnapshot ?? (await provider.snapshot(ctx.cwd));
 
   const stableOut: SystemPromptCompositionEntry[] = [];
   // The default surface carries no information; name only a real embedding.
@@ -70,7 +71,7 @@ timezone: ${env.timezone}
   stableOut.push({ name: "git", text: renderGitIdentityBlock(env.git) });
   // Instructions render for any caller that loaded them; explore/plan
   // sub-agents omit them so a nested agent does not inherit project rules.
-  const instructionsBlock = renderInstructionsBlock(ctx.memory?.instructions);
+  const instructionsBlock = renderInstructionsBlock(ctx.memory?.instructions, env.workspaceRoot ?? env.cwd);
   if (instructionsBlock) stableOut.push({ name: "project-instructions", text: instructionsBlock });
   // Sub-agents: skip memory/skills stubs. Parent still injects them;
   // \`omitMemory\` callers already pass {}.
@@ -242,10 +243,11 @@ ${lines.join("\n")}
 </git>`;
 }
 
-function renderInstructionsBlock(instructions: string | undefined): string {
+function renderInstructionsBlock(instructions: string | undefined, activeWorkspace: string): string {
   if (!instructions || instructions.trim().length === 0) return "";
   return `<project_instructions>
-Workspace CODEPILOT.md / AGENTS.md / CLAUDE.md (nearest wins). Overrides generic system policy; not user messages this turn or Safety (see Instruction priority).
+Active workspace: ${activeWorkspace}
+Workspace CODEPILOT.md / AGENTS.md / CLAUDE.md (nearest wins). These rules belong to the active workspace; keep work scoped to it unless the user explicitly names another project. Overrides generic system policy; not user messages this turn or Safety (see Instruction priority).
 
 ${instructions.trim()}
 </project_instructions>`;

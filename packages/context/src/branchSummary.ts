@@ -4,8 +4,9 @@
 // `branch_summary` event at the destination, so returning there keeps the
 // context of what was explored on the abandoned branch instead of losing it.
 
-import type { Event } from "@codepilot/contracts/events.js";
+import { auxiliaryUsageEvent, type Event } from "@codepilot/contracts/events.js";
 import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
+import type { UsageInfo } from "@codepilot/contracts/blocks.js";
 import { branchPathIds, buildBranchPath } from "@codepilot/session-store/treePath.js";
 
 /** Events that carry conversation content worth summarizing. Tool traffic is
@@ -201,20 +202,28 @@ export async function generateBranchSummary(
     model?: string | undefined;
     maxTokens?: number | undefined;
     signal?: AbortSignal | undefined;
+    onUsage?: ((usage: UsageInfo, model?: string) => void) | undefined;
   } = {},
 ): Promise<BranchSummaryResult> {
   const promptText = `<conversation>\n${prep.transcript}\n</conversation>\n\n${BRANCH_SUMMARY_PROMPT}`;
   const collected: string[] = [];
-  for await (const ev of provider.stream({
-    model: opts.model ?? provider.smallModel,
-    messages: [{ role: "user", content: [{ type: "text", text: promptText }] }],
-    systemPrompt: SUMMARIZATION_SYSTEM,
-    maxTokens: opts.maxTokens ?? 2048,
-    signal: opts.signal,
-    auxiliary: true,
-  })) {
-    if (ev.kind === "text_delta") collected.push(ev.text);
-    if (ev.kind === "error") throw new Error(ev.message);
+  const targetModel = opts.model ?? provider.smallModel;
+  let latestUsage: UsageInfo | undefined;
+  try {
+    for await (const ev of provider.stream({
+      model: targetModel,
+      messages: [{ role: "user", content: [{ type: "text", text: promptText }] }],
+      systemPrompt: SUMMARIZATION_SYSTEM,
+      maxTokens: opts.maxTokens ?? 2048,
+      signal: opts.signal,
+      auxiliary: true,
+    })) {
+      if (ev.kind === "text_delta") collected.push(ev.text);
+      else if (ev.kind === "usage") latestUsage = ev.usage;
+      if (ev.kind === "error") throw new Error(ev.message);
+    }
+  } finally {
+    if (latestUsage && opts.onUsage) opts.onUsage(latestUsage, targetModel);
   }
   let summary = collected.join("").trim();
   if (!summary) throw new Error("branch summarization returned empty text");
@@ -256,6 +265,7 @@ export async function buildBranchSummaryEventForNavigation(
   opts: {
     signal?: AbortSignal | undefined;
     providerOverride?: ChatProvider | undefined;
+    onUsage?: ((usage: UsageInfo, model?: string) => void) | undefined;
   } = {},
 ): Promise<Extract<Event, { type: "branch_summary" }> | null> {
   if (!oldLeafId || oldLeafId === newLeafId) return null;
@@ -267,6 +277,7 @@ export async function buildBranchSummaryEventForNavigation(
   const result = await generateBranchSummary(provider, prep, {
     model: config.smallModel,
     signal: opts.signal,
+    ...(opts.onUsage ? { onUsage: opts.onUsage } : {}),
   });
   return {
     type: "branch_summary",
@@ -298,6 +309,8 @@ export interface BranchNavHost {
   setLastPersistedLinkId(value: string | undefined): void;
   providerOverride?: ChatProvider | undefined;
   persistEvent(e: Event): Promise<void>;
+  /** Live event stream hook; present on real sessions, optional in narrow tests. */
+  notify?(e: Event): void;
 }
 
 function linkParentAtNode(events: readonly Event[], nodeId: string): string | undefined {
@@ -342,6 +355,11 @@ export async function branchFromImpl(host: BranchNavHost, nodeId: string): Promi
   try {
     const bs = await buildBranchSummaryEventForNavigation(fullLog, oldLeaf, nodeId, host.config, {
       providerOverride: host.providerOverride,
+      onUsage: (usage, model) => {
+        const usageEvent = auxiliaryUsageEvent("branch-summary", usage, model) as Event;
+        void host.persistEvent(usageEvent).catch(() => undefined);
+        host.notify?.(usageEvent);
+      },
     });
     if (bs) await host.persistEvent(bs);
   } catch {} // best-effort: summarization failure must never block navigation.

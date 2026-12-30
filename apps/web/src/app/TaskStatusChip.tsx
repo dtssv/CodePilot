@@ -18,7 +18,7 @@ export function TaskStatusChip({ cp }: { cp: Codepilot }): React.ReactElement {
               ? [t("done"), "bg-[var(--color-add-dim)] text-[var(--color-add)]"]
               : [t("Ready"), "bg-[var(--color-surface-hover)] text-[var(--color-ink-dim)]"];
   return (
-    <span className={`flex shrink-0 items-center gap-1.5 rounded-sm px-2 py-0.5 text-[11px] font-medium ${tone}`}>
+    <span className={`flex shrink-0 select-text items-center gap-1.5 rounded-sm px-2 py-0.5 text-[11px] font-medium [-webkit-app-region:no-drag] ${tone}`}>
       {s.status !== "idle" && <span className="h-1.5 w-1.5 animate-breathe rounded-full bg-current" />}
       {label}
     </span>

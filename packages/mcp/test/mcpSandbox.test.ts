@@ -35,7 +35,9 @@ rl.on('line', (line) => {
 }
 
 const backend = detectSandboxBackend();
-const canSandbox = backend !== "none" && backend !== "win32-jobobject";
+// wsl-bwrap cannot launch Windows host executables (stdio servers), so host
+// stdio confinement is unavailable there even though bash can use that backend.
+const canSandbox = backend !== "none" && backend !== "win32-jobobject" && !(process.platform === "win32" && backend === "wsl-bwrap");
 
 describe("MCP stdio sandbox", () => {
   const cleanups: Array<() => void> = [];

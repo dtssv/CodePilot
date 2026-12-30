@@ -140,6 +140,15 @@ describe("probeBinaryBuildTime / resolveBestDaemonCandidate (real spawns)", () =
     ]);
     expect(index).toBe(1);
   });
+
+  it("uses a supplied buildTime without spawning the candidate", async () => {
+    const { index, probes } = await resolveBestDaemonCandidate([
+      { command: join(dir, "missing-self"), prefixArgs: [], label: "self", buildTime: 4242 },
+      { command: process.execPath, prefixArgs: [script], label: "packaged" },
+    ]);
+    expect(probes[0]).toBe(4242);
+    expect(index).toBe(1);
+  });
 });
 
 describe("discoverOrSpawnDaemon voting integration", () => {

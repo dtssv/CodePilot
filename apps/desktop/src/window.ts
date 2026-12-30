@@ -1,4 +1,4 @@
-import { BrowserWindow, Menu, app, dialog, ipcMain, nativeTheme, shell } from "electron";
+import { BrowserWindow, Menu, Notification, app, dialog, ipcMain, nativeImage, nativeTheme, shell } from "electron";
 import { isAbsolute } from "node:path";
 import { writeFileSync } from "node:fs";
 
@@ -11,6 +11,33 @@ import { TITLE_BAR_HEIGHT, menuCopy, parseTitleBarTheme, titleBarColors } from "
 import { hostState, settings, settingsFile } from "./hostState.js";
 import { discoverOrStartDaemon, preloadPath, resolveWebRoot, restartDaemon } from "./daemonHost.js";
 import { pageUrl } from "./pageUrl.js";
+import {
+  buildWindowsToastXml,
+  type DesktopNotificationAction,
+  type DesktopNotificationEvent,
+} from "./notificationProtocol.js";
+
+let mainWindow: BrowserWindow | null = null;
+const queuedNotificationEvents: DesktopNotificationEvent[] = [];
+
+function notificationWindow(): BrowserWindow | undefined {
+  if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
+  return BrowserWindow.getAllWindows().find((win) => !win.isDestroyed());
+}
+
+/** Focus the app window and forward notification clicks/actions to the UI. */
+export function deliverNotificationEvent(event: DesktopNotificationEvent): void {
+  const win = notificationWindow();
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  if (!win.isVisible()) win.show();
+  win.focus();
+  if (win.webContents.isLoading()) {
+    queuedNotificationEvents.push(event);
+    return;
+  }
+  win.webContents.send("codepilot:notification-event", event);
+}
 
 function sendToUi(channel: string): void {
   const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
@@ -117,7 +144,7 @@ export function buildMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-export async function createWindow(folder: string | null): Promise<void> {
+export async function createWindow(folder: string | null, bootDaemon?: Promise<ServeInfo>): Promise<void> {
   const webRoot = resolveWebRoot();
   if (!webRoot) {
     dialog.showErrorBox("CodePilot Agent", "The web UI is not built. Run `pnpm --filter @codepilot/web build`.");
@@ -129,7 +156,7 @@ export async function createWindow(folder: string | null): Promise<void> {
 
   if (!hostState.daemon) {
     try {
-      hostState.daemon = await discoverOrStartDaemon(folder ?? app.getPath("home"));
+      hostState.daemon = await (bootDaemon ?? discoverOrStartDaemon(folder ?? app.getPath("home")));
     } catch (err) {
       dialog.showErrorBox("CodePilot Agent", `Could not start the CodePilot engine: ${err instanceof Error ? err.message : String(err)}`);
       app.quit();
@@ -195,6 +222,19 @@ export async function createWindow(folder: string | null): Promise<void> {
   win.webContents.on("did-fail-load", (_e, code, desc, url) => {
     process.stderr.write(`[desktop] page failed to load (${code} ${desc}): ${url}\n`);
   });
+  let lastRendererRecoveryAt = 0;
+  win.webContents.on("render-process-gone", (_e, details) => {
+    process.stderr.write(`[desktop] renderer gone: ${details.reason} (exit ${details.exitCode})\n`);
+    if (win.isDestroyed() || details.reason === "clean-exit") return;
+    // Recover a crashed renderer instead of leaving a white frame. Throttle
+    // to one reload per few seconds so a persistent crash cannot spin.
+    const now = Date.now();
+    if (now - lastRendererRecoveryAt < 5_000) return;
+    lastRendererRecoveryAt = now;
+    setTimeout(() => {
+      if (!win.isDestroyed()) win.webContents.reload();
+    }, 250);
+  });
   if (process.env.CODEPILOT_DESKTOP_DEBUG) {
     win.webContents.on("console-message", (...args: unknown[]) => {
       const ev = args[0] as { message?: string; level?: string } | undefined;
@@ -212,6 +252,19 @@ export async function createWindow(folder: string | null): Promise<void> {
     }
   });
   win.once("ready-to-show", () => win.show());
+  win.on("focus", () => {
+    win.flashFrame(false);
+  });
+  win.on("closed", () => {
+    if (mainWindow === win) mainWindow = null;
+  });
+  mainWindow = win;
+  win.webContents.on("did-finish-load", () => {
+    while (queuedNotificationEvents.length > 0 && !win.isDestroyed()) {
+      const event = queuedNotificationEvents.shift();
+      if (event) win.webContents.send("codepilot:notification-event", event);
+    }
+  });
   await win.loadURL(pageUrl(webRoot, hostState.daemon, folder));
 
   const shot = process.env.CODEPILOT_DESKTOP_SCREENSHOT;
@@ -225,6 +278,85 @@ export async function createWindow(folder: string | null): Promise<void> {
 }
 
 export function registerWindowIpc(): void {
+  // Taskbar/dock activity badge icons (16px PNG data URLs generated from a
+  // simple colored dot; transparent outside the dot).
+  const RUNNING_ICON =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAALElEQVR4nGNgGJ7Auunbf2yYIs1EGUJIM0FDRg2gggHEGIJXMyFDIaI89AAAcL/tMbuP30MAAAAAElFTkSuQmCC";
+  const WAITING_ICON =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAALElEQVR4nGNgGJ7g6zzu/9gwRZqJMoSQZoKGjBpABQOIMQSvZkKGEKV56AEAU0nl+clY+BgAAAAASUVORK5CYII=";
+  ipcMain.handle("codepilot:activity-state", (ev, raw: unknown) => {
+    const win = BrowserWindow.fromWebContents(ev.sender);
+    if (!win) return;
+    const state = (raw && typeof raw === "object" ? raw : {}) as { running?: unknown; waiting?: unknown; description?: unknown };
+    const running = state.running === true;
+    const waiting = state.waiting === true;
+    const active = running || waiting;
+    const description = typeof state.description === "string" ? state.description.slice(0, 200) : waiting ? "CodePilot needs attention" : "CodePilot is running";
+    if (process.platform === "win32") {
+      const icon = active ? nativeImage.createFromDataURL(waiting ? WAITING_ICON : RUNNING_ICON) : null;
+      if (icon && !icon.isEmpty()) win.setOverlayIcon(icon, description);
+      else win.setOverlayIcon(null, "");
+    } else if (process.platform === "darwin") {
+      app.dock?.setBadge(waiting ? "!" : running ? "●" : "");
+    } else if (process.platform === "linux") {
+      app.setBadgeCount(active ? 1 : 0);
+    }
+    if (waiting && !win.isFocused()) win.flashFrame(true);
+    else if (!waiting) win.flashFrame(false);
+  });
+
+  ipcMain.handle("codepilot:notify", (_ev, raw: unknown): boolean => {
+    if (!Notification.isSupported()) return false;
+    const payload = (raw && typeof raw === "object" ? raw : {}) as {
+      id?: unknown;
+      title?: unknown;
+      body?: unknown;
+      actions?: unknown;
+    };
+    const title = typeof payload.title === "string" ? payload.title.trim().slice(0, 200) : "";
+    const body = typeof payload.body === "string" ? payload.body.trim().slice(0, 800) : "";
+    if (!title) return false;
+    const id =
+      typeof payload.id === "string" && payload.id.trim() ? payload.id.trim().slice(0, 200) : `codepilot-${Date.now()}`;
+    const actions: DesktopNotificationAction[] = [];
+    if (Array.isArray(payload.actions)) {
+      for (const item of payload.actions.slice(0, 3)) {
+        if (!item || typeof item !== "object") continue;
+        const rec = item as { id?: unknown; text?: unknown };
+        if (typeof rec.id !== "string" || !/^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/.test(rec.id)) continue;
+        if (typeof rec.text !== "string" || !rec.text.trim()) continue;
+        actions.push({ id: rec.id, text: rec.text.trim().slice(0, 40) });
+      }
+    }
+    const useWindowsToast = process.platform === "win32" && actions.length > 0;
+    const n = useWindowsToast
+      ? new Notification({
+          toastXml: buildWindowsToastXml({ id, title, body, actions }),
+        })
+      : new Notification({
+          title,
+          body,
+          silent: false,
+          ...(actions.length > 0
+            ? { actions: actions.map((action) => ({ type: "button" as const, text: action.text })) }
+            : {}),
+        });
+    n.on("click", () => {
+      deliverNotificationEvent({ kind: "click", id });
+    });
+    if (process.platform !== "win32" && actions.length > 0) {
+      n.on("action", (_event, index) => {
+        const action = actions[index];
+        if (action) deliverNotificationEvent({ kind: "action", id, actionId: action.id });
+      });
+    }
+    n.on("failed", (_event, error) => {
+      process.stderr.write(`[desktop] notification failed: ${error}\n`);
+    });
+    n.show();
+    return true;
+  });
+
   ipcMain.handle("codepilot:titlebar-theme", (ev, theme: unknown) => {
     const colors = parseTitleBarTheme(theme);
     if (!colors) return;
@@ -278,8 +410,14 @@ export function registerWindowIpc(): void {
   ipcMain.handle("codepilot:get-lan-access", () => settings.lanAccess === true);
 
   ipcMain.handle("codepilot:get-daemon-endpoint", async () => {
-    const info = await readLiveServeInfo();
-    if (!info) return null;
+    let info = await readLiveServeInfo();
+    if (!info) {
+      try {
+        info = hostState.daemon = await discoverOrStartDaemon(hostState.currentFolder ?? app.getPath("home"));
+      } catch {
+        return null;
+      }
+    }
     const url = new URL(info.url);
     url.searchParams.delete("token");
     return { url: url.toString(), token: info.token || undefined };

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { formatInput, shellCommandText } from "../src/components/transcript/Steps.js";
 import type { ToolRow } from "../src/state/rows.js";
 import { classifyInterruptedResult, collapseStructuredReport, formatToolResultForDisplay, interruptedResultKey } from "../src/state/toolResultDisplay.js";
+import { ZH } from "../src/zh.js";
 
 const identity = (k: string) => k;
 
@@ -148,7 +149,7 @@ describe("formatToolResultForDisplay", () => {
     expect(d.text).not.toContain('"repo":');
   });
 
-  it("leaves a JSON file read verbatim — only task/team reports are flattened", () => {
+  it("leaves a JSON file read verbatim — only sub-agent reports are flattened", () => {
     const raw = '```json\n{ "repo": "x", "a": 1 }\n```';
     expect(
       formatToolResultForDisplay(raw, {
@@ -157,6 +158,15 @@ describe("formatToolResultForDisplay", () => {
         toolName: "read_file",
       }).text,
     ).toBe(raw);
+    for (const toolName of ["task", "task_batch", "task_team", "team"]) {
+      expect(
+        formatToolResultForDisplay(raw, {
+          status: "ok",
+          translate: identity,
+          toolName,
+        }).text,
+      ).toContain("repo: x");
+    }
     expect(collapseStructuredReport("plain prose, no braces")).toBe("plain prose, no braces");
   });
 
@@ -206,10 +216,43 @@ describe("formatToolResultForDisplay", () => {
     });
     expect(wrapped.text).toContain("LoopStatus.java");
     expect(wrapped.text).not.toContain("fs_guard");
+
+    const dropped =
+      "fs_guard: refusing to modify D:\\workspace\\app\\LoopStatus.java — its earlier content was dropped during context compaction. " +
+      "Call read_file on it first so the edit is based on its actual current contents, not on memory.";
+    const droppedShown = formatToolResultForDisplay(dropped, { status: "error", translate: identity });
+    expect(droppedShown.text).toBe(
+      "Could not change D:\\workspace\\app\\LoopStatus.java: its earlier content was dropped during context compaction. Re-read it first.",
+    );
+  });
+
+  it("maps write_file no-op results to the shared copy", () => {
+    const shown = formatToolResultForDisplay("write_file: no changes to apply on D:\\workspace\\app\\A.java (content already matched).", {
+      status: "ok",
+      translate: identity,
+    });
+    expect(shown.kind).toBe("raw");
+    expect(shown.text).toBe("write_file: no changes to apply on D:\\workspace\\app\\A.java (content already matched).");
   });
 
   it("maps empty to (no output)", () => {
     expect(formatToolResultForDisplay("", { status: "ok", translate: identity }).text).toBe("(no output)");
+  });
+
+  it("localizes capability, schedule, job, and tool errors with real zh entries", () => {
+    const zh = (key: string) => ZH[key] ?? key;
+    const expectZh = (raw: string, contains: string) => {
+      const shown = formatToolResultForDisplay(raw, { status: "error", translate: zh });
+      expect(shown.kind).toBe("harness_error");
+      expect(shown.text).toContain(contains);
+      expect(shown.text).not.toContain(raw.split("\n")[0]!.slice(0, Math.min(24, raw.length)));
+    };
+    expectZh("ripgrep is required for glob; the packaged binary is missing or failed its integrity check", "ripgrep");
+    expectZh('malformed glob pattern "src/[": unterminated class — fix the pattern parameter', "glob 模式格式错误");
+    expectZh("unknown job: job_x. No background jobs are running in this session.", "未知任务");
+    expectZh('kind=once needs at ("HH:MM", ISO, or "in …")', "kind=once 需要 at");
+    expectZh("artifact publish failed: disk full", "产物 publish 失败");
+    expectZh("code_mode timed out after 5000ms", "code_mode 在 5000ms 后超时");
   });
 
   it("maps common tool error prefixes (not raw passthrough)", () => {
@@ -217,7 +260,7 @@ describe("formatToolResultForDisplay", () => {
       "permission denied for tool edit_file",
       "tool bash is not allowed in plan mode",
       "path not found: /tmp/x",
-      "EISDIR: /tmp is a directory. Use `ls` for one directory or `glob` to find files.",
+      "EISDIR: /tmp is a directory. Use `glob` to find files.",
       "web_fetch refused: private IP",
       "No MCP servers are available.",
       "parse error: bad patch",

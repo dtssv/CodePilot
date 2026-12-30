@@ -2,7 +2,7 @@
 // CRLF preservation.
 
 import { describe, it, expect } from "vitest";
-import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, statSync, utimesSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FileObservationStore, hashFileContent } from "@codepilot/workspace/fsObservation.js";
@@ -195,15 +195,28 @@ describe("write_file overwrite guard", () => {
     expect(res.isError).toBeUndefined();
   });
 
-  it("refuses overwriting an existing unread file", async () => {
+  it("allows overwriting an existing unread file", async () => {
     const dir = tmp();
     const p = join(dir, "a.ts");
     writeFileSync(p, "old\n");
     const store = new FileObservationStore();
     const res = await writeFileTool.execute({ path: "a.ts", content: "new\n" }, ctxWith(dir, store));
+    expect(res.isError).toBeUndefined();
+    expect(readFileSync(p, "utf-8")).toBe("new\n");
+  });
+
+  it("refuses overwriting an observed file that changed on disk since it was read", async () => {
+    const dir = tmp();
+    const p = join(dir, "a.ts");
+    writeFileSync(p, "old\n");
+    const store = new FileObservationStore();
+    const ctx = ctxWith(dir, store);
+    await readFileTool.execute({ path: "a.ts" }, ctx);
+    writeFileSync(p, "external change\n");
+    const res = await writeFileTool.execute({ path: "a.ts", content: "new\n" }, ctx);
     expect(res.isError).toBe(true);
-    expect(res.content).toMatch(/have not read|read_file/i);
-    expect(readFileSync(p, "utf-8")).toBe("old\n");
+    expect(res.content).toMatch(/changed on disk since you last read it/);
+    expect(readFileSync(p, "utf-8")).toBe("external change\n");
   });
 
   it("allows overwrite after read_file observed the path", async () => {
@@ -214,6 +227,43 @@ describe("write_file overwrite guard", () => {
     const ctx = ctxWith(dir, store);
     await readFileTool.execute({ path: "a.ts" }, ctx);
     const res = await writeFileTool.execute({ path: "a.ts", content: "new\n" }, ctx);
+    expect(res.isError).toBeUndefined();
+    expect(readFileSync(p, "utf-8")).toBe("new\n");
+  });
+
+  it("treats an identical overwrite as a no-op without requiring a read or rewriting disk", async () => {
+    const dir = tmp();
+    const p = join(dir, "same.ts");
+    writeFileSync(p, "same\n");
+    const old = new Date("2020-01-01T00:00:00Z");
+    utimesSync(p, old, old);
+    const before = statSync(p).mtimeMs;
+    const res = await writeFileTool.execute({ path: "same.ts", content: "same\n" }, ctxWith(dir, new FileObservationStore()));
+    expect(res.isError).toBeUndefined();
+    expect(res.content).toMatch(/no changes to apply/);
+    expect(res.structuredContent).toMatchObject({ path: p, mode: "unchanged" });
+    expect(statSync(p).mtimeMs).toBe(before);
+    expect(readFileSync(p, "utf-8")).toBe("same\n");
+  });
+
+  it("treats a BOM-preserving identical overwrite as a no-op", async () => {
+    const dir = tmp();
+    const p = join(dir, "bom.txt");
+    writeFileSync(p, "\uFEFFsame\n", "utf-8");
+    const res = await writeFileTool.execute({ path: "bom.txt", content: "same\n" }, ctxWith(dir, new FileObservationStore()));
+    expect(res.isError).toBeUndefined();
+    expect(res.structuredContent).toMatchObject({ mode: "unchanged" });
+    expect(readFileSync(p, "utf-8")).toBe("\uFEFFsame\n");
+  });
+
+  it("matches file observations across Windows path casing", async () => {
+    if (process.platform !== "win32") return;
+    const dir = tmp();
+    const p = join(dir, "CaseFile.ts");
+    writeFileSync(p, "old\n");
+    const ctx = ctxWith(dir, new FileObservationStore());
+    await readFileTool.execute({ path: "CaseFile.ts" }, ctx);
+    const res = await writeFileTool.execute({ path: "casefile.TS", content: "new\n" }, ctx);
     expect(res.isError).toBeUndefined();
     expect(readFileSync(p, "utf-8")).toBe("new\n");
   });

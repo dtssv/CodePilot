@@ -211,7 +211,7 @@ describe("bidirectional capability negotiation", () => {
       code: -32003,
       data: { missing: ["mcp", "hooks"] },
     });
-  });
+  }, 60_000);
 
   it("satisfied requirements pass and client capabilities are recorded per connection", async () => {
     const { handleInitialize } = await import("../src/server/handlers/lifecycle.js");

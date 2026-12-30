@@ -254,7 +254,7 @@ describe("preflight matrix diagnostics", () => {
     {
       label: "read-before-write decides before tool policy and mode defaults",
       input: req({
-        tool: writeTool,
+        tool: { name: "plugin_write", permission: "write" as const, source: "plugin" as const },
         input: { path: "a.txt", content: "x" },
         mode: "auto-edit",
         unreadWriteTarget: () => "evicted" as const,

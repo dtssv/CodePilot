@@ -12,6 +12,7 @@ import type { CodepilotConfig } from "@codepilot/contracts/config.js";
 import type { CompactionDiagnosticTrigger, Event } from "@codepilot/contracts/events.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
 import type { PermissionRequest, PermissionResolution, QuestionAnswers, QuestionRequest } from "@codepilot/contracts/permissions.js";
+import type { MediaBounds, MediaCounts } from "@codepilot/contracts/provider.js";
 import type { ResolvedSandbox } from "@codepilot/contracts/sandbox.js";
 import type { Span } from "@codepilot/contracts/telemetry.js";
 import type { HookEngine } from "@codepilot/hooks/hooks.js";
@@ -183,6 +184,31 @@ export interface AgentDeps {
    * only when the provider supports it AND the run is a single structured
    * completion — some models reject it combined with tool-calling. */
   responseFormat?: StreamChatOptions["responseFormat"] | undefined;
+  /** Provider-native server-side compaction for this run. When set, send-view
+   * preparation leaves prefix rewriting to the provider and overflows are
+   * handled via the native context management path. */
+  nativeCompaction?: boolean | undefined;
+  /** Opt-in context-management control forwarded on every provider stream. */
+  contextManagement?: StreamChatOptions["contextManagement"] | undefined;
+  /** Called when the provider rejects `context_management` as unsupported so
+   * the host can disable that native mechanism for the route; the loop then
+   * retries the step once without it. */
+  onNativeCompactionTriggerRejected?: ((message: string) => void) | undefined;
+  /** Adopted opaque replacement window for the covered message prefix. */
+  nativePrefix?: StreamChatOptions["nativePrefix"] | undefined;
+  /** Called when the provider streams a compaction item; coverage is the
+   * number of base messages sent in that request. */
+  onNativeCompaction?:
+    | ((item: Record<string, unknown>, coverage: number, retainedUserMessages?: import("@codepilot/contracts/chatProvider.js").ProviderMessage[]) => void)
+    | undefined;
+  /** Learned media caps and per-request media bounding for this session/route. */
+  mediaLimits?:
+    | {
+        bounds(): MediaBounds | undefined;
+        recordCountFailure(message: string, sent: MediaCounts): boolean;
+        recordPayloadFailure(sentBytes: number): boolean;
+      }
+    | undefined;
   /** Permission request handler. May return a plain decision or a
    * decline-with-feedback object (see PermissionResolution). */
   onPermissionRequest?: ((req: PermissionRequest) => Promise<PermissionResolution>) | undefined;
@@ -315,7 +341,7 @@ export interface AgentDeps {
    */
   fileObservations?: import("@codepilot/workspace/fsObservation.js").FileObservationStore | undefined;
   /** Paths whose prior reads were dropped by compaction (cleared on re-read). */
-  compactedDroppedPaths?: ReadonlySet<string> | undefined;
+  compactedDroppedPaths?: { has(path: string): boolean } | undefined;
   forgetCompactedDroppedPath?: ((path: string) => void) | undefined;
   /** Startup instruction-file chain already visible in the system prompt.
    * Owned by the composition root so the loop does not import memory discovery. */

@@ -95,6 +95,7 @@ interface SlashUi {
   openModePicker?: () => void;
   setNotice?: (text: string) => void;
   openPanel?: (name: string, args?: string) => void;
+  openSettings?: (section?: string) => void;
   /** Names of known LOCAL commands (kind === "local") advertised by the
    * `commands/list` RPC. A local command this surface can't yet carry out is
    * reported as unsupported instead of leaking to the model as a prompt — a
@@ -131,6 +132,20 @@ async function handleBrowserCommand(ctx: SlashContext): Promise<SlashOutcome | n
   if (!args) {
     ui.setNotice?.(BROWSER_TASK_USAGE);
     return { handled: true, notice: BROWSER_TASK_USAGE };
+  }
+  // Browser control is opt-in (config.browser.enabled defaults off). Without
+  // this pre-check a natural-language /browser task would be sent to a model
+  // that has no browser tools and can only answer that they are missing.
+  try {
+    const config = await cp.client.getConfig(cp.state.cwd || undefined);
+    if (!config.browser?.enabled) {
+      const notice = "Browser control is off. Enable it in Settings → Browser, then start a new session.";
+      ui.setNotice?.(notice);
+      ui.openSettings?.("browser");
+      return { handled: true, notice };
+    }
+  } catch {
+    /* config read failed — let the server side report its own state */
   }
   if (isBrowserDirectLine(args)) {
     if (!sessionId) {

@@ -17,7 +17,7 @@ describe.skipIf(!hasFilesystemJail)("bash sandbox escalation integration", () =>
     dir = await mkdtemp(join(tmpdir(), "cp-bashesc-"));
   });
   afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   function ctx(extra: Partial<ToolContext> = {}): ToolContext {
@@ -191,7 +191,8 @@ describe.skipIf(!hasFilesystemJail)("bash sandbox escalation integration", () =>
       }),
     );
     if (calls.length > 0) {
-      expect(calls[0]).toMatchObject({ denialKind: "write", target: "/etc/cp-denial-probe" });
+      expect(calls[0]).toMatchObject({ denialKind: "write" });
+      expect(calls[0]?.target).toMatch(/cp-denial-probe$/);
     } else {
       expect(res.content).toMatch(/Operation not permitted|Write blocked/);
     }

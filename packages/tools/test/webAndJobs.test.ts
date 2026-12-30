@@ -154,7 +154,7 @@ describe("web_fetch domain policy + max_chars", () => {
   });
   afterEach(async () => {
     vi.unstubAllGlobals();
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   it("refuses a blocked domain (suffix match) before fetching", async () => {
@@ -335,7 +335,7 @@ describe("bash background jobs", () => {
     dir = await mkdtemp(join(tmpdir(), "cpjobs-"));
   });
   afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   it("runs a job to completion and reads its output", async () => {
@@ -463,7 +463,7 @@ describe("bash exit-code vs isError", () => {
     dir = await mkdtemp(join(tmpdir(), "cpexit-"));
   });
   afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   // A non-zero exit is DATA, not a failure. grep/find/diff/test exit non-zero on
@@ -508,5 +508,9 @@ describe("elideBinaryLines", () => {
     const out = elideBinaryLines(`start\n${colored}\nend`);
     expect(out).toBe(`start\n${colored}\nend`);
     expect(out).not.toMatch(/binary data omitted/);
+  });
+
+  it("drops host launcher wsl.exe localhost-proxy warnings from command output", () => {
+    expect(elideBinaryLines("wsl: 检测到 localhost 代理配置，但未镜像到 WSL。\nhello\n")).toBe("hello\n");
   });
 });

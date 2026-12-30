@@ -24,7 +24,7 @@ export type FailedAttemptDecision =
       kind: "seal";
       retryable: boolean;
       delayMs: number;
-      shrinkStep?: "payload" | "overflow" | undefined;
+      shrinkStep?: "payload" | "overflow" | "media" | undefined;
     }
   | { kind: "size"; recovery: ReturnType<typeof decideAttemptSizeRecovery> };
 
@@ -42,6 +42,7 @@ export interface FailedAttemptInput {
   shrinkCount: number;
   payloadAttempt: number;
   overflowAttempt: number;
+  mediaAttempt?: number | undefined;
   reasoningStripped: boolean;
   emergencyCompactionEnabled: boolean;
   compactNowAvailable: boolean;
@@ -84,7 +85,7 @@ export function decideFailedAttempt(input: FailedAttemptInput): FailedAttemptDec
 
   if (input.startedToolCount > 0) {
     let retryable = input.failureKind !== "fatal" && input.attempt < input.turnRetries && input.consecutiveSeals + 1 <= input.turnRetries;
-    let shrinkStep: "payload" | "overflow" | undefined;
+    let shrinkStep: "payload" | "overflow" | "media" | undefined;
     if (retryable && (input.failureKind === "payload_too_large" || input.failureKind === "context_overflow")) {
       const kind = input.failureKind === "payload_too_large" ? ("payload" as const) : ("overflow" as const);
       const steps = shrinkStepsFor(kind);
@@ -119,11 +120,17 @@ export function decideFailedAttempt(input: FailedAttemptInput): FailedAttemptDec
     return { kind: "strip-reasoning" };
   }
 
-  if (!input.skipSizeRecovery && (input.failureKind === "payload_too_large" || input.failureKind === "context_overflow")) {
+  if (
+    !input.skipSizeRecovery &&
+    (input.failureKind === "payload_too_large" ||
+      input.failureKind === "media_limit" ||
+      input.failureKind === "context_overflow")
+  ) {
     const recovery = decideAttemptSizeRecovery({
       failureKind: input.failureKind,
       payloadAttempt: input.payloadAttempt,
       overflowAttempt: input.overflowAttempt,
+      mediaAttempt: input.mediaAttempt ?? 0,
       emergencyCompactionEnabled: input.emergencyCompactionEnabled,
       compactNowAvailable: input.compactNowAvailable,
       overflowCompacted: input.overflowCompacted,
@@ -160,12 +167,12 @@ export function decideFailedAttempt(input: FailedAttemptInput): FailedAttemptDec
   return kernel;
 }
 
-type SealShrinkStep = { kind: "payload" | "overflow"; step: number };
+type SealShrinkStep = { kind: "payload" | "overflow" | "media"; step: number };
 
 interface SealRecord {
   retryable: boolean;
   delayMs: number;
-  shrinkStep?: "payload" | "overflow" | undefined;
+  shrinkStep?: "payload" | "overflow" | "media" | undefined;
 }
 
 /** Run-scoped backoff, seal streak, and size-shrink counters. Decisions
@@ -222,9 +229,9 @@ export class SealState {
     if (decision.kind !== "seal") {
       return { retryable: false, delayMs: 0 };
     }
-    let shrinkStep: "payload" | "overflow" | undefined;
+    let shrinkStep: "payload" | "overflow" | "media" | undefined;
     if (decision.shrinkStep) {
-      const steps = shrinkStepsFor(decision.shrinkStep);
+      const steps = shrinkStepsFor(decision.shrinkStep === "media" ? "payload" : decision.shrinkStep);
       this.shrinkStep = {
         kind: decision.shrinkStep,
         step: steps[this.shrinkCount]!,

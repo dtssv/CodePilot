@@ -94,6 +94,82 @@ describe("decideAttemptSizeRecovery", () => {
 });
 
 describe("executeSizeRecovery overflow exhaustion", () => {
+  it("retries media_limit by trimming media with a bounded media ladder", async () => {
+    const messages = [{ role: "user" as const, content: [{ type: "text" as const, text: "wire" }] }];
+    const state = {
+      reasoningStripped: false,
+      payloadAttempt: 0,
+      overflowAttempt: 0,
+      mediaAttempt: 0,
+      overflowCompacted: false,
+    };
+    const attempts: Array<Record<string, unknown>> = [];
+    let recorded = false;
+    const regenerated = await executeSizeRecovery({
+      failureKind: "media_limit",
+      sawError: "too many images: at most 2 images per request",
+      state,
+      prepareRegeneration: (async () => messages) as never,
+      sendHardBudget: 12_000,
+      emitAux: async () => undefined,
+      emitAttempt: async (_outcome, extra) => {
+        attempts.push(extra as Record<string, unknown>);
+      },
+      attempt: 0,
+      turnRetries: 6,
+      emergencyCompactionEnabled: true,
+      compactNow: undefined,
+      mediaLimits: {
+        bounds: () => undefined,
+        recordCountFailure: (_message, _sent) => {
+          recorded = true;
+          return true;
+        },
+        recordPayloadFailure: () => false,
+      },
+      sentMedia: { counts: { image: 5, pdf: 0, video: 0, audio: 0 }, bytes: 500 },
+      transcript: {
+        replaceHistory: () => undefined,
+      } as never,
+    });
+    expect(recorded).toBe(true);
+    expect(regenerated).toEqual(messages);
+    expect(state.mediaAttempt).toBe(1);
+    expect(attempts.some((extra) => extra.shrinkStep === "media")).toBe(true);
+  });
+
+  it("stops media recovery after the media ladder is spent", async () => {
+    const messages = [{ role: "user" as const, content: [{ type: "text" as const, text: "wire" }] }];
+    const state = {
+      reasoningStripped: false,
+      payloadAttempt: 0,
+      overflowAttempt: 0,
+      mediaAttempt: 2,
+      overflowCompacted: false,
+    };
+    const regenerated = await executeSizeRecovery({
+      failureKind: "media_limit",
+      sawError: "too many images: at most 2 images per request",
+      state,
+      prepareRegeneration: (async () => messages) as never,
+      sendHardBudget: 12_000,
+      emitAux: async () => undefined,
+      emitAttempt: async () => undefined,
+      attempt: 0,
+      turnRetries: 6,
+      emergencyCompactionEnabled: true,
+      compactNow: undefined,
+      mediaLimits: {
+        bounds: () => undefined,
+        recordCountFailure: () => true,
+        recordPayloadFailure: () => false,
+      },
+      sentMedia: { counts: { image: 5, pdf: 0, video: 0, audio: 0 }, bytes: 500 },
+      transcript: { replaceHistory: () => undefined } as never,
+    });
+    expect(regenerated).toBeUndefined();
+  });
+
   it("does not retry after the overflow shrink ladder is spent", async () => {
     const messages = [
       {
@@ -105,6 +181,7 @@ describe("executeSizeRecovery overflow exhaustion", () => {
       reasoningStripped: false,
       payloadAttempt: 0,
       overflowAttempt: 3,
+      mediaAttempt: 0,
       overflowCompacted: true,
     };
 
@@ -120,6 +197,8 @@ describe("executeSizeRecovery overflow exhaustion", () => {
       turnRetries: 6,
       emergencyCompactionEnabled: true,
       compactNow: undefined,
+      mediaLimits: undefined,
+      sentMedia: undefined,
       transcript: {
         replaceHistory: () => undefined,
       } as never,

@@ -22,13 +22,15 @@ export function formatShellEnvironment(opts: {
       "bash runs in Linux /bin/sh inside WSL2: POSIX syntax only. cwd is already translated; " +
         "absolute paths inside bash use /mnt/<drive>/... (D:\\x\\y → /mnt/d/x/y). File tools keep Windows paths.",
     ];
-    if (opts.wsl?.interop) {
-      lines.push("Windows executables run as <name>.exe and take Windows-form paths.");
-    }
     if (opts.wsl && opts.wsl.missingTools.length > 0) {
-      lines.push(`Missing in WSL: ${opts.wsl.missingTools.join(", ")}${opts.wsl.interop ? " — use the Windows <name>.exe." : "."}`);
+      lines.push(`Missing in WSL: ${opts.wsl.missingTools.join(", ")} — Windows toolchains require host access.`);
     }
-    lines.push("escalate_sandbox runs that one command in native cmd.exe: use cmd syntax and Windows paths.");
+    lines.push(
+      "Windows .exe interop runs outside the jail, so it is not usable inside sandboxed bash. Run host-only " +
+        "commands normally (no preemptive flag): the sandbox failure path adjudicates a one-command host retry " +
+        "in WSL bash with the jail removed (keep POSIX syntax and `/mnt/<drive>/...` paths). " +
+        "`escalate_sandbox` is only for an explicit one-command request after a denial.",
+    );
     return lines.join("\n");
   }
   if (opts.platform !== "win32") return "";

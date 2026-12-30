@@ -61,6 +61,27 @@ export interface CodepilotConfig {
    * not only after the prompt ends. Set `autoCompact: false` to disable
    * (manual `/compact` still works). */
   compactionThreshold?: number | undefined;
+  /** Background pre-compaction trigger as a fraction of the context window
+   * (0–1). Unset derives it from the hard trigger by a token/window lead.
+   * Clamped below the hard trigger and never below half of it. */
+  backgroundCompactionThreshold?: number | undefined;
+  /** Opt in to provider-native server-side compaction where the active wire
+   * supports it (OpenAI Responses). The provider replaces the covered prefix
+   * with an opaque compaction item adopted as the stable native prefix;
+   * automatic local threshold compaction stands down. Manual `/compact` still
+   * runs and clears the opaque window. Default false. */
+  nativeCompaction?: boolean | undefined;
+  /** Optional per-mechanism overrides for provider-native compaction. The
+   * Responses wire exposes both a per-request trigger (`context_management`)
+   * and an explicit endpoint (`/responses/compact`); gateways sometimes
+   * implement only one. Unset leaves both enabled when supported; `false`
+   * disables that mechanism for this session. */
+  nativeCompactionMechanisms?:
+    | {
+        trigger?: boolean | undefined;
+        endpoint?: boolean | undefined;
+      }
+    | undefined;
   /** Master toggle for auto-compaction. When false, the session never
    * auto-compacts regardless of token pressure; the user must invoke
    * `/compact` explicitly. Default true. */

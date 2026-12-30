@@ -3,7 +3,7 @@
 
 import type { RemoteModelInfo } from "./providerTemplates.js";
 import type { ModelCapabilities, ModelModality, ProviderPreset, ProvidersConfig } from "./schemaModels.js";
-import { readUserConfigFile, upsertUserProvider } from "./providerUserConfig.js";
+import { normalizeProviderPreset, readUserConfigFile, writeUserConfigFile } from "./providerUserConfig.js";
 
 export type LocalRuntimeId = "ollama" | "lmstudio" | "llamacpp";
 
@@ -117,28 +117,31 @@ async function probeOllama(origin: string): Promise<RemoteModelInfo[] | null> {
     const tags = await fetchJson(`${origin}/api/tags`);
     const rec = asRecord(tags.body);
     if (!tags.ok || !rec || !Array.isArray(rec.models)) return null;
-    const models: RemoteModelInfo[] = [];
-    for (const raw of rec.models) {
-      const row = asRecord(raw);
-      const id = typeof row?.name === "string" ? row.name : typeof row?.model === "string" ? row.model : "";
-      if (!id) continue;
-      const info: RemoteModelInfo = { id };
-      try {
-        const shown = await fetchJson(`${origin}/api/show`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ name: id }),
-        });
-        const shownRec = asRecord(shown.body);
-        const window = contextFromModelInfo(shownRec?.model_info) ?? positiveInt(shownRec?.context_length);
-        if (window !== undefined) info.contextWindowMax = window;
-        const modalities = modalitiesFrom(shownRec?.capabilities, row?.capabilities, shownRec?.details);
-        if (modalities) info.modalities = modalities;
-      } catch {
-        /* tags succeeded; a missing show payload leaves the window unknown */
-      }
-      models.push(info);
-    }
+    const models = (
+      await Promise.all(
+        rec.models.map(async (raw): Promise<RemoteModelInfo | null> => {
+          const row = asRecord(raw);
+          const id = typeof row?.name === "string" ? row.name : typeof row?.model === "string" ? row.model : "";
+          if (!id) return null;
+          const info: RemoteModelInfo = { id };
+          try {
+            const shown = await fetchJson(`${origin}/api/show`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ name: id }),
+            });
+            const shownRec = asRecord(shown.body);
+            const window = contextFromModelInfo(shownRec?.model_info) ?? positiveInt(shownRec?.context_length);
+            if (window !== undefined) info.contextWindowMax = window;
+            const modalities = modalitiesFrom(shownRec?.capabilities, row?.capabilities, shownRec?.details);
+            if (modalities) info.modalities = modalities;
+          } catch {
+            /* tags succeeded; a missing show payload leaves the window unknown */
+          }
+          return info;
+        }),
+      )
+    ).filter((m): m is RemoteModelInfo => m !== null);
     return models.sort((a, b) => a.id.localeCompare(b.id));
   } catch {
     return null;
@@ -247,6 +250,8 @@ export async function persistDiscoveredLocalRuntimes(endpoints: LocalRuntimeEndp
   if (found.length === 0) return found;
   const { raw } = await readUserConfigFile();
   const existing = ((raw.providers as ProvidersConfig | undefined) ?? {}) as ProvidersConfig;
+  const providers: ProvidersConfig = { ...existing };
+  let changed = false;
   for (const probe of found) {
     const prev = existing[probe.id];
     const models = probe.models.map((m) => m.id);
@@ -264,7 +269,14 @@ export async function persistDiscoveredLocalRuntimes(endpoints: LocalRuntimeEndp
       ...(prev?.apiKey ? { apiKey: prev.apiKey } : {}),
       ...(prev?.smallModel && models.includes(prev.smallModel) ? { smallModel: prev.smallModel } : {}),
     };
-    await upsertUserProvider(probe.id, preset);
+    const normalized = normalizeProviderPreset(preset);
+    if (prev && JSON.stringify(normalizeProviderPreset(prev)) === JSON.stringify(normalized)) continue;
+    providers[probe.id] = normalized;
+    changed = true;
+  }
+  if (changed) {
+    raw.providers = providers;
+    await writeUserConfigFile(raw);
   }
   return found;
 }

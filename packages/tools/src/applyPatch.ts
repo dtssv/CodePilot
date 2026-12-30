@@ -38,13 +38,7 @@ import { hashFileContent } from "@codepilot/workspace/fsObservation.js";
 import { assertWriteBaseline, captureWriteBaseline, type WriteBaseline } from "./writeBaseline.js";
 
 const schema = z.object({
-  patch: z
-    .string()
-    .describe(
-      "A unified patch in CodePilot apply_patch format. Begins with " +
-        "`*** Begin Patch` and ends with `*** End Patch`. See the tool " +
-        "description for the full grammar.",
-    ),
+  patch: z.string().describe("Patch in CodePilot apply_patch format (`*** Begin Patch` … `*** End Patch`); see description."),
 });
 import { parsePatch, type FileOp } from "./applyPatchParse.js";
 import { applyHunk, hunkLineStats, formatLineStats, countLines } from "./applyPatchHunks.js";
@@ -388,14 +382,11 @@ export const applyPatchTool: ToolDef<typeof schema> = {
   name: "apply_patch",
   exposure: "direct",
   description:
-    "Multi-file patch: hunks are computed against current file contents first " +
-    "(no writes if any hunk fails); commit writes files sequentially and rolls " +
-    "every touched path back if a mid-commit write fails. Prefer when several files or hunks change together. " +
-    "Envelope: `*** Begin Patch` … `*** End Patch` with `*** Add File: path` (create only — existing path refused), " +
-    "`*** Delete File: path`, or `*** Update File: path` (+ optional `*** Move to: newpath`) + `@@` hunks " +
-    "(` `/`-`/`+` lines; `@@ anchor` narrows location; `*** End of File` seeks from EOF). " +
-    "On hunk failure: adjust context from the error — do not resubmit the same patch. " +
-    "Do not mix with edit_file/write_file on the same path in the same fix set — re-patch instead.",
+    "Multi-file patch: validates every hunk against current files first (no writes if any hunk fails); " +
+    "commits sequentially and rolls every touched path back if a mid-commit write fails. Prefer when several files/hunks change together. " +
+    "Format: `*** Begin Patch` … `*** End Patch` with `*** Add File: path` (must not exist), `*** Delete File: path`, " +
+    "`*** Update File: path` (+ `*** Move to: newpath`) and `@@` hunks (`-`/`+` lines; `@@ anchor`; `*** End of File`). " +
+    "On hunk failure adjust context from the error — don't resubmit the same patch. Don't mix with edit_file/write_file on the same path.",
   inputSchema: schema,
   outputSchema: z.object({
     operations: z.number(),
@@ -421,6 +412,21 @@ export const applyPatchTool: ToolDef<typeof schema> = {
       return { content: "patch contained no file operations", isError: true };
     }
 
+    const droppedPaths = new Set<string>();
+    if (ctx.isCompactedDroppedPath) {
+      for (const op of ops) {
+        const abs = resolve(ctx.cwd, op.path);
+        if (ctx.isCompactedDroppedPath(abs)) droppedPaths.add(abs);
+      }
+    }
+    const withDroppedHint = <T extends { content: string; isError?: boolean | undefined }>(result: T): T => {
+      if (droppedPaths.size === 0) return result;
+      const hint =
+        `\nThis file's earlier content was dropped during context compaction — ` +
+        `call read_file on ${[...droppedPaths].join(", ")} before retrying.`;
+      return { ...result, content: `${result.content}${hint}` };
+    };
+
     const guarded = await guardPatchPaths(ops, ctx);
     if (guarded) return guarded;
 
@@ -434,12 +440,12 @@ export const applyPatchTool: ToolDef<typeof schema> = {
 
     return withWriteLocks(lockPaths, async () => {
       const baseline = await readPatchBaselines(ops, ctx);
-      if (!baseline.ok) return baseline.result;
+      if (!baseline.ok) return withDroppedHint(baseline.result);
       const { originals, originalHadBom, baselines } = baseline.baselines;
       const planned = await computePatchPlan(ops, ctx, originals, originalHadBom);
-      if (!planned.ok) return planned.result;
+      if (!planned.ok) return withDroppedHint(planned.result);
       const stale = await verifyPatchFreshness(ctx, baselines, planned.plan.adds, planned.plan.writes);
-      if (stale) return stale;
+      if (stale) return withDroppedHint(stale);
       return commitPatchChanges(ops, ctx, planned.plan);
     });
   },

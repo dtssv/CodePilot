@@ -831,5 +831,6 @@ export function createDesktopBackend(options: DesktopBackendOptions): BrowserBac
     ...createDesktopTabMethods(runtime),
     ...createDesktopInteractionMethods(runtime),
     ...createDesktopTraceMethods(runtime),
+    isDetached: () => runtime.detached,
   };
 }

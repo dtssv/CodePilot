@@ -12,12 +12,15 @@ export const SESSION_PAGE_SIZE = 10;
 export function SessionList({
   sessions,
   activeId,
+  activeRunning = false,
   onResume,
   emptyText,
   icon,
 }: {
   sessions: SessionSummary[];
   activeId?: string;
+  /** Local live status for the open session before the next list poll lands. */
+  activeRunning?: boolean;
   onResume(id: string): void;
   emptyText: string;
   icon?: React.ReactNode;
@@ -68,6 +71,13 @@ export function SessionList({
               >
                 {icon ? <span className="shrink-0 text-[var(--color-ink-faint)]">{icon}</span> : null}
                 <span className="min-w-0 flex-1 truncate text-[13px]">{s.title || s.id}</span>
+                {(s.running === true || (s.id === activeId && activeRunning)) && (
+                  <span
+                    className="h-3 w-3 shrink-0 animate-spin rounded-full border-[1.5px] border-[var(--color-accent)] border-t-transparent"
+                    title={t("Running")}
+                    aria-label={t("Running")}
+                  />
+                )}
                 <span className="shrink-0 text-[11px] text-[var(--color-ink-faint)]">{shortTime(s.updatedAt)}</span>
               </button>
             ))}
@@ -84,6 +94,7 @@ export function SessionRow({
   s,
   active,
   waiting,
+  running = false,
   sessionIcon,
   menuOpen,
   onToggleMenu,
@@ -98,6 +109,8 @@ export function SessionRow({
   active: boolean;
   /** Blocked on an unanswered permission/question — the attention badge. */
   waiting?: ("permission" | "question")[];
+  /** A turn is currently executing for this session. */
+  running?: boolean;
   sessionIcon?: React.ReactNode;
   menuOpen: boolean;
   onToggleMenu(): void;
@@ -133,6 +146,13 @@ export function SessionRow({
           <span className="shrink-0 text-[var(--color-ink-faint)]">{sessionIcon}</span>
         ) : null}
         <span className="min-w-0 flex-1 truncate text-[12px]">{s.title || s.id}</span>
+        {running && (
+          <span
+            className="h-3 w-3 shrink-0 animate-spin rounded-full border-[1.5px] border-[var(--color-accent)] border-t-transparent"
+            title={t("Running")}
+            aria-label={t("Running")}
+          />
+        )}
         {waiting && waiting.length > 0 && (
           <span
             className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-signal)]"

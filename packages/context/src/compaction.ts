@@ -23,6 +23,7 @@ export {
 } from "./fold.js";
 export type {
   CacheFriendlySummaryPrefix,
+  CompactionAuxiliaryUsage,
   CompactionDecision,
   CompactionGeometry,
   CompactionHardTrigger,
@@ -40,6 +41,7 @@ export {
   FORCED_SHRINK_RATIO,
   HARD_TRIM_RATIO,
   lastObservedOutputTokens,
+  MAX_KEEP_RECENT_TOKENS,
   midRunCompactPressure,
   PRECOMPUTE_LEAD_TOKENS,
   PRECOMPUTE_LEAD_WINDOW_SHARE,
@@ -54,7 +56,11 @@ export {
 } from "./geometry.js";
 export {
   applyToolResultPruneOverlays,
+  collectCompactionFolds,
   collectPruneOverlays,
+  collectReasoningStripIds,
+  foldRetainedTail,
+  type CompactionFold,
 } from "./prune.js";
 export {
   COMPACTION_RUNGS,

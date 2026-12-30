@@ -18,7 +18,73 @@ export interface ProviderFallbackConfig {
  * by shrinking, transient ones by retrying, fatal ones end the turn. Defined in
  * the types leaf because events and blocks reference it; the classifier
  * implementation lives in providers. */
-export type ProviderFailureKind = "payload_too_large" | "context_overflow" | "invalid_reasoning" | "content_policy" | "transient" | "fatal";
+export type ProviderFailureKind =
+  | "payload_too_large"
+  | "media_limit"
+  | "context_overflow"
+  | "invalid_reasoning"
+  | "content_policy"
+  | "transient"
+  | "fatal";
+
+export type MediaLimitKind = "image" | "pdf" | "video" | "audio";
+
+export interface MediaCountLimitInfo {
+  kinds: MediaLimitKind[];
+  max?: number | undefined;
+}
+
+export interface MediaWindow {
+  trigger: number;
+  target: number;
+}
+
+export interface MediaCounts {
+  image: number;
+  pdf: number;
+  video: number;
+  audio: number;
+}
+
+/** Learned/override media bounds carried into request construction. Counts
+ * bound each modality; totalBytes bounds all inline media together. */
+export interface MediaBounds {
+  counts?: Partial<Record<MediaLimitKind, MediaWindow>> | undefined;
+  totalBytes?: MediaWindow | undefined;
+}
+
+const MEDIA_KIND_PATTERNS: ReadonlyArray<readonly [MediaLimitKind, RegExp]> = [
+  ["pdf", /\bpdfs?\b|\bdocuments?\b|\btoo_many_pdfs\b/i],
+  ["video", /\bvideos?\b|\btoo_many_videos\b/i],
+  ["audio", /\baudios?\b|\btoo_many_audios\b/i],
+  ["image", /\bimages?\b|\btoo_many_images\b|\bimage blocks?\b/i],
+];
+
+const MEDIA_COUNT_PATTERNS: readonly RegExp[] = [
+  /\bmax(?:imum)?(?:\s+allowed)?(?:\s+(?:number\s+of\s+)?(?:images?|pdfs?|documents?|videos?|audios?))?(?:\s+for\s+model\s+\S+)?(?:\s+(?:of|is))?(?:\s*:\s*|\s*\(\s*|\s+)(\d+)\b/i,
+  /\bat most (\d+) (?:new )?(?:image|pdf|document|video|audio)(?:s|\(s\))?\b/i,
+  /\b(?:\d+|images?|pdfs?|documents?|pages?|videos?|audios?)\s*>\s*(\d+)\b/i,
+  /\blimit\s*(?:of\s+|\(\s*)(\d+)\b/i,
+  /\bmay include (one|\d+) (?:images?|pdfs?|documents?|videos?|audios?)\b/i,
+];
+
+/** Parse a provider error that rejects the request for carrying too many media
+ * attachments of one or more kinds. Returns undefined when the message is not
+ * a media-count limit error. */
+export function parseMediaCountLimit(message: string): MediaCountLimitInfo | undefined {
+  const kinds = MEDIA_KIND_PATTERNS.filter(([, pattern]) => pattern.test(message)).map(([kind]) => kind);
+  const perTurn = /\bper (?:turn|message|request)\b/i.test(message);
+  const hasMedia = kinds.length > 0 || /\b(?:media|attachments?)\b/i.test(message);
+  if (!hasMedia) return undefined;
+  const raw = MEDIA_COUNT_PATTERNS.map((pattern) => pattern.exec(message)?.[1]).find((value) => value !== undefined);
+  if (raw === undefined && !perTurn) return undefined;
+  const max = raw === undefined ? undefined : raw.toLowerCase() === "one" ? 1 : Number.parseInt(raw, 10);
+  if (max !== undefined && (!Number.isFinite(max) || max < 0)) return undefined;
+  return {
+    kinds: kinds.length > 0 ? kinds : ["image", "pdf", "video", "audio"],
+    ...(max !== undefined ? { max } : {}),
+  };
+}
 
 /** Framed HTTP status as adapters embed it in error messages: a bare
  * three-digit status followed by a colon, at the start or after whitespace.
@@ -203,6 +269,7 @@ export function classifyProviderFailure(message: string): ProviderFailureKind {
 
   if (INVALID_THINKING_SIGNATURE.test(message)) return "invalid_reasoning";
   if (hasContentPolicy) return "content_policy";
+  if (parseMediaCountLimit(message)) return "media_limit";
   if (status === 413) {
     return hasContext ? "context_overflow" : "payload_too_large";
   }
@@ -223,4 +290,22 @@ export function classifyProviderError(error: unknown): ProviderFailureKind {
   const message = error instanceof Error ? error.message : String(error ?? "");
   const coded = codes.length > 0 ? `${message} ${codes.join(" ")}` : message;
   return classifyProviderFailure(coded);
+}
+
+/** Provider rejected the optional `context_management` request field, meaning
+ * the gateway speaks Responses without the trigger-compaction mechanism. */
+export function isUnsupportedContextManagementError(message: string): boolean {
+  if (!/context[_ ]management/i.test(message)) return /\bcompact(?:ion)?\b.*\b(?:unsupported|not supported|unknown parameter|unrecognized)/i.test(message);
+  return /\b(?:unsupported|not supported|unknown|unrecognized|invalid)\b.*(?:parameter|field|argument)|context[_ ]management.*\b(?:unsupported|not supported|unknown|unrecognized|invalid)\b|\b(?:400|422)\b/i.test(
+    message,
+  );
+}
+
+/** Explicit `/responses/compact` endpoint is absent or unsupported on this
+ * gateway. Kept narrow: a generic 400 validation error should still surface
+ * so real request bugs are not silently hidden as a missing endpoint. */
+export function isUnsupportedNativeCompactionEndpointError(message: string): boolean {
+  if (/\b(?:404|405|501)\b/.test(message)) return true;
+  if (/invalid url|unknown (?:url|path|endpoint)|route (?:not found|does not exist)|no such endpoint/i.test(message)) return true;
+  return /\b(?:compact|compaction)\b.*\b(?:endpoint|route|api|operation)?\s*(?:not supported|unsupported|not found|does not exist)\b/i.test(message);
 }

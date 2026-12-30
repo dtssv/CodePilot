@@ -206,6 +206,15 @@ export const CodepilotConfigSchema: z.ZodType<unknown> = z
     thinkingBudget: z.number().int().nonnegative().max(200_000).optional(),
     contextWindow: z.number().int().positive().optional(),
     compactionThreshold: z.number().positive().min(0.1).max(1).optional(),
+    backgroundCompactionThreshold: z.number().positive().min(0.05).max(1).optional(),
+    nativeCompaction: z.boolean().optional(),
+    nativeCompactionMechanisms: z
+      .object({
+        trigger: z.boolean().optional(),
+        endpoint: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
     // Named model-instructions templates. A model capability's
     // `instructionsRef` keys into this map; the resolved text lands in the
     // static system-prompt tier as a model-sourced refinement section.

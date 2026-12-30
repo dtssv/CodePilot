@@ -12,6 +12,14 @@ import type { StreamChatOptions } from "@codepilot/contracts/chatProvider.js";
 import { projectStateRoot } from "@codepilot/platform/projectState.js";
 
 const EMBEDDED_ID = /(?:msg_|tc_|call_|perm_|sub_|inv_|hook_|inbox_|node_)[0-9A-Za-z_-]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
+const ENV_BLOCK = /<environment>[\s\S]*?<\/environment>/g;
+const SHELL_ENV_BLOCK = /\n*<shell_environment>[\s\S]*?<\/shell_environment>\n*/g;
+const SANDBOX_OFF_NOTE = /Sandbox: mode=off \(no OS confinement\)\.[^\n]*/g;
+const TODAY_LINE = /(^|\n)today: \d{4}-\d{2}-\d{2}/g;
+const BACKSLASH = /\\/g;
+const ISO_TIMESTAMP = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:?\d{2})/g;
+const ID_KEY = /(^id$|Id$|_id$|sessionId|toolCallId|messageId|invocationId)/;
+const DURATION_KEY = /Ms$/;
 
 const VOLATILE_KEYS = new Set([
   "ts",
@@ -41,27 +49,31 @@ export function normalizeValue(value: unknown, ids: Map<string, string>, paths: 
     // backend injects as a separate <shell_environment> block (and the
     // matching omission of the `shell:` line) are host-specific too, so both
     // are folded to the same canonical shape every platform produces.
-    text = text.replace(/<environment>[\s\S]*?<\/environment>/g, (block) =>
-      block
-        .replace(/^arch: .+$/m, "arch: <arch>")
-        .replace(/^os: .+$/m, "os: <os>")
-        .replace(/^shell: .+\n?/m, "")
-        .replace(/^timezone: .+$/m, "timezone: <tz>"),
-    );
-    text = text.replace(/\n*<shell_environment>[\s\S]*?<\/shell_environment>\n*/g, "\n\n");
+    if (text.includes("<environment>")) {
+      text = text.replace(ENV_BLOCK, (block) =>
+        block
+          .replace(/^arch: .+$/m, "arch: <arch>")
+          .replace(/^os: .+$/m, "os: <os>")
+          .replace(/^shell: .+\n?/m, "")
+          .replace(/^timezone: .+$/m, "timezone: <tz>"),
+      );
+    }
+    if (text.includes("<shell_environment>")) text = text.replace(SHELL_ENV_BLOCK, "\n\n");
     // The mode=off sandbox note names the shell swap on hosts whose bash runs
     // through WSL — true, but a host fact no other platform emits. Fold it to
     // the base note so the volatile runtime_context fingerprints the same way
     // on every runner.
-    text = text.replace(/Sandbox: mode=off \(no OS confinement\)\.[^\n]*/g, "Sandbox: mode=off (no OS confinement).");
+    if (text.includes("Sandbox: mode=off")) {
+      text = text.replace(SANDBOX_OFF_NOTE, "Sandbox: mode=off (no OS confinement).");
+    }
     // The runtime block names the calendar date so the model can reason about
     // "today". That date is real request content, but it rolls at midnight and
     // would rewrite every golden overnight.
-    text = text.replace(/(^|\n)today: \d{4}-\d{2}-\d{2}/g, "$1today: <today>");
+    if (text.includes("today: ")) text = text.replace(TODAY_LINE, "$1today: <today>");
     // Tool results and paths keep the host separator. Goldens are written
     // with forward slashes; fold Windows separators so both runners hash
     // the same request.
-    text = text.replace(/\\/g, "/");
+    if (text.includes("\\")) text = text.replace(BACKSLASH, "/");
     // Session/message/tool ids and uuids → stable placeholders, whether the
     // whole value is an id or ids are embedded in a composite string.
     return text.replace(EMBEDDED_ID, (fragment) => {
@@ -75,12 +87,12 @@ export function normalizeValue(value: unknown, ids: Map<string, string>, paths: 
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
       // Exact volatile keys, plus any *Ms duration-shaped field (ttftMs,
       // latencyMs, elapsedMs, …): timings can never be golden-stable.
-      if (VOLATILE_KEYS.has(k) || /Ms$/.test(k)) {
+      if (VOLATILE_KEYS.has(k) || DURATION_KEY.test(k)) {
         out[k] = "<ts>";
         continue;
       }
       // ids inside known id-shaped fields normalize even without prefix matches.
-      if (typeof v === "string" && /(^id$|Id$|_id$|sessionId|toolCallId|messageId|invocationId)/.test(k)) {
+      if (typeof v === "string" && ID_KEY.test(k)) {
         if (!ids.has(v)) ids.set(v, `<id${ids.size}>`);
         out[k] = ids.get(v);
         continue;
@@ -126,7 +138,7 @@ function canonicalFingerprintText(value: unknown, ids: Map<string, string>, cwd:
   // Wall-clock embedded in runtime_context strings (`now: <iso>`) is real
   // request content but volatile noise for drift detection — normalize to a
   // placeholder just like ids/timestamps in structural fields.
-  return stableStringify(normalized).replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:?\d{2})/g, "<iso-ts>");
+  return stableStringify(normalized).replace(ISO_TIMESTAMP, "<iso-ts>");
 }
 
 function digestCanonical(canonical: string): string {

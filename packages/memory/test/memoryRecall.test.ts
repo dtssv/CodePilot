@@ -2,7 +2,7 @@
 // query and inject their truncated bodies. Fail-soft and hard-capped.
 
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recallRelevantMemories, recallRelevantMemoriesDetailed, RECALL_TOTAL_CHARS } from "../src/memoryRecall.js";
@@ -187,7 +187,7 @@ describe("recallRelevantMemories", () => {
     expect(second).toBeNull();
   });
 
-  it("returns null when there are no topic files", async () => {
+  it("returns null when there are no topic files without creating expiry state", async () => {
     root = mkdtempSync(join(tmpdir(), "recall-"));
     const block = await recallRelevantMemories({
       provider: selectorProvider("[]"),
@@ -196,6 +196,7 @@ describe("recallRelevantMemories", () => {
       rootDir: root,
     });
     expect(block).toBeNull();
+    expect(existsSync(autoMemoryDir(cwd, root))).toBe(false);
   });
 
   it("returns null for an empty query", async () => {

@@ -9,6 +9,7 @@ import type { SessionOptions } from "../src/types.js";
 import { listAdvertisedToolNames } from "@codepilot/agentloop/toolSelection.js";
 import { sessionPath } from "@codepilot/session/sessionUtils.js";
 import { projectStateRoot } from "@codepilot/platform/projectState.js";
+import { rmTree } from "./helpers/rmTree.js";
 import { ScriptedChatProvider } from "./helpers/sessionTestkit.js";
 import type { ToolRegistry } from "@codepilot/kernel/types.js";
 
@@ -84,8 +85,8 @@ describe("image_gen wire exposure", () => {
       };
     } finally {
       await session.lifecycle.dispose().catch(() => undefined);
-      rmSync(projectStateRoot(dir), { recursive: true, force: true });
-      rmSync(dir, { recursive: true, force: true });
+      rmTree(projectStateRoot(dir));
+      rmTree(dir);
       rmSync(sessionPath(id), { force: true });
     }
   }

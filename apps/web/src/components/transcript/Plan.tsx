@@ -28,11 +28,14 @@ export function PlanChecklist({ steps, dense = false }: { steps: PlanStep[]; den
   );
 }
 
-export function ProgressBar({ done, total }: { done: number; total: number }): React.ReactElement {
+export function ProgressBar({ done, total, color }: { done: number; total: number; color?: string }): React.ReactElement {
   const pct = total === 0 ? 0 : Math.round((done / total) * 100);
   return (
     <div className="h-1.5 w-full overflow-hidden rounded-sm bg-[var(--color-surface-sunken)]">
-      <div className="h-full bg-[var(--color-accent)] transition-all duration-500" style={{ width: `${pct}%` }} />
+      <div
+        className={`h-full transition-all duration-500${color ? "" : " bg-[var(--color-accent)]"}`}
+        style={{ width: `${pct}%`, ...(color ? { background: color } : {}) }}
+      />
     </div>
   );
 }

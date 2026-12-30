@@ -44,11 +44,11 @@
                 "outcome": { "type": "string", "enum": ["retry", "sealed", "aborted", "error"] },
                 "failureKind": {
                   "type": "string",
-                  "enum": ["payload_too_large", "context_overflow", "invalid_reasoning", "content_policy", "transient", "fatal"]
+                  "enum": ["payload_too_large", "media_limit", "context_overflow", "invalid_reasoning", "content_policy", "transient", "fatal"]
                 },
                 "finishReason": { "type": "string" },
                 "sealedToolCalls": { "type": "number" },
-                "shrinkStep": { "type": "string", "enum": ["payload", "overflow"] },
+                "shrinkStep": { "type": "string", "enum": ["payload", "overflow", "media"] },
                 "usage": {
                   "type": "object",
                   "properties": {
@@ -197,6 +197,7 @@
                     "additionalProperties": true
                   }
                 },
+                "stripReasoningMessageIds": { "type": "array", "items": { "type": "string" } },
                 "rungs": {
                   "type": "array",
                   "items": {
@@ -284,7 +285,25 @@
                 "cachePreserved": { "type": "boolean" },
                 "fallbackLevel": { "type": "string", "enum": ["verbatim", "fold", "summarize", "hard-trim"] },
                 "summaryFailure": { "$ref": "#/definitions/EventParams/properties/event/anyOf/7/properties/summaryFailure" },
-                "rungs": { "type": "array", "items": { "$ref": "#/definitions/EventParams/properties/event/anyOf/7/properties/rungs/items" } }
+                "rungs": { "type": "array", "items": { "$ref": "#/definitions/EventParams/properties/event/anyOf/7/properties/rungs/items" } },
+                "background": { "type": "boolean" },
+                "state": { "type": "string", "enum": ["started", "staged", "discarded", "failed", "native"] },
+                "durationMs": { "type": "number", "minimum": 0 },
+                "usage": {
+                  "type": "object",
+                  "properties": {
+                    "input": { "type": "number" },
+                    "output": { "type": "number" },
+                    "cacheRead": { "type": "number" },
+                    "cacheWrite": { "type": "number" },
+                    "promptTokens": { "type": "number" },
+                    "costUSD": { "type": "number" },
+                    "cacheBreakpoints": { "type": "number" }
+                  },
+                  "required": ["input", "output"],
+                  "additionalProperties": true
+                },
+                "model": { "type": "string" }
               },
               "required": ["type", "trigger", "phase", "implementation", "reason"],
               "additionalProperties": true
@@ -496,7 +515,10 @@
                           "properties": {
                             "mediaType": { "type": "string" },
                             "base64": { "type": "string" },
-                            "fileName": { "type": "string" },
+                            "mediaId": { "type": "string" },
+                            "fileName": {
+                              "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
+                            },
                             "displayOnly": { "type": "boolean" }
                           },
                           "required": ["mediaType", "base64"],
@@ -510,7 +532,7 @@
                           "properties": {
                             "name": { "type": "string" },
                             "mediaType": {
-                              "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                              "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                             },
                             "base64": { "type": "string" }
                           },
@@ -526,7 +548,7 @@
                             "name": { "type": "string" },
                             "path": { "type": "string" },
                             "mediaType": {
-                              "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                              "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                             },
                             "bytes": { "type": "number" }
                           },
@@ -537,7 +559,7 @@
                       "prepared": { "type": "boolean", "enum": [true] },
                       "preparing": { "type": "boolean", "enum": [true] },
                       "preparedText": {
-                        "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                        "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                       },
                       "preparedImages": {
                         "type": "array",
@@ -774,13 +796,13 @@
                         "properties": {
                           "source": { "type": "string", "enum": ["builtin", "mcp", "plugin"] },
                           "mcpServer": {
-                            "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                            "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                           },
                           "mcpToolName": {
-                            "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                            "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                           },
                           "pluginName": {
-                            "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                            "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                           }
                         },
                         "required": ["source"],
@@ -893,10 +915,10 @@
                           "isError": { "type": "boolean" },
                           "error": { "$ref": "#/definitions/EventParams/properties/event/anyOf/24/properties/sealedTools/items/properties/error" },
                           "artifactRef": {
-                            "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                            "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                           },
                           "name": {
-                            "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                            "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                           }
                         },
                         "required": ["type", "toolCallId", "content"],
@@ -908,10 +930,10 @@
                           "type": { "type": "string", "enum": ["reasoning"] },
                           "text": { "type": "string" },
                           "signature": {
-                            "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                            "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                           },
                           "id": {
-                            "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                            "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                           }
                         },
                         "required": ["type", "text"],
@@ -984,7 +1006,7 @@
                         "toolCallId": { "type": "string" },
                         "partialJson": { "type": "string" },
                         "toolName": {
-                          "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                          "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                         }
                       },
                       "required": ["type", "toolCallId", "partialJson"],
@@ -1049,6 +1071,28 @@
                 "providerId": { "type": "string" }
               },
               "required": ["type", "model"],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "ts": { "$ref": "#/definitions/EventParams/properties/event/anyOf/0/properties/ts" },
+                "parentId": { "$ref": "#/definitions/EventParams/properties/event/anyOf/0/properties/parentId" },
+                "nodeId": { "$ref": "#/definitions/EventParams/properties/event/anyOf/0/properties/nodeId" },
+                "treeParent": { "$ref": "#/definitions/EventParams/properties/event/anyOf/0/properties/treeParent" },
+                "cwd": { "$ref": "#/definitions/EventParams/properties/event/anyOf/0/properties/cwd" },
+                "gitBranch": { "$ref": "#/definitions/EventParams/properties/event/anyOf/0/properties/gitBranch" },
+                "version": { "$ref": "#/definitions/EventParams/properties/event/anyOf/0/properties/version" },
+                "schemaVersion": { "$ref": "#/definitions/EventParams/properties/event/anyOf/0/properties/schemaVersion" },
+                "type": { "type": "string", "enum": ["native_compaction"] },
+                "action": { "type": "string", "enum": ["adopt", "clear"] },
+                "items": { "type": "array", "items": {} },
+                "coversMessages": { "type": "integer", "exclusiveMinimum": true, "minimum": 0 },
+                "identityHash": { "type": "string" },
+                "model": { "type": "string" },
+                "provider": { "type": "string" }
+              },
+              "required": ["type", "action", "identityHash"],
               "additionalProperties": true
             },
             {
@@ -1331,7 +1375,7 @@
                 "systemNoticeIds": { "type": "array", "items": { "type": "string" } },
                 "failureKind": {
                   "type": "string",
-                  "enum": ["payload_too_large", "context_overflow", "invalid_reasoning", "content_policy", "transient", "fatal"]
+                  "enum": ["payload_too_large", "media_limit", "context_overflow", "invalid_reasoning", "content_policy", "transient", "fatal"]
                 },
                 "inputFingerprint": { "type": "string" },
                 "traceId": { "type": "string" },
@@ -1574,20 +1618,7 @@
                 "background": { "type": "boolean" },
                 "summary": { "type": "string" },
                 "steps": { "type": "number" },
-                "usage": {
-                  "type": "object",
-                  "properties": {
-                    "input": { "type": "number" },
-                    "output": { "type": "number" },
-                    "cacheRead": { "type": "number" },
-                    "cacheWrite": { "type": "number" },
-                    "promptTokens": { "type": "number" },
-                    "costUSD": { "type": "number" },
-                    "cacheBreakpoints": { "type": "number" }
-                  },
-                  "required": ["input", "output"],
-                  "additionalProperties": true
-                },
+                "usage": { "$ref": "#/definitions/EventParams/properties/event/anyOf/8/properties/usage" },
                 "agentType": { "type": "string" },
                 "model": { "type": "string" },
                 "teamRole": { "type": "string" },
@@ -1859,7 +1890,7 @@
                 "version": { "$ref": "#/definitions/EventParams/properties/event/anyOf/0/properties/version" },
                 "schemaVersion": { "$ref": "#/definitions/EventParams/properties/event/anyOf/0/properties/schemaVersion" },
                 "type": { "type": "string", "enum": ["usage"] },
-                "usage": { "$ref": "#/definitions/EventParams/properties/event/anyOf/47/properties/usage" },
+                "usage": { "$ref": "#/definitions/EventParams/properties/event/anyOf/8/properties/usage" },
                 "rollup": { "type": "boolean" },
                 "model": { "type": "string" },
                 "attribution": {
@@ -1875,7 +1906,8 @@
                   },
                   "required": ["kind"],
                   "additionalProperties": true
-                }
+                },
+                "auxiliary": { "type": "string", "enum": ["compaction", "title", "branch-summary"] }
               },
               "required": ["type", "usage"],
               "additionalProperties": true
@@ -1964,7 +1996,7 @@
       "type": "object",
       "properties": {
         "sessionId": { "$ref": "#/definitions/EventParams/properties/sessionId" },
-        "usage": { "$ref": "#/definitions/EventParams/properties/event/anyOf/47/properties/usage" }
+        "usage": { "$ref": "#/definitions/EventParams/properties/event/anyOf/8/properties/usage" }
       },
       "required": ["sessionId", "usage"],
       "additionalProperties": false
@@ -2006,7 +2038,7 @@
       "properties": {
         "protocolVersion": { "type": "integer", "minimum": 0 },
         "cwd": { "type": "string" },
-        "permissionMode": { "$ref": "#/definitions/EventParams/properties/event/anyOf/34/properties/mode" },
+        "permissionMode": { "$ref": "#/definitions/EventParams/properties/event/anyOf/35/properties/mode" },
         "clientInfo": {
           "type": "object",
           "properties": { "name": { "type": "string" }, "version": { "type": "string" } },
@@ -2060,7 +2092,7 @@
             "current": { "type": "string" },
             "latest": { "type": "string", "nullable": true },
             "available": { "type": "boolean" },
-            "tag": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
+            "tag": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
             "installRoot": { "type": "string", "nullable": true },
             "canAutoApply": { "type": "boolean" }
           },
@@ -2128,6 +2160,7 @@
                     "type": "array",
                     "items": { "type": "string", "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"] }
                   },
+                  "reasoningReplay": { "type": "string", "enum": ["full", "signed", "encrypted", "current-turn"] },
                   "truncationPolicy": {
                     "type": "object",
                     "properties": {
@@ -2136,6 +2169,7 @@
                         "properties": {
                           "unit": { "type": "string", "enum": ["chars", "tokens"] },
                           "budget": { "type": "integer", "exclusiveMinimum": true, "minimum": 0 },
+                          "maxResult": { "type": "integer", "exclusiveMinimum": true, "minimum": 0 },
                           "omission": { "type": "string", "enum": ["middle", "tail"] }
                         },
                         "required": ["unit", "budget"],
@@ -2243,7 +2277,7 @@
         "readOnly": { "type": "boolean" },
         "historyTruncated": { "type": "boolean" },
         "historyBefore": { "type": "integer" },
-        "usageTotal": { "$ref": "#/definitions/EventParams/properties/event/anyOf/47/properties/usage" },
+        "usageTotal": { "$ref": "#/definitions/EventParams/properties/event/anyOf/8/properties/usage" },
         "filesTouched": {
           "type": "array",
           "items": {
@@ -2285,6 +2319,21 @@
       "required": ["events", "historyTruncated"],
       "additionalProperties": false
     },
+    "SessionMediaParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": { "$ref": "#/definitions/EventParams/properties/sessionId" },
+        "mediaId": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["sessionId", "mediaId"],
+      "additionalProperties": false
+    },
+    "SessionMediaResult": {
+      "type": "object",
+      "properties": { "mediaType": { "type": "string" }, "base64": { "type": "string" } },
+      "required": ["mediaType", "base64"],
+      "additionalProperties": false
+    },
     "SessionInvocationLedgerParams": {
       "type": "object",
       "properties": { "sessionId": { "$ref": "#/definitions/EventParams/properties/sessionId" } },
@@ -2301,18 +2350,18 @@
             "properties": {
               "invocationId": { "type": "string" },
               "parentToolCallId": {
-                "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
               },
               "name": { "type": "string" },
               "invocation": { "$ref": "#/definitions/EventParams/properties/event/anyOf/24/properties/sealedTools/items/properties/invocation" },
               "subagentSessionId": {
-                "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
               },
               "subagentParentSessionId": {
-                "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
               },
               "subagentParentToolCallId": {
-                "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
               },
               "startedAt": { "type": "number" },
               "finishedAt": { "type": "number" },
@@ -2400,12 +2449,13 @@
               "pinned": { "type": "boolean" },
               "archived": { "type": "boolean" },
               "mode": { "$ref": "#/definitions/EventParams/properties/event/anyOf/29/properties/mode" },
-              "model": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
+              "model": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
               "messageCount": { "type": "integer" },
               "forkedFromId": {
-                "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
               },
-              "liveWriterPid": { "type": "integer" }
+              "liveWriterPid": { "type": "integer" },
+              "running": { "type": "boolean" }
             },
             "required": ["id", "title", "updatedAt", "cwd", "messageCount"],
             "additionalProperties": true
@@ -2942,7 +2992,7 @@
           "additionalProperties": false
         },
         "pluginName": { "type": "string" },
-        "provenance": { "$ref": "#/definitions/EventParams/properties/event/anyOf/33/properties/cause" },
+        "provenance": { "$ref": "#/definitions/EventParams/properties/event/anyOf/34/properties/cause" },
         "alwaysProposal": {
           "type": "object",
           "properties": {
@@ -2957,7 +3007,7 @@
         "profile": {
           "type": "object",
           "properties": {
-            "permissionMode": { "$ref": "#/definitions/EventParams/properties/event/anyOf/34/properties/mode" },
+            "permissionMode": { "$ref": "#/definitions/EventParams/properties/event/anyOf/35/properties/mode" },
             "sandboxMode": { "type": "string", "enum": ["off", "workspace-write", "read-only"] },
             "backend": { "type": "string", "enum": ["seatbelt", "bwrap", "landlock", "wsl-bwrap", "win32-acl", "win32-jobobject", "none"] },
             "enforcement": { "type": "string", "enum": ["full", "partial", "unavailable"] },
@@ -3032,9 +3082,9 @@
             "type": "object",
             "properties": {
               "id": { "type": "string" },
-              "header": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
+              "header": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
               "question": { "type": "string" },
-              "warning": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
+              "warning": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
               "options": {
                 "type": "array",
                 "items": {
@@ -3042,7 +3092,7 @@
                   "properties": {
                     "label": { "type": "string" },
                     "description": {
-                      "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                      "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                     }
                   },
                   "required": ["label"],
@@ -3091,7 +3141,7 @@
               "endColumn": { "type": "integer" },
               "severity": { "type": "string", "enum": ["error", "warning", "info", "hint"] },
               "message": { "type": "string" },
-              "source": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
+              "source": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
               "code": { "anyOf": [{ "type": "string" }, { "type": "number" }] }
             },
             "required": ["line", "severity", "message"],
@@ -3234,17 +3284,13 @@
             "properties": {
               "provider": { "type": "string", "enum": ["anthropic", "openai", "copilot", "gemini", "azure", "bedrock"] },
               "displayName": {
-                "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
               },
-              "baseURL": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
+              "baseURL": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
               "hasApiKey": { "type": "boolean" },
-              "apiKeyHint": {
-                "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
-              },
-              "model": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
-              "smallModel": {
-                "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
-              },
+              "apiKeyHint": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
+              "model": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
+              "smallModel": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
               "models": { "type": "array", "items": { "type": "string" } },
               "apiStyle": { "type": "string", "enum": ["chat", "responses"] },
               "bedrockApi": { "type": "string", "enum": ["openai", "messages"] },
@@ -3263,7 +3309,7 @@
                     "retryBudget": { "$ref": "#/definitions/SessionInvocationLedgerResult/properties/entries/items/properties/permission" },
                     "autoCompactScope": { "$ref": "#/definitions/SessionInvocationLedgerResult/properties/entries/items/properties/permission" },
                     "instructionsRef": {
-                      "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                      "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                     }
                   },
                   "required": ["modalities"],
@@ -3334,19 +3380,19 @@
                 "method": { "type": "string", "enum": ["GET", "POST"] },
                 "url": { "type": "string" },
                 "headers": { "$ref": "#/definitions/ConfigGetWireResult/properties/providers/additionalProperties/properties/headers" },
-                "body": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
+                "body": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
                 "resultsPath": {
-                  "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                  "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                 },
                 "fields": {
                   "type": "object",
                   "properties": {
                     "title": {
-                      "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                      "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                     },
-                    "url": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
+                    "url": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
                     "snippet": {
-                      "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                      "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                     }
                   },
                   "additionalProperties": true
@@ -3364,14 +3410,14 @@
                   "id": { "type": "string" },
                   "displayName": { "type": "string" },
                   "description": {
-                    "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                    "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                   },
                   "signupUrl": {
-                    "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                    "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                   },
                   "needsKey": { "type": "boolean" },
                   "keyEnvVar": {
-                    "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                    "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                   },
                   "template": { "$ref": "#/definitions/ConfigGetWireResult/properties/webSearch/properties/custom" }
                 },
@@ -3384,6 +3430,7 @@
           "additionalProperties": true
         },
         "sandbox": { "$ref": "#/definitions/SandboxStatusWire" },
+        "permissionMode": { "$ref": "#/definitions/EventParams/properties/event/anyOf/35/properties/mode" },
         "statusLine": {},
         "browser": {
           "type": "object",
@@ -3617,10 +3664,10 @@
                   "uri": { "type": "string" },
                   "name": { "type": "string" },
                   "description": {
-                    "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                    "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                   },
                   "mimeType": {
-                    "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                    "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                   }
                 },
                 "required": ["server", "uri", "name"],
@@ -3635,7 +3682,7 @@
                   "server": { "type": "string" },
                   "name": { "type": "string" },
                   "description": {
-                    "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                    "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                   },
                   "arguments": {
                     "type": "array",
@@ -3644,7 +3691,7 @@
                       "properties": {
                         "name": { "type": "string" },
                         "description": {
-                          "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                          "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                         },
                         "required": { "type": "boolean" }
                       },
@@ -3743,37 +3790,38 @@
     "Event_mode": { "$ref": "#/definitions/EventParams/properties/event/anyOf/29" },
     "Event_mode_request": { "$ref": "#/definitions/EventParams/properties/event/anyOf/30" },
     "Event_model": { "$ref": "#/definitions/EventParams/properties/event/anyOf/31" },
-    "Event_net_proxy": { "$ref": "#/definitions/EventParams/properties/event/anyOf/32" },
-    "Event_permission_decision": { "$ref": "#/definitions/EventParams/properties/event/anyOf/33" },
-    "Event_permission_mode": { "$ref": "#/definitions/EventParams/properties/event/anyOf/34" },
-    "Event_pin": { "$ref": "#/definitions/EventParams/properties/event/anyOf/35" },
-    "Event_plan": { "$ref": "#/definitions/EventParams/properties/event/anyOf/36" },
-    "Event_plugin_ui": { "$ref": "#/definitions/EventParams/properties/event/anyOf/37" },
-    "Event_policy_verdict": { "$ref": "#/definitions/EventParams/properties/event/anyOf/38" },
-    "Event_provider_capability_degraded": { "$ref": "#/definitions/EventParams/properties/event/anyOf/39" },
-    "Event_provider_failover": { "$ref": "#/definitions/EventParams/properties/event/anyOf/40" },
-    "Event_request": { "$ref": "#/definitions/EventParams/properties/event/anyOf/41" },
-    "Event_request_input": { "$ref": "#/definitions/EventParams/properties/event/anyOf/42" },
-    "Event_retry": { "$ref": "#/definitions/EventParams/properties/event/anyOf/43" },
-    "Event_rewind": { "$ref": "#/definitions/EventParams/properties/event/anyOf/44" },
-    "Event_status": { "$ref": "#/definitions/EventParams/properties/event/anyOf/45" },
-    "Event_stop_continue": { "$ref": "#/definitions/EventParams/properties/event/anyOf/46" },
-    "Event_subagent": { "$ref": "#/definitions/EventParams/properties/event/anyOf/47" },
-    "Event_system_notice": { "$ref": "#/definitions/EventParams/properties/event/anyOf/48" },
-    "Event_team_message": { "$ref": "#/definitions/EventParams/properties/event/anyOf/49" },
-    "Event_token_budget_reset": { "$ref": "#/definitions/EventParams/properties/event/anyOf/50" },
-    "Event_tool_activation": { "$ref": "#/definitions/EventParams/properties/event/anyOf/51" },
-    "Event_tool_call": { "$ref": "#/definitions/EventParams/properties/event/anyOf/52" },
-    "Event_tool_invocation": { "$ref": "#/definitions/EventParams/properties/event/anyOf/53" },
-    "Event_tool_result": { "$ref": "#/definitions/EventParams/properties/event/anyOf/54" },
-    "Event_tool_started": { "$ref": "#/definitions/EventParams/properties/event/anyOf/55" },
-    "Event_tool_surface": { "$ref": "#/definitions/EventParams/properties/event/anyOf/56" },
-    "Event_turn_budget": { "$ref": "#/definitions/EventParams/properties/event/anyOf/57" },
-    "Event_undo_boundary": { "$ref": "#/definitions/EventParams/properties/event/anyOf/58" },
-    "Event_usage": { "$ref": "#/definitions/EventParams/properties/event/anyOf/59" },
-    "Event_user_bash": { "$ref": "#/definitions/EventParams/properties/event/anyOf/60" },
-    "Event_user_bash_output": { "$ref": "#/definitions/EventParams/properties/event/anyOf/61" },
-    "Event_workspace_files": { "$ref": "#/definitions/EventParams/properties/event/anyOf/62" }
+    "Event_native_compaction": { "$ref": "#/definitions/EventParams/properties/event/anyOf/32" },
+    "Event_net_proxy": { "$ref": "#/definitions/EventParams/properties/event/anyOf/33" },
+    "Event_permission_decision": { "$ref": "#/definitions/EventParams/properties/event/anyOf/34" },
+    "Event_permission_mode": { "$ref": "#/definitions/EventParams/properties/event/anyOf/35" },
+    "Event_pin": { "$ref": "#/definitions/EventParams/properties/event/anyOf/36" },
+    "Event_plan": { "$ref": "#/definitions/EventParams/properties/event/anyOf/37" },
+    "Event_plugin_ui": { "$ref": "#/definitions/EventParams/properties/event/anyOf/38" },
+    "Event_policy_verdict": { "$ref": "#/definitions/EventParams/properties/event/anyOf/39" },
+    "Event_provider_capability_degraded": { "$ref": "#/definitions/EventParams/properties/event/anyOf/40" },
+    "Event_provider_failover": { "$ref": "#/definitions/EventParams/properties/event/anyOf/41" },
+    "Event_request": { "$ref": "#/definitions/EventParams/properties/event/anyOf/42" },
+    "Event_request_input": { "$ref": "#/definitions/EventParams/properties/event/anyOf/43" },
+    "Event_retry": { "$ref": "#/definitions/EventParams/properties/event/anyOf/44" },
+    "Event_rewind": { "$ref": "#/definitions/EventParams/properties/event/anyOf/45" },
+    "Event_status": { "$ref": "#/definitions/EventParams/properties/event/anyOf/46" },
+    "Event_stop_continue": { "$ref": "#/definitions/EventParams/properties/event/anyOf/47" },
+    "Event_subagent": { "$ref": "#/definitions/EventParams/properties/event/anyOf/48" },
+    "Event_system_notice": { "$ref": "#/definitions/EventParams/properties/event/anyOf/49" },
+    "Event_team_message": { "$ref": "#/definitions/EventParams/properties/event/anyOf/50" },
+    "Event_token_budget_reset": { "$ref": "#/definitions/EventParams/properties/event/anyOf/51" },
+    "Event_tool_activation": { "$ref": "#/definitions/EventParams/properties/event/anyOf/52" },
+    "Event_tool_call": { "$ref": "#/definitions/EventParams/properties/event/anyOf/53" },
+    "Event_tool_invocation": { "$ref": "#/definitions/EventParams/properties/event/anyOf/54" },
+    "Event_tool_result": { "$ref": "#/definitions/EventParams/properties/event/anyOf/55" },
+    "Event_tool_started": { "$ref": "#/definitions/EventParams/properties/event/anyOf/56" },
+    "Event_tool_surface": { "$ref": "#/definitions/EventParams/properties/event/anyOf/57" },
+    "Event_turn_budget": { "$ref": "#/definitions/EventParams/properties/event/anyOf/58" },
+    "Event_undo_boundary": { "$ref": "#/definitions/EventParams/properties/event/anyOf/59" },
+    "Event_usage": { "$ref": "#/definitions/EventParams/properties/event/anyOf/60" },
+    "Event_user_bash": { "$ref": "#/definitions/EventParams/properties/event/anyOf/61" },
+    "Event_user_bash_output": { "$ref": "#/definitions/EventParams/properties/event/anyOf/62" },
+    "Event_workspace_files": { "$ref": "#/definitions/EventParams/properties/event/anyOf/63" }
   },
   "methods": {
     "browser/importLoginState": {
@@ -4094,8 +4142,8 @@
                 "description": { "type": "string" },
                 "category": { "type": "string" },
                 "kind": { "type": "string", "enum": ["tool", "tool+skill", "skill"] },
-                "docsUrl": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
-                "authUrl": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
+                "docsUrl": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
+                "authUrl": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
                 "credentials": {
                   "type": "array",
                   "items": {
@@ -4105,7 +4153,7 @@
                       "label": { "type": "string" },
                       "secret": { "type": "boolean" },
                       "placeholder": {
-                        "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                        "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                       },
                       "required": { "type": "boolean" }
                     },
@@ -4138,10 +4186,10 @@
                     "installed": { "type": "boolean" },
                     "enabled": { "type": "boolean" },
                     "mcpName": {
-                      "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                      "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                     },
                     "skillName": {
-                      "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                      "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                     },
                     "skillInstalled": { "type": "boolean" }
                   },
@@ -4303,7 +4351,7 @@
                 "uri": { "type": "string" },
                 "name": { "type": "string" },
                 "description": {
-                  "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                  "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                 }
               },
               "required": ["uri", "name"],
@@ -4317,14 +4365,14 @@
               "properties": {
                 "name": { "type": "string" },
                 "description": {
-                  "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                  "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                 }
               },
               "required": ["name"],
               "additionalProperties": true
             }
           },
-          "error": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
+          "error": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
           "needsAuth": { "type": "boolean" }
         },
         "required": ["name", "connected", "tools", "resources", "prompts"],
@@ -4358,9 +4406,9 @@
                 "name": { "type": "string" },
                 "enabled": { "type": "boolean" },
                 "summary": { "type": "string" },
-                "command": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
-                "url": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
-                "type": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" }
+                "command": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
+                "url": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
+                "type": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" }
               },
               "required": ["name", "enabled", "summary"],
               "additionalProperties": true
@@ -4546,10 +4594,10 @@
         "type": "object",
         "properties": {
           "name": { "type": "string" },
-          "displayName": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
+          "displayName": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
           "description": { "type": "string" },
           "version": { "type": "string" },
-          "author": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
+          "author": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
           "contentHash": { "type": "string" },
           "resources": {
             "type": "object",
@@ -4658,8 +4706,8 @@
                 "name": { "type": "string" },
                 "description": { "type": "string" },
                 "source": { "type": "string" },
-                "version": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
-                "author": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
+                "version": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
+                "author": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
                 "tags": { "type": "array", "items": { "type": "string" } }
               },
               "required": ["name", "description", "source"],
@@ -4852,10 +4900,10 @@
               "prompt": { "type": "string" },
               "cwd": { "type": "string" },
               "kind": { "type": "string", "enum": ["idle", "once", "daily", "weekly", "interval", "cron"] },
-              "at": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
+              "at": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
               "daysOfWeek": { "type": "array", "items": { "type": "number" } },
-              "cron": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
-              "timezone": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
+              "cron": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
+              "timezone": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
               "runAt": { "type": "number" },
               "everyMinutes": { "type": "number" },
               "idleAfterMs": { "type": "number" },
@@ -4867,13 +4915,11 @@
               },
               "paused": { "type": "boolean" },
               "endsAt": { "type": "number" },
-              "model": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
-              "providerId": {
-                "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
-              },
+              "model": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
+              "providerId": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
               "agentMode": { "type": "string", "enum": ["chat", "plan", "agent"] },
               "shellCommand": {
-                "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
               },
               "shellApproval": {
                 "type": "object",
@@ -4885,10 +4931,8 @@
               "createdAt": { "type": "number" },
               "lastRunAt": { "type": "number" },
               "lastStatus": { "type": "string", "enum": ["ok", "error", "skipped"] },
-              "lastError": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
-              "lastOutput": {
-                "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
-              },
+              "lastError": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
+              "lastOutput": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
               "runCount": { "type": "integer" },
               "runningPid": { "type": "integer" },
               "runningSince": { "type": "number" },
@@ -5001,16 +5045,12 @@
               "type": "object",
               "properties": {
                 "id": { "type": "string" },
-                "parentId": {
-                  "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
-                },
+                "parentId": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
                 "index": { "type": "integer" },
                 "category": { "type": "string" },
                 "text": { "type": "string" },
                 "searchText": { "type": "string" },
-                "userLabel": {
-                  "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
-                }
+                "userLabel": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" }
               },
               "required": ["id", "index", "category", "text", "searchText"],
               "additionalProperties": true
@@ -5463,7 +5503,7 @@
             "items": {
               "type": "object",
               "properties": {
-                "tool": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
+                "tool": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
                 "target": { "type": "string", "enum": ["tool_result", "image", "tool_call_input"] },
                 "bytes": { "type": "number" },
                 "artifactRef": { "type": "string" }
@@ -5500,7 +5540,7 @@
                 "breakOffset": { "type": "integer" },
                 "breakRegion": { "type": "string", "enum": ["tools", "system", "history"] },
                 "breakDiffArtifact": {
-                  "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                  "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                 }
               },
               "required": ["turnIndex", "cause", "missedTokens", "idleMs"],
@@ -5612,20 +5652,18 @@
               "type": "object",
               "properties": {
                 "parentToolCallId": {
-                  "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                  "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                 },
                 "subagentSessionId": {
-                  "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                  "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                 },
                 "agentType": {
-                  "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                  "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                 },
-                "model": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
-                "teamRole": {
-                  "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
-                },
+                "model": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
+                "teamRole": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
                 "teamMember": {
-                  "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                  "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                 },
                 "usage": { "$ref": "#/methods/session/introspection/usage/result/properties/direct" },
                 "events": { "type": "integer" }
@@ -5656,6 +5694,7 @@
       "result": { "$ref": "#/definitions/SessionReloadResult" }
     },
     "session/list": { "params": { "$ref": "#/definitions/SessionListParams" }, "result": { "$ref": "#/definitions/SessionListResult" } },
+    "session/media": { "params": { "$ref": "#/definitions/SessionMediaParams" }, "result": { "$ref": "#/definitions/SessionMediaResult" } },
     "session/models/getEndpoint": {
       "params": {
         "type": "object",
@@ -5710,14 +5749,14 @@
         "type": "object",
         "properties": {
           "sessionId": { "$ref": "#/definitions/EventParams/properties/sessionId" },
-          "mode": { "$ref": "#/definitions/EventParams/properties/event/anyOf/34/properties/mode" }
+          "mode": { "$ref": "#/definitions/EventParams/properties/event/anyOf/35/properties/mode" }
         },
         "required": ["sessionId", "mode"],
         "additionalProperties": false
       },
       "result": {
         "type": "object",
-        "properties": { "mode": { "$ref": "#/definitions/EventParams/properties/event/anyOf/34/properties/mode" } },
+        "properties": { "mode": { "$ref": "#/definitions/EventParams/properties/event/anyOf/35/properties/mode" } },
         "required": ["mode"],
         "additionalProperties": true
       }
@@ -5736,7 +5775,7 @@
         "type": "object",
         "properties": {
           "preset": { "type": "string", "enum": ["safe", "standard", "full-access", "supervised-auto"] },
-          "permissionMode": { "$ref": "#/definitions/EventParams/properties/event/anyOf/34/properties/mode" },
+          "permissionMode": { "$ref": "#/definitions/EventParams/properties/event/anyOf/35/properties/mode" },
           "sandbox": { "$ref": "#/definitions/SandboxStatusWire" }
         },
         "required": ["preset", "permissionMode", "sandbox"],
@@ -5941,7 +5980,7 @@
           "name": { "type": "string" },
           "markdown": { "type": "string" },
           "path": { "type": "string" },
-          "source": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
+          "source": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
           "editablePath": { "type": "string" },
           "readOnlySource": { "type": "boolean" },
           "rootDir": { "type": "string" },
@@ -6027,11 +6066,11 @@
                 "state": { "type": "string", "enum": ["installed", "available"] },
                 "enabled": { "type": "boolean" },
                 "source": { "type": "string" },
-                "path": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" },
+                "path": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" },
                 "connectorId": {
-                  "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName"
+                  "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId"
                 },
-                "when": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/fileName" }
+                "when": { "$ref": "#/definitions/EventParams/properties/event/anyOf/18/properties/items/items/properties/images/items/properties/mediaId" }
               },
               "required": ["name", "description", "state", "enabled"],
               "additionalProperties": true
@@ -6219,36 +6258,37 @@
     "mode": { "$ref": "#/definitions/EventParams/properties/event/anyOf/29" },
     "mode_request": { "$ref": "#/definitions/EventParams/properties/event/anyOf/30" },
     "model": { "$ref": "#/definitions/EventParams/properties/event/anyOf/31" },
-    "net_proxy": { "$ref": "#/definitions/EventParams/properties/event/anyOf/32" },
-    "permission_decision": { "$ref": "#/definitions/EventParams/properties/event/anyOf/33" },
-    "permission_mode": { "$ref": "#/definitions/EventParams/properties/event/anyOf/34" },
-    "pin": { "$ref": "#/definitions/EventParams/properties/event/anyOf/35" },
-    "plan": { "$ref": "#/definitions/EventParams/properties/event/anyOf/36" },
-    "plugin_ui": { "$ref": "#/definitions/EventParams/properties/event/anyOf/37" },
-    "policy_verdict": { "$ref": "#/definitions/EventParams/properties/event/anyOf/38" },
-    "provider_capability_degraded": { "$ref": "#/definitions/EventParams/properties/event/anyOf/39" },
-    "provider_failover": { "$ref": "#/definitions/EventParams/properties/event/anyOf/40" },
-    "request": { "$ref": "#/definitions/EventParams/properties/event/anyOf/41" },
-    "request_input": { "$ref": "#/definitions/EventParams/properties/event/anyOf/42" },
-    "retry": { "$ref": "#/definitions/EventParams/properties/event/anyOf/43" },
-    "rewind": { "$ref": "#/definitions/EventParams/properties/event/anyOf/44" },
-    "status": { "$ref": "#/definitions/EventParams/properties/event/anyOf/45" },
-    "stop_continue": { "$ref": "#/definitions/EventParams/properties/event/anyOf/46" },
-    "subagent": { "$ref": "#/definitions/EventParams/properties/event/anyOf/47" },
-    "system_notice": { "$ref": "#/definitions/EventParams/properties/event/anyOf/48" },
-    "team_message": { "$ref": "#/definitions/EventParams/properties/event/anyOf/49" },
-    "token_budget_reset": { "$ref": "#/definitions/EventParams/properties/event/anyOf/50" },
-    "tool_activation": { "$ref": "#/definitions/EventParams/properties/event/anyOf/51" },
-    "tool_call": { "$ref": "#/definitions/EventParams/properties/event/anyOf/52" },
-    "tool_invocation": { "$ref": "#/definitions/EventParams/properties/event/anyOf/53" },
-    "tool_result": { "$ref": "#/definitions/EventParams/properties/event/anyOf/54" },
-    "tool_started": { "$ref": "#/definitions/EventParams/properties/event/anyOf/55" },
-    "tool_surface": { "$ref": "#/definitions/EventParams/properties/event/anyOf/56" },
-    "turn_budget": { "$ref": "#/definitions/EventParams/properties/event/anyOf/57" },
-    "undo_boundary": { "$ref": "#/definitions/EventParams/properties/event/anyOf/58" },
-    "usage": { "$ref": "#/definitions/EventParams/properties/event/anyOf/59" },
-    "user_bash": { "$ref": "#/definitions/EventParams/properties/event/anyOf/60" },
-    "user_bash_output": { "$ref": "#/definitions/EventParams/properties/event/anyOf/61" },
-    "workspace_files": { "$ref": "#/definitions/EventParams/properties/event/anyOf/62" }
+    "native_compaction": { "$ref": "#/definitions/EventParams/properties/event/anyOf/32" },
+    "net_proxy": { "$ref": "#/definitions/EventParams/properties/event/anyOf/33" },
+    "permission_decision": { "$ref": "#/definitions/EventParams/properties/event/anyOf/34" },
+    "permission_mode": { "$ref": "#/definitions/EventParams/properties/event/anyOf/35" },
+    "pin": { "$ref": "#/definitions/EventParams/properties/event/anyOf/36" },
+    "plan": { "$ref": "#/definitions/EventParams/properties/event/anyOf/37" },
+    "plugin_ui": { "$ref": "#/definitions/EventParams/properties/event/anyOf/38" },
+    "policy_verdict": { "$ref": "#/definitions/EventParams/properties/event/anyOf/39" },
+    "provider_capability_degraded": { "$ref": "#/definitions/EventParams/properties/event/anyOf/40" },
+    "provider_failover": { "$ref": "#/definitions/EventParams/properties/event/anyOf/41" },
+    "request": { "$ref": "#/definitions/EventParams/properties/event/anyOf/42" },
+    "request_input": { "$ref": "#/definitions/EventParams/properties/event/anyOf/43" },
+    "retry": { "$ref": "#/definitions/EventParams/properties/event/anyOf/44" },
+    "rewind": { "$ref": "#/definitions/EventParams/properties/event/anyOf/45" },
+    "status": { "$ref": "#/definitions/EventParams/properties/event/anyOf/46" },
+    "stop_continue": { "$ref": "#/definitions/EventParams/properties/event/anyOf/47" },
+    "subagent": { "$ref": "#/definitions/EventParams/properties/event/anyOf/48" },
+    "system_notice": { "$ref": "#/definitions/EventParams/properties/event/anyOf/49" },
+    "team_message": { "$ref": "#/definitions/EventParams/properties/event/anyOf/50" },
+    "token_budget_reset": { "$ref": "#/definitions/EventParams/properties/event/anyOf/51" },
+    "tool_activation": { "$ref": "#/definitions/EventParams/properties/event/anyOf/52" },
+    "tool_call": { "$ref": "#/definitions/EventParams/properties/event/anyOf/53" },
+    "tool_invocation": { "$ref": "#/definitions/EventParams/properties/event/anyOf/54" },
+    "tool_result": { "$ref": "#/definitions/EventParams/properties/event/anyOf/55" },
+    "tool_started": { "$ref": "#/definitions/EventParams/properties/event/anyOf/56" },
+    "tool_surface": { "$ref": "#/definitions/EventParams/properties/event/anyOf/57" },
+    "turn_budget": { "$ref": "#/definitions/EventParams/properties/event/anyOf/58" },
+    "undo_boundary": { "$ref": "#/definitions/EventParams/properties/event/anyOf/59" },
+    "usage": { "$ref": "#/definitions/EventParams/properties/event/anyOf/60" },
+    "user_bash": { "$ref": "#/definitions/EventParams/properties/event/anyOf/61" },
+    "user_bash_output": { "$ref": "#/definitions/EventParams/properties/event/anyOf/62" },
+    "workspace_files": { "$ref": "#/definitions/EventParams/properties/event/anyOf/63" }
   }
 }

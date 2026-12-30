@@ -256,7 +256,14 @@ function ConversationPane({
             const next = e.target.value as PermissionMode;
             setPermissionModeState(next);
             savePermissionMode(next);
-            setNotice(t("Permission mode saved — applies on next connect."));
+            if (state.sessionId) {
+              void cp.client.setPermissionMode(state.sessionId, next).catch(() => undefined);
+            }
+            setNotice(
+              state.sessionId
+                ? t("Permission mode saved — applies now and on next connect.")
+                : t("Permission mode saved — applies on next connect."),
+            );
           }}
         >
           <option value="ask">{t("Ask every time")}</option>

@@ -294,22 +294,19 @@ async function startServeWebSocketServer(input: {
 }): Promise<{ handle: Awaited<ReturnType<typeof startWebSocketServer>> } | { exitCode: number }> {
   const { lockIdentity, port, host, socketPath, token, noAuth, webRoot, allowOrigin, daemonMode, onConnection } = input;
   try {
-    // The tunnel proxy shares this listener when the browser feature shares
-    // the daemon network position. Config is read once at startup — a tunnel
-    // toggle applies on daemon restart, like every listener-level decision.
-    let browserTunnel = false;
-    try {
-      const { loadConfig } = await import("@codepilot/core");
-      const startupConfig = await loadConfig(process.cwd());
-      browserTunnel = startupConfig.browser?.enabled === true && startupConfig.browser?.tunnel !== false;
-    } catch {
-      browserTunnel = false;
-    }
     const handle = await startWebSocketServer({
       lockIdentity,
       port,
       host,
-      ...(browserTunnel ? { browserTunnel } : {}),
+      resolveBrowserTunnel: async () => {
+        try {
+          const { loadConfig } = await import("@codepilot/core");
+          const startupConfig = await loadConfig(process.cwd());
+          return startupConfig.browser?.enabled === true && startupConfig.browser?.tunnel !== false;
+        } catch {
+          return false;
+        }
+      },
       ...(socketPath ? { socketPath } : {}),
       // In daemon mode, when bound beyond loopback (e.g. desktop LAN access
       // via --host 0.0.0.0), still advertise 127.0.0.1 in serve.json so the
@@ -392,8 +389,17 @@ async function publishServeInfo(
     /* optional */
   }
   const { BUILD_TIME, BUILD_SHA } = await import("../buildInfo.js");
-  const { readProcessIdentity } = await import("../processIdentity.js");
-  const self = readProcessIdentity(process.pid);
+  // A Windows process-identity probe shells out to PowerShell, whose cold
+  // start can block daemon discovery for several seconds. The daemon's own
+  // executable path is already known in-process; record that synchronously and
+  // leave the OS start-stamp probe to the rare explicit stop/replace path.
+  let self: { started?: string | undefined; executable?: string | undefined } | null;
+  if (process.platform === "win32") {
+    self = { executable: process.execPath };
+  } else {
+    const { readProcessIdentity } = await import("../processIdentity.js");
+    self = readProcessIdentity(process.pid);
+  }
   const serveInfo = {
     url: handle.url,
     token: handle.token ?? "",
@@ -402,7 +408,8 @@ async function publishServeInfo(
     port: handle.port,
     ...(handle.socketPath ? { socketPath: handle.socketPath } : {}),
     startedAt: new Date().toISOString(),
-    ...(self ? { procStart: self.started, executable: self.executable } : {}),
+    ...(self?.started ? { procStart: self.started } : {}),
+    ...(self?.executable ? { executable: self.executable } : {}),
     version,
     // Always advertise — even 0 (dev build) — so clients can distinguish a
     // dev daemon (never auto-replaced) from a legacy one (no field at all).

@@ -6,9 +6,9 @@ export const UTF8_BOM = "\uFEFF";
 /** Strip a leading UTF-8 BOM if present. Edits/searches should run on the
  * stripped body so model-copied snippets (from `read_file` without BOM) match. */
 export function stripUtf8Bom(text: string): { text: string; hadBom: boolean } {
-  if (text.length > 0 && text.charCodeAt(0) === 0xfeff) {
-    return { text: text.slice(1), hadBom: true };
-  }
+  let start = 0;
+  while (start < text.length && text.charCodeAt(start) === 0xfeff) start += 1;
+  if (start > 0) return { text: text.slice(start), hadBom: true };
   return { text, hadBom: false };
 }
 

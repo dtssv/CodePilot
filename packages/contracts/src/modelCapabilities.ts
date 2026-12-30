@@ -3,6 +3,7 @@
  * stays in core's zod schema; this is the structural type consumers depend
  * on. */
 
+import type { ReasoningReplayPolicy } from "./chatProvider.js";
 import type { ReasoningEffortChoice } from "./reasoningEffort.js";
 
 export type ModelModality = "text" | "image" | "audio" | "video";
@@ -41,6 +42,10 @@ export interface ModelAutoCompactScope {
 export interface ToolResultTruncationPolicy {
   unit: ToolResultTruncationUnit;
   budget: number;
+  /** Optional per-result ceiling in the same unit as `budget`; oversize
+   * results are shrunk (and artifact-backed when possible) before the
+   * aggregate pass. Defaults to a conservative token ceiling. */
+  maxResult?: number | undefined;
   omission?: ToolResultOmissionStrategy | undefined;
 }
 
@@ -58,6 +63,9 @@ export interface ModelCapabilities {
   modalities: ModelModality[];
   maxOutputTokens?: number | undefined;
   reasoningEffortChoices?: ReasoningEffortChoice[] | undefined;
+  /** Optional per-model override for how assistant reasoning replays on later
+   * requests. Gateways and model families on the same dialect can differ. */
+  reasoningReplay?: ReasoningReplayPolicy | undefined;
   truncationPolicy?: ModelTruncationPolicy | undefined;
   retryBudget?: ModelRetryBudget | undefined;
   autoCompactScope?: ModelAutoCompactScope | undefined;

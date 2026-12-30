@@ -4,7 +4,10 @@
 import type { PermissionMode, PermissionPresetName } from "@codepilot/contracts/modes.js";
 import type { PermissionProfile } from "@codepilot/contracts/permissions.js";
 import { PERMISSION_PRESETS } from "@codepilot/contracts/modes.js";
+import { checkDangerousCommand } from "@codepilot/sandbox/sandbox.js";
 import { type SandboxHost, type SandboxStatus, setSandboxMode, getSandboxStatus } from "@codepilot/sandbox/sessionBind.js";
+import { isSandboxEscalation } from "./bashRules.js";
+import { parseCommand } from "./commandSafety.js";
 import type { PermissionEngine } from "./permissionEngine.js";
 import { resolvePermissionProfile } from "./permissionProfile.js";
 
@@ -146,6 +149,12 @@ export type UnlockHost = {
     }
   >;
   deletePendingPermissionWaiter(id: string): boolean;
+  setPendingAlwaysBasis?(
+    basis: { toolName: string; input: unknown; escalation: boolean } | undefined,
+  ): void;
+  takePendingAlwaysBasis?():
+    | { toolName: string; input: unknown; escalation: boolean }
+    | undefined;
   permissionEngine: {
     preflight(
       tool: import("@codepilot/contracts/toolDescriptor.js").ToolPermissionDescriptor,
@@ -154,14 +163,57 @@ export type UnlockHost = {
   };
 };
 
+function bashCommandOf(input: unknown): string | undefined {
+  if (!input || typeof input !== "object") return undefined;
+  const command = (input as Record<string, unknown>).command;
+  return typeof command === "string" && command.trim() ? command.trim() : undefined;
+}
+
+function singleProgram(command: string): string | undefined {
+  const parsed = parseCommand(command);
+  if (parsed.opaque || parsed.segments.length !== 1) return undefined;
+  const argv = parsed.invocations[0]?.argv ?? [];
+  const prog = argv[0];
+  if (!prog) return undefined;
+  return prog
+    .replace(/\\/g, "/")
+    .split("/")
+    .pop()!
+    .replace(/\.exe$/i, "")
+    .toLowerCase();
+}
+
+/** A sibling pending bash ask in the same turn is the same family when it is
+ * a single non-dangerous command with the same executable and escalation
+ * kind (e.g. several `curl ...` approvals). This only settles already-pending
+ * sibling prompts; it does not persist a broader rule. */
+function siblingBashCovered(
+  basis: { toolName: string; input: unknown; escalation: boolean },
+  waiter: {
+    tool: import("@codepilot/contracts/toolDescriptor.js").ToolPermissionDescriptor;
+    input: unknown;
+  },
+): boolean {
+  if (basis.toolName !== "bash" || waiter.tool.name !== "bash") return false;
+  const basisCmd = bashCommandOf(basis.input);
+  const waiterCmd = bashCommandOf(waiter.input);
+  if (!basisCmd || !waiterCmd) return false;
+  if (isSandboxEscalation(basis.input) !== isSandboxEscalation(waiter.input) || isSandboxEscalation(waiter.input) !== basis.escalation) return false;
+  if (checkDangerousCommand(basisCmd).dangerous || checkDangerousCommand(waiterCmd).dangerous) return false;
+  const a = singleProgram(basisCmd);
+  const b = singleProgram(waiterCmd);
+  return a !== undefined && a === b;
+}
+
 /** Re-evaluate pending permission waiters after an always-grant lands: any
  * waiter the new rule now covers resolves immediately instead of waiting for
  * its own prompt. */
 export function unlockPendingPermissionsImpl(host: UnlockHost): void {
+  const basis = host.takePendingAlwaysBasis?.();
   if (host.pendingPermissionWaiters.size === 0) return;
   for (const [id, w] of Array.from(host.pendingPermissionWaiters)) {
     const check = host.permissionEngine.preflight(w.tool, w.input);
-    if (check !== "ask" && check.decision === "allow") {
+    if ((check !== "ask" && check.decision === "allow") || (basis && siblingBashCovered(basis, w))) {
       host.deletePendingPermissionWaiter(id);
       w.resolve("allow");
     }

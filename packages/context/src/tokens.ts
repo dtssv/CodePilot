@@ -283,6 +283,8 @@ interface ModelContextWindow {
 interface ModelWindowCapabilities {
   contextWindow?: number | undefined;
   maxOutputTokens?: number | undefined;
+  modalities?: import("@codepilot/contracts/modelCapabilities.js").ModelModality[] | undefined;
+  reasoningReplay?: import("@codepilot/contracts/chatProvider.js").ReasoningReplayPolicy | undefined;
   truncationPolicy?: import("@codepilot/contracts/modelCapabilities.js").ModelTruncationPolicy | undefined;
   autoCompactScope?: import("@codepilot/contracts/modelCapabilities.js").ModelAutoCompactScope | undefined;
   instructionsRef?: string | undefined;

@@ -3,7 +3,7 @@
 
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { filesFromList, isImageFile, readAttachment, MAX_FILE_BYTES } from "../src/state/attachments.js";
-import { notifyTurnComplete, primeNotifications } from "../src/state/notifications.js";
+import { isWindowUnfocused, notifyPermissionPending, notifyTurnComplete, primeNotifications } from "../src/state/notifications.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -191,5 +191,142 @@ describe("notifyTurnComplete branch matrix", () => {
       startedAt: Date.now() - 60_000,
     });
     expect(fired).toBe(1);
+  });
+});
+
+describe("notifyPermissionPending", () => {
+  it("is suppressed while focused and fires while unfocused regardless of run length", () => {
+    const seen: Array<{ title: string; body: string; tag?: string }> = [];
+    class FakeNotification {
+      static permission = "granted";
+      onclick: (() => void) | null = null;
+      constructor(title: string, opts: { body?: string; tag?: string }) {
+        seen.push({ title, body: opts.body ?? "", ...(opts.tag ? { tag: opts.tag } : {}) });
+      }
+      close(): void {}
+    }
+    vi.stubGlobal("Notification", FakeNotification);
+    let focused = true;
+    vi.stubGlobal("document", {
+      visibilityState: "visible",
+      hasFocus: () => focused,
+    });
+    vi.stubGlobal("window", { focus: () => {} });
+    notifyPermissionPending({ requestId: "p1", title: "Session", body: "Approval needed" });
+    expect(seen).toHaveLength(0);
+    focused = false;
+    expect(isWindowUnfocused()).toBe(true);
+    notifyPermissionPending({ requestId: "p1", title: "Session", body: "Approval needed" });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ title: "Session", body: "Approval needed", tag: "codepilot-permission-p1" });
+  });
+
+  it("prefers the desktop native notification bridge and skips the renderer permission gate", () => {
+    const calls: Array<{ id: string; title: string; body: string }> = [];
+    vi.stubGlobal("document", { visibilityState: "hidden", hasFocus: () => false });
+    vi.stubGlobal("Notification", undefined);
+    vi.stubGlobal("window", {
+      codepilotDesktop: {
+        showNotification(payload: { id: string; title: string; body: string }) {
+          calls.push(payload);
+          return Promise.resolve(true);
+        },
+      },
+    });
+    primeNotifications();
+    notifyPermissionPending({ requestId: "p2", title: "Agent", body: "Approve edit" });
+    expect(calls).toEqual([{ id: "codepilot-permission-p2", title: "Agent", body: "Approve edit" }]);
+  });
+
+  it("sends permission action buttons through the desktop bridge and routes action clicks back", () => {
+    const calls: Array<{
+      id: string;
+      title: string;
+      body: string;
+      actions?: Array<{ id: string; text: string }>;
+    }> = [];
+    let emit: ((event: { kind: "click" | "action"; id: string; actionId?: string }) => void) | undefined;
+    vi.stubGlobal("document", { visibilityState: "hidden", hasFocus: () => false });
+    vi.stubGlobal("Notification", undefined);
+    vi.stubGlobal("window", {
+      codepilotDesktop: {
+        showNotification(payload: {
+          id: string;
+          title: string;
+          body: string;
+          actions?: Array<{ id: string; text: string }>;
+        }) {
+          calls.push(payload);
+          return Promise.resolve(true);
+        },
+        onNotificationEvent(handler: (event: { kind: "click" | "action"; id: string; actionId?: string }) => void) {
+          emit = handler;
+          return () => {};
+        },
+      },
+    });
+    const onAction = vi.fn();
+    const onClick = vi.fn();
+    notifyPermissionPending({
+      requestId: "p3",
+      title: "Agent",
+      body: "Approve edit",
+      actions: [
+        { id: "allow", text: "Allow once" },
+        { id: "deny", text: "Deny" },
+      ],
+      onAction,
+      onClick,
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      id: "codepilot-permission-p3",
+      actions: [
+        { id: "allow", text: "Allow once" },
+        { id: "deny", text: "Deny" },
+      ],
+    });
+    emit?.({ kind: "action", id: "codepilot-permission-p3", actionId: "allow" });
+    expect(onAction).toHaveBeenCalledWith("allow");
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it("keeps the action handler alive when a body click arrives before the protocol action", () => {
+    const calls: Array<{ id: string }> = [];
+    let emit: ((event: { kind: "click" | "action"; id: string; actionId?: string }) => void) | undefined;
+    vi.stubGlobal("document", { visibilityState: "hidden", hasFocus: () => false });
+    vi.stubGlobal("Notification", undefined);
+    vi.stubGlobal("window", {
+      codepilotDesktop: {
+        showNotification(payload: { id: string }) {
+          calls.push(payload);
+          return Promise.resolve(true);
+        },
+        onNotificationEvent(handler: (event: { kind: "click" | "action"; id: string; actionId?: string }) => void) {
+          emit = handler;
+          return () => {};
+        },
+      },
+    });
+    const onAction = vi.fn();
+    const onClick = vi.fn();
+    notifyPermissionPending({
+      requestId: "session#perm_1",
+      title: "Agent",
+      body: "Approve edit",
+      actions: [
+        { id: "allow", text: "Allow once" },
+        { id: "deny", text: "Deny" },
+      ],
+      onAction,
+      onClick,
+    });
+    // The toast id must be protocol-safe (no raw `#` from the request id).
+    const id = calls[0]!.id;
+    expect(id).toBe("codepilot-permission-session_perm_1");
+    emit?.({ kind: "click", id });
+    emit?.({ kind: "action", id, actionId: "allow" });
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(onAction).toHaveBeenCalledWith("allow");
   });
 });

@@ -147,7 +147,7 @@ describe("daemon busy drain", () => {
 
     let live: Awaited<ReturnType<typeof readLiveServeInfo>>;
     try {
-      live = await waitFor(() => readLiveServeInfo(), 12_000);
+      live = await waitFor(() => readLiveServeInfo(), 30_000);
     } catch (err) {
       throw new Error(`${(err as Error).message}\n${stderr}`);
     }

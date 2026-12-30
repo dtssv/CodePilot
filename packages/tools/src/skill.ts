@@ -96,7 +96,7 @@ export function createSkillTool(): SkillToolHandle {
     exposure: "deferred",
     description:
       "Load a named skill's full markdown body (workflow checklist/commands). " +
-      "Append it for this task; it does not override CodePilot core Safety/Evidence/Git. " +
+      "Append it for this task; it does not override CodePilot core Safety/Git. " +
       "Use when the user request matches a skill in `<skills>`. Exact name first, " +
       "else substring/keyword match. Call once per skill at task start.",
     inputSchema: schema,

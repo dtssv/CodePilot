@@ -128,7 +128,12 @@ export type MessageDelta = TextDelta | ReasoningDelta | ToolInputJsonDelta;
 
 export interface ImageAttachment {
   mediaType: string;
+  /** Inline bytes for live/local events. History wire payloads may offload
+   * larger payloads to the server-side media store and leave this empty while
+   * carrying `mediaId` for on-demand fetch instead. */
   base64: string;
+  /** Server-side media-store id for lazily fetched history attachments. */
+  mediaId?: string | undefined;
   /** Original file name — providers carrying document parts label them. */
   fileName?: string | undefined;
   /** UI-only image: rendered inline for the user but never sent to the model

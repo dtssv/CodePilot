@@ -2,6 +2,7 @@ import { type AgentDeps } from "@codepilot/agentloop/agent.js";
 import { type CompactionResult } from "@codepilot/context/compaction.js";
 
 import { sessionMaybeCompact as sessionMaybeCompactImpl } from "./compactionBind.js";
+import { collectCompactionActiveWork } from "./compaction/host.js";
 import { effectiveContextTokens as effectiveContextTokensImpl } from "./compactionMeasure.js";
 import { formatClockNow } from "@codepilot/platform/env.js";
 import { type PermissionClassifier } from "@codepilot/permissions/permissionClassifier.js";
@@ -57,6 +58,7 @@ import { grantSandboxForMentionedRootsWithPersist } from "./sessionHelpers.js";
 import { drainFollowUps as drainFollowUpsImpl, steerSystem as steerSystemImpl } from "./sessionSteer.js";
 import { summarizeSessionUsageWithTreeBudget, type SessionUsageSummary } from "@codepilot/context/usageAccounting.js";
 import { emitSystemNoticeImpl } from "./systemNotices.js";
+import { activateBrowserTools as activateBrowserToolsImpl } from "./sessionBuiltins.js";
 
 export type { SandboxStatus } from "@codepilot/sandbox/sessionBind.js";
 import type {
@@ -301,6 +303,12 @@ export class Session extends SessionStateOwner implements SessionPublic {
     return sessionRebuildSystemPromptImpl(this, opts);
   }
 
+  /** Lazily create the browser manager and register browser_* tools for an
+   * explicit `/browser` invocation. Returns true when the surface changed. */
+  activateBrowserTools(): boolean {
+    return activateBrowserToolsImpl(this);
+  }
+
   /**
    * Query-time progressive recall: select the memory topic files most relevant
    * to `query` and return a `<relevant_memories>` block (truncated, capped) for
@@ -348,8 +356,12 @@ export class Session extends SessionStateOwner implements SessionPublic {
    * model. Safe by construction: the turn has ended, so the history is frozen
    * when we compute the summary, and the fingerprint guard rejects it if the
    * next user message has already changed the transcript. */
-  async precomputeCompaction(): Promise<void> {
-    return precomputeCompactionImpl(this);
+  async precomputeCompaction(opts?: {
+    idle?: boolean | undefined;
+    hint?: { tokens: number; window?: number | undefined } | undefined;
+    midTurn?: boolean | undefined;
+  }): Promise<void> {
+    return precomputeCompactionImpl(this, opts);
   }
 
   /** Background memory pipeline — see session-memory for the gate/fail-soft design. */
@@ -374,6 +386,14 @@ export class Session extends SessionStateOwner implements SessionPublic {
 
   async maybeCompact(opts: { force?: boolean | undefined; focus?: string | undefined; trigger?: CompactionDiagnosticTrigger | undefined } = {}): Promise<void> {
     return sessionMaybeCompactImpl(this, opts);
+  }
+
+  clearMediaLimits(): void {
+    this.mediaLimits.clearSession(this.id);
+  }
+
+  hasActiveBackgroundWork(): boolean {
+    return collectCompactionActiveWork(this) !== undefined;
   }
 
   /** List (paths only) the last N files the dropped turns touched. Bodies are

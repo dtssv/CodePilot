@@ -354,26 +354,28 @@ import { accumulateTouchedFiles, seedTouchedFiles, touchedFilesSorted, type Touc
  * Session-authoritative totals come from the resume baseline (server-computed
  * over the full event log); this row-derived projection covers what is loaded
  * — live rows after the baseline merge point. */
-export function touchedFiles(rows: Row[]): import("@codepilot/filechange/touchedFiles.js").TouchedFile[] {
+export function touchedFiles(rows: Row[], cwd?: string): import("@codepilot/filechange/touchedFiles.js").TouchedFile[] {
   const mutations: TouchedFileMutation[] = [];
   for (const r of rows) {
     if (r.kind !== "tool" || !r.tool.change || r.tool.status === "error") continue;
     mutations.push({ change: r.tool.change, input: r.tool.input, at: r.at });
   }
   const byPath = new Map();
-  accumulateTouchedFiles(byPath, mutations);
+  accumulateTouchedFiles(byPath, mutations, cwd ? { cwd } : undefined);
   return touchedFilesSorted(byPath);
 }
 
 /** Session touched-files for display: the authoritative ledger when the
  * server shipped one (whole-session, restart-proof), rows-derived otherwise
- * (older servers — covers only what has loaded). */
+ * (older servers — covers only what has loaded). Both paths pass through the
+ * canonical path ledger so duplicate spellings of one file collapse. */
 export function sessionTouchedFiles(
   authoritative: readonly import("@codepilot/filechange/touchedFiles.js").TouchedFile[] | undefined,
   rows: Row[],
+  cwd?: string,
 ): import("@codepilot/filechange/touchedFiles.js").TouchedFile[] {
-  if (authoritative !== undefined) return [...authoritative];
-  return touchedFiles(rows);
+  if (authoritative !== undefined) return touchedFilesSorted(seedTouchedFiles(authoritative, cwd ? { cwd } : undefined));
+  return touchedFiles(rows, cwd);
 }
 
 /** Merge helper for consumers holding the authoritative resume baseline:
@@ -381,14 +383,15 @@ export function sessionTouchedFiles(
 export function touchedFilesMerged(
   baseline: readonly import("@codepilot/filechange/touchedFiles.js").TouchedFile[] | undefined,
   rows: Row[],
+  cwd?: string,
 ): import("@codepilot/filechange/touchedFiles.js").TouchedFile[] {
-  const byPath = seedTouchedFiles(baseline ?? []);
+  const byPath = seedTouchedFiles(baseline ?? [], cwd ? { cwd } : undefined);
   const mutations: TouchedFileMutation[] = [];
   for (const r of rows) {
     if (r.kind !== "tool" || !r.tool.change || r.tool.status === "error") continue;
     mutations.push({ change: r.tool.change, input: r.tool.input, at: r.at });
   }
-  accumulateTouchedFiles(byPath, mutations);
+  accumulateTouchedFiles(byPath, mutations, cwd ? { cwd } : undefined);
   return touchedFilesSorted(byPath);
 }
 
@@ -472,11 +475,11 @@ export function deriveUsageMetrics(usage: { input: number; output: number; cache
   const cacheRead = usage.cacheRead ?? 0;
   const cacheWrite = usage.cacheWrite ?? 0;
   const cache = cacheRead + cacheWrite;
-  // OpenAI-style: cached_tokens ⊆ prompt_tokens. Anthropic-style: cache
-  // fields are additive (cacheRead can exceed the non-cached input).
-  const inclusive = cacheWrite === 0 && cacheRead > 0 && cacheRead <= input;
-  const total = inclusive ? input + output : input + output + cacheRead + cacheWrite;
-  const promptSide = inclusive ? input : input + cacheRead + cacheWrite;
+  // UsageInfo normalization makes every lane exclusive: `input` is the
+  // full-price uncached portion and cache fields are additive regardless of
+  // which wire dialect produced the row.
+  const total = input + output + cacheRead + cacheWrite;
+  const promptSide = input + cacheRead + cacheWrite;
   const cacheRatio = promptSide > 0 ? cacheRead / promptSide : 0;
   return { total, input, output, cache, cacheRatio };
 }

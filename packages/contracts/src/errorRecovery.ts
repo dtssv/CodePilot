@@ -32,6 +32,8 @@ export function errorRecoveryCopy(message: string): string | null {
       return "The conversation is too large for the model — /compact to shrink it, or start a new session.";
     case "payload_too_large":
       return "The request was too large — reduce the input (fewer or smaller files), then retry.";
+    case "media_limit":
+      return "The request carried too many media attachments — older images/PDFs are trimmed automatically on retry, or attach fewer.";
     case "content_policy":
       return "The provider's usage policy blocked this request — rephrase or change what you are asking for.";
     case "invalid_reasoning":

@@ -3,6 +3,7 @@
  */
 
 import { readdir, stat } from "node:fs/promises";
+import type { Dirent } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { discoverSkills } from "@codepilot/core";
 import { assertCwdInGrantScope, assertInitialized, type ServerContext } from "../context.js";
@@ -49,6 +50,17 @@ function pathUnderCwd(cwd: string, abs: string): boolean {
   return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
 }
 
+/** Resolve directory-ness from a Dirent; only symlinks need a following stat. */
+async function entryIsDirectory(parent: string, entry: Dirent): Promise<boolean | null> {
+  if (entry.isDirectory()) return true;
+  if (!entry.isSymbolicLink()) return false;
+  try {
+    return (await stat(join(parent, entry.name))).isDirectory();
+  } catch {
+    return null;
+  }
+}
+
 /** Immediate children of `cwd/dirPrefix`, filtered by basename, dirs first. */
 async function listScopedCompletionChildren(
   cwd: string,
@@ -63,32 +75,27 @@ async function listScopedCompletionChildren(
 ): Promise<{ hits: CompletionCandidate[]; truncated: boolean }> {
   const target = dirPrefix ? resolve(cwd, dirPrefix) : cwd;
   if (!pathUnderCwd(cwd, target)) return { hits: [], truncated: false };
-  let names: string[];
+  let entries: Dirent[];
   try {
-    names = await readdir(target);
+    entries = await readdir(target, { withFileTypes: true });
   } catch {
     return { hits: [], truncated: false };
   }
   const bl = baseFilter.toLowerCase();
   const rows: Array<{ rel: string; dir: boolean; name: string }> = [];
-  for (const name of names) {
+  for (const entry of entries) {
+    const name = entry.name;
     if (COMPLETION_IGNORE_DIRS.has(name)) continue;
     if (name.startsWith(".") && !bl.startsWith(".")) continue;
     if (bl && !name.toLowerCase().includes(bl)) continue;
-    const abs = join(target, name);
-    let info: Awaited<ReturnType<typeof stat>>;
-    try {
-      info = await stat(abs);
-    } catch {
-      continue;
-    }
-    const isDir = info.isDirectory();
+    const isDir = await entryIsDirectory(target, entry);
+    if (isDir === null) continue;
     if (isDir) {
       if (!opts.wantDir && !opts.includeDirsForBrowse) continue;
     } else if (!opts.wantFile) {
       continue;
     }
-    const rel = relative(cwd, abs).replace(/\\/g, "/");
+    const rel = relative(cwd, join(target, name)).replace(/\\/g, "/");
     rows.push({ rel, dir: isDir, name });
   }
   rows.sort((a, b) => {
@@ -123,26 +130,22 @@ async function fuzzyCompletionWalk(
   let more = false;
   const walk = async (dir: string, depth: number): Promise<void> => {
     if (visited > 4000 || depth > 8) return;
-    let names: string[];
+    let entries: Dirent[];
     try {
-      names = await readdir(dir);
+      entries = await readdir(dir, { withFileTypes: true });
     } catch {
       return;
     }
-    for (const name of names) {
+    for (const entry of entries) {
+      const name = entry.name;
       if (COMPLETION_IGNORE_DIRS.has(name)) continue;
       if (name.startsWith(".") && !ql.startsWith(".")) continue;
       visited++;
       const abs = join(dir, name);
-      let info: Awaited<ReturnType<typeof stat>>;
-      try {
-        info = await stat(abs);
-      } catch {
-        continue;
-      }
+      const isDir = await entryIsDirectory(dir, entry);
+      if (isDir === null) continue;
       const rel = relative(cwd, abs).replace(/\\/g, "/");
       const rell = rel.toLowerCase();
-      const isDir = info.isDirectory();
       const allowDir = isDir && (opts.wantDir || opts.includeDirsForBrowse);
       const allowFile = !isDir && opts.wantFile;
       if (allowDir || allowFile) {

@@ -483,8 +483,10 @@ type EventBody =
        * vocabulary). Persisted so replay and diagnostics read the degradation
        * from the log itself instead of re-deriving it from side effects. */
       level?: CompactionTranscriptLevel | undefined;
-      /** `kind: "micro-fold"` stubs: each replaces the matching tool_result body in
-       * the model view; the full text stays earlier in the JSONL. */
+      /** Tail/body stubs: each replaces the matching tool_result body in the
+       * model view; the full text stays earlier in the JSONL. Summary
+       * boundaries record folds for their retained tail; `"micro-fold"`
+       * events carry standalone overlays. */
       folds?:
         | Array<{
             toolCallId: string;
@@ -493,6 +495,9 @@ type EventBody =
             name?: string | undefined;
           }>
         | undefined;
+      /** Assistant message ids whose reasoning blocks are omitted from the
+       * model-facing tail (the active tool-loop turn keeps its latest reasoning). */
+      stripReasoningMessageIds?: string[] | undefined;
       /** Per-rung decision trace of the compaction run that produced this
        * boundary: which mechanism fired, why, and tokens before/after each.
        * Absent on logs written before rung tracing existed. */
@@ -505,6 +510,22 @@ type EventBody =
        * model view so compaction cannot make the agent forget work it must poll,
        * wait for, or interrupt rather than restart. */
       activeWork?: CompactionActiveWork | undefined;
+    }
+  | {
+      /** Durable provider-native compaction window state. Append-only: the
+       * latest adopt/clear row decides the opaque prefix replayed on resume,
+       * scoped by identityHash to the producer model/provider/endpoint. Never
+       * sent to the model as transcript content. */
+      type: "native_compaction";
+      action: "adopt" | "clear";
+      /** Opaque provider input items replacing the covered base messages. */
+      items?: unknown[] | undefined;
+      /** Number of leading base provider messages replaced by `items`. */
+      coversMessages?: number | undefined;
+      /** SHA-256 of the producer identity the opaque window is valid for. */
+      identityHash: string;
+      model?: string | undefined;
+      provider?: string | undefined;
     }
   | {
       /** Zero-cost final overflow fallback: this boundary starts a fresh model
@@ -836,10 +857,13 @@ type EventBody =
    * restart (which would bust provider prompt caches invisibly), and replay /
    * cache attribution read the same fact instead of reconstructing it. */
   | { type: "tool_surface"; names: string[] }
-  /** Deferred tools activated by discovery for direct-wire exposure. Control
-   * event — never sent to the provider. The activation takes effect on the
-   * next wire construction; persisting the decision itself keeps reloads and
-   * forks faithful even when no later provider turn has happened yet. */
+  /** Deferred tools explicitly activated for direct-wire exposure. Control
+   * event — never sent to the provider. Activation (for example a PTY bash
+   * call promoting write_stdin) takes effect on the next wire construction;
+   * persisting the decision itself keeps reloads and forks faithful even when
+   * no later provider turn has happened yet. Discovery search does not
+   * activate tools because changing the provider tool list mid-session busts
+   * the prompt-cache prefix. */
   | { type: "tool_activation"; names: string[] }
   /** Plugin-UI frame lifecycle. TRANSIENT — live UI channel only, never
    * persisted to the JSONL transcript and never sent to the provider: panel
@@ -938,7 +962,8 @@ type EventBody =
 export type Event = EventBody & EventMeta;
 
 export type { ClaimedFollowUpItem, FollowUpItem } from "./followUps.js";
-export type { UsageAttribution, UsageEvent } from "./usage.js";
+export type { UsageAttribution, UsageAuxiliaryPurpose, UsageEvent } from "./usage.js";
+export { auxiliaryUsageEvent, mergeUsageInfo } from "./usage.js";
 
 /**
  * Communication between members of an agent team (assignments, conclusions,

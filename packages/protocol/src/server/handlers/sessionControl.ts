@@ -138,7 +138,11 @@ export async function handleSessionSetPermissionMode(
     throw new RpcError(ErrorCode.InvalidParams, `mode must be one of: ${[...PERMISSION_MODES].join(", ")}`);
   }
   const session = liveSessionOrThrow(ctx, params.sessionId);
-  return { mode: await session.permissions.setPermissionMode(params.mode) };
+  const mode = await session.permissions.setPermissionMode(params.mode);
+  // Future sessions opened over this connection inherit the user's latest
+  // explicit posture instead of the initial connection default.
+  ctx.defaultPermissionMode = mode;
+  return { mode };
 }
 
 export async function handleSessionSetPreset(
@@ -160,6 +164,7 @@ export async function handleSessionSetPreset(
     permissionMode: PermissionMode;
     sandbox: import("@codepilot/core").SandboxStatus;
   };
+  ctx.defaultPermissionMode = out.permissionMode;
   return {
     preset: out.preset,
     permissionMode: out.permissionMode,

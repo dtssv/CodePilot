@@ -68,6 +68,11 @@
       "types": "./dist/bashKill.d.ts",
       "import": "./dist/bashKill.js"
     },
+    "./bashPersistent.js": {
+      "source": "./src/bashPersistent.ts",
+      "types": "./dist/bashPersistent.d.ts",
+      "import": "./dist/bashPersistent.js"
+    },
     "./bashOutput.js": {
       "source": "./src/bashOutput.ts",
       "types": "./dist/bashOutput.d.ts",

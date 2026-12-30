@@ -4,11 +4,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Event, PlanStep, UsageInfo } from "@codepilot/core";
 import { attemptRowCopy, formatCopy } from "@codepilot/ui-kit";
 import type { Row, ToolRow } from "../state/rows.js";
+import type { FileChange } from "../state/diff.js";
 import { assistantTtftMs, deriveUsageMetrics, formatCacheRatio, toolTarget, toolVerb, sessionTouchedFiles, type TouchedFile } from "../state/selectors.js";
+import { fileChangeForPath } from "../state/fileDiffs.js";
 import { t } from "../i18n.js";
 import { formatToolResultForDisplay } from "../state/toolResultDisplay.js";
 import { formatInput } from "./transcript/Steps.js";
-import { FileIcon, ListIcon, XIcon } from "./Icons.js";
+import { DiffBlock } from "./DiffBlock.js";
+import { ChevronIcon, ExternalIcon, FileIcon, ListIcon, XIcon } from "./Icons.js";
 
 /**
  * Session execution trajectory: one chronological step per transcript row
@@ -17,6 +20,7 @@ import { FileIcon, ListIcon, XIcon } from "./Icons.js";
 export function TrajectoryPanel({
   rows,
   sessionId,
+  cwd,
   usage,
   onClose,
   onOpenPath,
@@ -24,6 +28,7 @@ export function TrajectoryPanel({
 }: {
   rows: Row[];
   sessionId: string;
+  cwd?: string | undefined;
   usage: UsageInfo;
   onClose(): void;
   onOpenPath?(path: string): void;
@@ -32,7 +37,7 @@ export function TrajectoryPanel({
   filesTouched?: import("@codepilot/filechange/touchedFiles.js").TouchedFile[];
 }): React.ReactElement {
   const steps = useMemo(() => buildSteps(rows), [rows]);
-  const deliverables = useMemo(() => sessionTouchedFiles(filesTouched, rows), [filesTouched, rows]);
+  const deliverables = useMemo(() => sessionTouchedFiles(filesTouched, rows, cwd), [filesTouched, rows, cwd]);
   const scroller = useRef<HTMLDivElement>(null);
   const prevTail = useRef("");
   // Two independent views in one panel: the chronological request trajectory
@@ -41,6 +46,14 @@ export function TrajectoryPanel({
   // fixed-height Deliverables block above the steps, which hid the trajectory
   // whenever files were touched.
   const [tab, setTab] = useState<"steps" | "files">("steps");
+  const [expandedFile, setExpandedFile] = useState<string | null>(null);
+  const expandedChange = useMemo(
+    () => (expandedFile ? fileChangeForPath(rows, expandedFile, cwd) : null),
+    [rows, expandedFile, cwd],
+  );
+  useEffect(() => {
+    setExpandedFile(null);
+  }, [sessionId]);
 
   // Follow the live end of the trajectory when new steps arrive (steps tab
   // only). Key includes the session id so a session switch starts at the
@@ -84,7 +97,15 @@ export function TrajectoryPanel({
           ) : (
             <ul className="-mx-1 space-y-0.5">
               {deliverables.map((f) => (
-                <DeliverableRow key={f.path} file={f} onOpen={onOpenPath ? () => onOpenPath(f.path) : undefined} />
+                <DeliverableRow
+                  key={f.path}
+                  file={f}
+                  expanded={expandedFile === f.path}
+                  change={expandedFile === f.path ? expandedChange : null}
+                  onToggle={() => setExpandedFile((current) => (current === f.path ? null : f.path))}
+                  onOpen={onOpenPath ? () => onOpenPath(f.path) : undefined}
+                  onOpenPath={onOpenPath}
+                />
               ))}
             </ul>
           )}
@@ -128,30 +149,70 @@ function TabButton({ active, onClick, label, count }: { active: boolean; onClick
   );
 }
 
-/** One deliverable file row (created/edited this session), with +/- line counts. */
-function DeliverableRow({ file, onOpen }: { file: TouchedFile; onOpen?(): void }): React.ReactElement {
+/** One deliverable file row (created/edited this session), with +/- line counts and an expandable diff. */
+function DeliverableRow({
+  file,
+  expanded,
+  change,
+  onToggle,
+  onOpen,
+  onOpenPath,
+}: {
+  file: TouchedFile;
+  expanded: boolean;
+  change: FileChange | null;
+  onToggle(): void;
+  onOpen?(): void;
+  onOpenPath?(path: string): void;
+}): React.ReactElement {
   const name = file.path.split("/").pop() ?? file.path;
   return (
     <li>
-      <button
-        type="button"
-        onClick={onOpen}
-        disabled={!onOpen}
-        title={file.path}
-        className="flex w-full items-center gap-2 rounded-sm px-1.5 py-1.5 text-left transition-colors hover:bg-[var(--color-surface-hover)] disabled:cursor-default disabled:hover:bg-transparent"
-      >
-        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm bg-[var(--color-surface-sunken)] text-[var(--color-ink-dim)]">
-          <FileIcon className="h-3 w-3" />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[12px] text-[var(--color-ink)]">{name}</span>
-          <span className="block truncate font-mono text-[11px] text-[var(--color-ink-faint)]">{file.path}</span>
-        </span>
-        <span className="shrink-0 text-right font-mono text-[11px]">
-          {file.added > 0 && <span className="text-[var(--color-add)]">+{file.added}</span>}
-          {file.removed > 0 && <span className="ml-1 text-[var(--color-remove)]">−{file.removed}</span>}
-        </span>
-      </button>
+      <div className="flex items-center gap-0.5">
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={expanded}
+          aria-label={`${expanded ? t("Hide diff") : t("Show diff")}: ${file.path}`}
+          title={`${expanded ? t("Hide diff") : t("Show diff")} · ${file.path}`}
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-sm px-1.5 py-1.5 text-left transition-colors hover:bg-[var(--color-surface-hover)]"
+        >
+          <ChevronIcon open={expanded} className="h-3 w-3 shrink-0 text-[var(--color-ink-faint)]" />
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm bg-[var(--color-surface-sunken)] text-[var(--color-ink-dim)]">
+            <FileIcon className="h-3 w-3" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[12px] text-[var(--color-ink)]">{name}</span>
+            <span className="block truncate font-mono text-[11px] text-[var(--color-ink-faint)]">{file.path}</span>
+          </span>
+          <span className="shrink-0 text-right font-mono text-[11px]">
+            {file.added > 0 && <span className="text-[var(--color-add)]">+{file.added}</span>}
+            {file.removed > 0 && <span className="ml-1 text-[var(--color-remove)]">−{file.removed}</span>}
+          </span>
+        </button>
+        {onOpen && (
+          <button
+            type="button"
+            onClick={onOpen}
+            title={t("Open in editor")}
+            aria-label={`${t("Open in editor")}: ${file.path}`}
+            className="cp-icon-btn shrink-0"
+          >
+            <ExternalIcon className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+      {expanded && (
+        <div className="ml-4 mt-1 min-w-0">
+          {change && change.hunks.length > 0 ? (
+            <DiffBlock change={change} onOpenPath={onOpenPath} />
+          ) : (
+            <div className="rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-3 py-2 text-[11px] leading-5 text-[var(--color-ink-faint)]">
+              {t("Diff details are not available for this file.")}
+            </div>
+          )}
+        </div>
+      )}
     </li>
   );
 }

@@ -85,22 +85,22 @@ async function readChainLinks(id: string, ownText?: string): Promise<ChainLink[]
  * file that already ends in a newline, is empty, or whose trailing fragment
  * happens to be valid JSON is left untouched. Best-effort and write-open only.
  */
-async function repairTornTail(host: StoreReadHost, path: string, text: string): Promise<void> {
-  if (text.length === 0) return;
+async function repairTornTail(host: StoreReadHost, path: string, text: string): Promise<boolean> {
+  if (text.length === 0) return false;
   // A trailing newline means the last record was fully flushed — nothing torn.
-  if (text.endsWith("\n")) return;
+  if (text.endsWith("\n")) return false;
   const lastNl = text.lastIndexOf("\n");
   // The bytes after the final newline (or the whole file, if there is none)
   // are the un-terminated trailing fragment.
   const tail = text.slice(lastNl + 1);
-  if (tail.trim().length === 0) return;
+  if (tail.trim().length === 0) return false;
   try {
     JSON.parse(tail);
     // The fragment is valid JSON that merely lacks a trailing newline. Don't
     // drop a good record — restore the missing separator so the next append
     // starts on its own line.
     await appendFile(path, "\n", "utf-8");
-    return;
+    return true;
   } catch {
     /* genuinely torn — fall through to truncate */
   }
@@ -109,6 +109,7 @@ async function repairTornTail(host: StoreReadHost, path: string, text: string): 
   const keep = lastNl >= 0 ? lastNl + 1 : 0;
   await truncate(path, keep);
   host.setTornTailRepairs(host.tornTailRepairs + 1);
+  return true;
 }
 
 function imageFromAssembly(assembled: AssembledChain, events: Event[]): SessionDiskImage {
@@ -149,11 +150,10 @@ export async function readSessionDiskImage(host: StoreReadHost, projectForkView:
     // NEXT append — repair on write-open by truncating to the last complete
     // `\n` boundary so appendFile doesn't concatenate onto a partial line.
     if (!host.readOnly) {
-      await repairTornTail(host, path, text).catch(() => undefined);
-      // Parse the repaired file. The pre-repair text still contains the torn
-      // fragment, and treating that fragment as a mid-file gap would hide the
-      // leaf the repair just restored.
-      text = await readFile(path, "utf-8");
+      const repaired = await repairTornTail(host, path, text).catch(() => false);
+      // Only re-read when repair actually changed the file (or its trailing
+      // separator); the normal newline-terminated path reuses the first read.
+      if (repaired) text = await readFile(path, "utf-8");
       const own = parseSessionLines(text);
       if (own.formatVersion < SESSION_FORMAT_VERSION) {
         const migratedOwn = migrateSessionEvents(own.events, own.formatVersion, SESSION_FORMAT_VERSION).events;

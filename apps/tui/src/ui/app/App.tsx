@@ -409,9 +409,13 @@ function useBackgroundTasks(args: {
     setTaskViewer((cur) => (cur ? { ...cur, jobs } : cur));
   }, [session, setTaskViewer]);
 
+  const firstBackgroundTaskSignal = React.useRef(true);
+  const taskViewerOpen = taskViewer !== null;
   // Keep an open task center live. Rows are only an invalidation signal; the
-  // authoritative projection remains Session/core.
+  // authoritative projection remains Session/core. Skip the row scan entirely
+  // while the task center is closed.
   const backgroundTaskSignal = React.useMemo(() => {
+    if (!taskViewerOpen) return "";
     let subagentRuns = 0;
     let notices = 0;
     for (const row of rows) {
@@ -419,9 +423,7 @@ function useBackgroundTasks(args: {
       if (row.kind === "tool") subagentRuns += row.tool.subagents?.length ?? 0;
     }
     return `${subagentRuns}:${notices}`;
-  }, [rows]);
-  const firstBackgroundTaskSignal = React.useRef(true);
-  const taskViewerOpen = taskViewer !== null;
+  }, [rows, taskViewerOpen]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: backgroundTaskSignal is a deliberate re-run trigger — task progress re-arms the debounced refresh
   React.useEffect(() => {
     if (!taskViewerOpen) {

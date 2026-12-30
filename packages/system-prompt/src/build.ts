@@ -10,6 +10,7 @@
 // Sub-agents use a dedicated specialist path — see subagentPrompt.ts.
 
 import type { AgentMode } from "@codepilot/contracts/modes.js";
+import { defaultEnvironmentProvider } from "@codepilot/platform/env.js";
 import { assembleSectionsDetailed, type SectionTokenReport } from "./assemble.js";
 import { materializeBlocks } from "./blocks.js";
 import { buildHarnessSuffix, buildVolatileSections, renderPlanBlock } from "./harness.js";
@@ -43,12 +44,18 @@ export async function buildSystemPrompt(ctx: SystemPromptContext): Promise<Syste
     return buildSubagentSystemPrompt(ctx);
   }
 
-  const assembled = await buildStaticPrefixDetailed(ctx);
+  const envProvider = ctx.environmentProvider ?? defaultEnvironmentProvider;
+  const envSnapshot = await envProvider.snapshot(ctx.cwd);
+  const assembled = await buildStaticPrefixDetailed({
+    ...ctx,
+    gitInRepo: envSnapshot.git?.inRepo === true,
+  });
   warnStaticPrefixBudget(assembled.sections, assembled.totalTokens, ctx.contextWindow);
   const harness = await buildHarnessSuffix(ctx, {
     mode: "parent",
     modeGuidance: modeGuidance(ctx.mode ?? "agent", ctx.toolNames),
     outputStyleGuidance: outputStyleGuidance(ctx.outputStyle ?? "concise") + languageDirective(ctx.language),
+    envSnapshot,
   });
   const composition: SystemPromptComposition = {
     static: assembled.sections.map((s) => ({
@@ -214,7 +221,7 @@ function modeGuidance(mode: AgentMode, _toolNames: string[]): string {
         '- Surface unknowns; when ready call `plan` with `action: "done"` and a one-paragraph summary.',
       ].join("\n");
     default:
-      return ["**Mode: `agent` (full autonomy).** Keep calling tools while work remains. **Least surprise:** smallest verifiable change."].join("\n");
+      return ["**Mode: `agent`.** Normal tools are available. Use them as needed; make the smallest verifiable change."].join("\n");
   }
 }
 

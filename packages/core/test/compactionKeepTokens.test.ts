@@ -78,8 +78,10 @@ function orphanResults(events: Event[]): string[] {
 }
 
 describe("defaultKeepRecentTokens", () => {
-  it("is 15% of the window with an 8k floor", () => {
-    expect(defaultKeepRecentTokens(200_000)).toBe(30_000);
+  it("is capped at 15k with an 8k floor", () => {
+    expect(defaultKeepRecentTokens(200_000)).toBe(15_000);
+    expect(defaultKeepRecentTokens(1_000_000)).toBe(15_000);
+    expect(defaultKeepRecentTokens(64_000)).toBe(9_600);
     expect(defaultKeepRecentTokens(32_000)).toBe(MIN_KEEP_RECENT_TOKENS);
     expect(defaultKeepRecentTokens(0)).toBe(MIN_KEEP_RECENT_TOKENS);
     expect(defaultKeepRecentTokens(Number.NaN)).toBe(MIN_KEEP_RECENT_TOKENS);

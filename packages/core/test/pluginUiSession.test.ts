@@ -4,7 +4,7 @@
 // are security facts and must persist as audit rows.
 
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 
@@ -12,6 +12,7 @@ import { runtimeRegistry } from "@codepilot/agentloop/runtime.js";
 import { createSession } from "@codepilot/session/sessionUtils.js";
 import type { Event } from "../src/types.js";
 import { isolatedWorkerSandboxAvailable } from "./isolatedSandbox.js";
+import { rmTree } from "./helpers/rmTree.js";
 
 let base: string;
 
@@ -72,7 +73,7 @@ beforeEach(() => {
   base = mkdtempSync(join(tmpdir(), "codepilot-ui-sess-"));
 });
 afterEach(() => {
-  rmSync(base, { recursive: true, force: true });
+  rmTree(base);
   runtimeRegistry.unregister("ui-session-runtime");
 });
 

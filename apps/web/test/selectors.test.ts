@@ -14,6 +14,7 @@ import {
   lastUserPrompt,
   activePlan,
   planProgress,
+  toolActiveVerb,
   toolCategory,
   toolFilePaths,
   toolTarget,
@@ -381,6 +382,19 @@ describe("derived views", () => {
     });
   });
 
+  it("touchedFiles collapses alternate path spellings and absolute paths under cwd", () => {
+    const s = play([
+      call("w1", "write_file", { path: "./docs\\plan.md", content: "a\nb\n" }),
+      result("w1", "write_file", "ok"),
+      call("e1", "edit_file", { path: "docs/plan.md", search: "a", replace: "A" }),
+      result("e1", "edit_file", "ok"),
+    ]);
+    const cwd = process.platform === "win32" ? "C:\\repo" : "/repo";
+    const files = touchedFiles(s.rows, cwd);
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatchObject({ path: "docs/plan.md", edits: 2 });
+  });
+
   it("touchedFiles expands a code_mode manifest into per-file entries", () => {
     const manifestResult: Event = {
       type: "tool_result",
@@ -430,6 +444,17 @@ describe("derived views", () => {
     expect(sessionTouchedFiles(undefined, s.rows).map((f) => f.path)).toEqual(["tail.md"]);
   });
 
+  it("sessionTouchedFiles dedupes legacy authoritative entries with different spellings", () => {
+    const cwd = process.platform === "win32" ? "C:\\repo" : "/repo";
+    const ledger = [
+      { path: "./docs/a.md", kind: "written" as const, edits: 1, added: 10, removed: 0, lastAt: 1 },
+      { path: "docs\\a.md", kind: "edited" as const, edits: 1, added: 2, removed: 1, lastAt: 2 },
+    ];
+    const files = sessionTouchedFiles(ledger, [], cwd);
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatchObject({ path: "docs/a.md", edits: 2 });
+  });
+
   it("lastUserPrompt, currentActivity and endsInError read the tail", () => {
     const s = play([user("u1", "first"), user("u2", "second"), call("t1", "bash", { command: "npm test" })]);
     expect(lastUserPrompt(s.rows)).toBe("second");
@@ -476,9 +501,14 @@ describe("derived views", () => {
     expect(toolVerb("task_board", { action: "claim", id: "t1" })).toBe("Claimed board task");
     expect(toolVerb("skill", { name: "review" })).toBe("Loaded skill");
     expect(toolVerb("start_new_task", { reason: "done" })).toBe("Started new task");
-    // A delegation still reads as one.
+    // A delegation still reads as one; deferred orchestration tools get their
+    // own labels instead of collapsing into the generic task verb.
     expect(toolVerb("task", { objective: "audit" })).toBe("Delegated");
     expect(toolVerb("team", { objective: "audit" })).toBe("Delegated");
+    expect(toolVerb("task_team", { objective: "audit" })).toBe("Orchestrated team");
+    expect(toolActiveVerb("task_team", { objective: "audit" })).toBe("Orchestrating team");
+    expect(toolVerb("task_batch", { csv: "a,b\n1,2" })).toBe("Ran subagent batch");
+    expect(toolActiveVerb("task_batch", { csv: "a,b\n1,2" })).toBe("Running subagent batch");
     // Subjects differ too: goal shows the objective/reason, board the task.
     expect(toolTarget({ action: "start", objective: "ship it" }, "goal")).toBe("ship it");
     expect(toolTarget({ action: "status", reason: "tests pass" }, "goal")).toBe("tests pass");
@@ -496,28 +526,26 @@ describe("derived views", () => {
     expect(dateBucket(now - 3 * 86_400_000, now)).toBe("Earlier");
   });
 
-  it("derives total / cache / ratio (OpenAI inclusive vs Anthropic additive)", () => {
-    // OpenAI: cached ⊆ prompt_tokens.
-    const openai = deriveUsageMetrics({
+  it("derives total / cache / ratio from exclusive normalized lanes", () => {
+    const warmOpenAi = deriveUsageMetrics({
       input: 1000,
       output: 50,
       cacheRead: 800,
     });
-    expect(openai.total).toBe(1050);
-    expect(openai.cache).toBe(800);
-    expect(openai.cacheRatio).toBeCloseTo(0.8);
-    expect(formatCacheRatio(openai.cacheRatio)).toBe("80%");
+    expect(warmOpenAi.total).toBe(1850);
+    expect(warmOpenAi.cache).toBe(800);
+    expect(warmOpenAi.cacheRatio).toBeCloseTo(800 / 1800);
 
-    // Anthropic: cache fields are additive; cacheRead can exceed input.
-    const anthropic = deriveUsageMetrics({
+    const mostlyCached = deriveUsageMetrics({
       input: 200,
       output: 40,
       cacheRead: 5000,
       cacheWrite: 100,
     });
-    expect(anthropic.total).toBe(200 + 40 + 5000 + 100);
-    expect(anthropic.cache).toBe(5100);
-    expect(anthropic.cacheRatio).toBeCloseTo(5000 / (200 + 5000 + 100));
+    expect(mostlyCached.total).toBe(200 + 40 + 5000 + 100);
+    expect(mostlyCached.cache).toBe(5100);
+    expect(mostlyCached.cacheRatio).toBeCloseTo(5000 / (200 + 5000 + 100));
+    expect(formatCacheRatio(mostlyCached.cacheRatio)).toBe("94%");
   });
 });
 

@@ -5,10 +5,10 @@
 
 import { readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, isAbsolute, resolve, sep } from "node:path";
+import { basename, resolve, sep } from "node:path";
 import { projectStatePath } from "@codepilot/platform/projectState.js";
 
-import { isUnder, join2 } from "./pathUtils.js";
+import { isUnder, join2, resolveHostPath } from "./pathUtils.js";
 
 // ---------------------------------------------------------------------------
 // Layer 2: file-tool path guard
@@ -247,7 +247,7 @@ export function codepilotControlRoots(cwd: string): string[] {
 /** The control root a write would land in, or null when the write is allowed
  * to proceed to the ordinary checks. Scratch and private tmp stay writable. */
 export function controlPathHit(inputPath: string, cwd: string): string | null {
-  const abs = isAbsolute(inputPath) ? resolve(inputPath) : resolve(cwd, inputPath);
+  const abs = resolveHostPath(inputPath, cwd);
   if (codepilotWritableSlices(cwd).some((slice) => isUnder(abs, slice) || abs === slice)) return null;
   const homeRoot = join2(homedir(), ".codepilot");
   if (abs === homeRoot || isUnder(abs, homeRoot)) return homeRoot;
@@ -262,7 +262,7 @@ export function controlPathHit(inputPath: string, cwd: string): string | null {
  * Returns the matched root (for messaging) or null.
  */
 export function sensitivePathHit(inputPath: string, kind: "read" | "write", cwd: string): string | null {
-  const abs = isAbsolute(inputPath) ? resolve(inputPath) : resolve(cwd, inputPath);
+  const abs = resolveHostPath(inputPath, cwd);
   // Public-key material under ~/.ssh is exempt from the read floor (see
   // isSshPublicFile) — checked before the list so the whole-dir deny of
   // ~/.ssh does not swallow it.
@@ -294,7 +294,7 @@ export function sensitivePathHit(inputPath: string, kind: "read" | "write", cwd:
  * hook. `.git` must be a whole path component. Returns the dir path or null.
  */
 export function gitMetadataWriteHit(inputPath: string, cwd: string): string | null {
-  const abs = isAbsolute(inputPath) ? resolve(inputPath) : resolve(cwd, inputPath);
+  const abs = resolveHostPath(inputPath, cwd);
   const parts = abs.split(/[/\\]/);
   const idx = parts.indexOf(".git");
   // Must be a .git *directory* with something under it (or the dir itself).

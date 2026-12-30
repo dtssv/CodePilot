@@ -21,9 +21,18 @@ const BINARY_JUNK_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\ufffd]/g;
 /** Collapse runs of mostly-unprintable lines (binary bytes decoded as UTF-8)
  * into one marker: they carry no information but cost tokens every turn.
  * ANSI color/style is ignored for the junk ratio so build tool logs stay. */
+// Host-side wsl.exe notices (e.g. the localhost-proxy/NAT warning) are not
+// command output and repeat on every invocation; drop only that diagnostic line.
+const WSL_HOST_NOTICE_RE = /^\s*wsl:\s.*\blocalhost\b/i;
+
 export function elideBinaryLines(text: string): string {
-  if (!text.includes("\u001b") && !BINARY_JUNK_RE.test(text)) return text;
+  ANSI_RE.lastIndex = 0;
   BINARY_JUNK_RE.lastIndex = 0;
+  const hasEsc = text.includes("\u001b");
+  const hasBinary = !hasEsc && BINARY_JUNK_RE.test(text);
+  BINARY_JUNK_RE.lastIndex = 0;
+  const hasWslNotice = /^\s*wsl:/m.test(text);
+  if (!hasEsc && !hasBinary && !hasWslNotice) return text;
   const out: string[] = [];
   let run = 0;
   const flush = (): void => {
@@ -33,6 +42,7 @@ export function elideBinaryLines(text: string): string {
   for (const line of text.split("\n")) {
     const cleaned = line.replace(ANSI_RE, "");
     ANSI_RE.lastIndex = 0;
+    if (WSL_HOST_NOTICE_RE.test(cleaned)) continue;
     const bad = cleaned.match(BINARY_JUNK_RE)?.length ?? 0;
     BINARY_JUNK_RE.lastIndex = 0;
     if (cleaned.length > 0 && bad / cleaned.length > 0.1) {
@@ -81,7 +91,7 @@ export function spawnShellCommand(command: string, shell: string, shellArgs: rea
   return spawn(shell, [...shellArgs, command], options);
 }
 
-interface RunOpts {
+export interface RunOpts {
   cwd: string;
   timeout: number;
   signal?: AbortSignal | undefined;
@@ -94,21 +104,23 @@ interface RunOpts {
    * can adopt it into the background job registry.
    */
   onTimeout?: "kill" | "detach" | undefined;
+  /** Reason reported when `onTimeout: "detach"` fires. */
+  detachReason?: "timeout" | "yield" | undefined;
   /** Fired synchronously as stdout/stderr chunks arrive — the live-preview
    * hook. Consumers must be cheap (throttle downstream); the process is never
    * blocked on this callback. */
   onOutput?: ((stream: "out" | "err", chunk: Buffer) => void) | undefined;
 }
 
-interface RunResult {
+export interface RunResult {
   stdout: string;
   stderr: string;
   /** stdout/stderr merged in arrival order (stream switches annotated). */
   interleaved?: string | undefined;
   code: number | null;
   signal: NodeJS.Signals | null;
-  /** Why the wait ended. "ok": process exited. "timeout": wall clock. "abort": AbortSignal. */
-  reason: "ok" | "timeout" | "abort";
+  /** Why the wait ended. "ok": process exited. "timeout": wall clock. "yield": foreground wait elapsed while the command keeps running. "abort": AbortSignal. */
+  reason: "ok" | "timeout" | "yield" | "abort";
   /** Present when `onTimeout: "detach"` fired — process is still running. */
   proc?: ChildProcess | undefined;
 }
@@ -441,7 +453,7 @@ export function runCommand(cmd: string, opts: RunOpts): Promise<RunResult> {
         interleaved: interleaved.text(),
         code: null,
         signal: null,
-        reason: "timeout",
+        reason: opts.detachReason ?? "timeout",
         proc: child,
       });
     };

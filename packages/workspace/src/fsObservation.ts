@@ -7,6 +7,7 @@
 
 import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
+import { pathKey } from "@codepilot/platform/configPaths.js";
 
 /** Large files only hash a head+tail sample (plus size) to stay cheap; smaller
  * files hash in full. The boundary is well above typical source files. */
@@ -81,7 +82,7 @@ export class FileObservationStore {
    * content-equality fallback in checkFresh. Optional `readWindow` enables
    * the `read_file` unchanged stub for the same path+window. */
   observe(absPath: string, stat: Pick<Stats, "mtimeMs" | "size">, contentHash?: string, readWindow?: ReadWindow): void {
-    this.observations.set(absPath, {
+    this.observations.set(pathKey(absPath), {
       path: absPath,
       mtimeMs: stat.mtimeMs,
       size: stat.size,
@@ -96,7 +97,7 @@ export class FileObservationStore {
    * mtime/size still match — `read_file` can return a short stub.
    */
   isUnchangedRead(absPath: string, window: ReadWindow, currentStat: Pick<Stats, "mtimeMs" | "size">): boolean {
-    const obs = this.observations.get(absPath);
+    const obs = this.observations.get(pathKey(absPath));
     if (!obs?.readWindow) return false;
     if (obs.readWindow.startLine !== window.startLine || obs.readWindow.maxLines !== window.maxLines) {
       return false;
@@ -107,12 +108,12 @@ export class FileObservationStore {
 
   /** Whether `absPath` has been observed (read) this session. */
   has(absPath: string): boolean {
-    return this.observations.has(absPath);
+    return this.observations.has(pathKey(absPath));
   }
 
   /** Return the latest observation for `absPath`, when one exists. */
   get(absPath: string): FileObservation | undefined {
-    return this.observations.get(absPath);
+    return this.observations.get(pathKey(absPath));
   }
 
   /**
@@ -125,7 +126,7 @@ export class FileObservationStore {
     // Creating a brand-new file: nothing to be stale against.
     if (currentStat === null) return { ok: true };
 
-    const obs = this.observations.get(absPath);
+    const obs = this.observations.get(pathKey(absPath));
     if (!obs) {
       if (opts?.requireObserved) {
         return {

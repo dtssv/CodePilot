@@ -117,6 +117,8 @@ export const ZH: Record<string, string> = {
 
   // Permission reason templates copied from the engine's English reasons
   "Tool $TOOL will execute a shell command.": "工具 $TOOL 将执行 shell 命令。",
+  "Tool code_mode will run a JavaScript script; nested tool calls are permission-checked separately.":
+    "工具 code_mode 将运行 JavaScript 脚本；嵌套工具调用会单独进行权限检查。",
   "Tool $TOOL will modify files.": "工具 $TOOL 将修改文件。",
   "Tool $TOOL will access the network.": "工具 $TOOL 将访问网络。",
   "Tool $TOOL requires permission.": "工具 $TOOL 需要批准。",
@@ -132,6 +134,10 @@ export const ZH: Record<string, string> = {
   "Approve plan and switch to agent mode:": "批准计划并切换到 agent 模式：",
   " SANDBOX ESCALATION: this command will run WITHOUT the OS sandbox (full host access for this one command).":
     " 沙箱提权：此命令将在无 OS 沙箱的情况下运行（本次命令拥有完整主机访问权限）。",
+  " SANDBOX ESCALATION: this command will retry with network access widened for this one command (raw network/ICMP to $TARGET, bypassing the sandbox proxy); filesystem writes stay confined to the sandbox.":
+    " 沙箱提权：此命令将在放宽网络访问后重试（原始网络/ICMP，目标 $TARGET，绕过沙箱代理）；文件系统写入仍受沙箱限制。",
+  " SANDBOX ESCALATION: this command will retry with network access widened for this one command (raw network/ICMP, bypassing the sandbox proxy); filesystem writes stay confined to the sandbox.":
+    " 沙箱提权：此命令将在放宽网络访问后重试（原始网络/ICMP，绕过沙箱代理）；文件系统写入仍受沙箱限制。",
   " SANDBOX ESCALATION: this command will retry with network access widened$HOSTS; filesystem writes stay confined to the sandbox.":
     " 沙箱提权：此命令将在放行网络访问后重试$HOSTS；文件系统写入仍受沙箱限制。",
   " for $HOSTS": "（主机：$HOSTS）",
@@ -153,10 +159,49 @@ export const ZH: Record<string, string> = {
   " (system/credential location).": "（系统/凭据位置）。",
   " DANGEROUS: ": " 危险：",
   " Reason: ": " 原因：",
+  "network denial": "网络拒绝",
+  "read denial": "读取拒绝",
+  "write denial": "写入拒绝",
+  "other denial": "其他拒绝",
+  "OS sandbox blocked this command ($KIND); retrying with $CAPABILITY for this one command.":
+    "OS 沙箱拦截了此命令（$KIND）；本次命令将以$CAPABILITY重试。",
+  "network access widened": "放宽网络访问",
+  "network access widened (raw network/ICMP)": "放宽网络访问（原始网络/ICMP）",
+  "network access widened (raw network/ICMP to $TARGET)": "放宽网络访问（原始网络/ICMP，目标 $TARGET）",
+  "host reads reopened while writes stay jailed": "重新开放主机读取（写入仍受沙箱限制）",
+  "native host execution of $TARGET": "以原生主机执行 $TARGET",
+  "the jail dropped": "完全解除沙箱限制",
   "Stop a background shell job (SIGTERM).": "停止后台 shell 任务（SIGTERM）。",
   "Send input to a background shell job's stdin.": "向后台 shell 任务的 stdin 发送输入。",
   "memory_write (scope=user, cross-repo): durable note will apply in other projects too.": "memory_write（scope=user，跨仓库）：持久笔记也会作用于其他项目。",
   "memory_write (scope=project): durable note for this project only.": "memory_write（scope=project）：仅作用于本项目的持久笔记。",
+  '[plugin "$NAME"] ': "[插件“$NAME”] ",
+  " Matched ask rule \"$RULE\".": " 匹配询问规则“$RULE”。",
+  " GIT CONFIG: this changes repository configuration that can select hooks or helper commands.":
+    " Git 配置：这会修改仓库配置，可能选择 hooks 或辅助命令。",
+  " NETWORK UPLOAD: $WHY; it may send local data off this machine.": " 网络上传：$WHY；可能会将本地数据发送到本机之外。",
+  "$TOOL $FLAG sends local data": "$TOOL $FLAG 会发送本地数据",
+  "wget -e sets a request body": "wget -e 设置了请求体",
+  "$TOOL moves files to or from a remote host": "$TOOL 会在本机与远程主机之间传输文件",
+  "$TOOL opens a channel to a remote host": "$TOOL 会与远程主机建立通道",
+  "rsync with a remote source or destination": "rsync 使用了远程源或目标",
+  "curl/wget with upload flags (unparsed command)": "curl/wget 带有上传参数（无法解析的命令）",
+  "Create a scheduled shell automation. The exact command and working directory are approval-bound; future edits must be approved again, and execution runs sandboxed without secret environment variables.":
+    "创建计划 shell 自动化。确切的命令和工作目录需经审批绑定；后续修改必须重新审批，且执行在沙箱中运行，不包含密钥环境变量。",
+  "covers every listed host; a future unlisted fallback host still asks": "覆盖所有列出的主机；未来未列出的备用主机仍会询问",
+  " Detected script effects: $EFFECTS.": " 检测到脚本能力：$EFFECTS。",
+  " Detected script effects: dynamic or obfuscated calls; always-allow is unavailable for this script.":
+    " 检测到脚本能力：动态或混淆调用；无法对此脚本使用“始终允许”。",
+  "matches scripts with the same detected effects": "匹配检测到相同能力的脚本",
+  "none (pure computation)": "无（纯计算）",
+  network: "网络访问",
+  "file reads": "文件读取",
+  "file writes": "文件写入",
+  "shell commands": "shell 命令",
+  "session store": "会话存储",
+  "sub-agents": "子代理",
+  "model calls": "模型调用",
+  "deferred tools": "延迟工具",
 
   // Questions
   'MCP server "{name}" is asking': "MCP 服务器 “{name}” 正在询问",
@@ -428,6 +473,8 @@ export const ZH: Record<string, string> = {
   Memory: "记忆",
   Plan: "计划",
   "Tool call truncated by output limit — not executed.": "工具调用因输出上限被截断——未执行。",
+  "Tool call truncated by output limit — not executed. For large files, split content into chunks with write_file and append: true.":
+    "工具调用因输出上限被截断——未执行。大文件请用 write_file 分段写入（后续分块设置 append: true）。",
   "Tool call arguments were not valid JSON — not executed.": "工具调用参数不是有效的 JSON——未执行。",
   " (see closest snippet)": "（查看最接近的片段）",
   "edit_file failed ({kind}): search and replace are identical — no changes written.": "edit_file 失败（{kind}）：查找和替换内容相同——未写入任何更改。",
@@ -468,6 +515,46 @@ export const ZH: Record<string, string> = {
   "Vim bindings on — Esc for normal mode, i to insert": "Vim 键位已开启——按 Esc 进入普通模式，按 i 进入插入模式",
   "Will apply after the current step.": "将在当前步骤后应用。",
   "Working… Enter steers · Ctrl+Q queues · Ctrl+X interrupts": "处理中… Enter 引导 · Ctrl+Q 排队 · Ctrl+X 中断",
+
+  // Permission profile / sandbox posture summaries.
+  "Every unmatched tool call requires approval.": "所有未匹配到规则的调用都需要审批。",
+  "Ordinary workspace edits are automatic; shell, network, sensitive paths, and other risky effects still require approval.":
+    "普通工作区编辑会自动执行；shell、网络、敏感路径及其他有风险的操作仍需审批。",
+  "Unmatched tool calls are automatic; hard sensitive-path and explicit deny floors still apply.":
+    "未匹配的调用会自动执行；敏感路径硬性限制和显式拒绝规则仍然生效。",
+  "The permission classifier may auto-approve benign calls; risky or uncertain calls still require approval.":
+    "权限分类器可能会自动批准无害调用；有风险或不确定的调用仍需审批。",
+  "Auto mode is selected, but no classifier is active; uncertain calls fall back to approval.":
+    "已选择自动模式，但未启用分类器；不确定的调用将回退为人工审批。",
+  "Unmatched tool calls are denied rather than prompted; explicit allows still apply.":
+    "未匹配的调用会被拒绝而不是询问；显式允许规则仍然生效。",
+  "OS sandboxing is off; tool-level sensitive-path floors still apply.": "OS 沙箱已关闭；工具层的敏感路径限制仍然生效。",
+  "no usable OS backend": "无可用 OS 后端",
+  "{backend} backend with {enforcement} enforcement": "{backend} 后端（{enforcement} 强制级别）",
+  "Read-only OS sandbox through {backend}.": "通过 {backend} 运行只读 OS 沙箱。",
+  "Workspace-write OS sandbox through {backend}; writes outside approved roots remain confined.":
+    "通过 {backend} 运行工作区可写 OS 沙箱；已批准根目录之外的写入仍受限制。",
+  "Network access is blocked for sandboxed shell commands.": "沙箱内 shell 命令的网络访问已被阻止。",
+  "Network access is allowed.": "网络访问已允许。",
+  "OS-enforced egress proxy": "由 OS 强制执行的出站代理",
+  "best-effort egress proxy": "尽力而为的出站代理",
+  "egress proxy without OS enforcement": "未由 OS 强制执行的出站代理",
+  "Network uses a {posture} with no allowed hosts.": "网络使用{posture}，未允许任何主机。",
+  "Network uses a {posture}; 1 host pattern allowed.": "网络使用{posture}；允许 1 个主机模式。",
+  "Network uses a {posture}; {count} host patterns allowed.": "网络使用{posture}；允许 {count} 个主机模式。",
+  "Sandbox enforcement is {enforcement}.": "沙箱强制级别为 {enforcement}。",
+  "Persisted allow rules are being ignored for the current high-risk model.": "当前高风险模型已忽略持久化的允许规则。",
+  "The network proxy is not OS-enforced; a raw socket can bypass cooperative proxy settings.":
+    "网络代理未由 OS 强制执行；原始套接字可绕过协作式代理设置。",
+  "Network is blocked because the {backend} sandbox cannot force traffic through the local proxy.":
+    "网络已被阻止，因为 {backend} 沙箱无法强制流量经过本地代理。",
+  "Network is blocked because the local allowlist proxy is not running.": "网络已被阻止，因为本地白名单代理未运行。",
+  "Native compaction": "原生压缩",
+  "Native compaction active · covers {n} messages": "原生压缩已启用 · 覆盖 {n} 条消息",
+  "bg summary…": "后台摘要…",
+  "bg summary ready": "后台摘要就绪",
+  "bg summary failed": "后台摘要失败",
+  "bg summary skipped": "后台摘要跳过",
 };
 
 let current: Locale = "en";

@@ -26,10 +26,11 @@ import type { ForkOrigin } from "@codepilot/contracts/session.js";
 
 import { SESSION_FORMAT_VERSION } from "@codepilot/session-store/migrate.js";
 import { readSessionDiskImage } from "@codepilot/session-store/read.js";
-import { buildBranchPath } from "@codepilot/session-store/treePath.js";
+import { buildBranchPath, normalizeCompactionKeepFrom } from "@codepilot/session-store/treePath.js";
 
 import { foldSessionProjection } from "@codepilot/session-store/projection.js";
 import { deriveTitleFromText, firstTitleWorthyUserText, isWeakTitleSource, loadTitleFromDisk, titleSidecarPath } from "./sessionUtils.js";
+import { nativeCompactionActive, nativeCompactionIdentity, restoreNativeCompactionWindow } from "./nativeCompaction.js";
 
 export {
   parseSessionForkOrigin,
@@ -74,6 +75,9 @@ export interface PersistHostPart1 {
 
 export interface PersistHostPart2 {
   gitBranchCache: string | undefined;
+  /** Optional injected provider adapter (SDK/replay); its identity scopes a
+   * persisted native compaction window. */
+  providerOverride?: import("@codepilot/contracts/chatProvider.js").ChatProvider | undefined;
   /** Serializes JSONL appends for this session (see sessionPersistEvent). */
   _persistQueue?: Promise<void> | undefined;
   /** Serializes write-queue INSERTION in stamp order. Image offload stays
@@ -198,6 +202,7 @@ function applyPersistedPins(events: readonly Event[]): void {
 export { SESSION_FORMAT_VERSION };
 
 export async function sessionLoadFromDisk(host: PersistHost): Promise<void> {
+  host.compactionState.setNativeWindow(null);
   const image = await readSessionDiskImage(host, liveTranscript);
   if (image !== null) {
     // An existing file (including a fork header with an inherited prefix) is
@@ -211,7 +216,7 @@ export async function sessionLoadFromDisk(host: PersistHost): Promise<void> {
     host.setAllPersisted(migrated);
     host.setTreeLeafNodeId(image.leafNodeId);
     host.setNodeSeq(migrated.length);
-    host.setPersisted(buildBranchPath(migrated, image.leafNodeId));
+    host.setPersisted(normalizeCompactionKeepFrom(migrated, buildBranchPath(migrated, image.leafNodeId)));
     // The mirrored log carries every completion rollup; seeding here rebuilds
     // tree-budget enforcement across a restart (the in-memory ledger alone
     // would restart at zero and the configured budget would silently reset).
@@ -224,6 +229,11 @@ export async function sessionLoadFromDisk(host: PersistHost): Promise<void> {
     host.replaceAdvertisedToolNames(advertised);
     const activated = new Set<string>();
     seedActivatedToolNames(activated, host.persisted);
+    // Older logs predate on-demand activation: any persisted artifact pointer
+    // needs read_artifact on the wire for the resumed model to retrieve it.
+    if (host.persisted.some((e) => e.type === "tool_result" && typeof e.artifactRef === "string" && e.artifactRef.length > 0)) {
+      activated.add("read_artifact");
+    }
     host.replaceActivatedToolNames(activated);
     // The touched-path set is derived state too: a reloaded session must keep
     // the path-scoped rules its earlier turns activated, or a rule would
@@ -277,6 +287,7 @@ export async function sessionLoadFromDisk(host: PersistHost): Promise<void> {
     // prompt-cache prefix.
     rehydrateModelFromPersisted(host);
   }
+  restoreNativeWindowOnLoad(host);
   // Hydrate title from sidecar; if missing or a weak nudge ("继续"), recover
   // from the first real user prompt so resume does not retitle the session.
   const t = await loadTitleFromDisk(host.id);
@@ -305,6 +316,17 @@ export async function sessionReloadFromDisk(host: PersistHost): Promise<void> {
   host.setTreeLeafNodeId(undefined);
   host.setNodeSeq(0);
   await sessionLoadFromDisk(host);
+}
+
+/** Restore a durable provider-native compaction window when the current
+ * model/endpoint still matches its producer identity. */
+function restoreNativeWindowOnLoad(host: PersistHost): void {
+  if (!nativeCompactionActive({ config: host.config, providerOverride: host.providerOverride, compactionState: host.compactionState, model: host.model })) {
+    host.compactionState.setNativeWindow(null);
+    return;
+  }
+  const identity = nativeCompactionIdentity({ config: host.config, model: host.model, providerOverride: host.providerOverride });
+  host.compactionState.setNativeWindow(restoreNativeCompactionWindow(host.persisted, identity) ?? null);
 }
 
 /** Apply the latest `{ type: "model" }` event onto the in-memory session. */
@@ -337,6 +359,7 @@ function rehydrateModelFromPersisted(host: PersistHost): void {
   host.setConfig(applied.config);
   host.setModel(applied.model);
   host.setActiveProviderId(applied.providerId);
+  host.compactionState.setNativeWindow(null);
   // Same as setEndpoint: a restored model re-bills the prompt under its own
   // tokeniser / window, so prior measurements must not anchor the gauge.
   if (applied.model !== prevModel || applied.providerId !== prevProvider) {

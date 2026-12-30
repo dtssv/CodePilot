@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -7,6 +7,7 @@ import { seedActivatedToolNames, seedAdvertisedToolNames } from "@codepilot/agen
 import { Session } from "@codepilot/session/session.js";
 import { projectStateRoot } from "@codepilot/platform/projectState.js";
 import { readPersistedEvents, textTurn, toolCallTurn, ScriptedChatProvider } from "./helpers/sessionTestkit.js";
+import { rmTree } from "./helpers/rmTree.js";
 
 describe("seedAdvertisedToolNames", () => {
   it("unions names across tool_surface events and ignores everything else", () => {
@@ -40,13 +41,13 @@ describe("tool_surface durable control event", () => {
     await session?.lifecycle.dispose().catch(() => undefined);
     session = undefined;
     if (dir) {
-      rmSync(projectStateRoot(dir), { recursive: true, force: true });
-      rmSync(dir, { recursive: true, force: true });
+      rmTree(projectStateRoot(dir));
+      rmTree(dir);
       dir = "";
     }
   });
 
-  function makeSession(id: string, provider: ScriptedChatProvider): Session {
+  function makeSession(id: string, provider: ScriptedChatProvider, config: Record<string, unknown> = {}): Session {
     return new Session(id, {
       cwd: dir,
       config: {
@@ -57,6 +58,7 @@ describe("tool_surface durable control event", () => {
         sandbox: { mode: "off" },
         autoCompact: false,
         autoMemoryEnabled: false,
+        ...config,
       } as never,
       model: "mock",
       provider,
@@ -87,7 +89,9 @@ describe("tool_surface durable control event", () => {
     expect(surfaces.length).toBe(1);
     const names = (surfaces[0] as { names: string[] }).names;
     expect(names.length).toBeGreaterThan(0);
-    expect([...names].sort()).toEqual(names);
+    // Stored in wire advertisement order (not re-sorted) so reload keeps the
+    // same tools prefix for prompt-cache continuity.
+    expect(new Set(names).size).toBe(names.length);
     expect(names).toContain("bash");
     expect(names).toContain("write_file");
 
@@ -119,7 +123,7 @@ describe("tool_surface durable control event", () => {
     expect(reseeded.size).toBe(names.length);
   }, 20000);
 
-  it("discovery activation persists durably, promotes the next wire, and reseeds on reload", async () => {
+  it("discovery leaves the wire and cacheable tool prefix unchanged", async () => {
     dir = mkdtempSync(join(tmpdir(), "tool-surface-"));
     const provider = new ScriptedChatProvider([
       toolCallTurn({
@@ -130,29 +134,62 @@ describe("tool_surface durable control event", () => {
       }),
       textTurn("done"),
     ]);
-    session = makeSession("test_activation_e2e", provider);
+    session = makeSession("test_search_wire_stable", provider);
     await session.lifecycle.init();
     await promptAndWait(session, "search");
 
     const events = readPersistedEvents(session.id);
-    const activations = events.filter((e) => e.type === "tool_activation");
-    expect(activations.length).toBe(1);
-    expect((activations[0] as { names: string[] }).names).toContain("web_fetch");
-
-    // The in-turn continuation wire already carries the activated tool.
-    const wireNames = (provider.calls[1]?.tools ?? []).map((t) => t.name);
-    expect(wireNames).toContain("web_fetch");
-
+    expect(events.filter((e) => e.type === "tool_activation")).toHaveLength(0);
     const live = (session as unknown as { activatedToolNames: Set<string> }).activatedToolNames;
-    expect(live.has("web_fetch")).toBe(true);
-    await session.lifecycle.dispose();
-    session = undefined;
+    expect(live.size).toBe(0);
 
-    const reopened = makeSession("test_activation_e2e", new ScriptedChatProvider([textTurn("x")]));
-    await reopened.lifecycle.init();
-    session = reopened;
-    const reseeded = (reopened as unknown as { activatedToolNames: Set<string> }).activatedToolNames;
-    expect(reseeded.has("web_fetch")).toBe(true);
+    const firstWire = (provider.calls[0]?.tools ?? []).map((t) => t.name);
+    const nextWire = (provider.calls[1]?.tools ?? []).map((t) => t.name);
+    expect(nextWire).toEqual(firstWire);
+    expect(nextWire).not.toContain("web_fetch");
+  }, 30000);
+
+  it("discovers task_team and task_batch through code_mode tools.search without changing the next wire", async () => {
+    dir = mkdtempSync(join(tmpdir(), "task-tool-discovery-"));
+    const provider = new ScriptedChatProvider([
+      toolCallTurn({
+        type: "tool_use",
+        id: "call_search_tasks",
+        name: "code_mode",
+        input: { code: 'return [await tools.search("team"), await tools.search("csv")];' },
+      }),
+      textTurn("done"),
+    ]);
+    session = makeSession("test_task_tools_discovery", provider);
+    await session.lifecycle.init();
+    await promptAndWait(session, "find team tools");
+
+    const initialWire = (provider.calls[0]?.tools ?? []).map((t) => t.name);
+    expect(initialWire).toContain("task");
+    expect(initialWire).not.toContain("task_team");
+    expect(initialWire).not.toContain("task_batch");
+
+    const events = readPersistedEvents(session.id);
+    expect(events.filter((e) => e.type === "tool_activation")).toHaveLength(0);
+
+    const nextWire = (provider.calls[1]?.tools ?? []).map((t) => t.name);
+    expect(nextWire).toEqual(initialWire);
+    expect(nextWire).not.toContain("task_team");
+    expect(nextWire).not.toContain("task_batch");
+  }, 30000);
+
+  it("advertises task_team and task_batch directly when code_mode is disabled", async () => {
+    dir = mkdtempSync(join(tmpdir(), "task-tool-direct-"));
+    const provider = new ScriptedChatProvider([textTurn("ok")]);
+    session = makeSession("test_task_tools_code_mode_off", provider, { codeMode: { enabled: false } });
+    await session.lifecycle.init();
+    await promptAndWait(session, "hi");
+
+    const wire = (provider.calls[0]?.tools ?? []).map((t) => t.name);
+    expect(wire).toContain("task");
+    expect(wire).toContain("task_team");
+    expect(wire).toContain("task_batch");
+    expect(wire).not.toContain("code_mode");
   }, 30000);
 
   it("a nested goal status reaches the session as a goal_status event", async () => {

@@ -66,7 +66,7 @@ export async function wireJobCompletionNoticeRecovery(host: JobCompletionHost): 
       let msg = `Background job ${meta.id} (${shown}) ${status}.`;
       const snippet = tail?.trim();
       if (snippet) {
-        msg += `\nLast output:\n${snippet.slice(-4096)}`;
+        msg += `\nLast output:\n${snippet.slice(-2000)}`;
         msg += `\nnext_offset: end (use bash_output with offset to page earlier log)`;
       } else if (failed) {
         msg += ` Use bash_output({ job_id: "${meta.id}" }) to read its output.`;

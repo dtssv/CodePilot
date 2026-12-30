@@ -23,23 +23,20 @@ import { assertWriteBaseline, captureWriteBaseline } from "./writeBaseline.js";
 
 /** Dominant line ending in `text` (`\r\n` when CRLF is more common, else `\n`). */
 const singleEdit = z.object({
-  search: z.string().min(1).describe("Exact text to find (must be non-empty)."),
+  search: z.string().min(1).describe("Exact text to find."),
   replace: z.string().describe("Replacement text."),
-  global_replace: z.boolean().optional().describe("Replace every occurrence (default false)."),
-  regex: z.boolean().optional().describe("Interpret `search` as a regular expression (default false)."),
+  global_replace: z.boolean().optional().describe("Replace all occurrences."),
+  regex: z.boolean().optional().describe("Treat search as regex."),
 });
 
 const schema = z
   .object({
-    path: z.string().describe("File path to edit."),
-    search: z.string().min(1).optional().describe("Exact text to find (single-edit mode; must be non-empty when set)."),
-    replace: z.string().optional().describe("Replacement text (single-edit mode)."),
-    global_replace: z.boolean().optional().describe("Replace every occurrence (default false)."),
-    regex: z.boolean().optional().describe("Interpret `search` as a regular expression (default false)."),
-    edits: z
-      .array(singleEdit)
-      .optional()
-      .describe("Multi-edit mode: an ordered list of search/replace pairs applied " + "atomically. Mutually exclusive with the top-level search/replace."),
+    path: z.string().describe("File path."),
+    search: z.string().min(1).optional().describe("Exact text to find (single mode)."),
+    replace: z.string().optional().describe("Replacement text (single mode)."),
+    global_replace: z.boolean().optional().describe("Replace all occurrences."),
+    regex: z.boolean().optional().describe("Treat search as regex."),
+    edits: z.array(singleEdit).optional().describe("Ordered search/replace pairs applied atomically; exclusive with search/replace."),
   })
   .refine((v) => (v.edits && v.edits.length > 0) !== (v.search !== undefined), {
     message: "provide either `edits` or top-level `search`/`replace`, not both",
@@ -102,12 +99,10 @@ export const editFileTool: ToolDef<typeof schema> = {
   name: "edit_file",
   exposure: "direct",
   description:
-    "Search/replace on one file (prefer over write_file). Single: search/replace; " +
-    "multi: edits:[{search,replace}] applied atomically in order against the **original** file " +
-    "(no overlapping regions) — batch related edits in one call. " +
-    "`search` must match disk: copy from read_file without `N|`/`N:` line-number prefixes; " +
-    "use the smallest unique string that cannot match elsewhere. " +
-    "On miss/ambiguous: fix from the error (tighten context or set global_replace) — do not resubmit the same search.",
+    "Search/replace one file (prefer over write_file). Single: search/replace; multi: edits:[{search,replace,global_replace,regex}] " +
+    "applied atomically in order against the original file (no overlaps) — batch related edits. " +
+    "Copy `search` from read_file without `N|`/`N:` line-number prefixes; keep it the smallest unique match. " +
+    "On miss/ambiguity fix from the error (tighten context or set global_replace) — don't resubmit unchanged.",
   inputSchema: schema,
   outputSchema: z.object({
     path: z.string(),

@@ -117,6 +117,9 @@ export interface SystemPromptContext {
    * deterministic provider.
    */
   environmentProvider?: EnvironmentProvider | undefined;
+  /** Whether cwd is inside a git working tree. Set by buildSystemPrompt from
+   * the environment snapshot so repository-only guidance can be omitted. */
+  gitInRepo?: boolean | undefined;
   /** Skills discovered for this session (stable catalog). */
   skills?: Skill[] | undefined;
   /** MCP server instructions from initialize (volatile — may change on reconnect). */

@@ -297,25 +297,13 @@ export function ComposerActions({
         <div className="min-w-0 flex-1" aria-hidden="true" />
         {/* Model sits by send; overflow-visible so the menu isn't clipped. */}
         {footer ? <div className="min-w-0 max-w-[55%] shrink overflow-visible">{footer}</div> : null}
-        {busy && (
-          <button
-            type="button"
-            onClick={() => send("queue")}
-            disabled={!canSend}
-            title={t("Queue for after this run finishes (⌘↵/Ctrl↵)")}
-            aria-label={t("Queue for after this run")}
-            className="flex h-8 shrink-0 items-center gap-1 rounded-sm border border-[var(--color-edge)] px-2.5 text-[11px] text-[var(--color-ink-dim)] transition-colors hover:bg-[var(--color-surface-sunken)] hover:text-[var(--color-ink)] disabled:cursor-not-allowed disabled:opacity-30"
-          >
-            {t("Queue")}
-          </button>
-        )}
         {busy ? (
           <>
             <button
               type="button"
               onClick={() => send("steer")}
               disabled={!canSend}
-              title={t("Steer the current run (Enter)")}
+              title={`${t("Steer the current run (Enter)")} · ${t("Queue for after this run finishes (Ctrl+Enter)")}`}
               aria-label={t("Steer")}
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--color-ink)] text-[var(--color-bg)] transition-colors hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-30"
             >

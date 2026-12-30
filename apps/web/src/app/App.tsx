@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { PanelPosition } from "../components/settings/GeneralSection.js";
 import { HostBridge, type HostUiPrefs } from "../protocol/bridge.js";
@@ -26,12 +26,20 @@ import {
 import { applyHostLocale, getLocale, hasSavedLocale, setLocale, t, useLocale, type Locale } from "../i18n.js";
 import { DesktopTitleBar, Toast } from "../components/Chrome.js";
 import { parseReference } from "../state/paths.js";
-import { OnboardingGuide } from "../components/OnboardingGuide.js";
-import { notifyTurnComplete, primeNotifications } from "../state/notifications.js";
+import { dispatchSettingsNav } from "../components/settings/settingsNav.js";
+import { openFeature } from "../components/featureNav.js";
+import { isWindowUnfocused, notifyPermissionPending, notifyTurnComplete, primeNotifications } from "../state/notifications.js";
+import type { PendingPermission } from "../protocol/client.js";
+import { describeError } from "../protocol/client.js";
 import { openResolvedPath } from "./helpers.js";
-import { AgentLayout } from "./AgentLayout.js";
-import { EmbeddedLayout } from "./EmbeddedLayout.js";
-import { WebLayout } from "./WebLayout.js";
+import type { LayoutProps } from "./layoutTypes.js";
+
+// Only the active layout mounts; keep the other layouts and the first-run
+// guide in separate chunks so the initial shell stays small.
+const AgentLayout = lazy(() => import("./AgentLayout.js").then((m) => ({ default: m.AgentLayout })));
+const EmbeddedLayout = lazy(() => import("./EmbeddedLayout.js").then((m) => ({ default: m.EmbeddedLayout })));
+const WebLayout = lazy(() => import("./WebLayout.js").then((m) => ({ default: m.WebLayout })));
+const OnboardingGuide = lazy(() => import("../components/OnboardingGuide.js").then((m) => ({ default: m.OnboardingGuide })));
 
 declare global {
   interface Window {
@@ -47,6 +55,17 @@ declare global {
       /** Toggle LAN access; the host restarts the shared daemon so the change
        * takes effect immediately. Resolves to the new value. */
       setLanAccess?(enabled: boolean): Promise<boolean>;
+      /** Reflect running/waiting activity on the taskbar/dock icon. */
+      setActivityState?(state: { running: boolean; waiting: boolean; description?: string }): void;
+      /** Native OS notification (permission prompts in the background). */
+      showNotification?(payload: {
+        id: string;
+        title: string;
+        body: string;
+        actions?: Array<{ id: string; text: string }>;
+      }): Promise<boolean>;
+      /** Click/action events from a native notification. */
+      onNotificationEvent?(handler: (event: { kind: "click" | "action"; id: string; actionId?: string }) => void): () => void;
       /** Live daemon endpoint, re-read when an automatic redial fails because
        * the daemon restarted with a fresh token. */
       getDaemonEndpoint?(): Promise<{ url: string; token?: string } | null>;
@@ -59,6 +78,8 @@ declare global {
        * Network.* methods only. Absent outside the desktop app. */
       cdpAttach?(webcontentsId: number): Promise<boolean>;
       cdpCommand?(webcontentsId: number, method: string, params?: Record<string, unknown>): Promise<unknown>;
+      /** Main-process webview screenshot; avoids sandboxed-renderer NativeImage.toPNG crashes. */
+      browserCaptureGuest?(webcontentsId: number): Promise<{ pngBase64: string; width?: number; height?: number } | null>;
       onCdpEvent?(handler: (webcontentsId: number, method: string, params: unknown) => void): () => void;
       /** Download capture for the agent browser's partition — the main
        * process hooks will-download and returns completed-entry summaries. */
@@ -182,9 +203,9 @@ function bootstrapConnectionEffect({
           section === "schedule" ||
           section === "invocations"
         ) {
-          window.dispatchEvent(new CustomEvent("codepilot:open-feature", { detail: { section } }));
+          openFeature(section);
         } else if (section) {
-          window.dispatchEvent(new CustomEvent("codepilot:settings-nav", { detail: { section } }));
+          dispatchSettingsNav(section);
           window.dispatchEvent(new Event("codepilot:show-settings-sheet"));
         } else {
           window.dispatchEvent(new Event("codepilot:show-settings-sheet"));
@@ -302,7 +323,7 @@ function applyHostSharedPrefs(prefs: HostUiPrefs | undefined, deps: HostSharedPr
   }
 }
 
-type AppCommonProps = Omit<React.ComponentProps<typeof AgentLayout>, "surface" | "onSwitch">;
+type AppCommonProps = Omit<LayoutProps, "surface" | "onSwitch">;
 
 interface AppShellProps {
   cp: Codepilot;
@@ -320,17 +341,25 @@ function AppShell({ cp, surface, layout, common, bridge, onOpenFile, onOpenDiff,
     <div className="flex h-full w-full flex-col overflow-hidden">
       {layout !== "embedded" && surface.desktop ? <DesktopTitleBar /> : null}
       <div className="relative min-h-0 flex-1 overflow-hidden">
-        {layout === "embedded" ? (
-          <EmbeddedLayout {...common} bridge={bridge} onOpenFile={onOpenFile} onOpenDiff={onOpenDiff} onInsertCode={onInsertCode} />
-        ) : layout === "agent" ? (
-          <AgentLayout {...common} surface={surface} onSwitch={() => common.switchLayout("web")} />
-        ) : (
-          <WebLayout {...common} surface={surface} onSwitch={() => common.switchLayout("agent")} />
-        )}
+        <Suspense
+          fallback={
+            <div className="flex h-full w-full items-center justify-center text-[12px] text-[var(--color-ink-faint)]">{t("Loading…")}</div>
+          }
+        >
+          {layout === "embedded" ? (
+            <EmbeddedLayout {...common} bridge={bridge} onOpenFile={onOpenFile} onOpenDiff={onOpenDiff} onInsertCode={onInsertCode} />
+          ) : layout === "agent" ? (
+            <AgentLayout {...common} surface={surface} onSwitch={() => common.switchLayout("web")} />
+          ) : (
+            <WebLayout {...common} surface={surface} onSwitch={() => common.switchLayout("agent")} />
+          )}
+        </Suspense>
         {/* First-run guide only on the standalone web/desktop surface, not the
           IDE-embedded or remote-paired surfaces (those have their own flows). */}
         {layout !== "embedded" && !surface.remote && (
-          <OnboardingGuide cp={cp} onOpenSettings={() => window.dispatchEvent(new Event("codepilot:open-settings"))} />
+          <Suspense fallback={null}>
+            <OnboardingGuide cp={cp} onOpenSettings={() => window.dispatchEvent(new Event("codepilot:open-settings"))} />
+          </Suspense>
         )}
       </div>
       <Toast text={cp.state.notice ? t(cp.state.notice) : undefined} onDone={() => cp.notify(undefined)} />
@@ -376,6 +405,95 @@ function notifyTurnCompleteEffect(
     runStartRef.current = undefined;
   }
   prevStatusRef.current = status;
+}
+
+const ACTIVITY_FAVICON = (color: string): string =>
+  `data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="13" fill="#111827"/><circle cx="16" cy="16" r="6" fill="${color}"/><circle cx="25" cy="7" r="7" fill="${color}" stroke="#111827" stroke-width="2"/></svg>`,
+  )}`;
+
+function permissionNotificationPreview(req: PendingPermission): string {
+  const input = req.input && typeof req.input === "object" ? (req.input as Record<string, unknown>) : null;
+  const command = typeof input?.command === "string" ? input.command.trim().split(/\r?\n/, 1)[0] ?? "" : "";
+  const label = req.toolName === "bash" && command ? command.slice(0, 120) : req.toolName;
+  return t("Approval needed: {tool}").replaceAll("{tool}", label);
+}
+
+function notifyPermissionPendingEffect(
+  pendingInput: readonly PendingPermission[] | undefined,
+  active: PendingPermission | undefined,
+  sessions: Codepilot["state"]["sessions"],
+  notified: { current: Set<string> },
+  onOpenSession: (sessionId: string) => void,
+  onDecide: (requestId: string, actionId: string) => void,
+): (() => void) | undefined {
+  const pending = pendingInput ?? [];
+  if (pending.length === 0) {
+    notified.current.clear();
+    return undefined;
+  }
+  for (const id of Array.from(notified.current)) {
+    if (!pending.some((p) => p.requestId === id)) notified.current.delete(id);
+  }
+  const target = active ?? pending[0];
+  if (!target) return undefined;
+  const maybeNotify = (): void => {
+    if (!isWindowUnfocused() || notified.current.has(target.requestId)) return;
+    notified.current.add(target.requestId);
+    const title = sessions.find((s) => s.id === target.sessionId)?.title || "CodePilot";
+    const body =
+      pending.length > 1 ? t("{n} approvals are waiting").replaceAll("{n}", String(pending.length)) : permissionNotificationPreview(target);
+    notifyPermissionPending({
+      requestId: target.requestId,
+      title,
+      body,
+      actions: [
+        { id: "allow", text: t("Allow once") },
+        { id: "deny", text: t("Deny") },
+      ],
+      onAction: (actionId) => onDecide(target.requestId, actionId),
+      onClick: () => {
+        window.focus();
+        onOpenSession(target.sessionId);
+      },
+    });
+  };
+  maybeNotify();
+  const onAway = (): void => {
+    if (isWindowUnfocused()) maybeNotify();
+  };
+  window.addEventListener("blur", onAway);
+  document.addEventListener("visibilitychange", onAway);
+  return () => {
+    window.removeEventListener("blur", onAway);
+    document.removeEventListener("visibilitychange", onAway);
+  };
+}
+
+function activityIndicatorEffect(
+  status: Codepilot["state"]["status"],
+  permission: PendingPermission | undefined,
+  pendingPermissionCount: number,
+  sessionId: Codepilot["state"]["sessionId"],
+  sessions: Codepilot["state"]["sessions"],
+  originalFavicon: { current: string | null },
+): void {
+  const waiting = status === "waiting_permission" || status === "waiting_question" || permission !== undefined || pendingPermissionCount > 0;
+  const busy = status !== "idle" || permission !== undefined || pendingPermissionCount > 0;
+  const anySessionRunning = sessions.some((s) => s.running === true);
+  const running = busy || anySessionRunning;
+  const activeTitle = sessions.find((s) => s.id === sessionId)?.title || (sessionId ? t("New chat") : "CodePilot");
+  document.title = running ? `● ${activeTitle} — ${waiting ? t("Approval needed") : t("Working")}` : activeTitle === "CodePilot" ? "CodePilot" : `${activeTitle} — CodePilot`;
+  const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+  if (link) {
+    if (originalFavicon.current === null) originalFavicon.current = link.getAttribute("href") ?? "./favicon-32.png";
+    link.href = running ? ACTIVITY_FAVICON(waiting ? "#f59e0b" : "#3b82f6") : originalFavicon.current;
+  }
+  window.codepilotDesktop?.setActivityState?.({
+    running,
+    waiting,
+    description: waiting ? t("Approval needed") : t("Working"),
+  });
 }
 
 function cycleThemePreference(
@@ -442,6 +560,59 @@ export function App(): React.ReactElement {
   useEffect(
     () => notifyTurnCompleteEffect(cp.state.status, cp.state.rows, cp.state.sessions, cp.state.sessionId, runStartRef, prevStatusRef),
     [cp.state.status, cp.state.rows, cp.state.sessions, cp.state.sessionId],
+  );
+
+  // Notify when an approval prompt is waiting while another app is focused.
+  const notifiedPermissionsRef = useRef<Set<string>>(new Set());
+  useEffect(
+    () =>
+      notifyPermissionPendingEffect(
+        cp.state.pending?.permissions,
+        cp.state.permission,
+        cp.state.sessions,
+        notifiedPermissionsRef,
+        (sessionId) => {
+          const current = cpRef.current;
+          if (sessionId && current.state.sessionId !== sessionId) void current.resumeSession(sessionId);
+        },
+        (requestId, actionId) => {
+          const decision = actionId === "allow" ? "allow" : actionId === "deny" ? "deny" : undefined;
+          if (!decision) return;
+          const current = cpRef.current;
+          const pending = current.state.permission;
+          const local = pending?.requestId === requestId || (current.state.pending?.permissions ?? []).some((p) => p.requestId === requestId);
+          if (local) {
+            void current.decidePermission(decision, requestId);
+          } else {
+            void current.client.respondPermission(requestId, decision).catch((err: unknown) => {
+              const message = describeError(err);
+              if (!/no pending (?:permission|question) request|unknown session/i.test(message)) current.notify(message);
+            });
+          }
+        },
+      ),
+    [cp.state.pending, cp.state.permission, cp.state.sessions, cp.state.sessionId],
+  );
+
+  // Running/waiting indicators in the browser tab, favicon, and desktop shell.
+  const originalFaviconRef = useRef<string | null>(null);
+  useEffect(
+    () =>
+      activityIndicatorEffect(
+        cp.state.status,
+        cp.state.permission,
+        cp.state.pending?.permissions.length ?? 0,
+        cp.state.sessionId,
+        cp.state.sessions,
+        originalFaviconRef,
+      ),
+    [cp.state.status, cp.state.permission, cp.state.pending, cp.state.sessionId, cp.state.sessions],
+  );
+  useEffect(
+    () => () => {
+      window.codepilotDesktop?.setActivityState?.({ running: false, waiting: false });
+    },
+    [],
   );
 
   /** Skip mirroring prefs we just applied from the host (avoids echo loops). */

@@ -256,6 +256,7 @@ export interface ContextSummary {
    * outside the event log but are sent every turn, so they are estimated
    * separately. */
   byCategory?: { category: string; tokens: number; isDeferred?: boolean }[];
+  nativeCompaction?: { coversMessages: number; coveredTokens?: number; itemsTokens?: number } | undefined;
   topFileReads: { path: string; reads: number; tokens: number }[];
   duplicateReads: { path: string; reads: number }[];
 }
@@ -268,6 +269,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   mcp: "MCP tools",
   mcp_deferred: "MCP tools (deferred)",
   plugin_deferred: "plugin tools (deferred)",
+  native_compaction: "native compaction",
   conversation: "conversation",
   lastMessage: "current message",
   subagent: "sub-agents",
@@ -283,6 +285,9 @@ export function formatContext(c: ContextSummary): string {
     `Context: ${shown.toLocaleString()} / ${c.window.toLocaleString()} tokens (${pct}%)`,
     `  auto-compact: ${c.autoCompactEnabled ? "on" : "off"} (trigger at ${c.triggerThreshold.toLocaleString()} = ${(c.triggerFraction * 100).toFixed(0)}%)`,
   ];
+  if (c.nativeCompaction) {
+    lines.push(`  native compaction: active (covers ${c.nativeCompaction.coversMessages} messages)`);
+  }
   if (c.byCategory && c.byCategory.length > 0) {
     // Counted categories only — deferred MCP schemas are shown separately and do
     // not ride the per-turn request, so they are excluded from the send total.

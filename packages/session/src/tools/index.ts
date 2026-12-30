@@ -83,8 +83,8 @@ export {
 } from "@codepilot/tools/artifact.js";
 export { taskBoardTool } from "@codepilot/subagent/taskBoardTool.js";
 export { teamMessageTool } from "@codepilot/subagent/teamMessage.js";
-export { taskTool } from "@codepilot/subagent/task.js";
-export type { SubagentRunner } from "@codepilot/subagent/task.js";
+export { taskBatchTool, taskTeamTool, taskTool } from "@codepilot/subagent/task.js";
+export type { SubagentRunner, TaskToolWiring } from "@codepilot/subagent/task.js";
 export {
   executeSubagentList,
   executeSubagentWait,

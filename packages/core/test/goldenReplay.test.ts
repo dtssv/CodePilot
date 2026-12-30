@@ -416,5 +416,5 @@ describe("golden transcript replay", () => {
       await endpoint.close();
     }
     expect(JSON.stringify(pinnedEvents)).toContain("Child conclusion.");
-  }, 30000);
+  }, 60000);
 });

@@ -12,10 +12,10 @@ import { hashFileContent } from "@codepilot/workspace/fsObservation.js";
 import { assertWriteBaseline, captureWriteBaseline, type WriteBaseline } from "./writeBaseline.js";
 
 const schema = z.object({
-  path: z.string().describe("Destination path (absolute or cwd-relative)."),
-  content: z.string().describe("UTF-8 file body (not a shell command to run)."),
-  createDirs: z.boolean().optional().describe("Create parent dirs (default true)."),
-  append: z.boolean().optional().describe("Append instead of overwrite (default false); no prior read required."),
+  path: z.string().describe("Absolute or cwd-relative path."),
+  content: z.string().describe("UTF-8 file body."),
+  createDirs: z.boolean().optional().describe("Create parents (default true)."),
+  append: z.boolean().optional().describe("Append instead of overwrite; no prior read required."),
 });
 
 function observeDrift(
@@ -40,16 +40,16 @@ export const writeFileTool: ToolDef<typeof schema> = {
   name: "write_file",
   exposure: "direct",
   description:
-    "Create/overwrite one text file (`path` + `content`). Overwriting an existing file " +
-    "requires a prior `read_file` in this session (blocks blind clobber). New files and " +
-    "`append: true` do not. Partial edits → `edit_file`; processes → `bash`. " +
-    "Never write secrets; sandbox blocks out-of-workspace paths.",
+    "Create/overwrite a text file (`path` + `content`). Identical content is a no-op. " +
+    "Overwriting a previously-read file changed on disk is refused as stale; new files and `append:true` are always allowed. " +
+    "For files exceeding one response, write chunks with `append:true`. Use edit_file for partial edits, bash for processes. " +
+    "Never write secrets; sandbox/delivery guards apply outside allowed roots.",
   inputSchema: schema,
   outputSchema: z.object({
     path: z.string(),
     bytes: z.number(),
     lines: z.number(),
-    mode: z.enum(["create", "overwrite", "append"]),
+    mode: z.enum(["create", "overwrite", "append", "unchanged"]),
   }),
   permission: "write",
   permissionDomain: {
@@ -78,15 +78,6 @@ export const writeFileTool: ToolDef<typeof schema> = {
       const existed = baseline !== null;
       const preStat = baseline ? { mtimeMs: baseline.mtimeMs, size: baseline.size } : null;
       const appending = input.append === true;
-      // Overwrite of an existing file: require a prior read (or our own write)
-      // this session, and refuse when that observation is stale. Append and
-      // create-new skip the gate — append only adds bytes; create has no prior.
-      if (!appending) {
-        const fresh = await guardFreshWrite(ctx, p, preStat, baseline?.raw, {
-          requireObserved: true,
-        });
-        if (fresh) return fresh;
-      }
       // Preserve an existing UTF-8 BOM on overwrite when the model body omits it
       // (common after read_file). Append never injects a mid-file BOM.
       let toWrite = input.content;
@@ -94,6 +85,36 @@ export const writeFileTool: ToolDef<typeof schema> = {
         const priorBom = stripUtf8Bom(baseline.raw).hadBom;
         const body = stripUtf8Bom(input.content);
         toWrite = restoreUtf8Bom(body.text, priorBom || body.hadBom);
+      }
+      const lines = input.content.length === 0 ? 0 : input.content.split(/\r?\n/).length;
+      // Exact-byte no-op: the target is already in the requested state, so do
+      // not rewrite (which would churn mtime / formatters) or run write guards.
+      if (!appending && baseline && toWrite === baseline.raw) {
+        const fresh = await assertWriteBaseline(p, baseline);
+        if (!fresh.ok) {
+          observeDrift(ctx, p, fresh);
+          return {
+            content: `write_file failed: ${fresh.message}`,
+            isError: true,
+          };
+        }
+        return {
+          content: `write_file: no changes to apply on ${p} (content already matched).`,
+          structuredContent: {
+            path: p,
+            bytes: Buffer.byteLength(toWrite, "utf-8"),
+            lines,
+            mode: "unchanged",
+          },
+        };
+      }
+      // Overwrite of an existing file: if it was observed this session and has
+      // changed on disk since, refuse as stale. Never-observed files are allowed
+      // (the baseline check still guards concurrent edits during this call).
+      // Append and create-new skip the gate.
+      if (!appending) {
+        const fresh = await guardFreshWrite(ctx, p, preStat, baseline?.raw);
+        if (fresh) return fresh;
       }
       if (baseline) {
         const fresh = await assertWriteBaseline(p, baseline);
@@ -134,7 +155,6 @@ export const writeFileTool: ToolDef<typeof schema> = {
       } catch {
         /* best-effort */
       }
-      const lines = input.content.length === 0 ? 0 : input.content.split(/\r?\n/).length;
       const verb = appending ? (existed ? "appended to" : "created") : existed ? "overwrote" : "wrote";
       const note = await composeWriteResultNotices(p, ctx);
       // Diff stays on the permission preview / UI — do not re-send into

@@ -2,7 +2,9 @@
 
 import { buildProviderMessages } from "@codepilot/agentloop/agentMessages.js";
 import { buildProviderToolDefs, decideLazyMcp } from "@codepilot/agentloop/toolSelection.js";
+import type { Event } from "@codepilot/contracts/events.js";
 import {
+  applyToolResultPruneOverlays,
   type CacheFriendlySummaryPrefix,
   type CompactionOptions,
   type CompactionResult,
@@ -15,12 +17,18 @@ import { capabilitiesForModel, estimateTokens, lookupContextWindow } from "@code
 import { resolveDeferredWire } from "@codepilot/kernel/wirePolicy.js";
 import { readCompactInstructions } from "@codepilot/memory/memory.js";
 import { prepareCall } from "../sessionUtils.js";
+import { mediaPreflightPolicyForHost } from "../mediaAccounting.js";
+import { reasoningReplayPolicyForHost } from "../reasoningPolicy.js";
+import { recordAuxiliaryUsage } from "../auxiliaryUsage.js";
 import { eventSequenceHash, precomputeKey } from "./keys.js";
 import { resolveCompactionProvenance } from "./provenance.js";
 import { contextWindowKnown } from "./trigger.js";
 import type { CompactionEconomyHost } from "./types.js";
 
-export function buildCacheFriendlySummaryPrefix(host: CompactionEconomyHost): CacheFriendlySummaryPrefix | undefined {
+export function buildCacheFriendlySummaryPrefix(
+  host: CompactionEconomyHost,
+  events: readonly Event[] = host.events,
+): CacheFriendlySummaryPrefix | undefined {
   // The prefix is built regardless of which model will summarize: when the
   // summariser is the conversation model the provider cache is warm, and when
   // it is the small model the verbatim replay still beats a lossy serialized
@@ -45,12 +53,19 @@ export function buildCacheFriendlySummaryPrefix(host: CompactionEconomyHost): Ca
       /* provenance can still be derived from config when adapter setup fails */
     }
   }
+  const provenance = resolveCompactionProvenance({ config: host.config, model: summaryModel, provider: summariser });
+  const mediaBounds = host.mediaBounds?.();
   const messages = buildProviderMessages(
-    host.events,
+    events,
     [],
     "",
     undefined,
-    resolveCompactionProvenance({ config: host.config, model: summaryModel, provider: summariser }),
+    {
+      ...provenance,
+      reasoningReplay: reasoningReplayPolicyForHost(host),
+      mediaPolicy: mediaPreflightPolicyForHost(host, provenance.model, provenance.provider ?? summariser?.name),
+      ...(mediaBounds ? { mediaBounds } : {}),
+    },
   );
   return {
     messages,
@@ -84,6 +99,12 @@ export async function runCompaction(
   hasFocus?: boolean,
   mustShrink?: boolean,
 ): Promise<CompactionResult> {
+  // Reuse a local background summary already in flight instead of launching a
+  // duplicate summariser call against the same history.
+  const pending = host.compactionState.inFlightPromise();
+  if (pending && host.compactionState.inFlightKind() === "local") {
+    await pending.catch(() => undefined);
+  }
   const cached = host.compactionState.precompact();
   host.compactionState.setPrecompact(null);
   // A foreground run is a fresh cycle for the background failure budget.
@@ -110,8 +131,10 @@ export async function runCompaction(
       eventSequenceHash(host.events.slice(0, cached.cutoff)) === cached.prefixHash
     ) {
       const tail = host.events.slice(cached.cutoff);
-      const spliced = [...cached.replacement, ...tail];
-      if (estimateEventTokens(spliced, estimateTokens) < trigger) {
+      // The cached prefix carries the tail-fold overlays; apply them to the
+      // live tail so this splice matches what resume/liveTranscript rebuilds.
+      const spliced = applyToolResultPruneOverlays([...cached.replacement, ...tail]);
+      if (estimateEventTokens(spliced, estimateTokens, reasoningReplayPolicyForHost(host)) < trigger) {
         return {
           events: spliced,
           summary: cached.result.summary,
@@ -121,9 +144,12 @@ export async function runCompaction(
       }
     }
   }
+  const { modelWindow } = modelWindowFor(host);
   return compact(host.events, {
     contextWindow: trigger,
     keepRecentTokens: compactionKeepRecentTokens(host, trigger),
+    reasoningReplay: reasoningReplayPolicyForHost(host),
+    summaryMaxOutputTokens: modelWindow.maxOutputTokens,
     shrinkRung: host.compactionState.failStreak(),
     force,
     mustShrink: mustShrink === true,
@@ -131,6 +157,8 @@ export async function runCompaction(
     summaryModel: host.config.smallModel ?? host.model,
     extraInstructions,
     cacheFriendlyPrefix: buildCacheFriendlySummaryPrefix(host),
+    summaryPrefixForEvents: (events) => buildCacheFriendlySummaryPrefix(host, events),
+    onAuxiliaryUsage: (record) => recordAuxiliaryUsage(host, "compaction", record.usage, record.model),
     // User cancel (Esc) abandons a foreground compaction wait — the session
     // simply continues uncompacted and the next trigger tries again.
     signal: host.cancelController?.signal,

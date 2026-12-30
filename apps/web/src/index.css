@@ -42,6 +42,19 @@
   --animate-fade-in: fade-in 0.18s ease-out;
 }
 
+/* Context breakdown hues — default dark. Kept outside @theme so every token is
+   always emitted for inline `var(--color-context-*)` styles. */
+:root {
+  --color-context-system: #7aa2f7;
+  --color-context-skills: #7bd88f;
+  --color-context-tools: #e8b04a;
+  --color-context-mcp: #c792ea;
+  --color-context-conversation: #4cc9e8;
+  --color-context-last-message: #ff9e64;
+  --color-context-subagent: #ff7eb6;
+  --color-context-deferred: #8d929c;
+}
+
 /* Light — cool white surfaces, no green or beige cast */
 :root[data-theme="light"] {
   --color-bg: #f5f6f8;
@@ -70,6 +83,14 @@
   --color-remove-dim: rgb(179 48 47 / 0.08);
   --color-warn: #b7791f;
   --color-warn-dim: rgb(183 121 31 / 0.1);
+  --color-context-system: #2563eb;
+  --color-context-skills: #15803d;
+  --color-context-tools: #b45309;
+  --color-context-mcp: #7c3aed;
+  --color-context-conversation: #0e7490;
+  --color-context-last-message: #c2410c;
+  --color-context-subagent: #be185d;
+  --color-context-deferred: #6b7280;
   color-scheme: light;
 }
 
@@ -103,6 +124,14 @@
   --color-remove-dim: rgb(191 97 106 / 0.16);
   --color-warn: #ebcb8b;
   --color-warn-dim: rgb(235 203 139 / 0.16);
+  --color-context-system: #81a1c1;
+  --color-context-skills: #a3be8c;
+  --color-context-tools: #ebcb8b;
+  --color-context-mcp: #b48ead;
+  --color-context-conversation: #88c0d0;
+  --color-context-last-message: #d08770;
+  --color-context-subagent: #bf616a;
+  --color-context-deferred: #7b88a1;
   --color-track: var(--color-edge);
   --color-signal: var(--color-warn);
   --color-signal-dim: var(--color-warn-dim);
@@ -130,6 +159,14 @@
   --color-remove-dim: rgb(191 97 106 / 0.1);
   --color-warn: #b48a2e;
   --color-warn-dim: rgb(180 138 46 / 0.1);
+  --color-context-system: #5e81ac;
+  --color-context-skills: #52810f;
+  --color-context-tools: #8a6d1f;
+  --color-context-mcp: #7b5ea7;
+  --color-context-conversation: #2b7a8c;
+  --color-context-last-message: #b05a34;
+  --color-context-subagent: #a83e5a;
+  --color-context-deferred: #7b88a1;
   --color-track: var(--color-edge);
   --color-signal: var(--color-warn);
   --color-signal-dim: var(--color-warn-dim);
@@ -160,6 +197,14 @@
   --color-remove-dim: rgb(220 50 47 / 0.16);
   --color-warn: #b58900;
   --color-warn-dim: rgb(181 137 0 / 0.16);
+  --color-context-system: #268bd2;
+  --color-context-skills: #859900;
+  --color-context-tools: #b58900;
+  --color-context-mcp: #6c71c4;
+  --color-context-conversation: #2aa198;
+  --color-context-last-message: #cb4b16;
+  --color-context-subagent: #d33682;
+  --color-context-deferred: #657b83;
   --color-track: var(--color-edge);
   --color-signal: var(--color-warn);
   --color-signal-dim: var(--color-warn-dim);
@@ -187,6 +232,14 @@
   --color-remove-dim: rgb(220 50 47 / 0.08);
   --color-warn: #b58900;
   --color-warn-dim: rgb(181 137 0 / 0.1);
+  --color-context-system: #268bd2;
+  --color-context-skills: #728700;
+  --color-context-tools: #9a6f00;
+  --color-context-mcp: #5b60b0;
+  --color-context-conversation: #1f8a82;
+  --color-context-last-message: #c2410c;
+  --color-context-subagent: #b31e6e;
+  --color-context-deferred: #657b83;
   --color-track: var(--color-edge);
   --color-signal: var(--color-warn);
   --color-signal-dim: var(--color-warn-dim);
@@ -217,6 +270,14 @@
   --color-remove-dim: rgb(255 128 137 / 0.22);
   --color-warn: #ffd45e;
   --color-warn-dim: rgb(255 212 94 / 0.22);
+  --color-context-system: #7cc7ff;
+  --color-context-skills: #5fe08a;
+  --color-context-tools: #ffd45e;
+  --color-context-mcp: #d0b0ff;
+  --color-context-conversation: #5ff0e0;
+  --color-context-last-message: #ffad5c;
+  --color-context-subagent: #ff9ad5;
+  --color-context-deferred: #b0b0b0;
   --color-track: var(--color-edge);
   --color-signal: var(--color-warn);
   --color-signal-dim: var(--color-warn-dim);
@@ -244,6 +305,14 @@
   --color-remove-dim: rgb(179 0 15 / 0.1);
   --color-warn: #8a5a00;
   --color-warn-dim: rgb(138 90 0 / 0.1);
+  --color-context-system: #0043a8;
+  --color-context-skills: #0a6b2e;
+  --color-context-tools: #8a5a00;
+  --color-context-mcp: #5a21b8;
+  --color-context-conversation: #006b7a;
+  --color-context-last-message: #a33f00;
+  --color-context-subagent: #a3005c;
+  --color-context-deferred: #444444;
   --color-track: var(--color-edge);
   --color-signal: var(--color-warn);
   --color-signal-dim: var(--color-warn-dim);

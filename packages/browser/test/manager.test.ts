@@ -140,4 +140,26 @@ describe("BrowserSessionManager", () => {
     });
     await manager.close();
   });
+
+  test("re-acquires a fresh backend after the desktop host detaches", async () => {
+    let factories = 0;
+    let detached = false;
+    const backendFactory = async (): Promise<BrowserBackend> => {
+      factories += 1;
+      const backend = new FakeBackend();
+      backend.isDetached = () => detached;
+      return backend;
+    };
+    const manager = new BrowserSessionManager({ backendFactory });
+    const first = await manager.openTab({ url: "http://fixture/one" });
+    expect(factories).toBe(1);
+    detached = true;
+    await expect(manager.snapshot(first.tabId, { maxNodes: 10 })).rejects.toMatchObject({ code: "no_such_tab" });
+    detached = false;
+    const second = await manager.openTab({ url: "http://fixture/two" });
+    expect(factories).toBe(2);
+    expect(second.url).toBe("http://fixture/two");
+    expect((await manager.snapshot(second.tabId, { maxNodes: 10 })).tabId).toBe(second.tabId);
+    await manager.close();
+  });
 });

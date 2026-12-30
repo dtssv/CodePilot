@@ -2,6 +2,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { stripThinking } from "./stripThinking.js";
 import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
+import type { UsageInfo } from "@codepilot/contracts/blocks.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
 import { loadSessionEventsSync } from "@codepilot/session-store/forkChain.js";
@@ -76,13 +77,21 @@ export function deriveTitleFromText(text: string): string {
   return firstSentence.slice(0, 60);
 }
 
+/** User-facing prompt text for titles: prefer the displayed slash-command
+ * line over the model-facing expansion, and drop the leading `/command` token
+ * so a `/browser <task>` turn titles from the actual request. */
+function userTitleText(e: Extract<Event, { type: "message" }>): string {
+  const first = e.content.find((b) => b.type === "text");
+  const shown = e.displayAs?.trim();
+  if (shown) return shown.replace(/^\/[a-zA-Z][\w-]*\s+/, "").trim();
+  return first?.type === "text" ? first.text.trim() : "";
+}
+
 /** First user-visible prompt text in a transcript (skips weak nudges). */
 export function firstTitleWorthyUserText(events: readonly Event[]): string | undefined {
   for (const e of events) {
     if (e.type !== "message" || e.role !== "user") continue;
-    const first = e.content.find((b) => b.type === "text");
-    if (!first || first.type !== "text") continue;
-    const text = first.text.trim();
+    const text = userTitleText(e);
     if (!text || isWeakTitleSource(text)) continue;
     return text;
   }
@@ -96,7 +105,12 @@ function looksLikeMarkupDump(text: string): boolean {
   return /<\/?(?:function_calls|invoke|parameter|arg_value|tool_call|antml:)/i.test(text) || (text.match(/<\/?[a-z][\w-]*[^>]*>/gi)?.length ?? 0) >= 4;
 }
 
-export async function callTitleModel(provider: ChatProvider, userText: string, model: string | undefined): Promise<string | null> {
+export async function callTitleModel(
+  provider: ChatProvider,
+  userText: string,
+  model: string | undefined,
+  onUsage?: (usage: UsageInfo, model?: string) => void,
+): Promise<string | null> {
   // For markup-heavy / pasted-dump inputs, don't risk the model echoing
   // tool-call tags — use the deterministic first-sentence title instead.
   if (looksLikeMarkupDump(userText)) return null;
@@ -108,15 +122,22 @@ export async function callTitleModel(provider: ChatProvider, userText: string, m
   // echo tags back; cap length to keep the request cheap.
   const prompt = stripTags(userText).replace(/\s+/g, " ").trim().slice(0, 2000);
   const collected: string[] = [];
-  for await (const ev of provider.stream({
-    model: model ?? provider.smallModel,
-    messages: [{ role: "user", content: [{ type: "text", text: prompt }] }],
-    systemPrompt: sys,
-    maxTokens: 64,
-    auxiliary: true,
-  })) {
-    if (ev.kind === "text_delta") collected.push(ev.text);
-    if (ev.kind === "error") return null;
+  const targetModel = model ?? provider.smallModel;
+  let latestUsage: UsageInfo | undefined;
+  try {
+    for await (const ev of provider.stream({
+      model: targetModel,
+      messages: [{ role: "user", content: [{ type: "text", text: prompt }] }],
+      systemPrompt: sys,
+      maxTokens: 64,
+      auxiliary: true,
+    })) {
+      if (ev.kind === "text_delta") collected.push(ev.text);
+      else if (ev.kind === "usage") latestUsage = ev.usage;
+      if (ev.kind === "error") return null;
+    }
+  } finally {
+    if (latestUsage && onUsage) onUsage(latestUsage, targetModel);
   }
   const joined = stripThinking(collected.join("")).trim();
   return joined || null;
@@ -142,10 +163,7 @@ export async function extractTitleAndMeta(
     for (const e of loadSessionEventsSync(dirname(path), id)) {
       if (e.type === "message") {
         if (e.role === "user" || e.role === "assistant") messageCount++;
-        if (e.role === "user" && !firstUserText) {
-          const first = e.content.find((b) => b.type === "text");
-          if (first && first.type === "text") firstUserText = first.text;
-        }
+        if (e.role === "user" && !firstUserText) firstUserText = userTitleText(e);
         if (e.role === "assistant" && e.model) model = e.model;
       } else if (e.type === "model" && e.model) {
         // Explicit model-change events win over assistant message.model.

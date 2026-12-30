@@ -31,6 +31,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -311,6 +312,23 @@ type labelEdit struct {
 
 // applyMerge merges entries into the current DACL and applies the result
 // together with the label edit in one SetNamedSecurityInfoW call.
+func currentProcessUserSid() (*windows.SID, error) {
+	tu, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return nil, err
+	}
+	if tu.User.Sid == nil {
+		return nil, fmt.Errorf("token user has no SID")
+	}
+	length := windows.GetLengthSid(tu.User.Sid)
+	if length == 0 {
+		return nil, fmt.Errorf("token user SID has zero length")
+	}
+	raw := make([]byte, length)
+	copy(raw, (*[1 << 20]byte)(unsafe.Pointer(tu.User.Sid))[:length:length])
+	return (*windows.SID)(unsafe.Pointer(&raw[0])), nil
+}
+
 func applyMerge(path string, entries []windows.EXPLICIT_ACCESS, oldDacl *windows.ACL, label labelEdit) error {
 	newAcl, err := windows.ACLFromEntries(entries, oldDacl)
 	if err != nil {
@@ -327,8 +345,39 @@ func applyMerge(path string, entries []windows.EXPLICIT_ACCESS, oldDacl *windows
 		// mandatory label — the label lives in the SACL, and writing no SACL
 		// is the revocation of it.
 	}
-	if err := windows.SetNamedSecurityInfo(path, 1 /* SE_FILE_OBJECT */, windows.SECURITY_INFORMATION(secInfo), nil, nil, newAcl, saclArg); err != nil {
+	err = windows.SetNamedSecurityInfo(path, 1 /* SE_FILE_OBJECT */, windows.SECURITY_INFORMATION(secInfo), nil, nil, newAcl, saclArg)
+	if err == nil {
+		return nil
+	}
+	if label.kind == "keep" || !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 		return fmt.Errorf("SetNamedSecurityInfoW(%s): %w", path, err)
+	}
+	// Modifying the mandatory label needs WRITE_OWNER; a directory that only
+	// grants the interactive user Modify (common on secondary volumes) denies
+	// the combined DACL+SACL write even though the owner has implicit
+	// WRITE_DAC. Retry with a temporary non-inheriting FullControl ACE for the
+	// current user, then restore the final DACL without that ACE.
+	userSid, sidErr := currentProcessUserSid()
+	if sidErr != nil {
+		return fmt.Errorf("SetNamedSecurityInfoW(%s): %w (temp auth sid: %v)", path, err, sidErr)
+	}
+	tempEntries := append([]windows.EXPLICIT_ACCESS{
+		explicitEntry(userSid, grantAccess, fileAllAccess, 0),
+	}, entries...)
+	tempAcl, aclErr := windows.ACLFromEntries(tempEntries, oldDacl)
+	if aclErr != nil {
+		return fmt.Errorf("SetEntriesInAclW(%s): %w", path, aclErr)
+	}
+	if aclErr := windows.SetNamedSecurityInfo(path, 1, windows.SECURITY_INFORMATION(daclSecurityInformation), nil, nil, tempAcl, nil); aclErr != nil {
+		return fmt.Errorf("SetNamedSecurityInfoW(%s): %w", path, aclErr)
+	}
+	labelErr := windows.SetNamedSecurityInfo(path, 1, windows.SECURITY_INFORMATION(labelSecurityInformation), nil, nil, nil, saclArg)
+	restoreErr := windows.SetNamedSecurityInfo(path, 1, windows.SECURITY_INFORMATION(daclSecurityInformation), nil, nil, newAcl, nil)
+	if labelErr != nil {
+		return fmt.Errorf("SetNamedSecurityInfoW(%s): %w", path, labelErr)
+	}
+	if restoreErr != nil {
+		return fmt.Errorf("SetNamedSecurityInfoW(%s): %w", path, restoreErr)
 	}
 	return nil
 }

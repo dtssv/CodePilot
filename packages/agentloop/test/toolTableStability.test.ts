@@ -97,6 +97,30 @@ describe("tool table stability", () => {
     expect(listAdvertisedToolNames(reg, "agent")).toEqual(["alpha", "zeta", "plugin_a", "plugin_b", "mcp__a", "mcp__z"]);
   });
 
+  it("appends a newly activated deferred tool after the existing wire prefix", () => {
+    const reg = new ToolRegistry();
+    const directA = { ...builtin("bash"), exposure: "direct" as const };
+    const directB = { ...builtin("read_file"), exposure: "direct" as const };
+    const deferredZ = { ...builtin("read_artifact"), exposure: "deferred" as const };
+    // Also include code_mode so deferred-wire activation is active.
+    const codeMode = { ...builtin("code_mode"), exposure: "direct" as const };
+    for (const t of [deferredZ, directB, codeMode, directA]) reg.register(t);
+    const advertised = new Set<string>();
+    const first = buildProviderToolDefs(reg, "agent", { deferredWire: true, previouslyAdvertised: advertised });
+    expect(first.map((t) => t.name)).toEqual(["bash", "code_mode", "read_file"]);
+    rememberAdvertisedToolNames(
+      advertised,
+      first.map((t) => t.name),
+    );
+    const activated = new Set<string>(["read_artifact"]);
+    const second = buildProviderToolDefs(reg, "agent", {
+      deferredWire: true,
+      previouslyAdvertised: advertised,
+      activatedToolNames: activated,
+    });
+    expect(second.map((t) => t.name)).toEqual(["bash", "code_mode", "read_file", "read_artifact"]);
+  });
+
   it("memo: two builds share the same inputSchema object identity", () => {
     const reg = new ToolRegistry();
     reg.register(builtin("read_file"));

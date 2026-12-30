@@ -19,6 +19,7 @@ class CaptureProvider implements ChatProvider {
   constructor(
     private readonly failure?: string,
     private readonly onCall?: (callIndex: number) => void,
+    private readonly replyText = "ok",
   ) {}
 
   async *stream(opts: StreamChatOptions): AsyncIterable<StreamEvent> {
@@ -28,7 +29,7 @@ class CaptureProvider implements ChatProvider {
       yield { kind: "error", message: this.failure };
       return;
     }
-    yield { kind: "text_delta", messageId: "m", text: "ok" };
+    yield { kind: "text_delta", messageId: "m", text: this.replyText };
     yield { kind: "done", finishReason: "stop" };
   }
 }
@@ -91,7 +92,7 @@ describe("durable system notices", () => {
         maxRetries: 0,
         stopVerify: "off",
         maxTokens: 256,
-        contextWindow: 400,
+        contextWindow: 32_000,
         compactionThreshold: 0.5,
       },
       model: "mock",
@@ -232,11 +233,31 @@ describe("durable system notices", () => {
         type: "message",
         id: `u${i}`,
         role: "user",
-        content: [{ type: "text", text: `turn ${i} ${"word ".repeat(50)}` }],
+        content: [{ type: "text", text: `turn ${i} ${"word ".repeat(200)}` }],
       });
     }
     seed(id, history);
-    const provider = new CaptureProvider();
+    const summaryReply = [
+      "## Goals",
+      "- deliver the pending notice",
+      "## Concepts",
+      "- none",
+      "## Key files",
+      "- none",
+      "## Errors",
+      "- none",
+      "## Done",
+      "- none",
+      "## Pending",
+      "- none",
+      "## Current",
+      "- compacted history",
+      "## Up next",
+      "- deliver notice",
+      "## Critical",
+      "- none",
+    ].join("\n");
+    const provider = new CaptureProvider(undefined, undefined, summaryReply);
     const s = await openSession(id, provider);
     await s.compaction.compact();
     expect(s.history.getEvents().some((e) => e.type === "system_notice")).toBe(false);

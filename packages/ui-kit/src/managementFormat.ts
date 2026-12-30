@@ -27,6 +27,7 @@ export interface ContextSummaryLike {
   autoCompactEnabled: boolean;
   byEventType: Array<{ type: string; tokens: number; count: number }>;
   byCategory?: Array<{ category: string; tokens: number; isDeferred?: boolean | undefined }> | undefined;
+  nativeCompaction?: { coversMessages: number; coveredTokens?: number | undefined; itemsTokens?: number | undefined } | undefined;
   topFileReads: Array<{ path: string; reads: number; tokens?: number | undefined }>;
   duplicateReads: Array<{ path: string; reads: number; tokens?: number | undefined }>;
 }
@@ -84,6 +85,7 @@ const CONTEXT_CATEGORY_LABELS: Record<string, string> = {
   mcp: "MCP tools",
   mcp_deferred: "MCP tools (deferred)",
   plugin_deferred: "plugin tools (deferred)",
+  native_compaction: "native compaction",
   conversation: "conversation",
   lastMessage: "current message",
   subagent: "sub-agents",
@@ -96,6 +98,9 @@ export function formatContext(c: ContextSummaryLike): string {
     `Context: ${shown.toLocaleString()} / ${c.window.toLocaleString()} tokens (${pct}%)`,
     `  auto-compact: ${c.autoCompactEnabled ? "on" : "off"} (trigger at ${c.triggerThreshold.toLocaleString()} = ${(c.triggerFraction * 100).toFixed(0)}%)`,
   ];
+  if (c.nativeCompaction) {
+    lines.push(`  native compaction: active (covers ${c.nativeCompaction.coversMessages} messages)`);
+  }
   if (c.byCategory && c.byCategory.length > 0) {
     const counted = c.byCategory.filter((x) => !x.isDeferred);
     const deferred = c.byCategory.filter((x) => x.isDeferred);

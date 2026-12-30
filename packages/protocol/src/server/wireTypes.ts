@@ -10,6 +10,7 @@
 import type {
   CustomSearchTemplate,
   McpSummary,
+  PermissionMode,
   ProviderTemplate,
   ReasoningEffort,
   RedactedProviderPreset,
@@ -135,6 +136,8 @@ export type {
   SessionGetSandboxStatusResult,
   SessionHistoryParams,
   SessionHistoryResult,
+  SessionMediaParams,
+  SessionMediaResult,
   SessionInvocationLedgerParams,
   SessionInvocationLedgerResult,
   SessionListParams,
@@ -259,6 +262,8 @@ export {
   SessionGetSandboxStatusResultSchema,
   SessionHistoryParamsSchema,
   SessionHistoryResultSchema,
+  SessionMediaParamsSchema,
+  SessionMediaResultSchema,
   SessionIdSchema,
   SessionListParamsSchema,
   SessionListResultSchema,
@@ -347,6 +352,7 @@ export type ConfigGetWireResult = {
     engines: SearchEngineTemplate[];
   };
   sandbox: SandboxStatusWire;
+  permissionMode?: PermissionMode | undefined;
   statusLine?: unknown;
   browser: {
     enabled: boolean;

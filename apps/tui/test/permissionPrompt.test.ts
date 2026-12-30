@@ -160,9 +160,9 @@ describe("PermissionPrompt layout", () => {
         onDecide: () => {},
       }),
     );
-    expect(text).toContain("Permission mode: auto-edit.");
-    expect(text).toContain("Network proxy is best-effort.");
-    expect(text).toContain("Network allowlist is not OS-enforced.");
+    expect(text).toContain("Ordinary workspace edits are automatic");
+    expect(text).toContain("best-effort egress proxy");
+    expect(text).toContain("network proxy is not OS-enforced");
   });
 
   it.skipIf(!!process.env.CI)("names the plugin that requested approval", () => {

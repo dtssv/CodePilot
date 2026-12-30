@@ -12,7 +12,7 @@
  * session-level "model must have read_file'd first" rule.
  */
 
-import { open } from "node:fs/promises";
+import { open, stat } from "node:fs/promises";
 
 export type WriteBaseline = {
   /** Exact on-disk bytes at capture (including BOM if present). */
@@ -54,6 +54,21 @@ export async function captureWriteBaseline(absPath: string): Promise<WriteBaseli
  * fails closed — never write when the baseline cannot be verified.
  */
 export async function assertWriteBaseline(absPath: string, baseline: WriteBaseline): Promise<BaselineCheck> {
+  let st: Awaited<ReturnType<typeof stat>>;
+  try {
+    st = await stat(absPath);
+  } catch (err) {
+    return {
+      ok: false,
+      message: `failed to re-stat ${absPath} before write: ${(err as Error).message}. Refusing to commit (FILE_BASELINE_UNVERIFIABLE).`,
+    };
+  }
+  // The common case is an untouched file: mtime/size already prove the
+  // baseline without re-opening or decoding the full contents.
+  if (Math.abs(st.mtimeMs - baseline.mtimeMs) <= 1 && st.size === baseline.size) {
+    return { ok: true };
+  }
+
   let live: { raw: string; mtimeMs: number; size: number };
   try {
     live = await readFd(absPath);
@@ -63,11 +78,6 @@ export async function assertWriteBaseline(absPath: string, baseline: WriteBaseli
       message: `failed to re-read ${absPath} before write: ${(err as Error).message}. Refusing to commit (FILE_BASELINE_UNVERIFIABLE).`,
     };
   }
-
-  if (Math.abs(live.mtimeMs - baseline.mtimeMs) <= 1 && live.size === baseline.size) {
-    return { ok: true };
-  }
-
   if (live.raw === baseline.raw) {
     return { ok: true };
   }

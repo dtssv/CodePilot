@@ -4,13 +4,14 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createSubagentRunner } from "@codepilot/session/subagent/subagent.js";
 import { buildSubagentToolRegistry } from "@codepilot/subagent/subagentTools.js";
 import type { CodepilotConfig } from "../src/types.js";
+import { rmTree } from "./helpers/rmTree.js";
 
 const tempHome = process.env.HOME ?? tmpdir();
 
@@ -103,7 +104,7 @@ describe("sub-agent worktree preservation", () => {
 
   afterAll(() => {
     server.close();
-    rmSync(repo, { recursive: true, force: true });
+    rmTree(repo);
   });
 
   it("snapshots an uncommitted worker write onto the isolated branch before cleanup", async () => {

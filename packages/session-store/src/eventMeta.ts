@@ -1,27 +1,15 @@
 // Helpers for stamping persisted session events with harness-style metadata
 // (cwd, git branch, core version, parent chain).
 
-import { spawnSync } from "node:child_process";
 import { SESSION_FORMAT_VERSION } from "@codepilot/contracts/session.js";
 import type { Event } from "@codepilot/contracts/events.js";
+import { readGitBranchFromDir } from "@codepilot/platform/gitBranch.js";
 
 const SESSION_SCHEMA_VERSION = SESSION_FORMAT_VERSION;
 
 /** Best-effort current branch; never throws. */
 export function readGitBranch(cwd: string): string | undefined {
-  try {
-    const r = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
-      cwd,
-      encoding: "utf8",
-      timeout: 1500,
-      windowsHide: true,
-    });
-    if (r.status !== 0) return undefined;
-    const branch = (r.stdout ?? "").trim();
-    return branch || undefined;
-  } catch {
-    return undefined;
-  }
+  return readGitBranchFromDir(cwd);
 }
 
 /**
@@ -45,6 +33,8 @@ export function linkIdForEvent(e: Event): string | undefined {
       return e.keepFrom !== undefined ? `compaction:${e.keepFrom}` : `compaction:${e.ts ?? 0}`;
     case "compaction_diagnostic":
       return `compaction-diagnostic:${e.ts ?? 0}`;
+    case "native_compaction":
+      return `native-compaction:${e.ts ?? 0}`;
     case "error":
       return `error:${e.ts ?? 0}:${e.message.slice(0, 24)}`;
     case "mode":
@@ -69,13 +59,20 @@ interface StampContext {
   schemaVersion?: number | undefined;
 }
 
-/** Attach EventMeta fields without mutating the live in-memory event. */
+/** Attach EventMeta fields without mutating the live in-memory event. Every
+ * append is a new line in the append-only log, so its node identity, causal
+ * parent and tree parent must come from the current append context. Reusing
+ * an event object that was read from disk (for example a retained compaction
+ * boundary) must not copy its old node metadata: duplicate node ids fork or
+ * break the branch path on the next load. Navigation markers (`branch` and
+ * `rewind`) intentionally choose their destination through `treeParent`. */
 export function stampEventMeta(e: Event, ctx: StampContext): Event {
+  const navigation = e.type === "branch" || e.type === "rewind";
   const meta = {
     ts: e.ts ?? ctx.now ?? Date.now(),
-    parentId: e.parentId ?? ctx.parentId,
-    nodeId: e.nodeId ?? ctx.nodeId,
-    treeParent: e.treeParent !== undefined ? e.treeParent : ctx.treeParent,
+    parentId: ctx.parentId,
+    nodeId: ctx.nodeId ?? e.nodeId,
+    treeParent: navigation && e.treeParent !== undefined ? e.treeParent : ctx.treeParent,
     cwd: e.cwd ?? ctx.cwd,
     gitBranch: e.gitBranch ?? ctx.gitBranch,
     version: e.version ?? ctx.version,

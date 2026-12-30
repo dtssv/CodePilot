@@ -84,8 +84,9 @@ export function handleTextareaKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement
   }
   if (e.key === "Enter" && !e.shiftKey) {
     const mod = e.metaKey || e.ctrlKey;
-    if (ctx.sendKey === "mod-enter" && !mod) {
-      // Enter inserts a newline; Ctrl/Cmd+Enter sends.
+    if (ctx.sendKey === "mod-enter" && !mod && !ctx.busy) {
+      // Idle: Enter inserts a newline; Ctrl/Cmd+Enter sends. While a turn is
+      // running Enter still sends (steers) and Ctrl/Cmd+Enter queues.
     } else {
       e.preventDefault();
       if (mod && ctx.busy) ctx.send("queue");

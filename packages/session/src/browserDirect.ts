@@ -24,6 +24,8 @@ interface BrowserDirectHost {
   persistEvent(e: Event): Promise<void>;
   notify(e: Event): void;
   subscribe?(listener: (e: Event) => void): () => void;
+  activateBrowserTools?: (() => boolean) | undefined;
+  rebuildSystemPrompt?: (() => Promise<void>) | undefined;
 }
 
 /** Per-session control state keyed by object identity — the current tab the
@@ -393,6 +395,9 @@ let directCounter = 0;
 export async function sessionRunBrowserDirect(host: BrowserDirectHost, line: string): Promise<Extract<Event, { type: "browser_direct" }>> {
   directCounter += 1;
   const id = `bd_${Date.now().toString(36)}_${directCounter}`;
+  if (host.activateBrowserTools?.()) {
+    await host.rebuildSystemPrompt?.().catch(() => undefined);
+  }
   const result = await execBrowserVerb(host, line);
   const ev: Event = {
     type: "browser_direct",

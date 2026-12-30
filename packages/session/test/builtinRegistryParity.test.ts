@@ -78,7 +78,7 @@ describe("production registry parity", () => {
     // The wrapped-copy set is fixed by registerSessionBuiltins: if a new
     // per-session tool appears there without contract decisions, the audit's
     // barrel enumeration cannot see it — this list is the tripwire.
-    for (const name of ["memory_write", "plan", "task", "start_new_task", "suggest_mode", "goal", "skill"]) {
+    for (const name of ["memory_write", "plan", "task", "task_batch", "task_team", "start_new_task", "suggest_mode", "goal", "skill"]) {
       expect(prod).toContain(name);
     }
   });

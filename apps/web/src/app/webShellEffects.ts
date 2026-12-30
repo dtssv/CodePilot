@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { openFeature } from "../components/FeatureDialog.js";
+import { openFeature } from "../components/featureNav.js";
+import { dispatchSettingsNav } from "../components/settings/settingsNav.js";
 import type { LayoutProps } from "./layoutTypes.js";
 import { runCheckForUpdate } from "./paletteCommands.js";
 
@@ -29,7 +30,7 @@ function subscribeSettingsEventsEffect(
     }
     setShowSettings(true);
     if (section) {
-      requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("codepilot:settings-nav", { detail: { section } })));
+      requestAnimationFrame(() => dispatchSettingsNav(section));
     }
   };
   const openHistory = (): void => setShowSidebar(true);

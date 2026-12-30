@@ -80,20 +80,33 @@ export async function recordMemoryWrite(dir: string, absPath: string, recordedAt
   await writeUsage(dir, usage);
 }
 
-export async function markMemoryUsed(dir: string, absPaths: readonly string[]): Promise<void> {
+export async function readMemoryUsage(dir: string): Promise<MemoryUsageFile> {
+  return readUsage(dir);
+}
+
+export async function markMemoryUsedWithUsage(
+  dir: string,
+  absPaths: readonly string[],
+  usage: MemoryUsageFile,
+  now: string = today(),
+): Promise<void> {
   if (absPaths.length === 0) return;
-  const usage = await readUsage(dir);
-  const stamp = today();
   for (const abs of absPaths) {
     const key = relKey(dir, abs);
     const prev = usage.notes[key];
     usage.notes[key] = {
-      recordedAt: prev?.recordedAt ?? stamp,
-      lastUsed: stamp,
+      recordedAt: prev?.recordedAt ?? now,
+      lastUsed: now,
       usageCount: (prev?.usageCount ?? 0) + 1,
     };
   }
   await writeUsage(dir, usage);
+}
+
+export async function markMemoryUsed(dir: string, absPaths: readonly string[]): Promise<void> {
+  if (absPaths.length === 0) return;
+  const usage = await readUsage(dir);
+  await markMemoryUsedWithUsage(dir, absPaths, usage);
 }
 
 export async function unusedDaysFor(dir: string, absPath: string, now: string = today()): Promise<number> {
@@ -110,7 +123,50 @@ export async function isMemoryExpired(dir: string, absPath: string, maxUnusedDay
   const rec = usage.notes[relKey(dir, absPath)];
   // Untracked files stay eligible: they predate usage recording.
   if (!rec) return false;
-  return (await unusedDaysFor(dir, absPath, now)) > maxUnusedDays;
+  return daysBetween(rec.lastUsed ?? rec.recordedAt, now) > maxUnusedDays;
+}
+
+/** Expired notes for an already-list and already-read usage snapshot. */
+export function expiredMemoryNotesForFiles(
+  dir: string,
+  files: readonly string[],
+  usage: MemoryUsageFile,
+  maxUnusedDays: number,
+  now: string = today(),
+): ExpiredMemoryNote[] {
+  if (maxUnusedDays <= 0) return [];
+  const expired: ExpiredMemoryNote[] = [];
+  for (const abs of files) {
+    const rec = usage.notes[relKey(dir, abs)];
+    if (!rec) continue;
+    const unusedDays = daysBetween(rec.lastUsed ?? rec.recordedAt, now);
+    if (unusedDays > maxUnusedDays) {
+      expired.push({
+        path: abs,
+        recordedAt: rec.recordedAt,
+        ...(rec.lastUsed ? { lastUsed: rec.lastUsed } : {}),
+        unusedDays,
+      });
+    }
+  }
+  return expired;
+}
+
+/** Persist the operator-facing expiry snapshot only when its content changed. */
+export async function writeExpirySnapshotIfChanged(
+  dir: string,
+  expired: readonly ExpiredMemoryNote[],
+  maxUnusedDays: number,
+  now: string = today(),
+): Promise<void> {
+  const body = `${JSON.stringify({ updatedAt: now, maxUnusedDays, expired }, null, 2)}\n`;
+  try {
+    if ((await readFile(expiryPath(dir), "utf-8")) === body) return;
+  } catch {
+    /* absent or unreadable: write below */
+  }
+  await mkdir(dir, { recursive: true }).catch(() => undefined);
+  await writeFile(expiryPath(dir), body, "utf-8").catch(() => undefined);
 }
 
 /** Snapshot currently expired notes so operators can inspect them without
@@ -126,25 +182,10 @@ export async function refreshExpirySnapshot(
   const dir = autoMemoryDir(cwd, cfg.rootDir);
   const maxUnusedDays = cfg.maxUnusedDays ?? DEFAULT_MAX_UNUSED_DAYS;
   const files = await listRecallFiles(dir).catch(() => [] as string[]);
-  const expired: ExpiredMemoryNote[] = [];
-  if (maxUnusedDays > 0) {
-    const usage = await readUsage(dir);
-    for (const abs of files) {
-      const rec = usage.notes[relKey(dir, abs)];
-      if (!rec) continue;
-      const unusedDays = daysBetween(rec.lastUsed ?? rec.recordedAt, now);
-      if (unusedDays > maxUnusedDays) {
-        expired.push({
-          path: abs,
-          recordedAt: rec.recordedAt,
-          ...(rec.lastUsed ? { lastUsed: rec.lastUsed } : {}),
-          unusedDays,
-        });
-      }
-    }
-  }
-  await mkdir(dir, { recursive: true }).catch(() => undefined);
-  await writeFile(expiryPath(dir), `${JSON.stringify({ updatedAt: now, maxUnusedDays, expired }, null, 2)}\n`, "utf-8").catch(() => undefined);
+  if (files.length === 0) return [];
+  const usage = maxUnusedDays > 0 ? await readUsage(dir) : { notes: {} };
+  const expired = expiredMemoryNotesForFiles(dir, files, usage, maxUnusedDays, now);
+  await writeExpirySnapshotIfChanged(dir, expired, maxUnusedDays, now);
   return expired;
 }
 

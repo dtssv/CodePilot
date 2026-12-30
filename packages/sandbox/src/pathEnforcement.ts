@@ -4,8 +4,8 @@
 // dependency-free; never throws from detection.
 
 import { realpath } from "node:fs/promises";
-import { isAbsolute, resolve } from "node:path";
-import { isUnder } from "./pathUtils.js";
+import { resolve } from "node:path";
+import { resolveHostPath, isUnder } from "./pathUtils.js";
 import { controlPathHit, sensitivePathHit } from "./sensitivePaths.js";
 import { type PathCheckResult, type ResolvedSandbox } from "@codepilot/contracts/sandbox.js";
 
@@ -15,7 +15,7 @@ import { type PathCheckResult, type ResolvedSandbox } from "@codepilot/contracts
  * process sandbox catches escapes for bash, file tools use realpath callers.
  */
 export function assertPathAllowed(inputPath: string, kind: "read" | "write", policy: ResolvedSandbox, cwd: string): PathCheckResult {
-  const abs = isAbsolute(inputPath) ? resolve(inputPath) : resolve(cwd, inputPath);
+  const abs = resolveHostPath(inputPath, cwd);
 
   // Sensitive reads are always blocked — defence in depth, and crucially this
   // applies EVEN when the sandbox is off (file tools would otherwise have no
@@ -75,7 +75,7 @@ export function assertPathAllowed(inputPath: string, kind: "read" | "write", pol
 export async function assertPathAllowedAsync(inputPath: string, kind: "read" | "write", policy: ResolvedSandbox, cwd: string): Promise<PathCheckResult> {
   const lexical = assertPathAllowed(inputPath, kind, policy, cwd);
   if (!lexical.ok || policy.mode === "off") return lexical;
-  const abs = isAbsolute(inputPath) ? resolve(inputPath) : resolve(cwd, inputPath);
+  const abs = resolveHostPath(inputPath, cwd);
   // Resolve the nearest existing ancestor and re-check the real location.
   let probe = abs;
   for (let i = 0; i < 32; i++) {

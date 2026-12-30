@@ -1,7 +1,7 @@
 // biome-ignore-all lint/suspicious/noArrayIndexKey: positional rendered rows have no stable id; index preserves display order
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n.js";
-import { stepTools, type Block, endsInError, formatTokens, groupRows, reconcileBlocks, type TurnPart } from "../../state/selectors.js";
+import { stepTools, type Block, deriveUsageMetrics, endsInError, formatTokens, groupRows, reconcileBlocks, type TurnPart } from "../../state/selectors.js";
 import { stripThinking } from "../../state/stripThinking.js";
 import { Markdown } from "../Markdown.js";
 import {
@@ -9,6 +9,7 @@ import {
   ForkUserMessageContext,
   InsertCodeContext,
   OpenDiffContext,
+  HistoryMediaFetchContext,
   MediaImageFetchContext,
   OpenPathContext,
   ResolvePathContext,
@@ -316,6 +317,7 @@ export function Transcript(props: TranscriptProps): React.ReactElement {
     return (
       <OpenPathContext.Provider value={props.onOpenPath}>
         <OpenDiffContext.Provider value={props.onOpenDiff}>
+          <HistoryMediaFetchContext.Provider value={props.fetchHistoryMedia}>
           <MediaImageFetchContext.Provider value={props.fetchWorkspaceImage}>
             <ResolvePathContext.Provider value={props.resolveWorkspacePath}>
               <InsertCodeContext.Provider value={props.onInsertCode}>
@@ -331,6 +333,7 @@ export function Transcript(props: TranscriptProps): React.ReactElement {
               </InsertCodeContext.Provider>
             </ResolvePathContext.Provider>
           </MediaImageFetchContext.Provider>
+          </HistoryMediaFetchContext.Provider>
         </OpenDiffContext.Provider>
       </OpenPathContext.Provider>
     );
@@ -338,6 +341,7 @@ export function Transcript(props: TranscriptProps): React.ReactElement {
   return (
     <OpenPathContext.Provider value={props.onOpenPath}>
       <OpenDiffContext.Provider value={props.onOpenDiff}>
+        <HistoryMediaFetchContext.Provider value={props.fetchHistoryMedia}>
         <MediaImageFetchContext.Provider value={props.fetchWorkspaceImage}>
           <ResolvePathContext.Provider value={props.resolveWorkspacePath}>
             <div className="flex flex-col gap-3">
@@ -353,11 +357,17 @@ export function Transcript(props: TranscriptProps): React.ReactElement {
                 <span className="min-w-0 truncate text-[var(--color-ink)]" title={run.objective}>
                   {t("Subtask")} {subagentTag(viewing!.toolCallId, run)}: {run.objective}
                 </span>
-                {(run.view.usage.input > 0 || run.view.usage.output > 0) && (
-                  <span className="ml-auto shrink-0 text-[11px] text-[var(--color-ink-faint)]">
-                    {formatTokens(run.view.usage.input)} / {formatTokens(run.view.usage.output)} {t("tokens")}
-                  </span>
-                )}
+                {(() => {
+                  const usage = run.view.usage;
+                  if (usage.input <= 0 && usage.output <= 0 && (usage.cacheRead ?? 0) <= 0 && (usage.cacheWrite ?? 0) <= 0) return null;
+                  const m = deriveUsageMetrics(usage);
+                  const breakdown = `${t("tokens")}: ${t("in")} ${formatTokens(m.input)} · ${t("out")} ${formatTokens(m.output)}${m.cache > 0 ? ` · ${t("cache")} ${formatTokens(m.cache)}` : ""}`;
+                  return (
+                    <span className="ml-auto shrink-0 text-[11px] text-[var(--color-ink-faint)]" title={breakdown}>
+                      {formatTokens(m.total)} {t("tokens")}
+                    </span>
+                  );
+                })()}
               </div>
               <Transcript
                 {...props}
@@ -370,6 +380,7 @@ export function Transcript(props: TranscriptProps): React.ReactElement {
             </div>
           </ResolvePathContext.Provider>
         </MediaImageFetchContext.Provider>
+        </HistoryMediaFetchContext.Provider>
       </OpenDiffContext.Provider>
     </OpenPathContext.Provider>
   );

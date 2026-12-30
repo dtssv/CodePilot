@@ -3,10 +3,10 @@
 // avoid real `git` calls and make the suffix deterministic.
 
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
-import { dirname, join, normalize, resolve } from "node:path";
+import { normalize } from "node:path";
 import { promisify } from "node:util";
 import { hostname, release, userInfo } from "node:os";
+import { readGitWorkTree } from "./gitBranch.js";
 
 const execFileP = promisify(execFile);
 
@@ -124,36 +124,17 @@ function cachedGitStatus(cwd: string): Promise<GitStatus | undefined> {
 
 async function probeGitStatus(cwd: string): Promise<GitStatus | undefined> {
   try {
-    // Filesystem walk-up short-circuit: a cwd with no `.git` anywhere up the
-    // parent chain cannot be a work tree, so the git spawn is skipped entirely.
-    // On hosts where process creation is the dominant cost (Windows + DLP
-    // scanning every spawn), this makes non-repo probes ~free.
-    if (!hasGitDirUpward(cwd)) return { inRepo: false };
-    // The fact probes do not depend on each other's output: spawn them all
-    // speculatively in parallel. `git log` in a non-repo fails harmlessly and
-    // its result is discarded — one wasted spawn beats a serialized round,
-    // because process creation latency (not git's own work) is the cost.
-    const [toplevelR, branchR, logR] = await Promise.all([
-      execFileP("git", ["rev-parse", "--show-toplevel"], {
-        cwd,
-        timeout: 2000,
-      }).catch(() => undefined),
-      execFileP("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
-        cwd,
-        timeout: 2000,
-      }).catch(() => undefined),
-      // One spawn for both facts: subject on line 1, short SHA on line 2.
-      // Intentionally no `git status`: dirty paths are not injected into the
-      // system prompt, so a per-turn status walk is wasted work.
-      execFileP("git", ["log", "-1", "--pretty=%s%n%h"], {
-        cwd,
-        timeout: 2000,
-      }).catch(() => undefined),
-    ]);
-    const rawRoot = toplevelR?.stdout.trim();
-    if (!rawRoot) return { inRepo: false };
-    const root = process.platform === "win32" ? normalize(rawRoot) : rawRoot;
-    const branch = branchR?.stdout.trim() || "HEAD";
+    // Resolve root/branch entirely from the filesystem (`.git/HEAD` etc.).
+    const tree = readGitWorkTree(cwd);
+    if (!tree) return { inRepo: false };
+    // One spawn left for commit identity; no `git status`: dirty paths are
+    // never injected into the system prompt, so that walk would be wasted.
+    const logR = await execFileP("git", ["log", "-1", "--pretty=%s%n%h"], {
+      cwd,
+      timeout: 2000,
+    }).catch(() => undefined);
+    const root = process.platform === "win32" ? normalize(tree.root) : tree.root;
+    const branch = tree.branch ?? "HEAD";
     const logLines = (logR?.stdout ?? "").split("\n");
     const lastCommit = logLines[0]?.trim() || undefined;
     const lastCommitSha = logLines[1]?.trim() || undefined;
@@ -166,23 +147,6 @@ async function probeGitStatus(cwd: string): Promise<GitStatus | undefined> {
     };
   } catch {
     return { inRepo: false };
-  }
-}
-
-/** True when some ancestor of `start` (inclusive) contains a `.git` entry —
- * directory for plain repos, file for worktrees/submodules. Stat-only, no
- * process spawns; missing permissions or races read as "not a repo". */
-function hasGitDirUpward(start: string): boolean {
-  let dir = resolve(start);
-  for (;;) {
-    try {
-      if (existsSync(join(dir, ".git"))) return true;
-    } catch {
-      return false;
-    }
-    const parent = dirname(dir);
-    if (parent === dir) return false;
-    dir = parent;
   }
 }
 

@@ -139,7 +139,11 @@ describe("compaction rung ladder", () => {
 
   it("traces an aborted proactive run without mutating events", async () => {
     const events = makeEvents();
-    const failing = scriptedProvider([[{ kind: "error", message: "context_length_exceeded" }]]);
+    // Size-rejection errors walk the full prefix → history → serialized
+    // shrink steps; keep failing every attempt so the proactive run aborts.
+    const failing = scriptedProvider(
+      Array.from({ length: 10 }, () => [{ kind: "error" as const, message: "context_length_exceeded" }]),
+    );
     const res = await compact(events, {
       contextWindow: 100, // over target → due, but not forced
       summariser: failing,

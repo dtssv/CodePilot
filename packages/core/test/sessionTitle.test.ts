@@ -77,4 +77,22 @@ describe("deriveTitleFromText", () => {
     // ask first; this still covers resume-edge ordering.)
     expect(firstTitleWorthyUserText(events)).toBe("帮我根据本项目的实现写一个ppt文档");
   });
+
+  it("titles a slash-expanded prompt from the displayed user request, not the wrapper", () => {
+    const events: Event[] = [
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        displayAs: "/browser 帮我完成bilibili lv6任务",
+        content: [
+          {
+            type: "text",
+            text: "The user explicitly invoked browser control. Complete the task below by driving the controlled browser yourself with the browser tools.",
+          },
+        ],
+      },
+    ];
+    expect(firstTitleWorthyUserText(events)).toBe("帮我完成bilibili lv6任务");
+  });
 });

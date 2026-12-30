@@ -7,6 +7,7 @@ import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { estimateEventTokens } from "@codepilot/context/compaction.js";
 import { capabilitiesForModel, estimateTokens, lookupContextWindow } from "@codepilot/context/tokens.js";
+import { resolveReasoningReplayPolicy } from "@codepilot/providers/activeProvider.js";
 import type { ToolErrorInfo, ToolUseBlock } from "@codepilot/contracts/blocks.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
@@ -31,19 +32,88 @@ export type { ToolExecResult } from "@codepilot/kernel/agentTypes.js";
 
 // --- Token estimate helper --------------------------------------------------
 
+type ReplayPolicy = ReturnType<typeof resolveReasoningReplayPolicy>;
+
+interface TokenEstimateState {
+  historyRef: readonly Event[];
+  historyLen: number;
+  historyLast: Event | undefined;
+  producedRef: readonly Event[];
+  producedLen: number;
+  producedLast: Event | undefined;
+  replayKey: ReplayPolicy;
+  tokens: number;
+  turns: number;
+}
+
+const tokenEstimateStates = new WeakMap<object, TokenEstimateState>();
+
+function countUserTurns(events: readonly Event[]): number {
+  let turns = 0;
+  for (const e of events) {
+    if (e.type === "message" && e.role === "user") turns++;
+  }
+  return turns;
+}
+
+function estimateIncrement(
+  previous: TokenEstimateState | undefined,
+  history: readonly Event[],
+  produced: readonly Event[],
+  replay: ReplayPolicy,
+): { tokens: number; turns: number } | undefined {
+  if (!previous || previous.replayKey !== replay) return undefined;
+  if (previous.historyRef !== history || history.length < previous.historyLen) return undefined;
+  if (previous.historyLen > 0 && history[previous.historyLen - 1] !== previous.historyLast) return undefined;
+  if (previous.producedRef !== produced || produced.length < previous.producedLen) return undefined;
+  if (previous.producedLen > 0 && produced[previous.producedLen - 1] !== previous.producedLast) return undefined;
+  const addedHistory = history.slice(previous.historyLen);
+  const addedProduced = produced.slice(previous.producedLen);
+  if (addedHistory.length === 0 && addedProduced.length === 0) {
+    return { tokens: previous.tokens, turns: previous.turns };
+  }
+  const added = [...addedHistory, ...addedProduced];
+  // Current-turn replay drops older reasoning when a new user message opens
+  // the current turn, so that case needs a fresh full estimate.
+  if (replay === "current-turn" && added.some((e) => e.type === "message" && e.role === "user")) return undefined;
+  return {
+    tokens: previous.tokens + estimateEventTokens(added, estimateTokens, replay),
+    turns: previous.turns + countUserTurns(added),
+  };
+}
+
 /** Compute a running session-level token estimate and notify the host.
  * Called after every assistant turn so the session layer can decide
  * whether to compact or write a checkpoint. */
 export function emitTokenEstimateIfNeeded(deps: AgentDeps, history: readonly Event[], produced: readonly Event[], turn: number): void {
   if (!deps.onTokenEstimate) return;
-  const all = [...history, ...produced];
   // Use the canonical estimator (compaction.ts) so the session-level estimate
   // matches the compaction and checkpoint gates.
-  const tokens = estimateEventTokens(all, estimateTokens);
-  let turns = 0;
-  for (const e of all) {
-    if (e.type === "message" && e.role === "user") turns++;
+  const replay = resolveReasoningReplayPolicy(
+    deps.provider,
+    capabilitiesForModel(deps.config, boundWireModel(deps, deps.provider))?.reasoningReplay,
+  );
+  const previous = tokenEstimateStates.get(deps);
+  let estimate = estimateIncrement(previous, history, produced, replay);
+  if (!estimate) {
+    const all = [...history, ...produced];
+    estimate = {
+      tokens: estimateEventTokens(all, estimateTokens, replay),
+      turns: countUserTurns(all),
+    };
   }
+  const { tokens, turns } = estimate;
+  tokenEstimateStates.set(deps, {
+    historyRef: history,
+    historyLen: history.length,
+    historyLast: history[history.length - 1],
+    producedRef: produced,
+    producedLen: produced.length,
+    producedLast: produced[produced.length - 1],
+    replayKey: replay,
+    tokens,
+    turns,
+  });
   const preparedCall = boundProviderCall(deps, deps.provider);
   const wireModel = boundWireModel(deps, deps.provider);
   const window =
@@ -490,6 +560,15 @@ async function executeValidatedTool(args: {
     let content = result.content;
     let artifactRef = result.artifactRef;
     ({ content, artifactRef } = await finalizeToolResultText({ hooks: deps.hooks, ctx }, tc, effectiveInput, result, content, artifactRef));
+    // Spilled output is unreadable without the retrieval tool; activate it on
+    // the next wire rather than carrying its schema on every request.
+    if (artifactRef) {
+      try {
+        await ctx.activateDiscoveredTools?.(["read_artifact"]);
+      } catch {
+        /* artifact already exists; retrieval remains reachable via discovery */
+      }
+    }
     if (doomLoop && doomLoopPreWarn) {
       doomLoop.noteWarning(doomLoopPreWarn);
     }

@@ -5,6 +5,7 @@ import { bashGrantText, bashView, normalizeBashPrimary } from "./bashView.js";
 import { assignsUnsafeVariable, expandHome, isReadOnlySegment, type ParsedCommand } from "./commandSafety.js";
 import type { PermissionLevel } from "@codepilot/contracts/permissions.js";
 import { hostMatchesDomainPattern, urlHost } from "./networkDomains.js";
+import { analyzeCodeModeScriptSource } from "./codeModeRisk.js";
 
 // ---------------------------------------------------------------------------
 // Rule matching
@@ -72,7 +73,18 @@ export function extractPrimaryArg(toolName: string, input: unknown): string | un
   if (toolName === "apply_patch" && typeof o.patch === "string") {
     return pathsFromPatchHeaders(o.patch)[0];
   }
-  const field = toolName === "bash" ? "command" : toolName === "web_fetch" ? "url" : toolName === "web_search" ? "query" : "path" in o ? "path" : undefined;
+  const field =
+    toolName === "bash"
+      ? "command"
+      : toolName === "web_fetch"
+        ? "url"
+        : toolName === "web_search"
+          ? "query"
+          : toolName === "code_mode"
+            ? "code"
+            : "path" in o
+              ? "path"
+              : undefined;
   if (field && typeof o[field] === "string") {
     return o[field] as string;
   }
@@ -176,6 +188,12 @@ export function firstMatch(rules: string[], toolName: string, primary: string | 
  * Match a single rule. `primary` may be omitted (recomputed from input).
  * Kept exported and total for unit tests.
  */
+export function normalizeFileRulePath(path: string): string {
+  let out = path.trim().replaceAll("\\", "/").replace(/\/+/g, "/");
+  while (out.startsWith("./")) out = out.slice(2);
+  return out;
+}
+
 export function matchRule(rule: string, toolName: string, input: unknown, primary?: string): boolean {
   // Legacy bare-regex form: "/^git (status|log)/" — matches bash commands
   // with the historical implicit word-boundary anchoring.
@@ -197,10 +215,15 @@ export function matchRule(rule: string, toolName: string, input: unknown, primar
     if (!matchToolName(toolPart!, toolName)) return false;
     const rawArg = primary ?? ruleTextOf(toolName, input);
     if (rawArg === undefined) return false;
-    // File rules name a path. Slash direction is not part of the identity.
-    const filePath = toolName !== "bash" && toolName !== "web_fetch" && toolName !== "web_search";
-    const arg = filePath ? rawArg.replaceAll("\\", "/") : rawArg;
-    const pat = (filePath ? argPattern!.replaceAll("\\", "/") : argPattern!).trim();
+    // File rules name a path. Slash direction and harmless `./` prefixes are
+    // not part of the identity.
+    const filePath = toolName !== "bash" && toolName !== "web_fetch" && toolName !== "web_search" && toolName !== "code_mode";
+    const arg = filePath ? normalizeFileRulePath(rawArg) : rawArg;
+    const pat = (filePath ? normalizeFileRulePath(argPattern!) : argPattern!).trim();
+    if (toolName === "code_mode" && pat.startsWith("caps:")) {
+      const profile = analyzeCodeModeScriptSource(arg);
+      return !profile.opaque && `caps:${profile.key}` === pat;
+    }
     // Domain rule: `web_fetch(domain:docs.foo.dev)` / `web_fetch(domain:*.foo.dev)`
     // matches the host of a URL primary argument. (A web_search provider host
     // is not in the input; the policy matches it against the tool's network
@@ -391,6 +414,9 @@ export function describeReason(level: PermissionLevel, toolName: string, input: 
       if (toolName === "bash_kill") return `Stop a background shell job (SIGTERM).`;
       if (toolName === "write_stdin") {
         return `Send input to a background shell job's stdin.`;
+      }
+      if (toolName === "code_mode") {
+        return `Tool code_mode will run a JavaScript script; nested tool calls are permission-checked separately.`;
       }
       return `Tool ${toolName} will execute a shell command.`;
     case "network":

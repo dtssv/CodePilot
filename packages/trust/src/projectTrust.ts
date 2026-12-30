@@ -5,7 +5,7 @@
 // loads such a file, and everything that displays the state, asks
 // `projectTrust`, so the two cannot disagree.
 
-import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { writeSensitiveFileSync } from "@codepilot/platform/sensitiveWrite.js";
 import { homedir } from "node:os";
 import { basename, dirname, join, parse, resolve } from "node:path";
@@ -28,28 +28,17 @@ export interface ProjectTrustOptions {
   policy?: ProjectTrustPolicy | undefined;
 }
 
-/** Files and directories that execute or instruct once loaded. */
-const GATED_RESOURCES = [
-  ".mcp.json",
-  "AGENTS.md",
-  "AGENTS.override.md",
-  "CLAUDE.md",
-  "CLAUDE.local.md",
-  "CODEPILOT.md",
-  ".codepilot/agents",
-  ".codepilot/commands",
-  ".codepilot/config.json",
-  ".codepilot/hooks",
-  ".codepilot/plugins",
-  ".codepilot/prompts",
-  ".codepilot/rules",
-  ".codepilot/skills",
-  ".agents/skills",
-  ".claude/settings.json",
-  ".claude/settings.local.json",
-  ".claude/skills",
-  ".opencode/skills",
-] as const;
+/** Files and directories that execute or instruct once loaded. Nested entries
+ * are checked only when their parent directory exists in the directory listing. */
+const GATED_ROOT_FILES = [".mcp.json", "AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "CLAUDE.local.md"] as const;
+const GATED_NESTED: ReadonlyArray<readonly [string, readonly string[]]> = [
+  [".codepilot", ["agents", "commands", "config.json", "hooks", "plugins", "prompts", "rules", "skills"]],
+  [".agents", ["skills"]],
+  [".claude", ["settings.json", "settings.local.json", "skills"]],
+  [".opencode", ["skills"]],
+];
+const FOLD_NAMES = process.platform === "win32" || process.platform === "darwin";
+const nameKey = (name: string): string => (FOLD_NAMES ? name.toLowerCase() : name);
 
 function baseHome(homeDir?: string): string {
   return homeDir ?? (process.env.CODEPILOT_HOME?.trim() || homedir());
@@ -116,11 +105,21 @@ function* upward(dir: string): Generator<string> {
   }
 }
 
+/** Canonical paths of the two broad roots (trust home and user home). */
+function broadHomes(homeDir?: string): ReadonlySet<string> {
+  const base = canonical(baseHome(homeDir));
+  const user = canonical(homedir());
+  return base === user ? new Set([base]) : new Set([base, user]);
+}
+
+function isBroadCanonical(target: string, homes: ReadonlySet<string>): boolean {
+  return homes.has(target) || target === parse(target).root;
+}
+
 /** The home directory and the filesystem root hold unrelated projects, so
  * trusting one of them says nothing about what is below. */
 export function isBroadFolder(dir: string, homeDir?: string): boolean {
-  const target = canonical(dir);
-  return target === canonical(baseHome(homeDir)) || target === canonical(homedir()) || target === parse(target).root;
+  return isBroadCanonical(canonical(dir), broadHomes(homeDir));
 }
 
 function gitRoot(dir: string): string | undefined {
@@ -149,13 +148,13 @@ function mainCheckout(worktree: string): string | undefined {
   }
 }
 
-function savedDecision(dir: string, homeDir?: string): boolean | undefined {
+function savedDecision(dir: string, homeDir: string | undefined, homes: ReadonlySet<string>): boolean | undefined {
   const decisions = readDecisions(homeDir);
   const nearest = (start: string): boolean | undefined => {
     for (const cur of upward(start)) {
       const decision = decisions.get(cur);
       if (decision === undefined) continue;
-      if (decision && cur !== start && isBroadFolder(cur, homeDir)) continue;
+      if (decision && cur !== start && isBroadCanonical(cur, homes)) continue;
       return decision;
     }
     return undefined;
@@ -180,26 +179,50 @@ function configuredPolicy(homeDir?: string): ProjectTrustPolicy {
   return (isRecord(config) ? asPolicy(config.defaultProjectTrust) : undefined) ?? "ask";
 }
 
-/** True when a file the trust decision is about exists between `cwd` and the
- * repository root. */
-export function hasTrustRequiringResources(cwd: string, homeDir?: string): boolean {
-  const start = canonical(cwd);
+function directoryNames(dir: string): Set<string> | undefined {
+  try {
+    const names = readdirSync(dir);
+    return new Set(FOLD_NAMES ? names.map((name) => name.toLowerCase()) : names);
+  } catch {
+    return undefined;
+  }
+}
+
+function hasTrustRequiringResourcesCanonical(start: string, homes: ReadonlySet<string>): boolean {
   const root = gitRoot(start) ?? start;
   for (const dir of upward(start)) {
-    // Dot directories in the home directory are the user's own settings.
-    const own = isBroadFolder(dir, homeDir);
-    if (GATED_RESOURCES.some((rel) => !(own && rel.includes("/")) && existsSync(join(dir, rel)))) return true;
+    const names = directoryNames(dir);
+    if (names) {
+      if (GATED_ROOT_FILES.some((rel) => names.has(nameKey(rel)))) return true;
+      // Dot directories in the home directory are the user's own settings.
+      if (!isBroadCanonical(dir, homes)) {
+        for (const [parent, children] of GATED_NESTED) {
+          if (!names.has(nameKey(parent))) continue;
+          const nested = directoryNames(join(dir, parent));
+          if (nested && children.some((child) => nested.has(nameKey(child)))) return true;
+        }
+      }
+    }
     if (dir === root) break;
   }
   return false;
 }
 
+/** True when a file the trust decision is about exists between `cwd` and the
+ * repository root. */
+export function hasTrustRequiringResources(cwd: string, homeDir?: string): boolean {
+  const start = canonical(cwd);
+  return hasTrustRequiringResourcesCanonical(start, broadHomes(homeDir));
+}
+
 /** Whether files belonging to the project at `cwd` may load. Reads the store
  * every time, so a decision applies to the next load without a restart. */
 export function projectTrust(cwd: string, opts: ProjectTrustOptions = {}): ProjectTrust {
-  const saved = savedDecision(canonical(cwd), opts.homeDir);
-  const policy = opts.policy ?? configuredPolicy(opts.homeDir);
-  const resourcesPresent = hasTrustRequiringResources(cwd, opts.homeDir);
+  const start = canonical(cwd);
+  const homes = broadHomes(opts.homeDir);
+  const saved = savedDecision(start, opts.homeDir, homes);
+  const policy = saved === undefined ? (opts.policy ?? configuredPolicy(opts.homeDir)) : undefined;
+  const resourcesPresent = hasTrustRequiringResourcesCanonical(start, homes);
   return {
     trusted: saved ?? policy === "always",
     undecided: saved === undefined && policy === "ask" && resourcesPresent,

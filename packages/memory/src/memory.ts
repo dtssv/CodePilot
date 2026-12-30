@@ -82,17 +82,13 @@ interface ParsedMemory {
 /** Read project + user memory files. Missing files yield undefined.
  * Project scope is the per-project state file (not `<cwd>/CODEPILOT.md`). */
 export async function readMemory(cwd: string): Promise<MemoryContents> {
+  const [project, user] = await Promise.all([
+    readFile(projectMemoryPath(cwd), "utf-8").catch(() => undefined),
+    readFile(USER_MEMORY_PATH, "utf-8").catch(() => undefined),
+  ]);
   const out: MemoryContents = {};
-  try {
-    out.project = await readFile(projectMemoryPath(cwd), "utf-8");
-  } catch {
-    /* missing */
-  }
-  try {
-    out.user = await readFile(USER_MEMORY_PATH, "utf-8");
-  } catch {
-    /* missing */
-  }
+  if (project !== undefined) out.project = project;
+  if (user !== undefined) out.user = user;
   return out;
 }
 
@@ -135,21 +131,22 @@ export async function collectInstructionLayers(
   const seen = new Set<string>();
   let dir = start;
   for (let depth = 0; depth < 32; depth++) {
-    for (const name of MEMORY_CANDIDATE_NAMES) {
-      try {
-        const content = await readFile(join(dir, name), "utf-8");
-        const trimmed = content.trim();
-        if (trimmed.length === 0 || seen.has(trimmed)) continue;
-        seen.add(trimmed);
-        // Expand @import tokens (relative to this file's directory).
-        const expanded = await expandImports(content, dir, 0);
-        layers.push({
-          source: join(dir, name),
-          text: `<!-- from ${join(dir, name)} -->\n${expanded.trim()}`,
-        });
-      } catch {
-        /* missing at this level */
-      }
+    // The candidate files at one ancestor are independent; read them together
+    // and keep precedence ordering when deduplicating/injecting.
+    const contents = await Promise.all(MEMORY_CANDIDATE_NAMES.map((name) => readFile(join(dir, name), "utf-8").catch(() => undefined)));
+    for (let i = 0; i < MEMORY_CANDIDATE_NAMES.length; i++) {
+      const name = MEMORY_CANDIDATE_NAMES[i]!;
+      const content = contents[i];
+      if (content === undefined) continue;
+      const trimmed = content.trim();
+      if (trimmed.length === 0 || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      // Expand @import tokens (relative to this file's directory).
+      const expanded = await expandImports(content, dir, 0);
+      layers.push({
+        source: join(dir, name),
+        text: `<!-- from ${join(dir, name)} -->\n${expanded.trim()}`,
+      });
     }
     // Stop once we have processed the ceiling directory (git toplevel, or
     // home when walkToHome). Below the ceiling we always continue upward.

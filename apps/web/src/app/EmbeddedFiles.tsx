@@ -12,7 +12,7 @@ import type { Codepilot } from "../state/useCodepilot.js";
 const AUTO_OPEN_MAX = 3;
 
 export function EmbeddedFiles({ cp, onOpenFile }: { cp: Codepilot; onOpenFile(path: string): void }): React.ReactElement | null {
-  const files = useMemo(() => sessionTouchedFiles(cp.state.touchedFiles, cp.state.rows), [cp.state.touchedFiles, cp.state.rows]);
+  const files = useMemo(() => sessionTouchedFiles(cp.state.touchedFiles, cp.state.rows, cp.state.cwd), [cp.state.touchedFiles, cp.state.rows, cp.state.cwd]);
   // `null` = follow the default (open while the list is short); a click pins it.
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
   const open = userOpen ?? files.length <= AUTO_OPEN_MAX;

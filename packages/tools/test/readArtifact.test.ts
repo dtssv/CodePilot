@@ -70,7 +70,7 @@ describe("read_artifact visual-line paging", () => {
   });
 
   it("byte-budget continuation is exact — no overlap, no loss", async () => {
-    // 40 visual lines of 1900 ASCII chars each: the 50KiB byte budget cuts
+    // 40 visual lines of 1900 ASCII chars each: the 40KiB byte budget cuts
     // the window mid-way, and the continuation must resume at exactly the
     // first un-emitted line.
     const lines = Array.from({ length: 40 }, (_, i) => `${String(i).padStart(4, "0")}-${"z".repeat(1900)}`);

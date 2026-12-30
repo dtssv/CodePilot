@@ -4,6 +4,7 @@ import {
   buildUnifiedRows,
   parseUnifiedPreview,
   permissionPluginSourceCopy,
+  permissionProfileCopy,
   permissionTriggerLine,
   sandboxEscalationAlwaysAllowCopy,
   sandboxEscalationRememberTitleCopy,
@@ -120,6 +121,7 @@ function PermissionDetails({
   triggerText: string | undefined;
 }): React.ReactElement {
   const triggerLine = req.provenance ? permissionTriggerLine(req.provenance) : undefined;
+  const profileCopy = req.profile ? permissionProfileCopy(req.profile) : undefined;
   return (
     <div className="py-1 pr-2 pb-2.5">
       {req.sandboxEscalation ? (
@@ -139,12 +141,12 @@ function PermissionDetails({
             .replaceAll("{total}", String(netHostCount))}
         </div>
       ) : null}
-      {req.profile ? (
+      {profileCopy ? (
         <div className="mb-2 rounded-[10px] bg-[var(--color-surface-sunken)] px-2.5 py-2 text-[11px] leading-5 text-[var(--color-ink-dim)]">
-          {req.profile.summary.map((line) => (
+          {profileCopy.summary.map((line) => (
             <div key={line}>{line}</div>
           ))}
-          {req.profile.warnings.map((line) => (
+          {profileCopy.warnings.map((line) => (
             <div key={line} className="text-[var(--color-warn)]">
               {line}
             </div>
@@ -159,7 +161,7 @@ function PermissionDetails({
       {req.alwaysProposal && req.alwaysProposal.rules.length > 0 ? (
         <div className="mb-2 font-mono text-[11px] text-[var(--color-ink-dim)]">
           {t("always grants")}: {req.alwaysProposal.rules.map(ruleDisplay).join("  ·  ")}
-          {req.alwaysProposal.exact ? ` (${t("exact line only")})` : ""}
+          {req.alwaysProposal.exact ? ` (${t("exact line only")})` : req.alwaysProposal.why ? ` (${t(req.alwaysProposal.why)})` : ""}
         </div>
       ) : null}
       {req.preview ? <PreviewDiff preview={req.preview} /> : null}
@@ -265,11 +267,11 @@ function AlwaysButtons({
         <button
           type="button"
           onClick={() => onDecide("always", req.requestId)}
-          title={t(sandboxEscalationRememberTitleCopy(req.sandboxEscalationScope))}
+          title={sandboxEscalationRememberTitleCopy(req.sandboxEscalationScope)}
           className="cp-btn"
         >
           <ShieldIcon className="h-3 w-3" />
-          {t(sandboxEscalationAlwaysAllowCopy(req.sandboxEscalationScope))}
+          {sandboxEscalationAlwaysAllowCopy(req.sandboxEscalationScope)}
         </button>
       </div>
     );
@@ -356,7 +358,7 @@ function SessionAlwaysMenuItem({
               ? t("Allow every request to {host} for the rest of this session").replaceAll("{host}", netLabel!)
               : grantText
                 ? t("Don't ask again for {rule} — this session").replaceAll("{rule}", grantText) +
-                  (req.alwaysProposal?.exact && req.alwaysProposal.why ? ` (${req.alwaysProposal.why})` : "")
+                  (req.alwaysProposal?.why ? ` (${t(req.alwaysProposal.why)})` : "")
                 : t("Remember this command pattern for this session — other commands still ask")
       }
       className={alwaysMenuItemClass}
@@ -462,12 +464,12 @@ function DecisionActions({
   onDecide(resolution: PermissionResolution, requestId?: string): void;
 }): React.ReactElement {
   return (
-    <div className="mt-3 border-t border-[var(--color-edge-subtle)] pt-2.5">
-      <div className="mb-2 flex min-w-0 items-center gap-1.5 text-[12px] leading-4 text-[var(--color-warn)]">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-edge-subtle)] py-2 pr-2.5">
+      <div className="flex min-w-0 items-center gap-1.5 text-[12px] leading-4 text-[var(--color-warn)]">
         <AlertIcon className="h-3.5 w-3.5 shrink-0" />
         <span className="min-w-0 break-words">{modeSwitch ? t("Switch collaboration mode?") : t("Run these commands?")}</span>
       </div>
-      <div className="flex flex-wrap items-center justify-end gap-1.5">
+      <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
         <AlwaysButtons
           req={req}
           modeSwitch={modeSwitch}
@@ -592,38 +594,43 @@ export function PermissionCard({
         </div>
       </TrackRow>
       <TrackRow signal dash>
-        <PermissionDetails req={req} command={command} meta={meta} net={net} netHostCount={netHostCount} triggerText={triggerText} />
         {feedbackMode ? (
-          <FeedbackForm
-            req={req}
-            feedback={feedback}
-            feedbackRef={feedbackRef}
-            onFeedbackChange={setFeedback}
-            onCancel={() => {
-              setFeedbackMode(false);
-              setFeedback("");
-            }}
-            onDecide={onDecide}
-          />
+          <>
+            <PermissionDetails req={req} command={command} meta={meta} net={net} netHostCount={netHostCount} triggerText={triggerText} />
+            <FeedbackForm
+              req={req}
+              feedback={feedback}
+              feedbackRef={feedbackRef}
+              onFeedbackChange={setFeedback}
+              onCancel={() => {
+                setFeedbackMode(false);
+                setFeedback("");
+              }}
+              onDecide={onDecide}
+            />
+          </>
         ) : (
-          <DecisionActions
-            req={req}
-            modeSwitch={modeSwitch}
-            net={net}
-            netLabel={netLabel}
-            grantText={grantText}
-            alwaysAvailable={alwaysAvailable}
-            denyRef={denyRef}
-            moreRef={moreRef}
-            moreOpen={moreOpen}
-            onToggleMore={() => setMoreOpen((v) => !v)}
-            onCloseMore={() => setMoreOpen(false)}
-            onStartFeedback={() => {
-              setMoreOpen(false);
-              setFeedbackMode(true);
-            }}
-            onDecide={onDecide}
-          />
+          <>
+            <DecisionActions
+              req={req}
+              modeSwitch={modeSwitch}
+              net={net}
+              netLabel={netLabel}
+              grantText={grantText}
+              alwaysAvailable={alwaysAvailable}
+              denyRef={denyRef}
+              moreRef={moreRef}
+              moreOpen={moreOpen}
+              onToggleMore={() => setMoreOpen((v) => !v)}
+              onCloseMore={() => setMoreOpen(false)}
+              onStartFeedback={() => {
+                setMoreOpen(false);
+                setFeedbackMode(true);
+              }}
+              onDecide={onDecide}
+            />
+            <PermissionDetails req={req} command={command} meta={meta} net={net} netHostCount={netHostCount} triggerText={triggerText} />
+          </>
         )}
       </TrackRow>
     </div>

@@ -109,8 +109,8 @@ function outcomeUnknownError(origin: ToolErrorInfo["origin"]): ToolErrorInfo {
 export const TRUNCATED_CALL =
   "This tool call was cut off by the output-token limit before its arguments were complete. It " +
   "never started, so it was NOT executed and had no effect. Re-issue it with smaller arguments — " +
-  "e.g. write a large file in several parts (write_file for the first part, then edit_file / " +
-  "apply_patch to append the rest).";
+  "for a large file, split the content into chunks: call write_file for the first part, then " +
+  "call write_file again with append: true for each remaining part.";
 
 export const WRITE_SIBLING_FAILED_CALL =
   "This tool call never started: an earlier write/execute call in the same batch failed, so the " +

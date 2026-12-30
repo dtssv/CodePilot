@@ -16,6 +16,7 @@ import {
   localizePermissionReason,
   parseUnifiedPreview,
   permissionPluginSourceCopy,
+  permissionProfileCopy,
   permissionTriggerLine,
   sandboxEscalationAlwaysAllowCopy,
 } from "@codepilot/ui-kit";
@@ -167,7 +168,7 @@ function optionsFor(
   const alwaysHint = mode
     ? t("Auto-accept future mode suggestions for this session.")
     : proposal
-      ? `${t("Don't ask again for {rule} — this session", { rule: grantSummary(proposal) })}.${proposal.exact && proposal.why ? ` (${proposal.why})` : ""}`
+      ? `${t("Don't ask again for {rule} — this session", { rule: grantSummary(proposal) })}.${proposal.why ? ` (${t(proposal.why)})` : ""}`
       : t("Approve matching calls for this session.");
   const projectHint = mode
     ? t("Also save auto-accept mode suggestions to this project's config.")
@@ -198,7 +199,7 @@ function optionsFor(
   if (alwaysAvailable !== false) {
     if (escalation) {
       opts.push({
-        label: t(sandboxEscalationAlwaysAllowCopy(propsScope)),
+        label: sandboxEscalationAlwaysAllowCopy(propsScope),
         keyHint: "2/a",
         action: "always",
         hint: alwaysHint,
@@ -449,20 +450,25 @@ export function PermissionPrompt(props: PermissionPromptProps): React.ReactEleme
         const line = permissionTriggerLine(props.provenance);
         return line ? <Text color={color.faint}>{line}</Text> : null;
       })()}
-      {props.profile ? (
-        <Box flexDirection="column">
-          {props.profile.summary.map((line) => (
-            <Text key={line} color={color.faint}>
-              {line}
-            </Text>
-          ))}
-          {props.profile.warnings.map((line) => (
-            <Text key={line} color={color.warn}>
-              {line}
-            </Text>
-          ))}
-        </Box>
-      ) : null}
+      {props.profile
+        ? (() => {
+            const copy = permissionProfileCopy(props.profile);
+            return (
+              <Box flexDirection="column">
+                {copy.summary.map((line) => (
+                  <Text key={line} color={color.faint}>
+                    {line}
+                  </Text>
+                ))}
+                {copy.warnings.map((line) => (
+                  <Text key={line} color={color.warn}>
+                    {line}
+                  </Text>
+                ))}
+              </Box>
+            );
+          })()
+        : null}
       {(() => {
         // "Which command triggered this" — only worth a line of its own when
         // the trigger is not literally the whole displayed command (compound
@@ -490,7 +496,7 @@ export function PermissionPrompt(props: PermissionPromptProps): React.ReactEleme
       {props.alwaysProposal && props.alwaysProposal.rules.length > 0 ? (
         <Text color={color.faint}>
           {t("won't ask again for:")} {props.alwaysProposal.rules.map((r) => oneLine(ruleDisplay(r), 60)).join("  ·  ")}
-          {props.alwaysProposal.exact ? ` ${t("(exact line only)")}` : ""}
+          {props.alwaysProposal.exact ? ` ${t("(exact line only)")}` : props.alwaysProposal.why ? ` (${t(props.alwaysProposal.why)})` : ""}
         </Text>
       ) : null}
 

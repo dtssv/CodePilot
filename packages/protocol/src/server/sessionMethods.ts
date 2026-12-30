@@ -16,7 +16,8 @@ import {
 } from "@codepilot/core";
 import { registerMethod } from "./typedRegister.js";
 import { ErrorCode, Peer, RpcError } from "../rpc.js";
-import { assertInitialized, requireSession, type ServerContext } from "./context.js";
+import { assertInitialized, grantAllowedCwds, requireSession, type ServerContext } from "./context.js";
+import { normalizeCwd } from "@codepilot/core";
 import {
   handlePermissionRespond,
   handlePermissionsAdd,
@@ -47,6 +48,7 @@ import {
   handleSessionGoal,
   handleSessionHistory,
   handleSessionInvocationLedger,
+  handleSessionMedia,
   handleSessionList,
   handleSessionNew,
   handleSessionPin,
@@ -109,6 +111,8 @@ import {
   type SessionGetPermissionProfileResult,
   type SessionHistoryParams,
   type SessionHistoryResult,
+  type SessionMediaParams,
+  type SessionMediaResult,
   type SessionInvocationLedgerParams,
   type SessionInvocationLedgerResult,
   type SessionListParams,
@@ -183,6 +187,8 @@ function registerSessionCoreMethods(peer: Peer, ctx: ServerContext): void {
 
   registerMethod<SessionHistoryParams, SessionHistoryResult>(peer, "session/history", (p) => handleSessionHistory(ctx, p));
 
+  registerMethod<SessionMediaParams, SessionMediaResult>(peer, "session/media", (p) => handleSessionMedia(ctx, p));
+
   registerMethod<SessionEventsSinceParams, SessionEventsSinceResult>(peer, "session/eventsSince", (p) => {
     assertInitialized(ctx);
     if (!p?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
@@ -209,7 +215,9 @@ function registerSessionCoreMethods(peer: Peer, ctx: ServerContext): void {
       sessionId: string;
       kinds: ("permission" | "question")[];
     }[] = [];
+    const allowed = ctx.remoteGrant ? grantAllowedCwds(ctx.remoteGrant) : null;
     for (const [sessionId, live] of liveSessions) {
+      if (allowed && !allowed.has(normalizeCwd(live.session.cwd))) continue;
       const kinds = [...new Set([...live.prompts.values()].map((p) => p.kind))];
       if (kinds.length > 0) waiting.push({ sessionId, kinds });
     }

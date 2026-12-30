@@ -110,6 +110,7 @@ export function resolveRunConfig(deps: AgentDeps): ResolvedRunConfig {
   const policy = resolveCompactionPolicy({
     window: contextWindow,
     thresholdFraction: deps.config.compactionThreshold,
+    backgroundThresholdFraction: deps.config.backgroundCompactionThreshold,
     maxTokens: deps.config.maxTokens,
     maxOutputTokens,
     ...(configuredCapabilities?.autoCompactScope?.triggerTokens !== undefined ? { triggerTokens: configuredCapabilities.autoCompactScope.triggerTokens } : {}),

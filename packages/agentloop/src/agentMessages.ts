@@ -7,9 +7,11 @@ import { projectContextEdits } from "@codepilot/context/contextTransform.js";
 import { browserDirectWireText, userBashWireText } from "@codepilot/context/geometry.js";
 import { estimateTokens } from "@codepilot/context/tokens.js";
 import type { ImageAttachment } from "@codepilot/contracts/blocks.js";
-import type { ProviderMessage, ProviderMessageContent } from "@codepilot/contracts/chatProvider.js";
+import type { ProviderMessage, ProviderMessageContent, ReasoningReplayPolicy } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "@codepilot/contracts/events.js";
+import type { MediaBounds } from "@codepilot/contracts/provider.js";
 import { formatUploadNote } from "@codepilot/contracts/uploadNote.js";
+import { boundProviderMedia } from "./mediaLimit.js";
 // ---------------------------------------------------------------------------
 // Transcript → provider messages
 // ---------------------------------------------------------------------------
@@ -43,10 +45,16 @@ export function buildProviderMessages(
     /** Current provider endpoint/baseURL provenance. Mismatched endpoints drop
      * reasoning because signatures/encrypted content are endpoint-scoped. */
     endpoint?: string | undefined;
+    /** Provider replay rule so trimming estimates match the wire. */
+    reasoningReplay?: ReasoningReplayPolicy | undefined;
+    /** Learned media count/byte bounds applied after the view is built. */
+    mediaBounds?: MediaBounds | undefined;
+    /** Model capability policy for media preflight validation. */
+    mediaPolicy?: import("./mediaLimit.js").MediaPreflightPolicy | undefined;
   } = {},
 ): ProviderMessage[] {
   const all = [...history, ...newEvents];
-  const sendView = trimSendView(all, opts.hardBudget);
+  const sendView = trimSendView(all, opts.hardBudget, opts.reasoningReplay);
   // The run's own user message is the first user message it produced; the
   // prompt's images ride on it (they are not part of the persisted event).
   const runUser = newEvents.find((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user");
@@ -55,7 +63,69 @@ export function buildProviderMessages(
     const stripped = opts.dropReasoning || dropForeign ? stripEventReasoning(e) : e;
     return stripEventImages(stripped, opts.dropImages === true);
   });
-  return compactTranscriptToProviderMessages(sendEvents, userText, opts.dropImages ? undefined : images, runUser?.id);
+  const messages = compactTranscriptToProviderMessages(sendEvents, userText, opts.dropImages ? undefined : images, runUser?.id);
+  const filtered = opts.reasoningReplay ? filterReasoningForReplay(messages, opts.reasoningReplay) : messages;
+  return boundProviderMedia(filtered, opts.mediaBounds, opts.mediaPolicy);
+}
+
+/** Drop reasoning blocks the active replay policy will not actually send so the
+ * wire bytes and the context estimator share one policy, including per-model
+ * capability overrides that differ from the adapter's dialect default. */
+function filterReasoningForReplay(messages: ProviderMessage[], policy: ReasoningReplayPolicy): ProviderMessage[] {
+  let lastTurnStart = -1;
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i]!;
+    if (m.role !== "user") continue;
+    if (m.content.some((b) => b.type !== "tool_result")) lastTurnStart = i;
+  }
+  let changed = false;
+  const out = messages.map((m, index) => {
+    if (m.role !== "assistant") return m;
+    let messageChanged = false;
+    const content: ProviderMessageContent[] = [];
+    for (const block of m.content) {
+      if (block.type !== "reasoning") {
+        content.push(block);
+        continue;
+      }
+      const inCurrentTurn = lastTurnStart < 0 || index >= lastTurnStart;
+      if (policy === "full") {
+        if (block.text || block.signature) {
+          content.push(block);
+        } else {
+          messageChanged = true;
+        }
+        continue;
+      }
+      if (policy === "signed") {
+        if (block.signature) {
+          content.push(block);
+        } else {
+          messageChanged = true;
+        }
+        continue;
+      }
+      if (policy === "encrypted") {
+        if (block.id && block.signature) {
+          content.push(block);
+        } else {
+          messageChanged = true;
+        }
+        continue;
+      }
+      if (!inCurrentTurn || !block.text) {
+        messageChanged = true;
+        continue;
+      }
+      const { signature: _signature, id: _id, ...textOnly } = block;
+      if (block.signature !== undefined || block.id !== undefined) messageChanged = true;
+      content.push(textOnly);
+    }
+    if (!messageChanged) return m;
+    changed = true;
+    return { ...m, content };
+  });
+  return changed ? out : messages;
 }
 
 /** True when an assistant event's recorded reasoning provenance differs from
@@ -67,6 +137,68 @@ function hasForeignReasoningProvenance(e: Event, opts: { model?: string | undefi
   if (opts.provider && typeof e.provider === "string" && e.provider !== opts.provider) return true;
   if (opts.endpoint && typeof e.endpoint === "string" && e.endpoint !== opts.endpoint) return true;
   return false;
+}
+
+/** Token budget for recent user messages kept verbatim beside a streamed
+ * provider-native compaction item. */
+const RETAINED_USER_MESSAGE_TOKEN_BUDGET = 16_000;
+
+const SYNTHETIC_USER_PREFIXES = [
+  "[Earlier conversation summary]",
+  "[Branch exploration summary]",
+  "[Context budget reset]",
+  "[dedup:",
+  "[system]",
+];
+
+function estimateRetainedMessageTokens(message: ProviderMessage): number {
+  let total = 4;
+  for (const block of message.content) {
+    if (block.type === "text") total += estimateTokens(block.text);
+    else if (block.type === "image" || block.type === "document" || block.type === "audio") total += 1_600;
+    else total += estimateTokens(JSON.stringify(block));
+  }
+  return total;
+}
+
+function retainedUserMessage(message: ProviderMessage): ProviderMessage | undefined {
+  if (message.role !== "user") return undefined;
+  const content = message.content.filter(
+    (block) => block.type === "text" || block.type === "image" || block.type === "document" || block.type === "audio",
+  );
+  if (content.length === 0) return undefined;
+  if (content.every((block) => block.type === "text")) {
+    const text = content.map((block) => (block.type === "text" ? block.text.trim() : "")).join("\n");
+    if (SYNTHETIC_USER_PREFIXES.some((prefix) => text.startsWith(prefix))) return undefined;
+  }
+  return { role: "user", content };
+}
+
+/** Select the newest real user-authored messages that fit a token budget,
+ * bounded for media, in original order. Used to preserve exact recent user
+ * instructions beside an opaque provider-native compaction item. */
+export function selectRetainedUserMessages(
+  messages: readonly ProviderMessage[],
+  tokenBudget = RETAINED_USER_MESSAGE_TOKEN_BUDGET,
+): ProviderMessage[] {
+  const candidates: ProviderMessage[] = [];
+  for (const message of messages) {
+    const retained = retainedUserMessage(message);
+    if (retained) candidates.push(retained);
+  }
+  if (candidates.length === 0) return [];
+  const bounded = boundProviderMedia(candidates);
+  const entries = bounded.map((message) => ({ message, tokens: estimateRetainedMessageTokens(message) }));
+  let start = entries.length;
+  let total = 0;
+  while (start > 0) {
+    const entry = entries[start - 1]!;
+    const next = total + entry.tokens;
+    if (next > tokenBudget && total > 0) break;
+    total = next;
+    start -= 1;
+  }
+  return entries.slice(start).map((entry) => entry.message);
 }
 
 /** Return a copy of `e` with any inline images removed (the image block on a
@@ -98,12 +230,12 @@ function stripEventReasoning(e: Event): Event {
  * verbatim; oversized payloads are already spilled to disk before they
  * enter history, and history that still exceeds the window is summarised.
  */
-function trimSendView(events: Event[], hardBudget?: number): Event[] {
+function trimSendView(events: Event[], hardBudget?: number, reasoningReplay?: ReasoningReplayPolicy): Event[] {
   if (!hardBudget || hardBudget <= 0) return events;
-  if (estimateEventTokens(events, estimateTokens) <= hardBudget) {
+  if (estimateEventTokens(events, estimateTokens, reasoningReplay) <= hardBudget) {
     return events;
   }
-  return trimEventsToBudget(events, hardBudget, { keepRecentMessages: 4 }).events;
+  return trimEventsToBudget(events, hardBudget, { keepRecentMessages: 4, reasoningReplay }).events;
 }
 
 // Synthetic result for a tool_use left unanswered when the turn was cut off

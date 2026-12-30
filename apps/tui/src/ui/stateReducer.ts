@@ -97,6 +97,23 @@ const tuiNoticeCopy: ProjectionNoticeCopy = {
 };
 
 function applyWireEvent(state: TuiState, ev: Event, replay = false): TuiState {
+  if (ev.type === "compaction_diagnostic" && (ev.background === true || ev.state !== undefined || ev.trigger === "precompute")) {
+    if (replay) return state;
+    return {
+      ...state,
+      backgroundCompaction: {
+        inFlight: ev.state === "started",
+        ...(ev.state !== undefined ? { state: ev.state } : {}),
+        reason: ev.reason,
+        ...(ev.tokensBefore !== undefined ? { tokensBefore: ev.tokensBefore } : {}),
+        ...(ev.tokensAfter !== undefined ? { tokensAfter: ev.tokensAfter } : {}),
+        ...(ev.durationMs !== undefined ? { durationMs: ev.durationMs } : {}),
+        ...(ev.usage !== undefined ? { usage: ev.usage } : {}),
+        ...(ev.model !== undefined ? { model: ev.model } : {}),
+        at: ev.ts ?? Date.now(),
+      },
+    };
+  }
   if (ev.type === "user_bash_output") {
     // Ephemeral streaming chunk: upsert the live row keyed by execution id.
     // The durable user_bash replaces it on completion — same id.
@@ -230,6 +247,7 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
         permissionMode: action.permissionMode,
         agentMode: action.agentMode,
         reasoningEffort: action.reasoningEffort,
+        backgroundCompaction: undefined,
       };
     case "set-input":
       return { ...state, input: action.value };

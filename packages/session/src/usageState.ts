@@ -4,9 +4,10 @@ import type { CacheTurn } from "@codepilot/context/cacheStats.js";
 
 export class UsageState {
   #lastInput = 0;
-  #anchor: { input: number; eventCount: number } | null = null;
+  #anchor: { input: number; eventCount: number; mediaSaving?: number } | null = null;
   #turns: CacheTurn[] = [];
   #contextChanged = false;
+  #nativeAdoptionPending = false;
   #rateLimit:
     | {
         requestsRemaining?: number | undefined;
@@ -26,11 +27,11 @@ export class UsageState {
     this.#lastInput = value;
   }
 
-  anchor(): { input: number; eventCount: number } | null {
+  anchor(): { input: number; eventCount: number; mediaSaving?: number } | null {
     return this.#anchor;
   }
 
-  setAnchor(value: { input: number; eventCount: number } | null): void {
+  setAnchor(value: { input: number; eventCount: number; mediaSaving?: number } | null): void {
     this.#anchor = value;
   }
 
@@ -108,5 +109,18 @@ export class UsageState {
   markContextChanged(): void {
     this.#contextChanged = true;
     this.resetMeasurement();
+  }
+
+  /** Record that a provider-native compaction window was adopted during the
+   * current request: the usage reported for that request measured the
+   * pre-compaction prompt and must not anchor the next request's estimate. */
+  markNativeAdoption(): void {
+    this.#nativeAdoptionPending = true;
+  }
+
+  consumeNativeAdoption(): boolean {
+    const pending = this.#nativeAdoptionPending;
+    this.#nativeAdoptionPending = false;
+    return pending;
   }
 }

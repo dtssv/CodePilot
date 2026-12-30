@@ -91,6 +91,18 @@ function stripAnsi(text) {
   return text.replace(/\u001b\[[0-9;]*m/g, "");
 }
 
+// A failing baseline is the whole story of the run. Keeping the head names the
+// first failure and any setup/load error; the tail only holds the last failing
+// test's closing assertion and hides episodes 1..n.
+function baselineDetail(output) {
+  const body = output
+    .split("\n")
+    .filter((line) => !line.includes("✓") && !line.includes("✔"))
+    .join("\n")
+    .trim();
+  return body.slice(0, 600);
+}
+
 function applyMutation(copyRoot, rec, revert) {
   const p = join(copyRoot, rec.file);
   const original = readFileSync(p, "utf-8");
@@ -161,7 +173,7 @@ async function main() {
     for (const rec of records) {
       const base = baselines.get(rec.test);
       if (!base.pass) {
-        results.push({ rec, verdict: "baseline", detail: `unmutated baseline fails: ${base.output.slice(-600)}` });
+        results.push({ rec, verdict: "baseline", detail: `unmutated baseline fails: ${baselineDetail(base.output)}` });
         continue;
       }
       // The default reporter prints every passing title. Needles taken from

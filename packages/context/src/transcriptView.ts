@@ -48,6 +48,9 @@ export function renderTranscriptArchive(events: Event[]): string {
       case "token_budget_reset":
         blocks.push(`### CONTEXT BUDGET RESET\n\n${e.message}`);
         break;
+      case "native_compaction":
+        blocks.push(`### NATIVE COMPACTION (${e.action})\n`);
+        break;
       default:
         break;
     }

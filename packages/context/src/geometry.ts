@@ -3,7 +3,7 @@ import { formatCompactionActiveWork } from "./activeWork.js";
 // Context window estimation and compaction trigger geometry.
 
 import type { UsageInfo } from "@codepilot/contracts/blocks.js";
-import type { ChatProvider, ProviderMessage, ProviderToolDef } from "@codepilot/contracts/chatProvider.js";
+import type { ChatProvider, ProviderMessage, ProviderToolDef, ReasoningReplayPolicy } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import { estimateTokens as defaultTokenEstimator, mediaTokenEstimate } from "./tokens.js";
 import { truncateToolCallInput } from "./toolInput.js";
@@ -17,10 +17,17 @@ export interface CacheFriendlySummaryPrefix {
   cacheControl?: boolean | undefined;
 }
 
+export interface CompactionAuxiliaryUsage {
+  model?: string | undefined;
+  usage: UsageInfo;
+}
+
 export interface CompactionOptions {
   /** Escalation rung for forced-shrink depth (0 = standard gear). Callers
    * pass the session's consecutive-failure streak so retries dig deeper. */
   shrinkRung?: number | undefined;
+  /** Called after each auxiliary summary request reports usage. */
+  onAuxiliaryUsage?: ((usage: CompactionAuxiliaryUsage) => void) | undefined;
   contextWindow: number;
   /** Message floor of the verbatim tail (default 5 in token mode). Passing
    * ONLY this (no `keepRecentTokens`) keeps the legacy count-only cutoff. */
@@ -30,11 +37,20 @@ export interface CompactionOptions {
    * default floor. */
   keepRecentTokens?: number | undefined;
   estimateTokens?: ((text: string) => number) | undefined;
+  /** Provider replay rule for reasoning blocks; mirrors what the wire sends. */
+  reasoningReplay?: ReasoningReplayPolicy | undefined;
   summariser?: ChatProvider | undefined;
   summaryModel?: string | undefined;
+  /** Model output ceiling for the summary request; caps the summary output
+   * budget without exceeding the model's own limit. */
+  summaryMaxOutputTokens?: number | undefined;
   force?: boolean | undefined;
   extraInstructions?: string | undefined;
   cacheFriendlyPrefix?: CacheFriendlySummaryPrefix | undefined;
+  /** Builds a cache-friendly prefix for an arbitrary event subset (e.g. the
+   * summarized history without the retained tail). Used as the middle
+   * fallback before a bounded serialized transcript. */
+  summaryPrefixForEvents?: ((events: Event[]) => CacheFriendlySummaryPrefix | undefined) | undefined;
   /** Cancellation for the summary stream(s): user-initiated cancel on a
    * foreground compaction, supersede/dispose on a background pre-compaction.
    * Aborting abandons the run — no partial result is applied. */
@@ -52,7 +68,7 @@ export interface CompactionDecision {
 
 export function shouldCompact(events: Event[], opts: CompactionOptions): CompactionDecision {
   const est = opts.estimateTokens ?? defaultTokenEstimator;
-  const tokens = estimateEventTokens(events, est);
+  const tokens = estimateEventTokens(events, est, opts.reasoningReplay);
   return {
     estimatedTokens: tokens,
     shouldCompact: tokens >= opts.contextWindow,
@@ -67,8 +83,10 @@ export function shouldCompact(events: Event[], opts: CompactionOptions): Compact
 // ---------------------------------------------------------------------------
 
 /** Default fraction of the context window at which we compact, unless the
- * config overrides it via `compactionThreshold`. */
-export const DEFAULT_COMPACTION_FRACTION = 0.92;
+ * config overrides it via `compactionThreshold`. The leftover tenth absorbs a
+ * burst of tool output so a request does not land near the provider's hard
+ * rejection point. */
+export const DEFAULT_COMPACTION_FRACTION = 0.88;
 /** Pre-compaction lead: how far below the hard trigger the background summary
  * starts. Fixed because the lead covers summary generation time plus worst-case
  * transcript growth during it — neither scales with the window (a burst of
@@ -92,9 +110,12 @@ export const SOFT_COMPACTION_RATIO = 0.85;
  * says the last request already used this fraction of the window, even if the
  * local estimate under-counted. */
 export const PROVIDER_INPUT_COMPACTION_RATIO = 0.9;
-/** Default verbatim tail kept after a cut, as a fraction of the window so
- * the retained context scales with the model instead of being fixed. */
+/** Default verbatim tail kept after a cut as a fraction of the window for
+ * smaller windows; capped at MAX_KEEP_RECENT_TOKENS so a 1M-window model does
+ * not retain a huge tail beside the summary. */
 export const KEEP_RECENT_TOKENS_RATIO = 0.15;
+/** Absolute cap on the tokens of verbatim tail retained beside a summary. */
+export const MAX_KEEP_RECENT_TOKENS = 15_000;
 
 /** Hard-trim the provider prompt to this fraction of the usable budget to
  * absorb estimator lag vs. the gateway's tokenizer. */
@@ -143,6 +164,9 @@ export function compactionGeometry(input: {
   window: number;
   /** `config.compactionThreshold` (fraction of the window). */
   thresholdFraction?: number | undefined;
+  /** `config.backgroundCompactionThreshold` (fraction of the window). When
+   * set, replaces the derived pre-compaction lead. */
+  backgroundThresholdFraction?: number | undefined;
   /** `config.maxTokens` — the request output cap. Compaction reserve does
    * not deduct this ceiling; it reserves the observed or typical need. */
   maxTokens?: number | undefined;
@@ -168,8 +192,17 @@ export function compactionGeometry(input: {
   const hardTrigger = Math.min(hardUsable, input.triggerTokens !== undefined ? Math.floor(input.triggerTokens) : fractionTrigger);
   // The soft trigger never drops below half the hard trigger: a lead that
   // large would summarize nearly the same span the previous cycle condensed.
+  const backgroundFraction = input.backgroundThresholdFraction;
+  const configuredSoft =
+    typeof backgroundFraction === "number" && Number.isFinite(backgroundFraction) && backgroundFraction > 0
+      ? Math.floor(window * backgroundFraction)
+      : undefined;
   const lead = Math.min(PRECOMPUTE_LEAD_TOKENS, Math.floor(window * PRECOMPUTE_LEAD_WINDOW_SHARE));
-  const softTrigger = Math.max(Math.floor(hardTrigger / 2), hardTrigger - lead);
+  const floor = Math.floor(hardTrigger / 2);
+  const softTrigger =
+    configuredSoft !== undefined
+      ? Math.max(floor, Math.min(Math.max(1, hardTrigger - 1), configuredSoft))
+      : Math.max(floor, hardTrigger - lead);
   return {
     window,
     fraction,
@@ -236,6 +269,7 @@ export interface CompactionPolicy {
 export function resolveCompactionPolicy(input: {
   window: number;
   thresholdFraction?: number | undefined;
+  backgroundThresholdFraction?: number | undefined;
   maxTokens?: number | undefined;
   maxOutputTokens?: number | undefined;
   outputNeedTokens?: number | undefined;
@@ -260,16 +294,30 @@ export function lastObservedOutputTokens(events: readonly Event[]): number | und
     const event = events[i]!;
     if (event.type !== "usage") continue;
     if ((event as { rollup?: boolean | undefined }).rollup) continue;
+    if ((event as { auxiliary?: unknown | undefined }).auxiliary) continue;
     const output = (event as { usage?: { output?: number | undefined } | undefined }).usage?.output;
     if (typeof output === "number" && output > 0) return output;
   }
   return undefined;
 }
 
-export function estimateEventTokens(events: readonly Event[], estimate: (s: string) => number): number {
+export function estimateEventTokens(
+  events: readonly Event[],
+  estimate: (s: string) => number,
+  reasoningReplay: ReasoningReplayPolicy = "full",
+): number {
+  let lastUserIndex = -1;
+  if (reasoningReplay === "current-turn") {
+    for (let i = 0; i < events.length; i++) {
+      const e = events[i]!;
+      if (e.type === "message" && e.role === "user") lastUserIndex = i;
+    }
+  }
   let total = 0;
-  for (const e of events) {
-    total += estimate(serializeEventForEstimate(e));
+  for (let i = 0; i < events.length; i++) {
+    const e = events[i]!;
+    const inCurrentTurn = lastUserIndex < 0 || i >= lastUserIndex;
+    total += estimate(serializeEventForEstimate(e, reasoningReplay, inCurrentTurn));
     if ((e.type === "message" || e.type === "tool_result") && e.images) {
       for (const img of e.images) {
         if (img.displayOnly) continue;
@@ -300,17 +348,23 @@ export function browserDirectWireText(e: { command: string; output: string; ok: 
   return text;
 }
 
-function serializeEventForEstimate(e: Event): string {
+function serializeEventForEstimate(e: Event, reasoningReplay: ReasoningReplayPolicy, inCurrentTurn: boolean): string {
   switch (e.type) {
     case "message":
-      // Match the send path: reasoning text is replayed on Chat/Gemini even
-      // without a signature; signed blocks also carry the signature blob.
-      // Leaving either out undercounts thinking-heavy sessions, so compaction
-      // triggers late and the kept tail blows the budget it was cut to.
+      // Match the provider's replay path so estimates bill exactly the
+      // reasoning blocks that cross the wire for this dialect.
       return e.content
         .map((b) => {
           if (b.type === "text") return b.text;
-          if (b.type === "reasoning") return b.text + (b.signature ?? "");
+          if (b.type === "reasoning") {
+            if (e.role !== "assistant") return b.text;
+            if (reasoningReplay === "full") return b.text + (b.signature ?? "");
+            if (reasoningReplay === "signed") return b.signature ? b.text + b.signature : "";
+            if (reasoningReplay === "encrypted") return b.id && b.signature ? b.text + b.id + b.signature : "";
+            // current-turn: Chat Completions replays only the latest user turn,
+            // and omits signatures from reasoning_content.
+            return inCurrentTurn ? b.text : "";
+          }
           if (b.type === "tool_use") {
             return JSON.stringify({
               ...b,
@@ -333,9 +387,12 @@ function serializeEventForEstimate(e: Event): string {
     case "plan":
       return JSON.stringify(e.steps);
     case "usage":
-      return JSON.stringify(e.usage);
+      return e.auxiliary ? "" : JSON.stringify(e.usage);
     case "compaction":
       return `${e.summary}\n${formatCompactionActiveWork(e.activeWork)}`;
+    case "native_compaction":
+      // Durable opaque prefix state; transcript content lives in the log.
+      return "";
     case "token_budget_reset":
       return e.message;
     case "compaction_diagnostic":

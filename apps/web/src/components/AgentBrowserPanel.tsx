@@ -6,9 +6,8 @@
 // re-opening shows the live state again. The panel opens on its own when the
 // agent starts browsing — watching the browser work IS the consent surface.
 
-import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 
-import { browserHostAgentActive, onBrowserHostAgentActive } from "../browser/hostClient.js";
 import { t } from "../i18n.js";
 import { ArrowRightIcon, RefreshIcon, XIcon } from "./Icons.js";
 
@@ -41,7 +40,7 @@ function normalizeAddress(raw: string): string {
 }
 
 function BrowserNavBar({
-  containerRef,
+  container,
   hasView,
   canBack,
   canFwd,
@@ -51,7 +50,7 @@ function BrowserNavBar({
   onAddressChange,
   onNavigate,
 }: {
-  containerRef: React.RefObject<HTMLDivElement>;
+  container: HTMLDivElement;
   hasView: boolean;
   canBack: boolean;
   canFwd: boolean;
@@ -68,7 +67,7 @@ function BrowserNavBar({
         className="cp-icon-btn shrink-0 disabled:opacity-30"
         title={t("Back")}
         disabled={!canBack}
-        onClick={() => activeWebview(containerRef.current)?.goBack()}
+        onClick={() => activeWebview(container)?.goBack()}
       >
         <ArrowRightIcon className="h-3.5 w-3.5 rotate-180" />
       </button>
@@ -77,7 +76,7 @@ function BrowserNavBar({
         className="cp-icon-btn shrink-0 disabled:opacity-30"
         title={t("Forward")}
         disabled={!canFwd}
-        onClick={() => activeWebview(containerRef.current)?.goForward()}
+        onClick={() => activeWebview(container)?.goForward()}
       >
         <ArrowRightIcon className="h-3.5 w-3.5" />
       </button>
@@ -86,7 +85,7 @@ function BrowserNavBar({
         className="cp-icon-btn shrink-0 disabled:opacity-30"
         title={t("Reload")}
         disabled={!hasView}
-        onClick={() => activeWebview(containerRef.current)?.reload()}
+        onClick={() => activeWebview(container)?.reload()}
       >
         <RefreshIcon className="h-3.5 w-3.5" />
       </button>
@@ -118,18 +117,29 @@ function BrowserNavBar({
 
 export function AgentBrowserPanel({
   open,
+  active,
   onClose,
   onStop,
-  containerRef,
+  container,
 }: {
   open: boolean;
+  active: boolean;
   onClose(): void;
   onStop(): void;
-  containerRef: React.RefObject<HTMLDivElement>;
+  /** Persistent per-session webview container owned by the browser
+   * integration hook. The panel mounts it into its body; parking the panel
+   * offscreen keeps the same element (and its webviews) in the DOM. */
+  container: HTMLDivElement;
 }): React.ReactElement {
-  const [active, setActive] = useState(browserHostAgentActive());
-
-  useEffect(() => onBrowserHostAgentActive(setActive), []);
+  const mountRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const mount = mountRef.current;
+    if (!mount) return;
+    mount.appendChild(container);
+    return () => {
+      if (container.parentNode === mount) mount.removeChild(container);
+    };
+  }, [container]);
 
   // Navigation chrome state: tracks the newest webview in the container
   // (the agent's most recent tab). Events rebind as webviews come and go —
@@ -142,8 +152,6 @@ export function AgentBrowserPanel({
   const addressFocused = useRef(false);
 
   useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
     let bound: WebviewNavElement | null = null;
     const sync = () => {
       const view = activeWebview(container);
@@ -182,19 +190,17 @@ export function AgentBrowserPanel({
     observer.observe(container, { childList: true });
     rebind();
     return () => observer.disconnect();
-    // containerRef identity is stable for the panel's lifetime.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [containerRef.current]);
+  }, [container]);
 
   const navigate = useCallback(
     (raw: string) => {
-      const view = activeWebview(containerRef.current);
+      const view = activeWebview(container);
       const url = normalizeAddress(raw);
       if (!view || !url) return;
       setAddress(url);
       void view.loadURL(url).catch(() => undefined);
     },
-    [containerRef],
+    [container],
   );
 
   // Parked offscreen while closed: real dimensions keep the webviews rendering
@@ -259,12 +265,18 @@ export function AgentBrowserPanel({
             {t("Stop")}
           </button>
         )}
-        <button type="button" className="cp-icon-btn shrink-0" title={t("Close")} onClick={onClose}>
+        <button
+          type="button"
+          className="cp-icon-btn shrink-0"
+          title={t("Hide browser")}
+          aria-label={t("Hide browser")}
+          onClick={onClose}
+        >
           <XIcon className="h-4 w-4" />
         </button>
       </div>
       <BrowserNavBar
-        containerRef={containerRef}
+        container={container}
         hasView={hasView}
         canBack={canBack}
         canFwd={canFwd}
@@ -274,7 +286,7 @@ export function AgentBrowserPanel({
         onAddressChange={setAddress}
         onNavigate={navigate}
       />
-      <div ref={containerRef} className="min-h-0 flex-1 [&>webview]:h-full [&>webview]:w-full" />
+      <div ref={mountRef} className="flex min-h-0 flex-1 flex-col" />
     </aside>
   );
 }

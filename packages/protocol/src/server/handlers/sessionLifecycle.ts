@@ -25,6 +25,7 @@ import {
 import { ErrorCode, RpcError } from "../../rpc.js";
 import { assertCwdInGrantScope, assertInitialized, grantAllowedCwds, requireSession, type ServerContext } from "../context.js";
 import {
+  liveSessionRunning,
   liveSessions,
   recordPendingGoal,
   registerSession,
@@ -45,11 +46,14 @@ import {
   type SessionInvocationLedgerResult,
   type SessionListParams,
   type SessionListResult,
+  type SessionMediaParams,
+  type SessionMediaResult,
   type SessionNewParams,
   type SessionResumeParams,
   type SessionResumeResult,
   type SessionSearchParams,
 } from "../wireTypes.js";
+import { getHistoryMedia } from "../historyMedia.js";
 import {
   assertSessionInGrantScope,
   liveSessionOrThrow,
@@ -129,7 +133,7 @@ function resumeHistoryPayload(session: Session, params: SessionResumeParams, ext
     // total the client's footer materializes gradually as the user scrolls
     // up, reading as a number that never settles.
     usageTotal: sumUsageEvents(full),
-    filesTouched: touchedFilesFromEvents(full) as SessionResumeResult["filesTouched"],
+    filesTouched: touchedFilesFromEvents(full, session.cwd) as SessionResumeResult["filesTouched"],
     ...(sliced.historyTruncated ? { historyTruncated: true, historyBefore: sliced.historyBefore } : {}),
     ...(extra.readOnly ? { readOnly: true } : {}),
   };
@@ -281,6 +285,18 @@ export async function handleSessionHistory(ctx: ServerContext, params: SessionHi
   return sliceHistoryBefore(session.history.getHistory(), params.before, limit);
 }
 
+/** Fetch one offloaded history attachment by content id. Access requires the
+ * same session grant scope as resume/history. */
+export async function handleSessionMedia(ctx: ServerContext, params: SessionMediaParams): Promise<SessionMediaResult> {
+  assertInitialized(ctx);
+  if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
+  await assertSessionInGrantScope(ctx, params.sessionId);
+  requireSession(ctx, params.sessionId);
+  const media = getHistoryMedia(params.mediaId);
+  if (!media) throw new RpcError(ErrorCode.InvalidParams, "media not found");
+  return media;
+}
+
 /** Replay queued follow-up prompts to a resuming client. Follow-up events are
  * live notifications rather than persisted transcript records, so switching
  * sessions clears client state unless the current queue is re-sent on resume. */
@@ -341,7 +357,11 @@ export async function handleSessionList(ctx: ServerContext, params?: SessionList
 function scopeAndEnrichSessions(ctx: ServerContext, sessions: RichSessionSummary[]): RichSessionSummary[] {
   const enrich = (s: RichSessionSummary): RichSessionSummary => {
     const owner = liveSessionLockOwner(s.id);
-    return owner ? { ...s, liveWriterPid: owner.pid } : s;
+    return {
+      ...s,
+      ...(owner ? { liveWriterPid: owner.pid } : {}),
+      ...(liveSessionRunning(s.id) ? { running: true } : {}),
+    };
   };
   const grant = ctx.remoteGrant;
   if (grant) {

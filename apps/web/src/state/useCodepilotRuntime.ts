@@ -3,14 +3,15 @@
 // inline sequence so re-renders observe the same scheduling.
 
 import type { MutableRefObject } from "react";
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { Event, UsageInfo } from "@codepilot/core";
 import type { TouchedFile } from "@codepilot/filechange/touchedFiles.js";
 import { resumeNoticeCopy } from "@codepilot/ui-kit";
 import { addWorkspace, loadPermissionMode, loadPrefs, savePrefs } from "../prefs.js";
+import { t } from "../i18n.js";
 import { bridgeOpener, type HostBridge } from "../protocol/bridge.js";
 import { describeError, parseServeUrl, sessionLockedOwner } from "../protocol/client.js";
-import { sandboxStatusWarning } from "../sandboxStatus.js";
+import { sandboxSessionWarning } from "../sandboxStatus.js";
 import { useSessionOps } from "./useSessionOps.js";
 import type { CodepilotBridge, CodepilotFoundation } from "./useCodepilotFoundation.js";
 import type { WsTarget } from "./useCodepilot.js";
@@ -67,13 +68,24 @@ function normalizeWsUrl(url: string): string {
 
 function useCodepilotConnection(foundation: CodepilotFoundation): CodepilotConnection {
   const { client, live, lastWs, dispatch, setWorkspaces, refreshSessions } = foundation;
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryAttempt = useRef(0);
+  const connectRef = useRef<(target: WsTarget) => Promise<void>>(async () => {});
+
+  const clearRetryTimer = useCallback(() => {
+    if (retryTimer.current === null) return;
+    clearTimeout(retryTimer.current);
+    retryTimer.current = null;
+  }, []);
+  useEffect(() => clearRetryTimer, [clearRetryTimer]);
 
   const connect = useCallback(
-    async ({ url, token, cwd }: WsTarget) => {
+    async (target: WsTarget) => {
+      clearRetryTimer();
       // Accept a pasted `ws://…?token=…` line in the URL field.
-      const parsed = parseServeUrl(url);
-      const effectiveToken = parsed.token ?? token;
-      const effectiveCwd = (cwd ?? "").trim();
+      const parsed = parseServeUrl(target.url);
+      const effectiveToken = parsed.token ?? target.token;
+      const effectiveCwd = (target.cwd ?? "").trim();
       dispatch({ type: "connecting" });
       try {
         const init = await client.connect({
@@ -86,6 +98,7 @@ function useCodepilotConnection(foundation: CodepilotFoundation): CodepilotConne
           // API and keeps the current endpoint.
           rediscover: window.codepilotDesktop?.getDaemonEndpoint ? () => window.codepilotDesktop!.getDaemonEndpoint!() : undefined,
         });
+        retryAttempt.current = 0;
         lastWs.current = {
           url: parsed.url,
           token: effectiveToken,
@@ -107,20 +120,52 @@ function useCodepilotConnection(foundation: CodepilotFoundation): CodepilotConne
         await refreshSessions();
       } catch (err) {
         dispatch({ type: "disconnected", error: describeError(err) });
+        // Desktop auto-bootstrap runs before a daemon can be (re)started by
+        // the host; keep retrying with the host's fresh endpoint instead of
+        // stranding the shell in a permanently disabled state.
+        if (typeof window !== "undefined" && window.codepilotDesktop?.getDaemonEndpoint) {
+          retryAttempt.current += 1;
+          const attempt = retryAttempt.current;
+          const delayMs = Math.min(1000 * 2 ** Math.min(attempt - 1, 4), 15_000);
+          dispatch({ type: "reconnecting", attempt });
+          retryTimer.current = setTimeout(() => {
+            retryTimer.current = null;
+            void (async () => {
+              let next = target;
+              try {
+                const endpoint = await window.codepilotDesktop?.getDaemonEndpoint?.();
+                if (endpoint?.url) next = { ...target, url: endpoint.url, token: endpoint.token ?? "" };
+              } catch {
+                /* keep the previous endpoint and retry */
+              }
+              void connectRef.current(next);
+            })();
+          }, delayMs);
+        }
       }
     },
-    [client, refreshSessions, lastWs, setWorkspaces, dispatch],
+    [clearRetryTimer, client, refreshSessions, lastWs, setWorkspaces, dispatch],
   );
+  connectRef.current = connect;
 
   const sandboxNoticeAttempts = useRef(new Set<string>());
+  const lastSandboxWarning = useRef<string | null>(null);
   const warnSandboxStatus = useCallback(
     async (sessionId: string, preserveNotice?: string) => {
       if (sandboxNoticeAttempts.current.has(sessionId)) return;
       sandboxNoticeAttempts.current.add(sessionId);
       try {
         const res = await client.getSandboxStatus(sessionId);
-        const warning = sandboxStatusWarning(res.sandbox);
-        if (warning && live.current.sessionId === sessionId) {
+        const warning = sandboxSessionWarning(res.sandbox);
+        if (!warning) {
+          lastSandboxWarning.current = null;
+          return;
+        }
+        // A persistent host posture must not re-toast on every session; only
+        // a changed warning is surfaced again.
+        if (warning === lastSandboxWarning.current) return;
+        if (live.current.sessionId === sessionId) {
+          lastSandboxWarning.current = warning;
           dispatch({
             type: "notice",
             text: [preserveNotice, warning].filter(Boolean).join("\n"),
@@ -142,46 +187,22 @@ function useCodepilotHistory(
 ): CodepilotHistory {
   const { client, live, dispatch } = foundation;
   const historyInflight = useRef<{ sessionId: string; before: number } | null>(null);
+  const backfillGeneration = useRef(0);
+  const backfillingSession = useRef<string | null>(null);
 
-  async function backfillHistory(sessionId: string, before: number): Promise<void> {
-    // Fetch the entire older prefix in one request and commit it once. Page-
-    // by-page prepends re-rendered the transcript repeatedly while the user
-    // was reading, producing visible layout churn on switch. A different
-    // session's in-flight backfill must not block the newly opened one.
-    if (historyInflight.current?.sessionId === sessionId) return;
-    const inflight = { sessionId, before };
-    historyInflight.current = inflight;
-    try {
-      // `limit: 0` means "full prefix" for session/history (see
-      // sliceHistoryBefore), so the whole older transcript arrives atomically.
-      const chunk = await client.sessionHistory(sessionId, before, 0);
-      if (live.current.sessionId !== sessionId) return;
-      if (live.current.historyBefore !== before) return;
-      const nextBefore = chunk.historyTruncated ? chunk.historyBefore : undefined;
-      live.current = { ...live.current, historyBefore: nextBefore };
-      if (chunk.events.length === 0) return;
-      dispatch({
-        type: "history-prepend",
-        events: chunk.events,
-        historyTruncated: chunk.historyTruncated,
-        historyBefore: chunk.historyBefore,
-      });
-    } catch {
-      dispatch({
-        type: "notice",
-        text: "Failed to load older history. Scroll up to retry.",
-      });
-    } finally {
-      if (historyInflight.current === inflight) historyInflight.current = null;
-    }
-  }
-
-  /** Apply a resume result, then backfill older history in the background. */
+  /** Apply a resume result. The server's recent tail paints immediately.
+   * Older history is fetched in the background without touching React state
+   * page by page, then committed as one atomic prepend so the visible latest
+   * page stays fixed; if the fetch fails, upward-scroll paging remains the
+   * fallback. */
   function applyResumeResult(res: ResumeResult, notice?: string): void {
     const historyBefore = res.historyTruncated && res.historyBefore !== undefined ? res.historyBefore : undefined;
-    // Patch live BEFORE dispatch/backfill: React has not re-rendered yet, so
+    backfillGeneration.current += 1;
+    backfillingSession.current = null;
+    historyInflight.current = null;
+    // Patch live BEFORE dispatch: React has not re-rendered yet, so
     // `live.current = state` still points at the previous session — without
-    // this, backfill sees a sessionId mismatch and exits on the first line.
+    // this, lazy history paging sees a sessionId mismatch and exits early.
     live.current = {
       ...live.current,
       sessionId: res.sessionId,
@@ -201,7 +222,7 @@ function useCodepilotHistory(
     if (notice) dispatch({ type: "notice", text: notice });
     void warnSandboxStatus(res.sessionId, notice);
     if (historyBefore !== undefined) {
-      void backfillHistory(res.sessionId, historyBefore);
+      startBackgroundBackfill(res.sessionId, historyBefore);
     }
     // Plugin-UI panels never replay from history (transient by design), so a
     // fresh open seeds from the host's frame mirror. Fail-soft: a session
@@ -216,10 +237,68 @@ function useCodepilotHistory(
       .catch(() => {});
   }
 
+  /** Fetch every older page in the background into a local buffer. React
+   * state is untouched until the entire prefix is ready, then one prepend
+   * commit lands while the viewport stays anchored to the current latest
+   * page. No per-page re-renders, no visible scroll churn. */
+  async function startBackgroundBackfill(sessionId: string, before: number): Promise<void> {
+    if (backfillingSession.current === sessionId) return;
+    const generation = backfillGeneration.current;
+    backfillingSession.current = sessionId;
+    const chunks: Event[][] = [];
+    let cursor: number | undefined = before;
+    let scheduled = false;
+    try {
+      while (cursor !== undefined) {
+        if (live.current.sessionId !== sessionId || backfillGeneration.current !== generation) return;
+        const chunk = await client.sessionHistory(sessionId, cursor);
+        if (live.current.sessionId !== sessionId || backfillGeneration.current !== generation) return;
+        if (chunk.events.length > 0) chunks.push(chunk.events);
+        const next = chunk.historyTruncated ? chunk.historyBefore : undefined;
+        if (next === undefined || next >= cursor) {
+          cursor = undefined;
+          break;
+        }
+        cursor = next;
+        // Yield between pages so a very large history never monopolizes the
+        // socket/event loop while the visible page stays interactive.
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      }
+      if (chunks.length === 0) {
+        if (backfillingSession.current === sessionId) backfillingSession.current = null;
+        return;
+      }
+      const events = chunks.reverse().flat();
+      const commit = (): void => {
+        if (backfillingSession.current === sessionId) backfillingSession.current = null;
+        if (live.current.sessionId !== sessionId || backfillGeneration.current !== generation) return;
+        live.current = { ...live.current, historyBefore: undefined };
+        dispatch({
+          type: "history-prepend",
+          sessionId,
+          events,
+          historyTruncated: false,
+        });
+      };
+      scheduled = true;
+      const idle = (globalThis as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+      if (typeof idle === "function") idle(commit, { timeout: 250 });
+      else setTimeout(commit, 0);
+    } catch {
+      // Keep the server cursor in state; upward-scroll `loadOlderHistory`
+      // remains the retry path and no error flash is shown during restore.
+    } finally {
+      if (!scheduled && backfillGeneration.current === generation && backfillingSession.current === sessionId) {
+        backfillingSession.current = null;
+      }
+    }
+  }
+
   const loadOlderHistory = useCallback(async (): Promise<void> => {
     const sessionId = live.current.sessionId;
     const before = live.current.historyBefore;
     if (!sessionId || before === undefined || historyInflight.current?.sessionId === sessionId) return;
+    if (backfillingSession.current === sessionId) return;
     const inflight = { sessionId, before };
     historyInflight.current = inflight;
     try {
@@ -230,14 +309,16 @@ function useCodepilotHistory(
       live.current = { ...live.current, historyBefore: nextBefore };
       dispatch({
         type: "history-prepend",
+        sessionId,
         events: chunk.events,
         historyTruncated: chunk.historyTruncated,
         historyBefore: chunk.historyBefore,
       });
     } catch {
+      if (live.current.sessionId !== sessionId || live.current.historyBefore !== before) return;
       dispatch({
         type: "notice",
-        text: "Failed to load older history. Scroll up to retry.",
+        text: t("Failed to load older history. Scroll up to retry."),
       });
     } finally {
       if (historyInflight.current === inflight) historyInflight.current = null;
@@ -303,15 +384,15 @@ export function useCodepilotRuntime(foundation: CodepilotFoundation, bridge: Cod
   async function resumeCurrent(): Promise<void> {
     const id = live.current.sessionId;
     if (id) {
+      const capture = client.captureLiveSeqs(id);
       try {
         const prev = client.eventCursor(id);
         const res = await client.resumeSession(id);
         if (prev && res.instanceId === prev.instanceId) {
           const since = await client.sessionEventsSince(id, prev.seq, prev.instanceId);
           if (!since.reset) {
-            for (const row of since.events) {
-              dispatch({ type: "events", events: [row.event] });
-            }
+            const missed = since.events.filter((row) => !capture.seqs.has(row.seq)).map((row) => row.event);
+            if (missed.length > 0) dispatch({ type: "events", events: missed });
           } else {
             history.applyResumeResult(res, resumeNoticeCopy({ kind: "reconnect" }));
           }
@@ -326,6 +407,8 @@ export function useCodepilotRuntime(foundation: CodepilotFoundation, bridge: Cod
           agentMode: live.current.agentMode,
         });
         dispatch({ type: "notice", text: describeError(err) });
+      } finally {
+        capture.dispose();
       }
     }
     try {
@@ -353,7 +436,7 @@ export function useCodepilotRuntime(foundation: CodepilotFoundation, bridge: Cod
         if (!sameUrl) {
           dispatch({
             type: "notice",
-            text: `Session is live on another CodePilot (pid ${owner.pid}) — switching…`,
+            text: t("Session is live on another CodePilot (pid {pid}) — switching…").replaceAll("{pid}", String(owner.pid)),
           });
           const cwd = target?.cwd ?? live.current.cwd;
           await connection.connect({
@@ -363,14 +446,20 @@ export function useCodepilotRuntime(foundation: CodepilotFoundation, bridge: Cod
           });
           await openResumedSessionRef.current(id, {
             redirected: true,
-            noticeOnOk: `Attached to live session (pid ${owner.pid})`,
+            noticeOnOk: t("Attached to live session (pid {pid})").replaceAll("{pid}", String(owner.pid)),
           });
           return;
         }
       }
 
       const res = await client.resumeSession(id, { readOnly: true });
-      history.applyResumeResult(res, `Read-only: session is held by pid ${owner.pid}. Close that client to edit, or open it on the holding daemon.`);
+      history.applyResumeResult(
+        res,
+        t("Read-only: session is held by pid {pid}. Close that client to edit, or open it on the holding daemon.").replaceAll(
+          "{pid}",
+          String(owner.pid),
+        ),
+      );
       void ops.syncEndpoint(id);
     }
   };

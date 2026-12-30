@@ -51,6 +51,7 @@ export {
 export {
   permissionDeferredWhileTypingCopy,
   permissionPluginSourceCopy,
+  permissionProfileCopy,
   sandboxEscalationAlwaysAllowCopy,
   sandboxEscalationRememberTitleCopy,
 } from "./permissionCopy.js";

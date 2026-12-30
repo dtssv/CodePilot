@@ -264,7 +264,7 @@ describe("harness_bridge execution", () => {
     expect(elapsed).toBeLessThan(25_000);
   }, 30_000);
 
-  it("truncates output at 100KB", async () => {
+  it("spills oversized output to an artifact instead of dropping the tail", async () => {
     const command = await nodeScript("big.cjs", 'process.stdout.write("x".repeat(200000) + "\\n");\n');
     const r = await harnessBridgeTool.execute(
       {
@@ -276,8 +276,10 @@ describe("harness_bridge execution", () => {
       ctx(),
     );
     expect(r.isError).toBeFalsy();
-    expect(r.content).toContain("output truncated at 102,400 chars");
-    expect(r.content.length).toBeLessThan(110_000);
+    expect(r.artifactRef).toBe("art_x");
+    expect(r.content).toContain("chars omitted");
+    expect(r.content).toContain("full output in artifact art_x");
+    expect(r.content.length).toBeLessThan(10_000);
   }, 15_000);
 
   it("errors when custom_command is missing for a custom harness", async () => {

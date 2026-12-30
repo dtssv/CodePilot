@@ -5,9 +5,9 @@ import { z } from "zod";
 import type { ToolDef } from "@codepilot/kernel/types.js";
 
 const questionSchema = z.object({
-  id: z.string().min(1).describe("Stable id echoed in the answers map."),
-  header: z.string().optional().describe('Short heading, e.g. "Confirm".'),
-  question: z.string().min(1).describe("The question to ask the user."),
+  id: z.string().min(1).describe("Stable id echoed in answers map."),
+  header: z.string().optional().describe("Short heading."),
+  question: z.string().min(1).describe("Question text."),
   options: z
     .array(
       z.object({
@@ -16,20 +16,20 @@ const questionSchema = z.object({
       }),
     )
     .optional()
-    .describe("Optional choices; omit for a free-text answer."),
-  multi_select: z.boolean().optional().describe("Allow selecting multiple options (default false)."),
+    .describe("Choices; omit for free text."),
+  multi_select: z.boolean().optional().describe("Allow multiple selections."),
 });
 
 const askSchema = z.object({
-  questions: z.array(questionSchema).min(1).max(4).describe("1-4 questions, asked together in one prompt."),
+  questions: z.array(questionSchema).min(1).max(4).describe("1-4 questions in one prompt."),
 });
 
 export const askUserQuestionTool: ToolDef<typeof askSchema> = {
   name: "ask_user_question",
   exposure: "direct",
   description:
-    "Ask 1–4 structured questions (preference / authorization / acceptance). " +
-    "When to ask vs explore: system Tool-Use Policy. Headless: pick a default and note it.",
+    "Ask 1–4 structured questions (preference/authorization/acceptance). Use only for choices the user must make, not facts tools can check. " +
+    "Headless: pick a reasonable default and note it.",
   inputSchema: askSchema,
   permission: "read",
   permissionDomain: { kind: "content" },

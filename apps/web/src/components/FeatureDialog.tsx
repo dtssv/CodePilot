@@ -13,39 +13,18 @@ import type { Layout, ThemeName, ThemePreference } from "../surface.js";
 import type { PanelPosition } from "./settings/GeneralSection.js";
 import { SettingsExtras } from "./settings/SettingsExtras.js";
 import { XIcon } from "./Icons.js";
+import {
+  consumePendingFeature,
+  HUB_TABS,
+  isFeatureSection,
+  isHubTab,
+  type FeatureSection,
+  type HubTab,
+} from "./featureNav.js";
 
-/** Hub tabs inside「技能 · 连接器」. */
-export type HubTab = "skills" | "connectors" | "custom-mcp";
+export type { FeatureSection, HubTab } from "./featureNav.js";
 
-/** First-class feature surfaces (plugins intentionally excluded). */
-export type FeatureSection = HubTab | "remote" | "schedule" | "invocations" | "subagents" | "permissions";
-
-export const FEATURE_SECTIONS: readonly FeatureSection[] = [
-  "connectors",
-  "custom-mcp",
-  "skills",
-  "remote",
-  "schedule",
-  "invocations",
-  "subagents",
-  "permissions",
-] as const;
-
-const HUB_TABS: readonly HubTab[] = ["skills", "connectors", "custom-mcp"];
-
-export function isFeatureSection(section: string | undefined): section is FeatureSection {
-  return !!section && (FEATURE_SECTIONS as readonly string[]).includes(section);
-}
-
-export function isHubTab(section: string | undefined): section is HubTab {
-  return !!section && (HUB_TABS as readonly string[]).includes(section);
-}
-
-export function openFeature(section: FeatureSection): void {
-  window.dispatchEvent(new CustomEvent("codepilot:open-feature", { detail: { section } }));
-}
-
-type ShellProps = {
+export type FeatureDialogProps = {
   cp: Codepilot;
   onComposePrompt?: (text: string) => void;
   themePreference: ThemePreference;
@@ -165,7 +144,7 @@ function FeatureDialogView({
   onClose,
   onHubTab,
   ...extras
-}: ShellProps & {
+}: FeatureDialogProps & {
   view: View;
   onClose(): void;
   onHubTab(tab: HubTab): void;
@@ -225,18 +204,22 @@ function FeatureDialogView({
 }
 
 /** Listens for `codepilot:open-feature` and mounts the matching surface. */
-export function FeatureDialogHost(props: ShellProps): React.ReactElement | null {
+export function FeatureDialogHost(props: FeatureDialogProps): React.ReactElement | null {
   const [view, setView] = useState<View | null>(null);
 
   useEffect(() => {
-    const open = (ev: Event): void => {
-      const next = (ev as CustomEvent<{ section?: string }>).detail?.section;
-      if (isFeatureSection(next)) {
-        const view = viewFromSection(next);
-        const args = (ev as CustomEvent<{ args?: string }>).detail?.args;
-        setView(view.kind === "invocations" && args ? { ...view, args } : view);
-      }
+    const apply = (section: string | undefined, args?: string): void => {
+      if (!isFeatureSection(section)) return;
+      const next = viewFromSection(section);
+      setView(next.kind === "invocations" && args ? { ...next, args } : next);
     };
+    const open = (ev: Event): void => {
+      consumePendingFeature();
+      const detail = (ev as CustomEvent<{ section?: string; args?: string }>).detail;
+      apply(detail?.section, detail?.args);
+    };
+    const pending = consumePendingFeature();
+    apply(pending?.section, pending?.args);
     window.addEventListener("codepilot:open-feature", open);
     return () => window.removeEventListener("codepilot:open-feature", open);
   }, []);

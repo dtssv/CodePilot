@@ -11,17 +11,21 @@ import { hashFileContent } from "@codepilot/workspace/fsObservation.js";
 import { stripUtf8Bom } from "./utf8Bom.js";
 
 const schema = z.object({
-  path: z.string().describe("Path to the file (absolute or relative to cwd)."),
-  startLine: z.number().int().optional().describe("0-based start line offset. Negative = from end (e.g. -20 starts 20 lines before EOF)."),
-  maxLines: z.number().int().positive().max(50_000).optional().describe("Maximum number of lines to return (default 2000)."),
+  path: z.string().describe("File path."),
+  startLine: z.number().int().optional().describe("0-based start; negative counts from end."),
+  maxLines: z.number().int().positive().max(50_000).optional().describe("Max lines (default 2000)."),
 });
 
 /** Spill full file text to an artifact when the *source* exceeds this. */
 const SPILL_THRESHOLD = 60_000;
 
-/** Hard cap on UTF-8 bytes returned inline (numbered window). Accumulate
- * complete lines only — never slice mid-line. */
-const INLINE_OUTPUT_BUDGET_BYTES = 50 * 1024;
+/** Hard byte ceiling on inline output (numbered window), kept as the
+ * conservative fallback when token estimation undercounts dense content. */
+export const INLINE_OUTPUT_BUDGET_BYTES = 40 * 1024;
+
+/** Token target for one inline read window. Accumulate complete lines only
+ * so every byte stays reachable via startLine. */
+export const INLINE_OUTPUT_TOKEN_BUDGET = 10_000;
 
 /** Above this size, prefer a streaming line walk instead of buffering the
  * whole file just to slice a window. */
@@ -107,7 +111,7 @@ async function readFileWindowData(
         result: {
           content:
             `binary file: ${p} (${st.size} bytes). Not displayed. ` +
-            `For images use \`read_image\`; otherwise inspect with bash (\`file\`, \`xxd\`, \`strings\`).`,
+            `For images use \`read_image\` when available; otherwise inspect with a shell or other available tools.`,
           isError: true,
         },
       };
@@ -143,7 +147,7 @@ async function readFileWindowData(
         result: {
           content:
             `binary file: ${p} (${buf.length} bytes). Not displayed. ` +
-            `For images use \`read_image\`; otherwise inspect with bash (\`file\`, \`xxd\`, \`strings\`).`,
+            `For images use \`read_image\` when available; otherwise inspect with a shell or other available tools.`,
           isError: true,
         },
       };
@@ -177,14 +181,9 @@ export const readFileTool: ToolDef<typeof schema> = {
   name: "read_file",
   exposure: "direct",
   description:
-    "Read a text file (`N→line` numbering). Prefer this over shell `cat`/`head`/`tail` for " +
-    "source: it numbers lines, windows large files, and records the file so later edits can " +
-    "check it is still unchanged. Use `grep`/`glob` when the path is not yet known; skip rediscovery for paths " +
-    "already resolved earlier in this session. Same path + `startLine`/`maxLines` while the " +
-    "file is unchanged returns a short stub (reuse the earlier result). Parallelise independent " +
-    "reads in one turn. Window with `startLine`/`maxLines` (negative `startLine` = tail); " +
-    "large files stream the window; oversized inline output is capped / spilled (`read_artifact`). " +
-    "Over the read-size limit (default 64 MiB) → refuse.",
+    "Read a text file with `N: line` numbering. Prefer over shell cat/head/tail: supports windows and unchanged-file detection for safe edits. " +
+    "Use grep/glob when the path is unknown. Window with startLine/maxLines (negative startLine = tail); " +
+    "same path+window while unchanged returns a short stub; parallelize independent reads; oversized output spills to read_artifact.",
   inputSchema: schema,
   permission: "read",
   permissionDomain: { kind: "path", inputField: "path" },
@@ -209,7 +208,7 @@ export const readFileTool: ToolDef<typeof schema> = {
     }
     if (st.isDirectory()) {
       return {
-        content: `EISDIR: ${p} is a directory. Use \`ls\` for one directory or \`glob\` to find files.`,
+        content: `EISDIR: ${p} is a directory. Use \`glob\` to find files.`,
         isError: true,
       };
     }
@@ -218,7 +217,11 @@ export const readFileTool: ToolDef<typeof schema> = {
     let start = input.startLine ?? 0;
     const readWindow = { startLine: start, maxLines: max };
     // Same path+window still fresh → skip the disk read and keep tokens down.
+    // A path whose earlier content was dropped by compaction must re-read so
+    // the model can see it again (and clear the dropped mark via observeFile).
+    const compactedDropped = ctx.isCompactedDroppedPath?.(p) === true;
     if (
+      !compactedDropped &&
       ctx.isUnchangedRead?.(p, readWindow, {
         mtimeMs: st.mtimeMs,
         size: st.size,
@@ -238,8 +241,7 @@ export const readFileTool: ToolDef<typeof schema> = {
         content:
           `file too large: ${p} is ${st.size.toLocaleString()} bytes ` +
           `(${mib(st.size)} MiB), over the read limit of ${maxReadBytes.toLocaleString()} bytes ` +
-          `(${mib(maxReadBytes)} MiB). Use a tighter \`startLine\`/\`maxLines\` window, bash ` +
-          `(\`sed -n\`), or raise \`maxReadBytes\`.`,
+          `(${mib(maxReadBytes)} MiB). Use a tighter \`startLine\`/\`maxLines\` window or raise \`maxReadBytes\`.`,
         isError: true,
       };
     }
@@ -295,7 +297,7 @@ export const readFileTool: ToolDef<typeof schema> = {
         `)`;
     }
 
-    const { body, truncated: truncatedInline } = truncateNumberedByBytes(numberedLines, INLINE_OUTPUT_BUDGET_BYTES);
+    const { body, truncated: truncatedInline, tokens: inlineTokens, bytes: inlineBytes } = truncateNumberedByBudget(numberedLines);
     if (truncatedInline && !artifactRef) {
       artifactRef = await ctx.artifact(numbered, `read_file_window:${input.path}`);
     }
@@ -303,8 +305,9 @@ export const readFileTool: ToolDef<typeof schema> = {
     let content = `${header}\n\n${body}`;
     if (truncatedInline) {
       content +=
-        `\n\n[... inline output capped at ${INLINE_OUTPUT_BUDGET_BYTES.toLocaleString()} bytes` +
-        (artifactRef ? `; full window in artifact ${artifactRef} — use read_artifact or raise startLine` : `; raise startLine / lower maxLines`) +
+        `\n\n[... inline output capped at ${INLINE_OUTPUT_TOKEN_BUDGET.toLocaleString()} tokens ` +
+        `(${inlineTokens.toLocaleString()} emitted, ${inlineBytes.toLocaleString()} bytes` +
+        (artifactRef ? `); full window in artifact ${artifactRef} — use read_artifact or raise startLine` : `); raise startLine / lower maxLines`) +
         ` ...]`;
     }
     content += await unsurfacedInstructionsNotice(p, ctx);
@@ -332,7 +335,53 @@ function formatLine(n: number, text: string): string {
   return `${n}\t${body}`;
 }
 
-/** Keep whole numbered lines under a UTF-8 byte budget. */
+/** Conservative inline token estimate: CJK codepoints bill one token each;
+ * remaining non-whitespace bills ~1 token per 3 code units (matching dense
+ * code/punctuation without importing the context tokenizer into tools). */
+function estimateInlineTokens(text: string): number {
+  let cjk = 0;
+  let nonWhitespace = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c <= 32) continue;
+    nonWhitespace++;
+    if ((c >= 0x3000 && c <= 0x30ff) || (c >= 0x3400 && c <= 0x9fff) || (c >= 0xac00 && c <= 0xd7af) || (c >= 0xff00 && c <= 0xffef)) {
+      cjk++;
+    }
+  }
+  if (nonWhitespace === 0) return 0;
+  return Math.max(1, Math.ceil(cjk + (nonWhitespace - cjk) / 3));
+}
+
+/** Keep whole numbered lines under a token target and a UTF-8 byte ceiling,
+ * returning the consumed counts so continuation markers stay precise. */
+export function truncateNumberedByBudget(
+  numberedLines: string[],
+  budgetTokens = INLINE_OUTPUT_TOKEN_BUDGET,
+  budgetBytes = INLINE_OUTPUT_BUDGET_BYTES,
+): { body: string; truncated: boolean; tokens: number; bytes: number } {
+  const kept: string[] = [];
+  let usedBytes = 0;
+  let usedTokens = 0;
+  let previous = "";
+  for (const line of numberedLines) {
+    const addedBytes = Buffer.byteLength(line, "utf-8") + (kept.length > 0 ? 1 : 0);
+    // The separator newline's token impact is negligible; estimate each line
+    // directly to keep accumulation additive and cheap.
+    const lineTokens = estimateInlineTokens(line);
+    const addedTokens = lineTokens + (kept.length > 0 && previous !== "" && line !== "" ? 1 : 0);
+    if (usedBytes + addedBytes > budgetBytes || usedTokens + addedTokens > budgetTokens) {
+      return { body: kept.join("\n"), truncated: true, tokens: usedTokens, bytes: usedBytes };
+    }
+    kept.push(line);
+    usedBytes += addedBytes;
+    usedTokens += addedTokens;
+    previous = line;
+  }
+  return { body: kept.join("\n"), truncated: false, tokens: usedTokens, bytes: usedBytes };
+}
+
+/** Keep whole numbered lines under a UTF-8 byte budget (legacy helper). */
 export function truncateNumberedByBytes(numberedLines: string[], budgetBytes: number): { body: string; truncated: boolean } {
   const kept: string[] = [];
   let used = 0;

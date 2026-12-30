@@ -1,7 +1,7 @@
 // Responses API dialect: ProviderMessage[] → OpenAI /v1/responses input items
 // and request-body translation, including reasoning-effort wiring.
 
-import type { ProviderMessage, ProviderToolDef, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
+import type { CompactContextOptions, ProviderMessage, ProviderToolDef, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import { makeUnparsedInput } from "@codepilot/contracts/unparsedInput.js";
 import { formatProviderError } from "./failure.js";
 import type { OpenAIUsagePayload } from "./openaiUsage.js";
@@ -40,6 +40,17 @@ export function buildResponsesBody(opts: StreamChatOptions): Record<string, unkn
       body.reasoning = { effort: opts.reasoningEffort, summary: "auto" };
     }
   }
+  if (opts.contextManagement) {
+    // Server-side compaction: the provider replaces the context it covers
+    // with an opaque compaction item; the session adopts that item as the
+    // stable native prefix for later turns.
+    body.context_management = [
+      {
+        type: "compaction",
+        ...(opts.contextManagement.compactThreshold !== undefined ? { compact_threshold: opts.contextManagement.compactThreshold } : {}),
+      },
+    ];
+  }
   if (opts.responseFormat) {
     body.text = {
       format: {
@@ -54,6 +65,31 @@ export function buildResponsesBody(opts: StreamChatOptions): Record<string, unkn
 }
 
 /** Core tool → Responses function tool (flattened; no nested `function`). */
+/** Explicit `/responses/compact` request body: the canonical input history
+ * plus the same cached prefix/tools/instructions, without generation-only
+ * fields. The response echoes the replacement input window. */
+export function buildResponsesCompactBody(opts: CompactContextOptions): Record<string, unknown> {
+  const body = buildResponsesBody({
+    model: opts.model,
+    messages: opts.messages,
+    ...(opts.systemPrompt ? { systemPrompt: opts.systemPrompt } : {}),
+    ...(opts.systemPromptBlocks ? { systemPromptBlocks: opts.systemPromptBlocks } : {}),
+    ...(opts.tools && opts.tools.length > 0 ? { tools: opts.tools } : {}),
+    ...(opts.promptCacheKey ? { promptCacheKey: opts.promptCacheKey } : {}),
+    ...(opts.reasoningEffort ? { reasoningEffort: opts.reasoningEffort } : {}),
+    ...(opts.reasoningWire ? { reasoningWire: opts.reasoningWire } : {}),
+    ...(opts.nativePrefix ? { nativePrefix: opts.nativePrefix } : {}),
+  });
+  delete body.stream;
+  delete body.max_output_tokens;
+  delete body.text;
+  delete body.tool_choice;
+  delete body.context_management;
+  delete body.store;
+  body.include = ["reasoning.encrypted_content"];
+  return body;
+}
+
 function toResponsesTool(tool: ProviderToolDef): Record<string, unknown> {
   return {
     type: "function",
@@ -226,6 +262,7 @@ export async function* consumeResponsesEvents(
   // Keyed by the item_id the deltas carry so several concurrent calls stay
   // separate; insertion order (Map) preserves call order for the final flush.
   const tools = new Map<string, ToolAccum>();
+  const seenCompactions = new Set<string>();
   let finishReason = "stop";
   let sawTerminal = false;
 
@@ -291,7 +328,13 @@ export async function* consumeResponsesEvents(
         }
       } else if (event === "response.output_item.done") {
         const item = data.item as Record<string, unknown> | undefined;
-        if (item && item.type === "function_call") {
+        if (item && item.type === "compaction") {
+          const key = `${typeof item.id === "string" ? item.id : ""}:${typeof item.encrypted_content === "string" ? item.encrypted_content : ""}`;
+          if (!seenCompactions.has(key)) {
+            seenCompactions.add(key);
+            yield { kind: "native_compaction", messageId, item };
+          }
+        } else if (item && item.type === "function_call") {
           const itemId = (data.item_id as string) ?? (item.id as string) ?? "";
           let acc = tools.get(itemId);
           if (!acc) {
@@ -325,6 +368,18 @@ export async function* consumeResponsesEvents(
       } else if (event === "response.completed" || event === "response.incomplete") {
         sawTerminal = true;
         const response = data.response as Record<string, unknown> | undefined;
+        const output = response?.output;
+        if (Array.isArray(output)) {
+          for (const raw of output) {
+            if (!raw || typeof raw !== "object") continue;
+            const item = raw as Record<string, unknown>;
+            if (item.type !== "compaction") continue;
+            const key = `${typeof item.id === "string" ? item.id : ""}:${typeof item.encrypted_content === "string" ? item.encrypted_content : ""}`;
+            if (seenCompactions.has(key)) continue;
+            seenCompactions.add(key);
+            yield { kind: "native_compaction", messageId, item };
+          }
+        }
         const usage = response?.usage as OpenAIUsagePayload | undefined;
         if (usage) {
           yield { kind: "usage", usage: mapOpenAIUsage(usage) };

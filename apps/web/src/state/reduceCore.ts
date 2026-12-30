@@ -84,6 +84,10 @@ export interface AppState {
   agentMode: AgentMode;
   status: UiStatus;
   rows: Row[];
+  /** Monotonic revision bumped whenever `rows` changes (including edits or
+   * rewinds that preserve row count and tail identity). Context-report
+   * refreshes key on this so the gauge cannot serve stale data. */
+  rowsRevision?: number;
   plan: PlanStep[];
   usage: UsageInfo;
   /** True when `usage` carries the server's whole-session total (set at
@@ -127,6 +131,19 @@ export interface AppState {
   pendingRequest?: { ttftMs?: number; durationMs?: number };
   /** What the running turn is waiting on right now (model vs tools). */
   activity?: Activity;
+  /** Background compaction precompute status, from transient/diagnostic
+   * `compaction_diagnostic` events so the gauge can show non-blocking work. */
+  backgroundCompaction?: {
+    inFlight: boolean;
+    state?: "started" | "staged" | "discarded" | "failed" | "native" | undefined;
+    reason: string;
+    tokensBefore?: number | undefined;
+    tokensAfter?: number | undefined;
+    durationMs?: number | undefined;
+    usage?: UsageInfo | undefined;
+    model?: string | undefined;
+    at: number;
+  };
   /** Latest per-turn budget snapshot (from `turn_budget`). `windDownAt`/
    * `maxTurns` are null when unlimited; `warning` marks an imminent wind-down.
    * Cleared when a prompt settles. */
@@ -156,6 +173,7 @@ export interface AppState {
     updatedAt: number;
     cwd: string;
     liveWriterPid?: number;
+    running?: boolean;
   }[];
   /** Cross-session attention: live sessions blocked on an unanswered
    * permission/question prompt, keyed by session id. */
@@ -215,6 +233,8 @@ export type Action =
       events: Event[];
       historyBefore?: number;
       historyTruncated: boolean;
+      /** When set, drop the update if the user switched away before it landed. */
+      sessionId?: string;
     }
   | { type: "event"; event: Event }
   /** Late-joiner seeding: the host's current plugin-UI frame mirror, fetched
@@ -270,8 +290,10 @@ function openSession(state: AppState, action: SessionOpenedAction): AppState {
     agentMode: action.agentMode,
     status: "idle",
     activity: undefined,
+    backgroundCompaction: undefined,
     turnBudget: undefined,
     rows: [],
+    rowsRevision: (state.sessionId === action.sessionId ? state.rowsRevision ?? 0 : 0) + 1,
     plan: [],
     usage: { input: 0, output: 0 },
     usageAuthoritative: undefined,
@@ -289,6 +311,9 @@ function openSession(state: AppState, action: SessionOpenedAction): AppState {
     permission: undefined,
     question: undefined,
     pluginUi: undefined,
+    touchedFiles: undefined,
+    filesAuthoritative: undefined,
+    filesAccumulator: undefined,
     historyBefore: action.historyBefore,
     readOnly: action.readOnly === true,
     notice: undefined,
@@ -322,7 +347,7 @@ function openSession(state: AppState, action: SessionOpenedAction): AppState {
       ...replayed,
       touchedFiles: action.filesTouched,
       filesAuthoritative: true,
-      filesAccumulator: seedTouchedFiles(action.filesTouched),
+      filesAccumulator: seedTouchedFiles(action.filesTouched, { cwd: state.cwd }),
     };
   }
   return showPrompts(replayed, state.pending, false);
@@ -355,6 +380,7 @@ function prependHistory(state: AppState, action: HistoryPrependAction): AppState
     plan,
     ...(consumedFollowUpIds ? { consumedFollowUpIds } : {}),
     rows: mergeSplitToolRows(clearTransientRetryRows(prefix.rows), state.rows),
+    rowsRevision: (state.rowsRevision ?? 0) + 1,
     usage: state.usageAuthoritative ? state.usage : addUsageInfo(prefix.usage, state.usage),
     historyBefore: action.historyTruncated ? action.historyBefore : undefined,
   };
@@ -405,6 +431,7 @@ export function reducer(state: AppState, action: Action): AppState {
     case "session-opened":
       return openSession(state, action);
     case "history-prepend":
+      if (action.sessionId !== undefined && action.sessionId !== state.sessionId) return state;
       return prependHistory(state, action);
     // The prompt is not added here: `agent.ts` appends the user message as an
     // `event` like everything else, so an optimistic row would double it.
@@ -477,9 +504,11 @@ export function reducer(state: AppState, action: Action): AppState {
         providerId: undefined,
         status: "idle",
         rows: [],
+        rowsRevision: (state.rowsRevision ?? 0) + 1,
         plan: [],
         usage: { input: 0, output: 0 },
         activity: undefined,
+        backgroundCompaction: undefined,
         turnBudget: undefined,
         subagents: undefined,
         followUps: undefined,
@@ -526,11 +555,11 @@ function withLiveFileMutations(state: AppState, events: readonly Event[]): AppSt
     ordinal += 1;
     const mutations: TouchedFileMutation[] = mutationsFromEvent(e, ordinal);
     if (mutations.length > 0) {
-      accumulateTouchedFiles(state.filesAccumulator, mutations);
+      accumulateTouchedFiles(state.filesAccumulator, mutations, { cwd: state.cwd });
       changed = true;
     }
     if (e.type === "workspace_files") {
-      applyWorkspaceFiles(state.filesAccumulator, e.files, ordinal);
+      applyWorkspaceFiles(state.filesAccumulator, e.files, ordinal, { cwd: state.cwd });
       changed = true;
     }
   }

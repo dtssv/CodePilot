@@ -38,6 +38,8 @@ const CATEGORY_BY_NAME: Record<string, ToolCategory> = {
   fetch: "web",
   web_search: "web",
   task: "task",
+  task_batch: "task",
+  task_team: "task",
   spawn_agent: "task",
   team: "task",
   memory_write: "memory",
@@ -144,6 +146,8 @@ export function taskFamilyVerb(name: string, input: unknown): { done: string; ac
     if (a === "list") return { done: "Listed subtasks", active: "Listing subtasks" };
     return undefined;
   }
+  if (name === "task_batch") return { done: "Ran subagent batch", active: "Running subagent batch" };
+  if (name === "task_team") return { done: "Orchestrated team", active: "Orchestrating team" };
   if (name === "goal") {
     return a === "status" ? { done: "Goal status", active: "Reporting goal status" } : { done: "Started goal", active: "Starting goal" };
   }

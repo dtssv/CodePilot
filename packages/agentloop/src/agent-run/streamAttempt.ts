@@ -6,6 +6,7 @@ import type { ProviderFailureKind, ProviderMessage, ProviderToolDef } from "@cod
 import type { Event } from "@codepilot/contracts/events.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
 import type { ReviewEvidence } from "@codepilot/permissions/permissionClassifier.js";
+import { isUnsupportedContextManagementError } from "@codepilot/contracts/provider.js";
 import { classifyProviderFailure } from "@codepilot/providers/transientError.js";
 import { type BoundProviderProvenance, boundProviderProvenance } from "../providerCall.js";
 
@@ -14,6 +15,7 @@ export { isInvalidThinkingSignatureError } from "@codepilot/providers/failure.js
 import type { AgentDeps } from "@codepilot/kernel/agentTypes.js";
 import type { DoomLoopDetector } from "@codepilot/kernel/doomLoop.js";
 import { INTERRUPT_RESUME } from "../agentResume.js";
+import { measureProviderMedia } from "../mediaLimit.js";
 import { type RetryGateDecision, retryGate, type ToolCallSnapshot, ToolScheduler } from "../toolScheduler.js";
 import { makeAttemptEmitter } from "./attemptEvents.js";
 import { createAttemptRegenerationPreparer } from "./attemptRegeneration.js";
@@ -97,6 +99,7 @@ interface FailedAttemptRecoveryPrep {
   reasoningStripped: boolean;
   payloadAttempt: number;
   overflowAttempt: number;
+  mediaAttempt: number;
   overflowCompacted: boolean;
 }
 
@@ -125,6 +128,7 @@ async function prepareFailedAttemptRecovery(args: {
   reasoningStripped: boolean;
   payloadAttempt: number;
   overflowAttempt: number;
+  mediaAttempt: number;
   overflowCompacted: boolean;
   discardScheduler: (waitForInFlight?: boolean) => Promise<void>;
 }): Promise<FailedAttemptRecoveryPrep> {
@@ -153,6 +157,7 @@ async function prepareFailedAttemptRecovery(args: {
   let reasoningStripped = args.reasoningStripped;
   let payloadAttempt = args.payloadAttempt;
   let overflowAttempt = args.overflowAttempt;
+  let mediaAttempt = args.mediaAttempt;
   let overflowCompacted = args.overflowCompacted;
 
   // Helper: drop THIS attempt's discarded partial output (only reached when
@@ -182,6 +187,7 @@ async function prepareFailedAttemptRecovery(args: {
     reasoningStripped,
     payloadAttempt,
     overflowAttempt,
+    mediaAttempt,
     overflowCompacted,
   };
   const decisionInput: FailedAttemptInput = {
@@ -198,6 +204,7 @@ async function prepareFailedAttemptRecovery(args: {
     shrinkCount: 0,
     payloadAttempt,
     overflowAttempt,
+    mediaAttempt,
     reasoningStripped,
     emergencyCompactionEnabled: deps.config.emergencyCompactOnOverflow !== false,
     compactNowAvailable: deps.compactNow !== undefined,
@@ -219,6 +226,8 @@ async function prepareFailedAttemptRecovery(args: {
           turnRetries,
           emergencyCompactionEnabled: deps.config.emergencyCompactOnOverflow !== false,
           compactNow: deps.compactNow,
+          mediaLimits: deps.mediaLimits,
+          sentMedia: measureProviderMedia(streamed.sendMessages),
           transcript,
           decision: sizeDecision,
         })
@@ -226,6 +235,7 @@ async function prepareFailedAttemptRecovery(args: {
   reasoningStripped = sizeState.reasoningStripped;
   payloadAttempt = sizeState.payloadAttempt;
   overflowAttempt = sizeState.overflowAttempt;
+  mediaAttempt = sizeState.mediaAttempt;
   overflowCompacted = sizeState.overflowCompacted;
   if (regeneratedSize) {
     return {
@@ -236,11 +246,13 @@ async function prepareFailedAttemptRecovery(args: {
       reasoningStripped,
       payloadAttempt,
       overflowAttempt,
+      mediaAttempt,
       overflowCompacted,
     };
   }
   decisionInput.payloadAttempt = payloadAttempt;
   decisionInput.overflowAttempt = overflowAttempt;
+  decisionInput.mediaAttempt = mediaAttempt;
   decisionInput.reasoningStripped = reasoningStripped;
   decisionInput.overflowCompacted = overflowCompacted;
   if (sizeDecision.kind === "strip-reasoning" || sizeDecision.kind === "size") {
@@ -254,6 +266,7 @@ async function prepareFailedAttemptRecovery(args: {
     reasoningStripped,
     payloadAttempt,
     overflowAttempt,
+    mediaAttempt,
     overflowCompacted,
   };
 }
@@ -408,6 +421,7 @@ interface FailedStreamAttemptOutcome {
   reasoningStripped: boolean;
   payloadAttempt: number;
   overflowAttempt: number;
+  mediaAttempt: number;
   overflowCompacted: boolean;
 }
 
@@ -429,6 +443,7 @@ async function handleFailedStreamAttempt(args: {
   reasoningStripped: boolean;
   payloadAttempt: number;
   overflowAttempt: number;
+  mediaAttempt: number;
   overflowCompacted: boolean;
   discardScheduler: (waitForInFlight?: boolean) => Promise<void>;
 }): Promise<FailedStreamAttemptOutcome> {
@@ -452,6 +467,7 @@ async function handleFailedStreamAttempt(args: {
   let reasoningStripped = args.reasoningStripped;
   let payloadAttempt = args.payloadAttempt;
   let overflowAttempt = args.overflowAttempt;
+  let mediaAttempt = args.mediaAttempt;
   let overflowCompacted = args.overflowCompacted;
   const failureKind = sawFailureKind ?? classifyProviderFailure(sawError);
   // retryGate (single gate for the payload / overflow / transient paths):
@@ -485,6 +501,7 @@ async function handleFailedStreamAttempt(args: {
       reasoningStripped,
       payloadAttempt,
       overflowAttempt,
+      mediaAttempt,
       overflowCompacted,
     };
   }
@@ -511,12 +528,14 @@ async function handleFailedStreamAttempt(args: {
     reasoningStripped,
     payloadAttempt,
     overflowAttempt,
+    mediaAttempt,
     overflowCompacted,
     discardScheduler,
   });
   reasoningStripped = sizeResult.reasoningStripped;
   payloadAttempt = sizeResult.payloadAttempt;
   overflowAttempt = sizeResult.overflowAttempt;
+  mediaAttempt = sizeResult.mediaAttempt;
   overflowCompacted = sizeResult.overflowCompacted;
   if (sizeResult.regeneratedSize) {
     return {
@@ -528,6 +547,7 @@ async function handleFailedStreamAttempt(args: {
       reasoningStripped,
       payloadAttempt,
       overflowAttempt,
+      mediaAttempt,
       overflowCompacted,
     };
   }
@@ -569,6 +589,7 @@ async function handleFailedStreamAttempt(args: {
     reasoningStripped,
     payloadAttempt,
     overflowAttempt,
+    mediaAttempt,
     overflowCompacted,
   };
 }
@@ -591,6 +612,7 @@ export async function runStreamAttempts(params: StreamAttemptParams): Promise<St
     sealLadder,
     execLedger,
     totalUsage,
+    transcript,
   } = params;
   let providerMessages = params.providerMessages;
   let sendMessages = params.sendMessages;
@@ -611,11 +633,13 @@ export async function runStreamAttempts(params: StreamAttemptParams): Promise<St
   let overflowCompacted = false;
   let overflowAttempt = 0;
   let payloadAttempt = 0;
+  let mediaAttempt = 0;
   let reasoningStripped = false;
   let sealedFatalError: string | null = null;
   let abortedAtSeal: ToolCallSnapshot[] | null = null;
   let toolScheduler: ToolScheduler | null = null;
   let provenance = boundProviderProvenance(deps, deps.provider);
+  let contextManagement = deps.contextManagement;
 
   const discardScheduler = async (waitForInFlight = false): Promise<void> => {
     const prev = toolScheduler;
@@ -636,8 +660,13 @@ export async function runStreamAttempts(params: StreamAttemptParams): Promise<St
     steeredMidStream = false;
     const attemptScheduler = createAttemptScheduler(deps, execLedger, emit, emitAux, agentMode, doomLoop, reviewEvidence, toolCalls);
     toolScheduler = attemptScheduler;
+    let attemptDeps = deps;
+    if (contextManagement !== deps.contextManagement) {
+      const { contextManagement: _ignored, ...withoutContextManagement } = deps;
+      attemptDeps = withoutContextManagement;
+    }
     const streamed = await streamProviderTurn(messageId, {
-      deps,
+      deps: attemptDeps,
       emit,
       emitAux,
       execLedger,
@@ -681,6 +710,36 @@ export async function runStreamAttempts(params: StreamAttemptParams): Promise<St
       sealLadder.resetSeals();
       break;
     }
+    if (contextManagement && isUnsupportedContextManagementError(sawError)) {
+      const rejectedMessage = sawError;
+      contextManagement = undefined;
+      deps.onNativeCompactionTriggerRejected?.(rejectedMessage);
+      const gate = retryGate(attemptScheduler);
+      if (gate.kind === "regenerate") {
+        const proceeded = await executeRegenerationRetry({
+          discardToolCallIds: gate.discardToolCallIds,
+          toolCalls,
+          deps,
+          emit: params.emit,
+          emitAux: params.emitAux,
+          emitAttempt,
+          discardScheduler,
+          dropDiscardedPartial: () => transcript.dropProduced((e) => isDiscardedPartialEvent(e, messageId, streamed.callIds)),
+          failureKind: "fatal",
+          sawError: `context_management unsupported; retrying without server-side compaction (${rejectedMessage.slice(0, 200)})`,
+          messageId,
+          attempt,
+          turnRetries: params.turnRetries,
+          delayMs: 0,
+        });
+        if (proceeded) {
+          sawError = null;
+          sawFailureKind = undefined;
+          continue;
+        }
+        break;
+      }
+    }
     const failed = await handleFailedStreamAttempt({
       params,
       attemptScheduler,
@@ -698,6 +757,7 @@ export async function runStreamAttempts(params: StreamAttemptParams): Promise<St
       reasoningStripped,
       payloadAttempt,
       overflowAttempt,
+      mediaAttempt,
       overflowCompacted,
       discardScheduler,
     });
@@ -706,6 +766,7 @@ export async function runStreamAttempts(params: StreamAttemptParams): Promise<St
     reasoningStripped = failed.reasoningStripped;
     payloadAttempt = failed.payloadAttempt;
     overflowAttempt = failed.overflowAttempt;
+    mediaAttempt = failed.mediaAttempt;
     overflowCompacted = failed.overflowCompacted;
     if (failed.fatalError !== null) sealedFatalError = failed.fatalError;
     if (failed.action === "break") break;

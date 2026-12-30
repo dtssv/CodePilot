@@ -31,6 +31,8 @@ export interface TranscriptProps {
   /** Fetch a workspace-relative image as a data URL — powers inline media
    * completion cards. Absent in hosts without workspace file access. */
   fetchWorkspaceImage?: (path: string) => Promise<{ mediaType: string; base64: string } | null>;
+  /** Fetch an offloaded history image by content id for lazy rendering. */
+  fetchHistoryMedia?: (mediaId: string) => Promise<{ mediaType: string; base64: string } | null>;
   /** Prove a referenced path resolves to an existing file — gates the
    * clickable affordance so links cannot lead to ENOENT. */
   resolveWorkspacePath?: (path: string) => Promise<{ exists: boolean; path: string; absolute: string } | null>;

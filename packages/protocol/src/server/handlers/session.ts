@@ -15,6 +15,7 @@ export {
   handleSessionHistory,
   handleSessionInvocationLedger,
   handleSessionList,
+  handleSessionMedia,
   handleSessionSearch,
   handleSessionNew,
   handleSessionPin,

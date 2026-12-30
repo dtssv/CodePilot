@@ -141,6 +141,8 @@ export async function* streamOnce(
     reasoningWire,
     promptCacheKey: deps.promptCacheKey,
     responseFormat: deps.responseFormat,
+    ...(deps.contextManagement ? { contextManagement: deps.contextManagement } : {}),
+    ...(deps.nativePrefix ? { nativePrefix: deps.nativePrefix } : {}),
     onRetry: extra.onRetry,
     onRateLimit: extra.onRateLimit,
     toolChoice: extra.toolChoice,
@@ -152,8 +154,21 @@ export async function* streamOnce(
   const configuredCapabilities = preparedCall ? undefined : capabilitiesForModel(deps.config, model);
   const modelWindow = lookupContextWindow(model, undefined, configuredCapabilities);
   const contextWindow = deps.config.contextWindow ?? preparedCall?.contextWindow ?? modelWindow.contextWindow;
-  const inputFit = fitOutputBudgetToInput(wireRequest, contextWindow);
+  // Native server-side compaction must see the request even when the local
+  // estimate says the window is full: the provider compacts before inference.
+  const inputFit = deps.nativeCompaction === true ? undefined : fitOutputBudgetToInput(wireRequest, contextWindow);
   if (inputFit) {
+    if (inputFit.reasons.includes("input_exhausts_context_window")) {
+      // Refuse locally: sending a 1-token ceiling can only yield an empty
+      // length-truncated reply, and the truncation ladder would replay the
+      // same exhausted request while re-billing the full cached prompt. The
+      // context-overflow recovery path compacts/shrinks the send view once.
+      throw new Error(
+        `context length exhausted: estimated input ${inputFit.inputTokensEstimate} tokens plus a ` +
+          `${inputFit.safetyMarginTokens}-token safety margin leaves no usable output budget ` +
+          `(${inputFit.availableOutputTokens} of ${inputFit.contextWindow} tokens)`,
+      );
+    }
     wireRequest.inputFit = inputFit;
     if (inputFit.maxTokensFittedToInput) wireRequest.maxTokens = inputFit.effectiveMaxTokens;
   }

@@ -184,6 +184,9 @@ export interface SessionSummary {
   pinned?: boolean | undefined;
   /** Archived: hidden from the main list, shown under an "Archived" section. */
   archived?: boolean | undefined;
+  /** A live turn is currently executing for this session (best-effort live
+   * status attached by the daemon's session list; absent when idle/unknown). */
+  running?: boolean | undefined;
 }
 
 /** Prompt delivery lane: auto (default routing), queue (next turn),

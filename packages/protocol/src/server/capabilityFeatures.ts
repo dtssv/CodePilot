@@ -80,9 +80,10 @@ export function collectFeatureFacts(
     }
   };
   const runtimeFromCore: FeatureProbeFacts["runtime"] = {
-    // Team mode lives in the same built-in `task` tool as single/fan-out runs;
-    // team_message is registered in the subagent tool registry at spawn time.
-    teamOrchestrator: tools instanceof Set ? tools.has("task") : Array.from(tools).includes("task"),
+    // Subagent orchestration is split across `task`, `task_batch`, and
+    // `task_team`; the runtime fact means any subagent tool surface is present.
+    teamOrchestrator:
+      tools instanceof Set ? tools.has("task") || tools.has("task_team") : Array.from(tools).some((name) => name === "task" || name === "task_team"),
     goalLoopDriver: coreFn(() => GoalLoopDriver) && coreFn(() => reconstructGoalState) && coreFn(() => driveGoalRounds),
     hooksEngine: coreFn(() => describeHooks) && coreFn(() => formatHooks) && coreFn(() => Session),
     mcpManager: coreFn(() => describeMcp) && coreFn(() => listInstalledMcpServers) && coreFn(() => inspectMcpServer),
@@ -105,10 +106,10 @@ export function collectFeatureFacts(
  */
 export const FEATURE_PROBES: Record<FeatureKey, (facts: FeatureProbeFacts) => boolean> = {
   task: (facts) => facts.builtinTools.has("task"),
-  team: (facts) => facts.builtinTools.has("task") && facts.runtime.teamOrchestrator,
-  // Per-member worktree isolation needs the git binary and task team mode.
-  teamIsolation: (facts) => facts.git && facts.builtinTools.has("task") && facts.runtime.teamOrchestrator,
-  backgroundSubagents: (facts) => facts.builtinTools.has("task") && facts.runtime.teamOrchestrator,
+  team: (facts) => facts.builtinTools.has("task_team") && facts.runtime.teamOrchestrator,
+  // Per-member worktree isolation needs the git binary and the team tool.
+  teamIsolation: (facts) => facts.git && facts.builtinTools.has("task_team") && facts.runtime.teamOrchestrator,
+  backgroundSubagents: (facts) => (facts.builtinTools.has("task") || facts.builtinTools.has("task_team")) && facts.runtime.teamOrchestrator,
   goalLoops: (facts) => facts.builtinTools.has("goal") && facts.runtime.goalLoopDriver,
   hooks: (facts) => facts.runtime.hooksEngine,
   mcp: (facts) => facts.runtime.mcpManager,

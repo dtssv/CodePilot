@@ -451,6 +451,7 @@ export class PermissionEngine {
       memoryAgentWrite: this.memoryAgentWrite,
       sandboxWriteAllowed: activeSandbox ? (p) => assertPathAllowed(p, "write", activeSandbox.policy, activeSandbox.cwd).ok : undefined,
       sandboxOsEnforced: Boolean(activeSandbox?.osEnforced),
+      sandboxStrictRead: activeSandbox?.policy.strictReadModel === true,
       // Egress counts as restricted only when it is actually enforced: "off",
       // or a "proxy" the OS jail forces traffic through. A cooperative proxy
       // (env vars only) can be bypassed (`curl --noproxy '*'`), and the

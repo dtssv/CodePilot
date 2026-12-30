@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSessionEnvironment } from "./useSessionEnvironment.js";
 import { Composer, SessionList, useStickyScroll } from "../components/Chrome.js";
-import { FeatureDialogHost, isFeatureSection } from "../components/FeatureDialog.js";
+import { LazyFeatureDialogHost } from "../components/LazyFeatureDialog.js";
+import { isFeatureSection, openFeature } from "../components/featureNav.js";
+import { preload } from "../components/preload.js";
 import { FeatureOverflowMenu } from "../components/FeatureMenu.js";
 import { useFindShortcut } from "../components/FindBar.js";
 import { FindOverlay } from "../components/FindOverlay.js";
 import { AlertIcon, ChatIcon, FolderIcon, LogoMark, PlusIcon, RefreshIcon, SpinnerIcon, WrenchIcon } from "../components/Icons.js";
-import { SettingsPanel } from "../components/SettingsPanel.js";
 import { Transcript } from "../components/Transcript.js";
 import { TranscriptSearchContext } from "../components/transcript/contexts.js";
 import { t } from "../i18n.js";
@@ -19,7 +20,13 @@ import { ProjectTrustBanner } from "./ProjectTrustBanner.js";
 import { ReconnectBanner } from "./ReconnectBanner.js";
 import { useComposer } from "./useComposer.js";
 import { fetchWorkspaceImageData } from "../state/workspaceImage.js";
+import { fetchHistoryMediaData } from "../state/historyMedia.js";
 import { resolveWorkspacePathCached } from "../state/pathResolution.js";
+import { dispatchSettingsNav } from "../components/settings/settingsNav.js";
+
+const loadSettingsPanel = () => import("../components/SettingsPanel.js");
+const SettingsPanel = lazy(() => loadSettingsPanel().then((m) => ({ default: m.SettingsPanel })));
+const preloadSettingsPanel = (): void => preload(loadSettingsPanel);
 
 interface EmbeddedHeaderBarProps {
   cp: LayoutProps["cp"];
@@ -81,7 +88,15 @@ function EmbeddedHeaderBar({
         )}
         <div className="ml-auto flex items-center">
           <FeatureOverflowMenu disabled={!connected} />
-          <button type="button" className="cp-icon-btn" onClick={() => openSettings()} disabled={!connected} title={t("Settings")}>
+          <button
+            type="button"
+            className="cp-icon-btn"
+            onClick={() => openSettings()}
+            onMouseEnter={preloadSettingsPanel}
+            onFocus={preloadSettingsPanel}
+            disabled={!connected}
+            title={t("Settings")}
+          >
             <WrenchIcon className="h-3.5 w-3.5" />
           </button>
           <button type="button" className="cp-icon-btn" onClick={() => setShowHistory((v) => !v)} title={t("History")}>
@@ -133,6 +148,7 @@ function EmbeddedHeaderBar({
           <SessionList
             sessions={state.cwd ? state.sessions.filter((s) => sameCwd(s.cwd, state.cwd)) : []}
             activeId={state.sessionId}
+            activeRunning={state.status !== "idle"}
             onResume={(id) => {
               setShowHistory(false);
               void cp.resumeSession(id);
@@ -183,6 +199,7 @@ interface EmbeddedBodyProps {
   onOpenDiff?(toolCallId: string): void;
   onInsertCode(text: string): boolean;
   fetchWorkspaceImage(path: string): Promise<{ mediaType: string; base64: string } | null>;
+  fetchHistoryMedia(mediaId: string): Promise<{ mediaType: string; base64: string } | null>;
   resolveWorkspacePath(path: string): ReturnType<typeof resolveWorkspacePathCached>;
   composer: ReturnType<typeof useComposer>;
 }
@@ -203,6 +220,7 @@ function EmbeddedBody({
   onOpenDiff,
   onInsertCode,
   fetchWorkspaceImage,
+  fetchHistoryMedia,
   resolveWorkspacePath,
   composer,
 }: EmbeddedBodyProps): React.ReactElement {
@@ -251,6 +269,7 @@ function EmbeddedBody({
                 onOpenDiff={onOpenDiff}
                 onInsertCode={onInsertCode}
                 fetchWorkspaceImage={fetchWorkspaceImage}
+                fetchHistoryMedia={fetchHistoryMedia}
                 resolveWorkspacePath={resolveWorkspacePath}
                 onAddToChat={(text) => {
                   const quote = text
@@ -319,31 +338,39 @@ function EmbeddedDialogs({
   switchLayout,
   setDraft,
 }: EmbeddedDialogsProps): React.ReactElement {
+  const [settingsMounted, setSettingsMounted] = useState(showSettings);
+  useEffect(() => {
+    if (showSettings) setSettingsMounted(true);
+  }, [showSettings]);
   return (
     <>
-      <SettingsPanel
-        cp={cp}
-        open={showSettings}
-        onClose={() => {
-          setShowSettings(false);
-          bridge?.post({ type: "closeSettings" });
-        }}
-        themePreference={themePreference}
-        onTheme={setThemePersist}
-        themeName={themeName}
-        onThemeName={setThemeNamePersist}
-        onLocale={setLocalePersist}
-        panelPosition={panelPosition}
-        onPanelPosition={setPanelPosition}
-        layout={layout}
-        onLayout={switchLayout}
-        onComposePrompt={(text) => {
-          setDraft(text);
-          setShowSettings(false);
-          bridge?.post({ type: "closeSettings" });
-        }}
-      />
-      <FeatureDialogHost
+      {(showSettings || settingsMounted) && (
+        <Suspense fallback={null}>
+          <SettingsPanel
+            cp={cp}
+            open={showSettings}
+            onClose={() => {
+              setShowSettings(false);
+              bridge?.post({ type: "closeSettings" });
+            }}
+            themePreference={themePreference}
+            onTheme={setThemePersist}
+            themeName={themeName}
+            onThemeName={setThemeNamePersist}
+            onLocale={setLocalePersist}
+            panelPosition={panelPosition}
+            onPanelPosition={setPanelPosition}
+            layout={layout}
+            onLayout={switchLayout}
+            onComposePrompt={(text) => {
+              setDraft(text);
+              setShowSettings(false);
+              bridge?.post({ type: "closeSettings" });
+            }}
+          />
+        </Suspense>
+      )}
+      <LazyFeatureDialogHost
         cp={cp}
         themePreference={themePreference}
         onTheme={setThemePersist}
@@ -368,7 +395,7 @@ function openEmbeddedSettings(
 ): void {
   // Skills · Connectors / Schedule / Remote open in-webview — not host Settings.
   if (isFeatureSection(section)) {
-    window.dispatchEvent(new CustomEvent("codepilot:open-feature", { detail: { section } }));
+    openFeature(section);
     return;
   }
   // VS Code-family hosts and IDEA both give Settings its own editor surface,
@@ -386,7 +413,7 @@ function openEmbeddedSettings(
   }
   setShowSettings(true);
   if (section) {
-    requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("codepilot:settings-nav", { detail: { section } })));
+    requestAnimationFrame(() => dispatchSettingsNav(section));
   }
 }
 
@@ -443,6 +470,10 @@ export function EmbeddedLayout({
   const cwdHint = state.cwd ? shortCwd(state.cwd) : "";
   const multiRoot = cp.workspaces.length > 1;
   const fetchWorkspaceImage = useCallback((p: string) => fetchWorkspaceImageData(cp.client, p, state.cwd), [cp.client, state.cwd]);
+  const fetchHistoryMedia = useCallback(
+    (mediaId: string) => (state.sessionId ? fetchHistoryMediaData(cp.client, state.sessionId, mediaId) : Promise.resolve(null)),
+    [cp.client, state.sessionId],
+  );
   const resolveWorkspacePath = useCallback((p: string) => resolveWorkspacePathCached(cp.client, state.cwd, p), [cp.client, state.cwd]);
 
   const switchWorkspace = async (next: string): Promise<void> => {
@@ -508,6 +539,7 @@ export function EmbeddedLayout({
         onOpenDiff={onOpenDiff}
         onInsertCode={onInsertCode}
         fetchWorkspaceImage={fetchWorkspaceImage}
+        fetchHistoryMedia={fetchHistoryMedia}
         resolveWorkspacePath={resolveWorkspacePath}
         composer={composer}
       />

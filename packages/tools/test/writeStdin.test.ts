@@ -49,10 +49,10 @@ describe("write_stdin tool", () => {
     dir = await mkdtemp(join(tmpdir(), "cpstdin-"));
   });
   afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
-  it("an interactive background job puts write_stdin on the wire; a plain one does not", async () => {
+  it("background jobs activate polling/stop controls; only interactive jobs activate write_stdin", async () => {
     const activated: string[] = [];
     const ctx: ToolContext = {
       ...sandboxOffCtx(),
@@ -64,12 +64,13 @@ describe("write_stdin tool", () => {
     const command = 'node -e "setTimeout(() => {}, 200)"';
     const plain = await bashTool.execute({ command, run_in_background: true }, ctx);
     expect(plain.isError).toBeFalsy();
-    expect(activated).toEqual([]);
+    expect(activated).toEqual(["bash_output", "bash_kill"]);
     expect(plain.content).not.toContain("write_stdin");
 
+    activated.length = 0;
     const interactive = await bashTool.execute({ command, run_in_background: true, tty: true }, ctx);
     expect(interactive.isError).toBeFalsy();
-    expect(activated).toEqual(["write_stdin"]);
+    expect(activated).toEqual(["bash_output", "bash_kill", "write_stdin"]);
     expect(interactive.content).toContain("write_stdin to send input");
     await new Promise((r) => setTimeout(r, 1_000));
   });

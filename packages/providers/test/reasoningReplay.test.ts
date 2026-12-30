@@ -71,6 +71,37 @@ describe("reasoning replay recordings", () => {
     expect(assistant?.tool_calls).toHaveLength(1);
   });
 
+  it("Chat Completions replays reasoning_content only within the current user turn", () => {
+    const messages = buildOpenAIMessages(undefined, [
+      ...history,
+      { role: "user", content: [{ type: "text", text: "now explain" }] },
+      {
+        role: "assistant",
+        content: [
+          { type: "reasoning", text: "current turn thought" },
+          { type: "text", text: "answer" },
+        ],
+      },
+    ]) as Array<Record<string, unknown>>;
+    const assistants = messages.filter((m) => m.role === "assistant");
+    expect(assistants[0]?.reasoning_content).toBeUndefined();
+    expect(assistants[1]?.reasoning_content).toBe("current turn thought");
+  });
+
+  it("Chat Completions starts a new turn for an attachment-only user message", () => {
+    const messages = buildOpenAIMessages(undefined, [
+      ...history,
+      {
+        role: "user",
+        content: [{ type: "image", mediaType: "image/png", base64: "AAAA" }],
+      },
+      { role: "assistant", content: [{ type: "text", text: "described" }] },
+    ]) as Array<Record<string, unknown>>;
+    const assistants = messages.filter((m) => m.role === "assistant");
+    expect(assistants[0]?.reasoning_content).toBeUndefined();
+    expect(assistants[1]?.reasoning_content).toBeUndefined();
+  });
+
   it("Gemini replays thought text and thoughtSignature on the model turn", () => {
     const contents = toGeminiContents(history) as Array<{
       role: string;

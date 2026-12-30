@@ -176,6 +176,18 @@ export interface TuiState {
    * `windDownAt`/`maxTurns` are null when unlimited; `warning` marks an imminent
    * wind-down. Cleared when a prompt settles. */
   turnBudget?: TurnBudgetSnapshot;
+  /** Background compaction status from `compaction_diagnostic` events. */
+  backgroundCompaction?: {
+    inFlight: boolean;
+    state?: "started" | "staged" | "discarded" | "failed" | "native" | undefined;
+    reason: string;
+    tokensBefore?: number | undefined;
+    tokensAfter?: number | undefined;
+    durationMs?: number | undefined;
+    usage?: UsageInfo | undefined;
+    model?: string | undefined;
+    at: number;
+  };
 }
 
 export type Row =

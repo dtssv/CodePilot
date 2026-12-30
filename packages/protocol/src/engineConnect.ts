@@ -90,6 +90,10 @@ export interface DiscoverOrSpawnOptions {
    * invocation prefix differs per candidate.
    */
   candidates?: readonly DaemonCandidate[] | undefined;
+  /** Build time of the caller itself when it is provably the same executable
+   * as the first candidate (e.g. a unified Bun binary self-execing to serve),
+   * avoiding a `--build-info` subprocess just to read its own embedded value. */
+  callerBuildTime?: number | undefined;
 }
 
 /** One binary that could host the shared daemon. */
@@ -101,6 +105,8 @@ export interface DaemonCandidate {
   prefixArgs: readonly string[];
   /** Human-readable label for diagnostics. */
   label?: string | undefined;
+  /** Already-known probe result; skips the build-info subprocess. */
+  buildTime?: number | undefined;
 }
 
 /**
@@ -225,7 +231,9 @@ export function pickBestCandidateIndex(probes: readonly (number | null)[]): numb
  * artifacts for it.
  */
 export async function resolveBestDaemonCandidate(candidates: readonly DaemonCandidate[]): Promise<{ index: number; probes: (number | null)[] }> {
-  const probes = await Promise.all(candidates.map((c) => probeBinaryBuildTime(c.command, c.prefixArgs)));
+  const probes = await Promise.all(
+    candidates.map((c) => (c.buildTime !== undefined ? Promise.resolve(c.buildTime) : probeBinaryBuildTime(c.command, c.prefixArgs))),
+  );
   if (probes[0] === 0) return { index: 0, probes };
   return { index: pickBestCandidateIndex(probes), probes };
 }
@@ -236,9 +244,11 @@ export async function resolveBestDaemonCandidate(candidates: readonly DaemonCand
  * the caller's preference the tie-breaker, preserving legacy behaviour when
  * nothing carries build info.
  */
-export function defaultDaemonCandidates(command: string, args: readonly string[]): DaemonCandidate[] {
+export function defaultDaemonCandidates(command: string, args: readonly string[], callerBuildTime?: number): DaemonCandidate[] {
   const { prefixArgs } = splitDaemonArgs(args);
-  const list: DaemonCandidate[] = [{ command, prefixArgs, label: "caller" }];
+  const list: DaemonCandidate[] = [
+    { command, prefixArgs, label: "caller", ...(callerBuildTime !== undefined ? { buildTime: callerBuildTime } : {}) },
+  ];
   try {
     const installed = installedDaemonBinaryPath();
     const sameBinary = command === installed && prefixArgs.length === 0;
@@ -273,7 +283,7 @@ export interface DiscoverOrSpawnResult {
  * carries build info at all, the legacy mtime heuristic decides as before.
  */
 export async function discoverOrSpawnDaemon(opts: DiscoverOrSpawnOptions): Promise<DiscoverOrSpawnResult> {
-  const candidates = opts.candidates ?? defaultDaemonCandidates(opts.command, opts.args);
+  const candidates = opts.candidates ?? defaultDaemonCandidates(opts.command, opts.args, opts.callerBuildTime);
   const { serveArgs } = splitDaemonArgs(opts.args);
   const best = await resolveBestDaemonCandidate(candidates);
   const winner = candidates[best.index] ?? candidates[0];

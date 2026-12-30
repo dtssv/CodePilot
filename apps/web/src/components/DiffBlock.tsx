@@ -26,6 +26,12 @@ const SIDE_STYLES: Record<"add" | "remove" | "context" | "meta", string> = {
   meta: "text-[var(--color-ink-faint)] italic",
 };
 
+const OPERATION_LABELS: Record<FileChange["operation"], string> = {
+  write: "Wrote",
+  edit: "Edit",
+  patch: "Patch",
+};
+
 function hunkModel(change: FileChange, hunk: DiffHunk): DiffModel {
   const body = hunk.lines
     .map((line) => {
@@ -146,37 +152,43 @@ export function DiffBlock({ change, onOpenPath }: { change: FileChange; onOpenPa
 
   return (
     <div role="region" aria-label={`${t("Diff view")}: ${change.path}`} className="overflow-hidden rounded-sm border border-[var(--color-edge-subtle)]">
-      <div className="flex items-center gap-2 bg-[var(--color-surface-raised)] px-3 py-1.5 text-xs">
-        {onOpenPath ? (
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 bg-[var(--color-surface-raised)] px-3 py-1.5 text-xs">
+        <div className="flex min-w-0 grow basis-40 items-center gap-1.5">
+          {onOpenPath ? (
+            <button
+              type="button"
+              className="min-w-0 max-w-full truncate text-left font-mono text-[var(--color-ink-dim)] underline-offset-2 hover:underline"
+              title={change.path}
+              onClick={() => onOpenPath(selected?.path ?? change.path)}
+            >
+              {change.path}
+            </button>
+          ) : (
+            <span className="min-w-0 max-w-full truncate font-mono text-[var(--color-ink)]" title={change.path}>
+              {change.path}
+            </span>
+          )}
+          <span className="shrink-0 rounded-sm bg-[var(--color-surface-sunken)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--color-ink-dim)]">
+            {t(OPERATION_LABELS[change.operation])}
+          </span>
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 gap-1.5 font-mono text-[11px] whitespace-nowrap">
+            {change.added > 0 && <span className="text-[var(--color-add)]">+{change.added}</span>}
+            {change.removed > 0 && <span className="text-[var(--color-remove)]">−{change.removed}</span>}
+          </div>
           <button
             type="button"
-            className="font-mono text-[var(--color-ink-dim)] underline-offset-2 hover:underline"
-            title={change.path}
-            onClick={() => onOpenPath(selected?.path ?? change.path)}
+            onClick={() => setMode((current) => (current === "unified" ? "side-by-side" : "unified"))}
+            className="shrink-0 rounded-sm border border-[var(--color-edge-subtle)] px-2 py-0.5 text-[11px] whitespace-nowrap text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
+            title={t("Diff view")}
+            aria-label={t("Diff view")}
+            aria-pressed={mode === "side-by-side"}
           >
-            {change.path}
+            {mode === "unified" ? t("Side by side") : t("Unified")}
           </button>
-        ) : (
-          <span className="font-mono text-[var(--color-ink)]">{change.path}</span>
-        )}
-        <span className="rounded-sm border border-[var(--color-edge-subtle)] px-1 text-[11px] uppercase tracking-wider text-[var(--color-ink-faint)]">
-          {change.operation}
-        </span>
-        <div className="ml-auto flex gap-1.5 font-mono">
-          {change.added > 0 && <span className="text-[var(--color-add)]">+{change.added}</span>}
-          {change.removed > 0 && <span className="text-[var(--color-remove)]">−{change.removed}</span>}
+          {change.truncated && <span className="shrink-0 text-[11px] text-[var(--color-ink-faint)]">{t("(truncated)")}</span>}
         </div>
-        <button
-          type="button"
-          onClick={() => setMode((current) => (current === "unified" ? "side-by-side" : "unified"))}
-          className="rounded-sm border border-[var(--color-edge-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--color-ink-dim)] hover:text-[var(--color-ink)]"
-          title={t("Diff view")}
-          aria-label={t("Diff view")}
-          aria-pressed={mode === "side-by-side"}
-        >
-          {mode === "unified" ? t("Side by side") : t("Unified")}
-        </button>
-        {change.truncated && <span className="text-[var(--color-ink-faint)]">(truncated)</span>}
       </div>
       {files.length > 1 && (
         <div className="flex items-center gap-1 border-t border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-3 py-1 text-[11px]">

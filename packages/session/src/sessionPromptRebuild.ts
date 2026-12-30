@@ -126,28 +126,27 @@ export async function sessionRebuildSystemPrompt(host: PersistHost, opts: { scop
   }
 
   const mark = spTimer();
-  const memory = summariseMemory(await readMemory(host.cwd));
-  mark("memory");
-  // Workspace instruction files are the repo's rules: injected verbatim
-  // (byte-capped), unlike the agent-written MEMORY.md notes in memory.project,
-  // which only advertise their headings.
-  const instructions = await readProjectInstructions(host.cwd, {
-    walkToHome: host.config.memory?.walkToHome === true,
-    maxBytes: host.config.memory?.instructionsMaxBytes,
-  });
-  if (instructions) memory.instructions = instructions;
-  mark("instructions");
   // Progressive memory: prompt gets a fixed-size stub (dir + counts), not the
   // growing MEMORY.md bullet wall. Full index stays on disk; relevant topic
   // bodies arrive via query-time recall / read_file.
   const autoCfg: AutoMemoryConfig = {
     enabled: host.config.autoMemoryEnabled !== false,
   };
-  const autoStub = await loadAutoMemoryPromptStub(host.cwd, autoCfg);
-  if (autoStub) {
-    memory.progressive = autoStub;
-  }
-  mark("automem");
+  // Workspace instruction files are the repo's rules: injected verbatim
+  // (byte-capped), unlike the agent-written MEMORY.md notes in memory.project,
+  // which only advertise their headings. All three reads are independent.
+  const [rawMemory, instructions, autoStub] = await Promise.all([
+    readMemory(host.cwd),
+    readProjectInstructions(host.cwd, {
+      walkToHome: host.config.memory?.walkToHome === true,
+      maxBytes: host.config.memory?.instructionsMaxBytes,
+    }),
+    loadAutoMemoryPromptStub(host.cwd, autoCfg),
+  ]);
+  const memory = summariseMemory(rawMemory);
+  if (instructions) memory.instructions = instructions;
+  if (autoStub) memory.progressive = autoStub;
+  mark("context-io");
   const plan = extractPlan(host.events);
   // The system prompt advertises exactly the tool set the provider request
   // will carry this turn — the same filter chain (mode → lazy MCP → lazy plugin
@@ -169,6 +168,9 @@ export async function sessionRebuildSystemPrompt(host: PersistHost, opts: { scop
     deferredWire: resolveDeferredWire(host.config),
   });
   host.addAdvertisedToolNames(toolNames);
+  // The shell-environment note may await a WSL probe; start it before the
+  // session-notes/sections work so its latency overlaps them.
+  const shellEnvironmentPromise = shellEnvironmentNote(host.config.shellPath);
   const sessionNotes = await buildSessionNotes(host);
   mark("notes");
   // Plugin-contributed sections resolve here, once per full build: static
@@ -198,7 +200,7 @@ export async function sessionRebuildSystemPrompt(host: PersistHost, opts: { scop
       deliveryRoots: [...host.deliveryRoots],
       extra: host.systemPromptExtra ?? "",
       sessionNotes,
-      shellEnvironment: await shellEnvironmentNote(host.config.shellPath),
+      shellEnvironment: await shellEnvironmentPromise,
       pathScopedRules: activePathRulesNote(host),
       pathTriggeredSkills: pathTriggeredSkillsNote(host.id),
       relevantMemories: host.pendingRelevantMemories ?? undefined,
@@ -304,8 +306,39 @@ export async function persistVolatileInjections(host: PersistHost): Promise<void
   syncFrozenVolatileTail(host);
 }
 
+interface SessionNotesCacheEntry {
+  at: number;
+  sandboxKey: string;
+  shellPath: string | undefined;
+  agentsKey: string;
+  value: string;
+}
+
+// Volatile rebuilds run on the prompt path; memoize the expensive sandbox
+// probe and agent summary by their mutable inputs instead of paying a sync
+// probe every turn. The TTL still picks up backend provisioning changes.
+const SESSION_NOTES_TTL_MS = 5 * 60_000;
+const sessionNotesCache = new WeakMap<object, SessionNotesCacheEntry>();
+
 /** Sandbox / resume / custom-agent notes for the volatile `<session_notes>` tail. */
 async function buildSessionNotes(host: PersistHost): Promise<string> {
+  const cachedSandboxKey = JSON.stringify({ resolution: host.sandboxResolution, sandbox: host.config.sandbox });
+  const cachedShellPath = host.config.shellPath;
+  const cachedAgents = host.customAgents;
+  const cachedAgentsKey = [...cachedAgents.values()].map((a) => `${a.name}\u0000${(a.tools ?? []).join(",")}\u0000${a.description}`).join("\u0001");
+  const now = Date.now();
+  if (!host.resumedFromInterrupt) {
+    const cached = sessionNotesCache.get(host);
+    if (
+      cached &&
+      now - cached.at < SESSION_NOTES_TTL_MS &&
+      cached.sandboxKey === cachedSandboxKey &&
+      cached.shellPath === cachedShellPath &&
+      cached.agentsKey === cachedAgentsKey
+    ) {
+      return cached.value;
+    }
+  }
   // Sandbox posture: lean mode/network + extras (while granted) → sessionNotes.
   // Permission + delivery_roots ride `<runtime>` so mid-session grants / mode
   // flips only rewrite the volatile tail, not the cached stableContext.
@@ -333,7 +366,7 @@ async function buildSessionNotes(host: PersistHost): Promise<string> {
           missing: unavailable ? ["os-sandbox"] : probed.missing,
           unavailableHint: unavailable ? buildSandboxUnavailable().hint : undefined,
         });
-  const customAgentsBlock = renderCustomAgentsBlock(new Map(host.customAgents));
+  const customAgentsBlock = renderCustomAgentsBlock(new Map(cachedAgents));
   let resumeNote = "";
   // One-shot recovery only for a true crash/restart (stale running status).
   // A normal text-only turn end is not an interrupt — do not inject this.
@@ -343,7 +376,17 @@ async function buildSessionNotes(host: PersistHost): Promise<string> {
   }
   // Project bootstrap stays in cached `extra`. Sandbox / resume / custom
   // agents are session-variant → `sessionNotes` (volatile).
-  return [customAgentsBlock, resumeNote.trim(), sandboxNote].filter((s) => s && s.trim().length > 0).join("\n\n");
+  const notes = [customAgentsBlock, resumeNote.trim(), sandboxNote].filter((s) => s && s.trim().length > 0).join("\n\n");
+  if (!host.resumedFromInterrupt) {
+    sessionNotesCache.set(host, {
+      at: now,
+      sandboxKey: cachedSandboxKey,
+      shellPath: cachedShellPath,
+      agentsKey: cachedAgentsKey,
+      value: notes,
+    });
+  }
+  return notes;
 }
 
 /** Active path-scoped rules for this turn: project rules whose globs match

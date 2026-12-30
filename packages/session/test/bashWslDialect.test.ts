@@ -59,4 +59,42 @@ describe("bash wsl dialect guidance", () => {
       expect(res.content).toContain("/mnt/d/definitely/missing/file.txt");
     }
   });
+
+  it("a Windows executable cannot silently run inside the WSL jail; an approved retry runs natively", async () => {
+    const calls: Array<{ denialKind?: string; target?: string }> = [];
+    const res = await bashTool.execute(
+      { command: "cmd.exe /c echo cp-wsl-exe-ok", timeout: 15000 },
+      ctx({
+        evaluateSandboxEscalation: async (req) => {
+          calls.push(req);
+          return { approved: true, source: "test-rule", reason: "unit-test" };
+        },
+      }),
+    );
+    if (calls.length > 0) {
+      expect(calls[0]).toMatchObject({ denialKind: "other", target: "cmd.exe" });
+      expect(res.content).toMatch(/sandbox escalation/);
+      expect(res.content).toContain("cp-wsl-exe-ok");
+      expect(res.isError).not.toBe(true);
+    }
+  });
+
+  it("a denied Windows-executable escalation refuses instead of escaping the jail", async () => {
+    const calls: unknown[] = [];
+    const res = await bashTool.execute(
+      { command: "cmd.exe /c echo should-not-run", timeout: 15000 },
+      ctx({
+        evaluateSandboxEscalation: async (req) => {
+          calls.push(req);
+          return { approved: false, source: "test-rule", reason: "denied in test" };
+        },
+      }),
+    );
+    if (calls.length > 0) {
+      expect(calls[0]).toMatchObject({ denialKind: "other", target: "cmd.exe" });
+      expect(res.isError).toBe(true);
+      expect(res.content).toContain("Host escalation was not approved");
+      expect(res.content).not.toContain("should-not-run");
+    }
+  });
 });

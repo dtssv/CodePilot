@@ -259,6 +259,14 @@ export async function guardFreshWrite(
   currentContent?: Buffer | string,
   opts?: GuardFreshWriteOptions,
 ): Promise<ToolResult | null> {
+  if (opts?.requireObserved && ctx.isCompactedDroppedPath?.(absPath)) {
+    return {
+      content:
+        `fs_guard: refusing to modify ${absPath} — its earlier content was dropped during context compaction. ` +
+        `Call read_file on it first so the edit is based on its actual current contents, not on memory.`,
+      isError: true,
+    };
+  }
   if (!ctx.checkFileFresh) return null;
   const toHash = (c: Buffer | string): string => hashFileContent(Buffer.isBuffer(c) ? c : Buffer.from(c, "utf-8"));
   const eagerHash = currentContent === undefined ? undefined : toHash(currentContent);

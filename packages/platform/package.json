@@ -60,6 +60,11 @@
       "types": "./dist/env.d.ts",
       "import": "./dist/env.js"
     },
+    "./gitBranch.js": {
+      "source": "./src/gitBranch.ts",
+      "types": "./dist/gitBranch.d.ts",
+      "import": "./dist/gitBranch.js"
+    },
     "./exitReason.js": {
       "source": "./src/exitReason.ts",
       "types": "./dist/exitReason.d.ts",

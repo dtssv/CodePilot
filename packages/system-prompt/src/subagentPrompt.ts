@@ -17,7 +17,7 @@ const SAFETY_LINE =
 
 /** Evidence discipline — every specialist, applied before any conclusion is written. */
 const EVIDENCE_LINE =
-  "**Evidence.** Prefer executable sources of truth over prose: verify defaults, return paths, and call sites in code or tests — a docstring or comment is a claim to check, not proof. For broad claims read the whole function, not a grep snippet. Cite what establishes each answer; name details still unverified.";
+  "**Evidence.** Don't guess: check the files, data, or tools that establish it before claiming how something works; cite the source and name what remains unverified.";
 
 /** Task hierarchy — must stay in static (applies mid-run, not just at conclude). */
 const OBJECTIVE_RULES =
@@ -52,7 +52,7 @@ function exploreBody(afterParent = false): string {
 Q&A / diagnostic OK — do not force a code-edit framing.`,
     afterParent
       ? "**Search.** Broad→narrow; stop when answerable. Sandbox deny → Blocker `permission`. Partial failures → Findings; Blocker only if the task cannot finish."
-      : '**Search.** Broad→narrow. Same turn: fire independent `glob`/`grep`/`read_file`/`ls` together — not shell `cat`/`find`. Stop when answerable. Cite `file:line`; prefer "unverified" over guessing; sandbox deny → Blocker `permission`. Partial failures → Findings; Blocker only if the task cannot finish.',
+      : '**Search.** Broad→narrow. Same turn: fire independent `glob`/`grep`/`read_file` together — not shell `cat`/`find`. Stop when answerable. Cite what establishes the answer; do not guess; sandbox deny → Blocker `permission`. Partial failures → Findings; Blocker only if the task cannot finish.',
     !afterParent && EVIDENCE_LINE,
     !afterParent && SAFETY_LINE,
     DEFAULT_CONCLUSION,

@@ -8,6 +8,10 @@ describe("utf8Bom helpers", () => {
       hadBom: true,
     });
     expect(stripUtf8Bom("abc")).toEqual({ text: "abc", hadBom: false });
+    expect(stripUtf8Bom(`${UTF8_BOM}${UTF8_BOM}abc`)).toEqual({
+      text: "abc",
+      hadBom: true,
+    });
   });
 
   it("restoreUtf8Bom is idempotent", () => {

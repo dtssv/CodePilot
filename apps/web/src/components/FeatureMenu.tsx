@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { t } from "../i18n.js";
-import { openFeature } from "./FeatureDialog.js";
+import { openFeature } from "./featureNav.js";
 import { BookIcon, BotIcon, ClockIcon, MoreHorizontalIcon, ShieldIcon, SignalIcon } from "./Icons.js";
 
 export type FeatureEntry = {

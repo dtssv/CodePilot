@@ -68,6 +68,10 @@ export interface RunOutcome {
    * to the backing store by the caller. Failed runs report nothing, so a
    * script that throws never persists half of its writes. */
   storeWrites?: { set: Record<string, unknown>; delete: string[] } | undefined;
+  /** Internal signal: the subprocess wrap refused to launch because the OS
+   * sandbox backend could not enforce its grants. The caller may fall back to
+   * the in-process WASM runtime instead of running host code bare. */
+  sandboxDenied?: boolean | undefined;
 }
 
 const CODE_MODE_RUNNER_SUBCOMMAND = "__code-mode-runner";
@@ -255,6 +259,7 @@ type SubprocessState = {
   stderrLines: string[];
   result: unknown;
   error: string | undefined;
+  sandboxDenied?: boolean | undefined;
   storeWrites: RunOutcome["storeWrites"];
   toolCallCount: number;
 };
@@ -550,28 +555,57 @@ export async function runInSubprocess(
     ? `${quote(nodeBin)} ${quote(runnerPath)} ${quote(moduleHref)} ${childArgs}`
     : `${quote(nodeBin)} ${CODE_MODE_RUNNER_SUBCOMMAND} ${childArgs}`;
   // Host node.exe cannot run inside wsl-bwrap, so Windows code mode enters
-  // the native restricted-token jail rather than the WSL path bash uses.
-  const wrapped = wrapCommand(inner, policy, isWin && jobObjectLauncherPath() ? { backend: "win32-acl" } : undefined);
+  // the native restricted-token jail when its helper exists, otherwise falls
+  // back according to the policy (allow-unsandboxed or fail closed), never to
+  // the WSL path bash uses. When that jail cannot establish its write grants
+  // the wrap refuses to launch; the caller can still run the script in the
+  // in-process WASM runtime rather than spawning an unconfined host process.
+  const winAclHelper = isWin ? jobObjectLauncherPath() : null;
+  const wrapped = wrapCommand(
+    inner,
+    policy,
+    isWin ? (winAclHelper ? { backend: "win32-acl", jobobjectPath: winAclHelper } : { backend: "none" }) : undefined,
+  );
+
+  if (!wrapped.sandboxed && wrapped.unavailable !== undefined && wrapped.warning === undefined) {
+    state.sandboxDenied = true;
+    state.error = wrapped.command;
+    try {
+      await fs.rm(dir, { recursive: true, force: true });
+    } catch {
+      /* non-fatal */
+    }
+    return {
+      result: undefined,
+      stdoutLines: [],
+      stderrLines: [],
+      error: state.error,
+      sandboxDenied: true,
+      storeWrites: undefined,
+    };
+  }
 
   const shell = wrapped.shell ?? (isWin ? (process.env.COMSPEC ?? "cmd.exe") : "/bin/sh");
   const shellArgs = wrapped.shellArgs ?? (isWin ? ["/d", "/s", "/c"] : ["-c"]);
   const hostRunner = { shell, shellArgs, command: wrapped.command };
 
-  await runSubprocessProcess({
-    hostRunner,
-    ctx,
-    electronAsNode,
-    timeout,
-    api,
-    maxToolCalls,
-    state,
-  });
-
-  // Best-effort cleanup of the staged temp dir.
   try {
-    await fs.rm(dir, { recursive: true, force: true });
-  } catch {
-    /* non-fatal */
+    await runSubprocessProcess({
+      hostRunner,
+      ctx,
+      electronAsNode,
+      timeout,
+      api,
+      maxToolCalls,
+      state,
+    });
+  } finally {
+    // Best-effort cleanup of the staged temp dir.
+    try {
+      await fs.rm(dir, { recursive: true, force: true });
+    } catch {
+      /* non-fatal */
+    }
   }
 
   return {

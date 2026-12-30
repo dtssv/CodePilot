@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { taskTool, type SubagentRunSpec } from "@codepilot/subagent/task.js";
+import { taskBatchTool, taskTeamTool, taskTool, type SubagentRunSpec } from "@codepilot/subagent/task.js";
 import type { Event } from "../src/types.js";
 
 function mockRunner(conclusions: Array<{ match: RegExp; text: string }> = []) {
@@ -58,6 +58,23 @@ describe("task tool — team mode", () => {
     expect(team.length).toBeGreaterThanOrEqual(3);
   });
 
+  it("runs team mode through the deferred task_team tool", async () => {
+    const mock = mockRunner();
+    taskTeamTool.runner = mock.runner;
+    taskTeamTool.admission = undefined;
+    try {
+      const r = await taskTeamTool.execute(
+        { objective: "g", team: [{ role: "worker", objective: "work" }] },
+        ctx(),
+      );
+      expect(r.isError).toBeFalsy();
+      expect(r.content).toMatch(/1\/1 members succeeded/);
+    } finally {
+      taskTeamTool.runner = undefined;
+      taskTeamTool.admission = undefined;
+    }
+  });
+
   it("works without an emitEvent channel", async () => {
     const mock = mockRunner();
     taskTool.runner = mock.runner;
@@ -83,22 +100,40 @@ describe("task tool — team mode", () => {
     expect(mock.specs).toHaveLength(0);
   });
 
-  it("rejects combining team with tasks or csv", () => {
-    const parse = (v: unknown) => taskTool.inputSchema.safeParse(v);
-    expect(parse({ objective: "g", team: [{ role: "worker", objective: "w" }] }).success).toBe(true);
-    expect(
-      parse({
-        team: [{ role: "worker", objective: "w" }],
-        tasks: [{ objective: "x" }],
-      }).success,
-    ).toBe(false);
-    expect(parse({ team: [{ role: "worker", objective: "w" }], csv: "a,b" }).success).toBe(false);
+  it("keeps team/csv orchestration in deferred tools separate from base task", () => {
+    const parseTask = (v: unknown) => taskTool.inputSchema.safeParse(v);
+    const parseTeam = (v: unknown) => taskTeamTool.inputSchema.safeParse(v);
+    const parseBatch = (v: unknown) => taskBatchTool.inputSchema.safeParse(v);
+    expect(taskTool.exposure).toBe("direct");
+    expect(taskTeamTool.exposure).toBe("deferred");
+    expect(taskBatchTool.exposure).toBe("deferred");
+    expect(parseTask({ objective: "g" }).success).toBe(true);
+    // Legacy advanced-mode keys on `task` must fail loudly rather than being
+    // stripped and silently downgraded to a single-task dispatch.
+    for (const legacy of [
+      { objective: "g", team: [{ role: "worker", objective: "w" }] },
+      { csv: "name,lang\nalpha,ts" },
+      { objective: "g", merge_strategy: "voting" },
+    ]) {
+      const parsed = parseTask(legacy);
+      expect(parsed.success).toBe(false);
+      if (!parsed.success) {
+        expect(parsed.error.issues[0]?.message).toMatch(/task_team|task_batch/);
+      }
+    }
+    expect(parseTeam({ objective: "g", team: [{ role: "worker", objective: "w" }] }).success).toBe(true);
     // Team mode without an objective is allowed when members carry their own.
-    expect(parse({ team: [{ role: "worker", objective: "w" }] }).success).toBe(true);
+    expect(parseTeam({ team: [{ role: "worker", objective: "w" }] }).success).toBe(true);
+    expect(parseTeam({ objective: "g", team: [] }).success).toBe(false);
+    expect(parseTeam({ objective: "g" }).success).toBe(false);
+    expect(parseBatch({ csv: "name,lang\nalpha,ts\nbeta,py" }).success).toBe(true);
+    expect(parseBatch({ csv: "" }).success).toBe(false);
+    expect(parseBatch({ csv: "a,b\n1,2", csv_templat: "typo" }).success).toBe(false);
+    expect(parseTeam({ team: [{ role: "worker", objective: "w" }], team_boardd: true }).success).toBe(false);
   });
 
   it("validates roles and merge strategies", () => {
-    const parse = (v: unknown) => taskTool.inputSchema.safeParse(v);
+    const parse = (v: unknown) => taskTeamTool.inputSchema.safeParse(v);
     expect(parse({ objective: "g", team: [{ role: "boss" }] }).success).toBe(false);
     expect(
       parse({
@@ -112,9 +147,17 @@ describe("task tool — team mode", () => {
         objective: "g",
         team: [{ role: "worker", objective: "w" }],
         merge_strategy: "voting",
-        shared_worktree: true,
+        team_isolation: "shared",
       }).success,
     ).toBe(true);
+    // Legacy shared_worktree stays a direct-runtime compatibility field only.
+    expect(
+      parse({
+        objective: "g",
+        team: [{ role: "worker", objective: "w" }],
+        shared_worktree: true,
+      }).success,
+    ).toBe(false);
   });
 
   it("still honours the depth guard in team mode", async () => {

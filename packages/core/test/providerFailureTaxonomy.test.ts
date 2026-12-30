@@ -79,6 +79,58 @@ describe("provider failure taxonomy", () => {
     }
   });
 
+  it("retries a media-count rejection with older media trimmed and learned caps applied", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "provider-media-recovery-"));
+    try {
+      const provider = new ScriptedChatProvider([
+        errorTurn("400: too many images: at most 1 image per request"),
+        textTurn("recovered"),
+      ]);
+      const events: Event[] = [];
+      const mediaLimits = new (await import("@codepilot/agentloop/mediaLimit.js")).MediaLimitStore();
+      const deps: AgentDeps = {
+        provider,
+        tools: new ToolRegistry(),
+        artifacts: new ArtifactStore(join(dir, "artifacts")),
+        permissions: new PermissionEngine({ permissionMode: "auto-edit" }),
+        redactText: redactSecrets,
+        config: { provider: "openai", model: "mock" },
+        cwd: dir,
+        maxTurns: 2,
+        mediaLimits: {
+          bounds: () => mediaLimits.bounds("s1", "route"),
+          recordCountFailure: (message, sent) => mediaLimits.recordCountFailure("s1", "route", message, sent),
+          recordPayloadFailure: (sentBytes) => mediaLimits.recordPayloadFailure("s1", "route", sentBytes),
+        },
+        onEvent: (e) => void events.push(e),
+      };
+      const history: Event[] = [
+        {
+          type: "message",
+          id: "u1",
+          role: "user",
+          content: [{ type: "text", text: "look at these" }],
+          images: [
+            { mediaType: "image/png", base64: "a".repeat(200) },
+            { mediaType: "image/png", base64: "b".repeat(200) },
+          ],
+        } as Event,
+      ];
+
+      const result = await runAgent({ history, userText: "run" }, deps);
+      expect(result.error).toBeUndefined();
+      expect(provider.calls).toHaveLength(2);
+      const firstImages = JSON.stringify(provider.calls[0]?.messages).match(/"type":"image"/g) ?? [];
+      const secondImages = JSON.stringify(provider.calls[1]?.messages).match(/"type":"image"/g) ?? [];
+      expect(firstImages).toHaveLength(2);
+      expect(secondImages).toHaveLength(1);
+      expect(events.some((e) => e.type === "retry" && e.reason.includes("trimming older media"))).toBe(true);
+      expect(events.some((e) => e.type === "attempt" && e.shrinkStep === "media" && e.failureKind === "media_limit")).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("retries an invalid reasoning-signature rejection once without replaying reasoning", async () => {
     const dir = mkdtempSync(join(tmpdir(), "provider-reasoning-recovery-"));
     try {

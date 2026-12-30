@@ -16,7 +16,7 @@ import { startPromptSpan, endPromptSpan, type PromptSpan } from "./sessionTeleme
 import { convertClaimedFollowUpToFollowUp, convertUnconsumedSteeringToFollowUps, drainAfterCancelIfWoken, settleClaimedFollowUp } from "./sessionSteer.js";
 import { admitBusySteerLane, admitQueueLane } from "./sessionPromptAdmission.js";
 import { assembleTurnDeps } from "./sessionPromptDeps.js";
-import { reloadMediaGenTools } from "./sessionBuiltins.js";
+import { isBrowserControlPrompt, reloadMediaGenTools } from "./sessionBuiltins.js";
 import { runStopHookContinueLoop } from "./sessionPromptStoploop.js";
 import { finalizeTurnExecution } from "./sessionPromptFinalize.js";
 import type { PromptAdmission, PromptOptions } from "./sessionPromptTypes.js";
@@ -219,6 +219,12 @@ async function sessionPromptInner(
         });
       }
       return "started";
+    }
+    // Browser tools stay off the wire unless the user explicitly invoked
+    // `/browser`; activation is a full prompt rebuild because the tool table
+    // changes the cached static prefix.
+    if (isBrowserControlPrompt(opts?.displayAs, effectivePrompt) && pOps.activateBrowserTools()) {
+      await pOps.rebuildSystemPrompt().catch(() => undefined);
     }
     // Resolve the runtime before the first durable append. Resolution only
     // assembles tools/transforms/sinks; it does not sample the provider or run

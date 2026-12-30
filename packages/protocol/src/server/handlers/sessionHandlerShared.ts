@@ -16,6 +16,7 @@ import {
 import { ErrorCode, RpcError } from "../../rpc.js";
 import { SUPPORTED_MODES } from "../supportedModes.js";
 import { assertInitialized, grantAllowedCwds, type ServerContext } from "../context.js";
+import { offloadHistoryEventsMedia } from "../historyMedia.js";
 import { liveSessions } from "../liveSessions.js";
 import {
   DEFAULT_RESUME_HISTORY_LIMIT,
@@ -79,7 +80,7 @@ export function sliceHistoryTail(
   historyBefore?: number | undefined;
 } {
   if (!Number.isFinite(limit) || limit <= 0 || events.length <= limit) {
-    return { events, historyTruncated: false };
+    return { events: offloadHistoryEventsMedia(events), historyTruncated: false };
   }
   // Turn-boundary alignment with a hard floor: scan back from the cap for
   // the user message opening the straddled turn (complete-turn resumes in
@@ -100,7 +101,7 @@ export function sliceHistoryTail(
     }
   }
   return {
-    events: events.slice(start),
+    events: offloadHistoryEventsMedia(events.slice(start)),
     historyTruncated: true,
     historyBefore: start,
   };
@@ -125,15 +126,16 @@ export function sliceHistoryBefore(events: Event[], before: number, limit: numbe
     }
   }
   return {
-    events: events.slice(start, end),
+    events: offloadHistoryEventsMedia(events.slice(start, end)),
     historyTruncated: start > 0,
     ...(start > 0 ? { historyBefore: start } : {}),
   };
 }
 
-/** Merge the session-supplied permission mode into config without overwriting other keys. */
-export function mergePermissionMode(config: CodepilotConfig | undefined, mode: PermissionMode): CodepilotConfig {
-  return { ...(config ?? {}), permissionMode: mode };
+/** Merge an explicit client permission mode into config; absent leaves the
+ * config/default mode in charge without overwriting other keys. */
+export function mergePermissionMode(config: CodepilotConfig | undefined, mode: PermissionMode | undefined): CodepilotConfig {
+  return mode === undefined ? { ...(config ?? {}) } : { ...(config ?? {}), permissionMode: mode };
 }
 
 /** Merge a per-call `agentMode` override into the effective config. */

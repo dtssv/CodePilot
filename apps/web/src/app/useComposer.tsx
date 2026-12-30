@@ -8,6 +8,7 @@ import { interpretSlash } from "../state/slashCommands.js";
 import { newComposerRef, type ComposerRef } from "../state/composerRefs.js";
 import type { Codepilot } from "../state/useCodepilot.js";
 import { t } from "../i18n.js";
+import { openFeature } from "../components/featureNav.js";
 
 /** Local commands that remain TUI-only on this surface (never advertised in `/`). */
 const WEB_UNSUPPORTED_LOCAL = new Set(["setup", "connect", "vim", "web", "remote", "exit"]);
@@ -43,6 +44,7 @@ async function runComposerSend(
       knownLocalNames: localNames.current,
       setNotice: (n) => cp.notify(n),
       openModelPicker: () => window.dispatchEvent(new Event("codepilot:open-model-picker")),
+      openSettings: (section) => window.dispatchEvent(new CustomEvent("codepilot:open-settings", { detail: { section } })),
       openPanel: (name, args) => {
         if (name === "sessions") {
           window.dispatchEvent(new Event("codepilot:open-history"));
@@ -63,51 +65,27 @@ async function runComposerSend(
         }
         // Capabilities → FeatureDialog; /plugins stays in Settings.
         if (name === "mcp") {
-          window.dispatchEvent(
-            new CustomEvent("codepilot:open-feature", {
-              detail: { section: "connectors" },
-            }),
-          );
+          openFeature("connectors");
           return;
         }
         if (name === "custom-mcp") {
-          window.dispatchEvent(
-            new CustomEvent("codepilot:open-feature", {
-              detail: { section: "custom-mcp" },
-            }),
-          );
+          openFeature("custom-mcp");
           return;
         }
         if (name === "skills") {
-          window.dispatchEvent(
-            new CustomEvent("codepilot:open-feature", {
-              detail: { section: "skills" },
-            }),
-          );
+          openFeature("skills");
           return;
         }
         if (name === "schedule") {
-          window.dispatchEvent(
-            new CustomEvent("codepilot:open-feature", {
-              detail: { section: "schedule" },
-            }),
-          );
+          openFeature("schedule");
           return;
         }
         if (name === "tasks") {
-          window.dispatchEvent(
-            new CustomEvent("codepilot:open-feature", {
-              detail: { section: "subagents" },
-            }),
-          );
+          openFeature("subagents");
           return;
         }
         if (name === "invocations") {
-          window.dispatchEvent(
-            new CustomEvent("codepilot:open-feature", {
-              detail: { section: "invocations", ...(args ? { args } : {}) },
-            }),
-          );
+          openFeature("invocations", args);
           return;
         }
         const section = name === "plugins" ? "plugins" : name === "provider" ? "models" : "general";

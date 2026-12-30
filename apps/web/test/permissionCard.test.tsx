@@ -73,9 +73,11 @@ describe("PermissionCard approval profile presentation", () => {
         warnings: ["Network allowlist is not OS-enforced."],
       },
     });
-    expect(text).toContain("Permission mode: auto-edit.");
-    expect(text).toContain("Network proxy is best-effort.");
-    expect(text).toContain("Network allowlist is not OS-enforced.");
+    expect(text).toContain("Ordinary workspace edits are automatic; shell, network, sensitive paths, and other risky effects still require approval.");
+    expect(text).toContain("Workspace-write OS sandbox through seatbelt backend with partial enforcement; writes outside approved roots remain confined.");
+    expect(text).toContain("Network uses a best-effort egress proxy; 1 host pattern allowed.");
+    expect(text).toContain("Sandbox enforcement is partial.");
+    expect(text).toContain("The network proxy is not OS-enforced; a raw socket can bypass cooperative proxy settings.");
     expect(text).toContain("Always allow example.com (project)");
     expect(text).toContain("Always allow example.com (global)");
     expect(text).toMatchSnapshot();

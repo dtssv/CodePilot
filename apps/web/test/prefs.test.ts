@@ -20,6 +20,8 @@ import {
   loadReasoningEffort,
   loadReasoningEffortChoice,
   saveReasoningEffort,
+  loadPermissionMode,
+  savePermissionMode,
 } from "../src/prefs.js";
 
 class FakeStorage implements Storage {
@@ -241,6 +243,18 @@ describe("reasoning effort prefs", () => {
   it("ignores a stale stored tier instead of surfacing it", () => {
     local.setItem("codepilot.defaultReasoningEffort", "turbo");
     expect(loadDefaultReasoningEffort()).toBeUndefined();
+  });
+});
+
+describe("permission mode pref", () => {
+  it("returns undefined until the user explicitly saves one, then round-trips it", () => {
+    expect(loadPermissionMode()).toBeUndefined();
+    savePermissionMode("auto");
+    expect(loadPermissionMode()).toBe("auto");
+    savePermissionMode("ask");
+    expect(loadPermissionMode()).toBe("ask");
+    local.setItem("codepilot.permissionMode", "bogus");
+    expect(loadPermissionMode()).toBeUndefined();
   });
 });
 

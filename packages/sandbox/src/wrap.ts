@@ -323,6 +323,9 @@ export function modelShellEnv(base: NodeJS.ProcessEnv = process.env, opts?: Shel
   // Never let git drop into an interactive credential/editor prompt that would
   // hang the non-interactive shell.
   out.GIT_TERMINAL_PROMPT = "0";
+  // wsl.exe otherwise emits UTF-16LE diagnostics (locale warnings, boot
+  // notices) that decode as binary garbage in a UTF-8 pipe.
+  if (process.platform === "win32") out.WSL_UTF8 = "1";
   return out;
 }
 

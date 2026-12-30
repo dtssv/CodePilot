@@ -216,6 +216,21 @@ if (typeof process !== "undefined" && typeof process.once === "function") {
   process.once("exit", () => cleanupExtractedRgBinaries());
 }
 
+function unpackAsarExecutablePath(p: string): string {
+  if (!p.includes(".asar")) return p;
+  const unpacked = p.replace(/app\.asar(?=[\\/])/, "app.asar.unpacked");
+  return unpacked !== p && existsSync(unpacked) ? unpacked : p;
+}
+
+function packagedRipgrepFallback(key: string): string | null {
+  const resourcesPath = (process as { resourcesPath?: unknown }).resourcesPath;
+  if (typeof resourcesPath !== "string" || resourcesPath.length === 0) return null;
+  const binaryName = key.startsWith("win32-") ? "rg.exe" : "rg";
+  // Electron's asar archive keeps the executable unpacked beside app.asar.
+  const candidate = join(resourcesPath, "app.asar.unpacked", "node_modules", "@vscode", `ripgrep-${key}`, "bin", binaryName);
+  return existsSync(candidate) ? candidate : null;
+}
+
 export async function resolveRgBinary(): Promise<string | null> {
   if (cachedRgBinary !== undefined) return cachedRgBinary;
   const key = platformKey();
@@ -239,13 +254,20 @@ export async function resolveRgBinary(): Promise<string | null> {
   }
   try {
     const mod = await import("@vscode/ripgrep");
-    const p = typeof mod.rgPath === "string" ? mod.rgPath : null;
+    const p = typeof mod.rgPath === "string" ? unpackAsarExecutablePath(mod.rgPath) : null;
     if (p && existsSync(p) && verifyRgBinary(p, key)) {
       cachedRgBinary = p;
       return p;
     }
   } catch {
     /* source checkout without the platform package, or unreadable binary */
+  }
+  // Electron desktop packages: require.resolve may only expose the virtual
+  // app.asar path while the executable itself lives in app.asar.unpacked.
+  const fallback = packagedRipgrepFallback(key);
+  if (fallback && verifyRgBinary(fallback, key)) {
+    cachedRgBinary = fallback;
+    return fallback;
   }
   cachedRgBinary = null;
   return null;

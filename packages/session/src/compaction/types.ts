@@ -69,6 +69,10 @@ export interface CompactionEconomyHostPart2 {
   lastPersistedLinkId: string | undefined;
   redactPatterns: readonly import("@codepilot/trust/redact.js").RedactionPattern[];
   effectiveContextTokens(fallback: number): number;
+  /** Learned media bounds for the active route, when any were recorded. */
+  mediaBounds?: (() => import("@codepilot/contracts/provider.js").MediaBounds | undefined) | undefined;
+  /** True while background jobs/subagents owned by this session are running. */
+  hasActiveBackgroundWork?: (() => boolean) | undefined;
   maybeCompact(opts?: { force?: boolean | undefined; focus?: string | undefined; trigger?: CompactionDiagnosticTrigger | undefined }): Promise<void>;
   notify(e: Event): void;
   persistEvent?(e: Event): Promise<void>;

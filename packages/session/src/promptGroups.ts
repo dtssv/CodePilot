@@ -80,6 +80,7 @@ export interface PromptMutationsSlice {
   replacePersistedToolSurface(names: Iterable<string>): void;
   setInterruptedRecovery(value: InterruptedRunInfo | undefined): void;
   setSystemCompletionWakePending(value: boolean): void;
+  setMediaRouteKey(value: string): void;
 }
 
 /** Tools and policy capabilities the prompt pipeline builds against. */
@@ -107,6 +108,9 @@ export interface PromptCapabilitiesSlice {
   grantSandboxForMentionedRoots(dirs: string[]): Promise<void>;
   compactionState: CompactionState;
   usageState: UsageState;
+  mediaLimits: import("@codepilot/agentloop/mediaLimit.js").MediaLimitStore;
+  /** Learned media bounds for the current route (session method). */
+  mediaBounds?: (() => import("@codepilot/contracts/provider.js").MediaBounds | undefined) | undefined;
   pluginState: PluginState;
 }
 
@@ -120,6 +124,7 @@ export interface PromptOperationsSlice {
   drainFollowUps(): Promise<void>;
   cancelCacheWarm(): void;
   rebuildSystemPrompt(opts?: { scope?: "full" | "volatile" | undefined }): Promise<void>;
+  activateBrowserTools(): boolean;
   recallRelevantMemories(query: string): Promise<string | null>;
   historyFingerprint(): string;
   ensureContextUnderWindow(): Promise<void>;
@@ -127,7 +132,11 @@ export interface PromptOperationsSlice {
   diagnosticsProviderChain(): AgentDeps["diagnosticsProvider"];
   maybeCompact(opts?: { force?: boolean | undefined; focus?: string | undefined; trigger?: CompactionDiagnosticTrigger | undefined }): Promise<void>;
   refreshTitle(firstUserText: string): Promise<void>;
-  precomputeCompaction(): Promise<void>;
+  precomputeCompaction(opts?: {
+    idle?: boolean | undefined;
+    hint?: { tokens: number; window?: number | undefined } | undefined;
+    midTurn?: boolean | undefined;
+  }): Promise<void>;
   runMemoryPipeline(): Promise<void>;
   scheduleCacheWarm(candidate: { prefixTokens: number; replay: (signal: AbortSignal) => Promise<void> }): void;
 }
@@ -147,6 +156,8 @@ export interface PromptSessionSlice {
   disposed: boolean;
   hasUserEventForInboxItem(id: string): boolean;
   lastTurnAborted: boolean;
+  /** Learned media bounds for the active route (session state owner). */
+  mediaBounds?: (() => import("@codepilot/contracts/provider.js").MediaBounds | undefined) | undefined;
   nextAdmissionSeq(): number;
   persistInbox(): void;
   setWakeAfterCancel(value: boolean): void;

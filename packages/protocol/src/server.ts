@@ -49,7 +49,7 @@ export function registerServer(peer: Peer, opts: ServerOptions = {}): ServerHand
     peer,
     sessions: new Map(),
     defaultCwd: opts.remoteGrant?.cwd ?? opts.defaultCwd ?? process.cwd(),
-    defaultPermissionMode: opts.defaultPermissionMode ?? "ask",
+    ...(opts.defaultPermissionMode !== undefined ? { defaultPermissionMode: opts.defaultPermissionMode } : {}),
     ...(opts.configProfile ? { configProfile: opts.configProfile } : {}),
     ...(opts.configPatch ? { configPatch: opts.configPatch } : {}),
     capabilities: opts.remoteGrant

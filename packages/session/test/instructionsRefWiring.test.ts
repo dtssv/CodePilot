@@ -117,6 +117,6 @@ describe("instructionsRef capability wiring", () => {
       pluginRuntimes: false,
     });
     await session.lifecycle.init();
-    expect(staticPrefix(session)).toContain("Issue independent tools together in one turn.");
+    expect(staticPrefix(session)).toContain("Issue independent tool calls together in one turn.");
   });
 });

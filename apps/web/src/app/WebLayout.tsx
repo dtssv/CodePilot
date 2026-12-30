@@ -9,6 +9,7 @@ import { needsConnectScreen, rowHeadKey, scrollSignature } from "./helpers.js";
 import type { LayoutProps } from "./layoutTypes.js";
 import { useComposer } from "./useComposer.js";
 import { fetchWorkspaceImageData } from "../state/workspaceImage.js";
+import { fetchHistoryMediaData } from "../state/historyMedia.js";
 import { resolveWorkspacePathCached } from "../state/pathResolution.js";
 import { useBrowserIntegration } from "./browserIntegration.js";
 import { buildPaletteCommands } from "./paletteCommands.js";
@@ -46,9 +47,23 @@ export function WebLayout({
   const { showFind, setShowFind, findKey, findRootRef, findSearch, onFindQuery, openFind } = useTranscriptFind();
   const [preview, setPreview] = useState<string | null>(null);
   const fetchWorkspaceImage = useCallback((p: string) => fetchWorkspaceImageData(cp.client, p, state.cwd), [cp.client, state.cwd]);
+  const fetchHistoryMedia = useCallback(
+    (mediaId: string) => (state.sessionId ? fetchHistoryMediaData(cp.client, state.sessionId, mediaId) : Promise.resolve(null)),
+    [cp.client, state.sessionId],
+  );
   const resolveWorkspacePath = useCallback((p: string) => resolveWorkspacePathCached(cp.client, state.cwd, p), [cp.client, state.cwd]);
-  const { browserUrl, setBrowserUrl, agentBrowserOpen, setAgentBrowserOpen, agentBrowserContainerRef, browserHostRef, checkingUpdate, setCheckingUpdate } =
-    useBrowserIntegration(cp, surface, state, setShowTrajectory, setShowWorkspace, setShowGit);
+  const {
+    browserUrl,
+    setBrowserUrl,
+    agentBrowserPanels,
+    agentBrowserOpen,
+    agentBrowserActive,
+    toggleAgentBrowser,
+    closeAgentBrowser,
+    stopAgentBrowser,
+    checkingUpdate,
+    setCheckingUpdate,
+  } = useBrowserIntegration(cp, surface, state, setShowTrajectory, setShowWorkspace, setShowGit);
   const checkForUpdate = useWebShellEffects(cp, checkingUpdate, setCheckingUpdate, setShowSettings, setShowSidebar, setShowPalette);
   const { setRef: scrollRef, elRef: scrollElRef } = useStickyScroll(scrollSignature(state.rows) + (state.permission ? "p" : "") + (state.question ? "q" : ""), {
     sessionKey: state.sessionId,
@@ -119,15 +134,19 @@ export function WebLayout({
           showTrajectory={showTrajectory}
           showGit={showGit}
           showWorkspace={showWorkspace}
+          agentBrowserOpen={agentBrowserOpen}
+          agentBrowserActive={agentBrowserActive}
           setShowSidebar={setShowSidebar}
           setShowTrajectory={setShowTrajectory}
           setShowWorkspace={setShowWorkspace}
           setWorkspaceMax={setWorkspaceMax}
           setShowGit={setShowGit}
           setBrowserUrl={setBrowserUrl}
+          toggleAgentBrowser={toggleAgentBrowser}
         />
         <WebMainContent
           cp={cp}
+          autoTrust={surface.desktop}
           connected={connected}
           showFind={showFind}
           findKey={findKey}
@@ -141,6 +160,7 @@ export function WebLayout({
           setDraft={setDraft}
           canPickWorkspace={canPickWorkspace}
           fetchWorkspaceImage={fetchWorkspaceImage}
+          fetchHistoryMedia={fetchHistoryMedia}
           resolveWorkspacePath={resolveWorkspacePath}
           setPreview={setPreview}
           composer={composer}
@@ -156,9 +176,7 @@ export function WebLayout({
         workspaceMax={workspaceMax}
         showGit={showGit}
         browserUrl={browserUrl}
-        agentBrowserOpen={agentBrowserOpen}
-        agentBrowserContainerRef={agentBrowserContainerRef}
-        browserHostRef={browserHostRef}
+        agentBrowserPanels={agentBrowserPanels}
         preview={preview}
         setPreview={setPreview}
         setShowTrajectory={setShowTrajectory}
@@ -166,7 +184,8 @@ export function WebLayout({
         setWorkspaceMax={setWorkspaceMax}
         setShowGit={setShowGit}
         setBrowserUrl={setBrowserUrl}
-        setAgentBrowserOpen={setAgentBrowserOpen}
+        closeAgentBrowser={closeAgentBrowser}
+        stopAgentBrowser={stopAgentBrowser}
       />
       <WebDialogs
         cp={cp}

@@ -3,6 +3,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AnthropicProvider, resolveThinkingBudget } from "../src/anthropic.js";
+import { anthropicDefaultMaxTokens, ANTHROPIC_DEFAULT_MAX_TOKENS } from "../src/anthropicBudget.js";
 import type { StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
 describe("resolveThinkingBudget", () => {
@@ -27,6 +28,16 @@ describe("resolveThinkingBudget", () => {
 
   it("floors fractional budgets", () => {
     expect(resolveThinkingBudget(4096.9, undefined)).toBe(4096);
+  });
+
+  it("uses a modern output ceiling for current Claude models and safe caps for older ones", () => {
+    expect(ANTHROPIC_DEFAULT_MAX_TOKENS).toBe(32_000);
+    expect(anthropicDefaultMaxTokens("claude-sonnet-4-5")).toBe(32_000);
+    expect(anthropicDefaultMaxTokens("claude-opus-4-5")).toBe(32_000);
+    expect(anthropicDefaultMaxTokens("claude-3-7-sonnet")).toBe(32_000);
+    expect(anthropicDefaultMaxTokens("claude-3-5-sonnet")).toBe(8192);
+    expect(anthropicDefaultMaxTokens("claude-3-opus")).toBe(4096);
+    expect(anthropicDefaultMaxTokens("claude-2.1")).toBe(4096);
   });
 });
 
@@ -165,6 +176,7 @@ describe("AnthropicProvider extended thinking", () => {
       }),
     );
 
+    expect(captured?.body.max_tokens).toBe(32_000);
     expect(captured?.body.thinking).toBeUndefined();
     expect(captured?.headers["anthropic-beta"] ?? "").not.toContain("interleaved-thinking");
   });

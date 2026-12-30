@@ -7,6 +7,7 @@ import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import type { ToolDef } from "@codepilot/kernel/types.js";
+import { spillHeadTail } from "@codepilot/kernel/spill.js";
 import { getSessionIndex } from "@codepilot/session-store/derivedIndex.js";
 import { readSessionEventsWithFork } from "@codepilot/session-store/readEvents.js";
 import { forkParentIdSync } from "@codepilot/session-store/forkChain.js";
@@ -285,7 +286,7 @@ export const sessionReadTool: ToolDef<typeof readSchema> = {
   inputSchema: readSchema,
   permission: "read",
   permissionDomain: { kind: "content" },
-  async execute(input) {
+  async execute(input, ctx) {
     let events: Event[];
     try {
       events = await readSessionEventsWithFork(input.sessionId);
@@ -342,12 +343,7 @@ export const sessionReadTool: ToolDef<typeof readSchema> = {
     }
 
     const out: string[] = [`Session ${input.sessionId} — turns ${rows[start]!.turn}–${rows[end - 1]!.turn} of ${rows.length}`];
-    let budget = MAX_READ_OUTPUT_CHARS;
     for (const { turn: t, e } of rows.slice(start, end)) {
-      if (budget <= 0) {
-        out.push("[...output budget exhausted — narrow the window]");
-        break;
-      }
       const speaker = e.role === "user" ? "User" : "Assistant";
       const parts: string[] = [];
       for (const b of e.content ?? []) {
@@ -370,10 +366,18 @@ export const sessionReadTool: ToolDef<typeof readSchema> = {
         }
       }
       const body = parts.join("\n").trim();
-      const chunk = `\n--- turn ${t} (${speaker}) ---\n${body || "(no text)"}`;
-      budget -= chunk.length;
-      out.push(chunk);
+      out.push(`\n--- turn ${t} (${speaker}) ---\n${body || "(no text)"}`);
     }
-    return { content: out.join("\n").slice(0, MAX_READ_OUTPUT_CHARS) };
+    // Keep the transcript readable inline while preserving the full window in
+    // an artifact so the model can page past the inline head/tail.
+    const spilled = await spillHeadTail(ctx, out.join("\n"), `session_read:${input.sessionId}`, {
+      threshold: MAX_READ_OUTPUT_CHARS,
+      head: 14_000,
+      tail: 8_000,
+    });
+    return {
+      content: spilled.content,
+      ...(spilled.artifactRef ? { artifactRef: spilled.artifactRef } : {}),
+    };
   },
 };

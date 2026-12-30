@@ -15,7 +15,7 @@ export type {
   SessionSearchPage,
 } from "./sessionIndex.js";
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 
 export function openSessionIndex(dir?: string, driver?: SqliteDriverName): SessionIndex | null {
   const sessionsDir = dir ?? getSessionsDir();

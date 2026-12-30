@@ -199,7 +199,7 @@ describe("mode gating is consistent with each built-in's permission tier", () =>
     //   - memory_write: writes memory files — a side effect chat policy forbids.
     //   - task: spawn / control sub-agents (ALWAYS_DENIED).
     //   - goal: goal-loop tool kept agent-only.
-    const CHAT_DENIED_READ = new Set(["plan", "memory_write", "task", "goal"]);
+    const CHAT_DENIED_READ = new Set(["plan", "memory_write", "task", "task_batch", "task_team", "goal"]);
     const chat = new Set(filterToolNames(builtins, "chat"));
     for (const t of builtins) {
       if (t.permission !== "read") continue;

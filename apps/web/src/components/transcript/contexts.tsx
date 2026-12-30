@@ -29,6 +29,10 @@ export const UndoUserMessageContext = createContext<{ messageId: string; undo: (
  * back to their text form. */
 export const MediaImageFetchContext = createContext<((path: string) => Promise<{ mediaType: string; base64: string } | null>) | undefined>(
   undefined,
+);
+/** Fetch one offloaded history attachment by content id. */
+export const HistoryMediaFetchContext = createContext<((mediaId: string) => Promise<{ mediaType: string; base64: string } | null>) | undefined>(
+  undefined,
 ); /** Prove a referenced path resolves to an existing workspace file. Undefined
  * when the host cannot resolve — path references then render as plain code
  * rather than as links that may lead nowhere. */

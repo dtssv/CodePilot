@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Windows prebuild for the session flock addon. Invoked explicitly; no install script.
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,12 @@ const outDir = join(root, "prebuilds", `win32-${process.arch}`);
 mkdirSync(outDir, { recursive: true });
 const out = join(outDir, "session_flock.node");
 const src = join(root, "native", "session_flock.c");
+// A host prebuild already present and newer than its source is reusable;
+// compiling it again would require cl.exe on machines that only consume it.
+if (existsSync(out) && statSync(out).mtimeMs >= statSync(src).mtimeMs) {
+  console.log(out);
+  process.exit(0);
+}
 const includeCandidates = [
   process.env.NODE_INCLUDE_DIR,
   process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "node-gyp", "Cache", process.versions.node, "include", "node") : undefined,
@@ -30,17 +36,10 @@ if (!include) {
 }
 const arch = process.arch === "arm64" ? "arm64" : "x64";
 const cl = process.env.CC || "cl";
-const nodeLibCandidates = [
-  join(dirname(dirname(include)), arch, "node.lib"),
-  join(dirname(process.execPath), arch, "node.lib"),
-  join(dirname(process.execPath), "node.lib"),
-];
-const nodeLib = nodeLibCandidates.find((candidate) => existsSync(candidate));
-if (!nodeLib) {
-  console.error(`Windows prebuild failed: node.lib not found (looked in ${nodeLibCandidates.join(", ")})`);
-  process.exit(1);
-}
-const clArgs = ["/nologo", "/LD", "/O2", `/I${include}`, src, `/Fe:${out}`, "/link", nodeLib];
+// The addon resolves Node-API symbols from the host process at load time, so
+// it links without node.lib (which would statically import node.exe and fail
+// inside Electron's packaged runtime).
+const clArgs = ["/nologo", "/LD", "/O2", `/I${include}`, src, `/Fe:${out}`];
 const work = mkdtempSync(join(tmpdir(), "codepilot-flock-"));
 
 function shellQuote(arg) {

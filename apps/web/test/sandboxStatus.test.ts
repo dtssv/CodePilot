@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { setLocale } from "../src/i18n.js";
 import type { SandboxStatusInfo } from "../src/protocol/clientTypes.js";
-import { sandboxStatusHint, sandboxStatusWarning } from "../src/sandboxStatus.js";
+import {
+  sandboxSessionWarning,
+  sandboxStatusHint,
+  sandboxStatusWarning,
+} from "../src/sandboxStatus.js";
 
 setLocale("en");
 
@@ -18,6 +22,38 @@ function status(patch: Partial<SandboxStatusInfo>): SandboxStatusInfo {
 }
 
 describe("sandbox status presentation", () => {
+  it("localizes the backend network-blocked reason in Chinese and restores English", () => {
+    setLocale("zh");
+    try {
+      const warning = sandboxStatusWarning(
+        status({
+          backend: "wsl-bwrap",
+          network: {
+            mode: "off",
+            allowCount: 0,
+            defaulted: true,
+            reason: "Network is blocked because the wsl-bwrap sandbox cannot force traffic through the local proxy.",
+          },
+        }),
+      );
+      expect(warning).toContain("网络已被阻止");
+      expect(warning).toContain("wsl-bwrap");
+    } finally {
+      setLocale("en");
+    }
+    const english = sandboxStatusWarning(
+      status({
+        backend: "wsl-bwrap",
+        network: {
+          mode: "off",
+          allowCount: 0,
+          defaulted: true,
+          reason: "Network is blocked because the wsl-bwrap sandbox cannot force traffic through the local proxy.",
+        },
+      }),
+    );
+    expect(english).toContain("Network is blocked because the wsl-bwrap sandbox cannot force traffic through the local proxy.");
+  });
   it("explains partial Landlock enforcement and missing network confinement", () => {
     const hint = sandboxStatusHint(
       status({
@@ -63,6 +99,71 @@ describe("sandbox status presentation", () => {
     );
     expect(warning).toContain("cannot be enforced");
     expect(warning).toContain("refused");
+  });
+
+  it("does not nag on every session open for the default fail-closed network posture", () => {
+    const defaultedBlocked = status({
+      backend: "wsl-bwrap",
+      network: {
+        mode: "off",
+        allowCount: 0,
+        defaulted: true,
+        reason: "Network is blocked because the wsl-bwrap sandbox cannot force traffic through the local proxy.",
+      },
+    });
+    expect(sandboxSessionWarning(defaultedBlocked)).toBeNull();
+    expect(sandboxStatusWarning(defaultedBlocked)).toContain("Network is blocked");
+  });
+
+  it("still surfaces degraded enforcement and non-default network warnings on session open", () => {
+    expect(
+      sandboxSessionWarning(
+        status({
+          backend: "none",
+          enforcement: "unavailable",
+          missing: ["os-sandbox"],
+        }),
+      ),
+    ).toContain("restrictions are not enforced");
+    expect(
+      sandboxSessionWarning(
+        status({
+          backend: "landlock",
+          enforcement: "partial",
+          missing: ["network-namespace"],
+          network: {
+            mode: "off",
+            allowCount: 0,
+            defaulted: true,
+            reason: "Network is blocked because the landlock sandbox cannot force traffic through the local proxy.",
+          },
+        }),
+      ),
+    ).toContain("partial enforcement");
+    expect(
+      sandboxSessionWarning(
+        status({
+          readModel: "legacy",
+          network: {
+            mode: "off",
+            allowCount: 0,
+            defaulted: true,
+            reason: "Network is blocked because the seatbelt sandbox cannot force traffic through the local proxy.",
+          },
+        }),
+      ),
+    ).toContain("Read model is legacy");
+    expect(
+      sandboxSessionWarning(
+        status({
+          network: {
+            mode: "proxy",
+            allowCount: 0,
+            reason: "Network is blocked because the local allowlist proxy is not running.",
+          },
+        }),
+      ),
+    ).toContain("local allowlist proxy is not running");
   });
 
   it("includes the network posture in the persistent hint", () => {

@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { projectStateRoot } from "@codepilot/platform/projectState.js";
+import { rmTree } from "./helpers/rmTree.js";
 import { createSession } from "@codepilot/session/session.js";
 import { sessionPath } from "@codepilot/session/sessionUtils.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -20,8 +21,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
   if (sessionId) rmSync(sessionPath(sessionId), { force: true });
   if (dir) {
-    rmSync(projectStateRoot(dir), { recursive: true, force: true });
-    rmSync(dir, { recursive: true, force: true });
+    rmTree(projectStateRoot(dir));
+    rmTree(dir);
   }
   dir = undefined;
   sessionId = undefined;

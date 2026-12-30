@@ -204,6 +204,20 @@ export const SessionHistoryResultSchema = z.object({
 
 export type SessionHistoryResult = z.infer<typeof SessionHistoryResultSchema>;
 
+export const SessionMediaParamsSchema = z.object({
+  sessionId: SessionId,
+  mediaId: z.string().min(1).max(64),
+});
+
+export type SessionMediaParams = z.infer<typeof SessionMediaParamsSchema>;
+
+export const SessionMediaResultSchema = z.object({
+  mediaType: z.string(),
+  base64: z.string(),
+});
+
+export type SessionMediaResult = z.infer<typeof SessionMediaResultSchema>;
+
 export const SessionInvocationLedgerParamsSchema = z.object({
   sessionId: SessionId,
 });

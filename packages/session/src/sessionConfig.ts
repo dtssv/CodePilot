@@ -210,6 +210,7 @@ export async function setModel(host: ConfigHost, model: string, providerId?: str
   host.setModel(applied.model);
   host.setConfig(applied.config);
   if (applied.providerId) host.setActiveProviderId(applied.providerId);
+  host.compactionState.setNativeWindow(null);
   // A different model re-bills the whole prompt under its own tokeniser, so
   // the previous measurement no longer anchors the estimate.
   host.usageState.resetMeasurement();
@@ -262,6 +263,7 @@ export async function setEndpoint(
   host.setConfig(config);
   host.setModel(model);
   host.setActiveProviderId(providerId);
+  host.compactionState.setNativeWindow(null);
   // The endpoint/model changed → the prior provider measurement no longer
   // anchors the estimate.
   host.usageState.resetMeasurement();

@@ -32,8 +32,20 @@ export class BrowserSessionManager {
 
   constructor(private readonly options: BrowserSessionManagerOptions) {}
 
+  /** Drop a backend whose desktop attachment was replaced or disconnected.
+   * The old host's tabs are gone, so a fresh backend (built against the live
+   * channel) must be acquired on the next operation; keeping the dead runtime
+   * would permanently wedge the session with "desktop browser host detached". */
+  private resetDetachedBackend(): void {
+    if (this.backend?.isDetached?.() !== true) return;
+    this.backend = undefined;
+    this.backendPromise = undefined;
+    this.tabs.clear();
+  }
+
   private async acquireBackend(): Promise<BrowserBackend> {
     if (this.closed) throw new BrowserError("unsupported", "browser session is closed");
+    this.resetDetachedBackend();
     if (this.backend) return this.backend;
     if (!this.backendPromise) {
       this.backendPromise = Promise.resolve(this.options.backendFactory()).then(async (backend) => {
@@ -54,6 +66,7 @@ export class BrowserSessionManager {
   }
 
   private tab(tabId: string): TabEntry {
+    this.resetDetachedBackend();
     const entry = this.tabs.get(tabId);
     if (!entry) throw new BrowserError("no_such_tab", `unknown browser tab ${tabId}`);
     return entry;
@@ -337,6 +350,7 @@ export class BrowserSessionManager {
    * adjudicator treats absence as "no information", never as an error, and
    * execution-time validation stays the enforcement boundary. */
   inspectRef(tabId: string, ref: string): RefNode | undefined {
+    this.resetDetachedBackend();
     const entry = this.tabs.get(tabId);
     if (!entry) return undefined;
     const resolved = entry.refs.resolve(ref, entry.generation);
@@ -345,6 +359,7 @@ export class BrowserSessionManager {
 
   /** Pure read of a tab's last known URL for permission adjudication display. */
   inspectTab(tabId: string): { url: string } | undefined {
+    this.resetDetachedBackend();
     const entry = this.tabs.get(tabId);
     return entry ? { url: entry.url } : undefined;
   }

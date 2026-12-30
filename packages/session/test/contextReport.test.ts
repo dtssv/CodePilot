@@ -86,6 +86,18 @@ describe("Session.contextReport", () => {
     expect(sum).toBeLessThanOrEqual(r.totalTokens + 5);
   });
 
+  it("memoizes the report until the transcript or measurement changes", async () => {
+    session = await makeSession();
+    await session.turns.prompt("first");
+    const first = await session.compaction.contextReport();
+    const cached = await session.compaction.contextReport();
+    expect(cached).toBe(first);
+    await session.turns.prompt("second prompt changes the event log");
+    const refreshed = await session.compaction.contextReport();
+    expect(refreshed).not.toBe(first);
+    expect(refreshed.totalTokens).toBeGreaterThan(first.totalTokens);
+  });
+
   it("derives the trigger from the shared compaction geometry (output-reserved)", async () => {
     session = await makeSession();
     await session.turns.prompt("hi");

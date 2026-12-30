@@ -209,18 +209,17 @@ export const INDEX_BULLET_MAX_CHARS = 150;
 export async function loadAutoMemoryPromptStub(cwd: string, cfg: AutoMemoryConfig = DEFAULT_CONFIG): Promise<string | undefined> {
   if (cfg.enabled === false) return undefined;
   const dir = autoMemoryDir(cwd, cfg.rootDir);
-  const topics = await listTopicFiles(dir).catch(() => [] as string[]);
-  const notes = await listAdHocNoteFiles(dir).catch(() => [] as string[]);
   const summaryPath = join(dir, MEMORY_SUMMARY_NAME);
-  const summary = await safeRead(summaryPath).then((t) => t.trim());
   const indexPath = join(dir, "MEMORY.md");
-  let hasIndex = false;
-  try {
-    await access(indexPath);
-    hasIndex = true;
-  } catch {
-    /* none */
-  }
+  const [topics, notes, summary, hasIndex] = await Promise.all([
+    listTopicFiles(dir).catch(() => [] as string[]),
+    listAdHocNoteFiles(dir).catch(() => [] as string[]),
+    safeRead(summaryPath).then((t) => t.trim()),
+    access(indexPath).then(
+      () => true,
+      () => false,
+    ),
+  ]);
   if (!hasIndex && topics.length === 0 && notes.length === 0 && !summary) {
     return undefined;
   }

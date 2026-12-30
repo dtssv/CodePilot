@@ -1,25 +1,31 @@
 /**
  * Settings sub-sections: 连接器 · 自定义连接器 · 技能 · 远程 · 定时 · 通用
  */
-import type { Locale } from "../../i18n.js";
+import { lazy, Suspense } from "react";
+
+import { t, type Locale } from "../../i18n.js";
 import type { Codepilot } from "../../state/useCodepilot.js";
 import type { Layout, ThemeName, ThemePreference } from "../../surface.js";
-import { CustomMcpPanel } from "../CustomMcpModal.js";
-import { PluginsPanel } from "../PluginsPanel.js";
-import { PermissionsSection } from "./PermissionsSection.js";
-import { BrowserSection } from "./BrowserSection.js";
-import { ConnectorsSection } from "./ConnectorsSection.js";
-import { GatewaySection } from "./GatewaySection.js";
-import { GeneralSection, type PanelPosition } from "./GeneralSection.js";
-import { InvocationsSection } from "./InvocationsSection.js";
-import { RemoteSection } from "./RemoteSection.js";
-import { ScheduleSection } from "./ScheduleSection.js";
-import { SubagentsSection } from "./SubagentsSection.js";
-import { SkillsSection } from "./SkillsSection.js";
+import type { PanelPosition } from "./GeneralSection.js";
 import { useSettingsExtras } from "./useSettingsExtras.js";
 import type { SettingsExtraSection } from "./types.js";
 
 export type { SettingsExtraSection } from "./types.js";
+
+// Each settings section is loaded only when selected; the Settings / Feature
+// panels otherwise stay small instead of bundling every section up front.
+const CustomMcpPanel = lazy(() => import("../CustomMcpModal.js").then((m) => ({ default: m.CustomMcpPanel })));
+const PluginsPanel = lazy(() => import("../PluginsPanel.js").then((m) => ({ default: m.PluginsPanel })));
+const PermissionsSection = lazy(() => import("./PermissionsSection.js").then((m) => ({ default: m.PermissionsSection })));
+const BrowserSection = lazy(() => import("./BrowserSection.js").then((m) => ({ default: m.BrowserSection })));
+const ConnectorsSection = lazy(() => import("./ConnectorsSection.js").then((m) => ({ default: m.ConnectorsSection })));
+const GatewaySection = lazy(() => import("./GatewaySection.js").then((m) => ({ default: m.GatewaySection })));
+const GeneralSection = lazy(() => import("./GeneralSection.js").then((m) => ({ default: m.GeneralSection })));
+const InvocationsSection = lazy(() => import("./InvocationsSection.js").then((m) => ({ default: m.InvocationsSection })));
+const RemoteSection = lazy(() => import("./RemoteSection.js").then((m) => ({ default: m.RemoteSection })));
+const ScheduleSection = lazy(() => import("./ScheduleSection.js").then((m) => ({ default: m.ScheduleSection })));
+const SubagentsSection = lazy(() => import("./SubagentsSection.js").then((m) => ({ default: m.SubagentsSection })));
+const SkillsSection = lazy(() => import("./SkillsSection.js").then((m) => ({ default: m.SkillsSection })));
 
 function ConnectorsPane({ extras }: { extras: ReturnType<typeof useSettingsExtras> }): React.ReactElement {
   return (
@@ -138,110 +144,114 @@ export function SettingsExtras({
         </div>
       )}
 
-      {section === "custom-mcp" && <CustomMcpPanel cp={cp} />}
+      <Suspense
+        fallback={<div className="p-4 text-[12px] text-[var(--color-ink-faint)]">{t("Loading…")}</div>}
+      >
+        {section === "custom-mcp" && <CustomMcpPanel cp={cp} />}
 
-      {section === "plugins" && <PluginsPanel cp={cp} />}
+        {section === "plugins" && <PluginsPanel cp={cp} />}
 
-      {section === "permissions" && <PermissionsSection cp={cp} />}
-      {section === "browser" && <BrowserSection cp={cp} />}
+        {section === "permissions" && <PermissionsSection cp={cp} />}
+        {section === "browser" && <BrowserSection cp={cp} />}
 
-      {section === "gateway" && <GatewaySection cp={cp} />}
+        {section === "gateway" && <GatewaySection cp={cp} />}
 
-      {section === "invocations" && <InvocationsSection cp={cp} {...(invocationQuery !== undefined ? { initialQuery: invocationQuery } : {})} />}
+        {section === "invocations" && <InvocationsSection cp={cp} {...(invocationQuery !== undefined ? { initialQuery: invocationQuery } : {})} />}
 
-      {section === "subagents" && <SubagentsSection cp={cp} />}
+        {section === "subagents" && <SubagentsSection cp={cp} />}
 
-      {section === "connectors" && <ConnectorsPane extras={extras} />}
+        {section === "connectors" && <ConnectorsPane extras={extras} />}
 
-      {section === "skills" && <SkillsPane extras={extras} onComposePrompt={onComposePrompt} />}
+        {section === "skills" && <SkillsPane extras={extras} onComposePrompt={onComposePrompt} />}
 
-      {(section === "general" || section === "appearance" || section === "conversation" || section === "search") && (
-        <GeneralSection
-          pane={section}
-          cp={cp}
-          state={extras.state}
-          themePreference={themePreference}
-          onTheme={onTheme}
-          themeName={themeName}
-          onThemeName={onThemeName}
-          onLocale={onLocale}
-          panelPosition={panelPosition}
-          onPanelPosition={onPanelPosition}
-          layout={layout}
-          onLayout={onLayout}
-          permissionMode={extras.permissionMode}
-          setPermissionModeState={extras.setPermissionModeState}
-          setNotice={extras.setNotice}
-          lanAccess={extras.lanAccess}
-          lanBusy={extras.lanBusy}
-          toggleLanAccess={extras.toggleLanAccess}
-          sandboxMode={extras.sandboxMode}
-          sandboxStatus={extras.sandboxStatus}
-          sandboxBusy={extras.sandboxBusy}
-          changeSandboxMode={extras.changeSandboxMode}
-          updateInfo={extras.updateInfo}
-          updateBusy={extras.updateBusy}
-          applyUpdate={extras.applyUpdate}
-          checkUpdate={extras.checkUpdate}
-          imgGen={extras.imgGen}
-          setImgGen={extras.setImgGen}
-          saveImageGen={extras.saveImageGen}
-          search={extras.search}
-          setSearch={extras.setSearch}
-          selectedEngine={extras.selectedEngine}
-          saveWebSearch={extras.saveWebSearch}
-          busy={extras.busy}
-        />
-      )}
+        {(section === "general" || section === "appearance" || section === "conversation" || section === "search") && (
+          <GeneralSection
+            pane={section}
+            cp={cp}
+            state={extras.state}
+            themePreference={themePreference}
+            onTheme={onTheme}
+            themeName={themeName}
+            onThemeName={onThemeName}
+            onLocale={onLocale}
+            panelPosition={panelPosition}
+            onPanelPosition={onPanelPosition}
+            layout={layout}
+            onLayout={onLayout}
+            permissionMode={extras.permissionMode}
+            setPermissionModeState={extras.setPermissionModeState}
+            setNotice={extras.setNotice}
+            lanAccess={extras.lanAccess}
+            lanBusy={extras.lanBusy}
+            toggleLanAccess={extras.toggleLanAccess}
+            sandboxMode={extras.sandboxMode}
+            sandboxStatus={extras.sandboxStatus}
+            sandboxBusy={extras.sandboxBusy}
+            changeSandboxMode={extras.changeSandboxMode}
+            updateInfo={extras.updateInfo}
+            updateBusy={extras.updateBusy}
+            applyUpdate={extras.applyUpdate}
+            checkUpdate={extras.checkUpdate}
+            imgGen={extras.imgGen}
+            setImgGen={extras.setImgGen}
+            saveImageGen={extras.saveImageGen}
+            search={extras.search}
+            setSearch={extras.setSearch}
+            selectedEngine={extras.selectedEngine}
+            saveWebSearch={extras.saveWebSearch}
+            busy={extras.busy}
+          />
+        )}
 
-      {section === "remote" && (
-        <RemoteSection
-          cp={cp}
-          state={extras.state}
-          pairCwds={extras.pairCwds}
-          togglePairCwd={extras.togglePairCwd}
-          busy={extras.busy}
-          mintQr={extras.mintQr}
-          qr={extras.qr}
-          revokeAllRemote={extras.revokeAllRemote}
-        />
-      )}
+        {section === "remote" && (
+          <RemoteSection
+            cp={cp}
+            state={extras.state}
+            pairCwds={extras.pairCwds}
+            togglePairCwd={extras.togglePairCwd}
+            busy={extras.busy}
+            mintQr={extras.mintQr}
+            qr={extras.qr}
+            revokeAllRemote={extras.revokeAllRemote}
+          />
+        )}
 
-      {section === "schedule" && (
-        <ScheduleSection
-          idleTitle={extras.idleTitle}
-          setIdleTitle={extras.setIdleTitle}
-          idlePrompt={extras.idlePrompt}
-          setIdlePrompt={extras.setIdlePrompt}
-          taskKind={extras.taskKind}
-          setTaskKind={extras.setTaskKind}
-          taskOnceAt={extras.taskOnceAt}
-          setTaskOnceAt={extras.setTaskOnceAt}
-          taskAt={extras.taskAt}
-          setTaskAt={extras.setTaskAt}
-          taskEvery={extras.taskEvery}
-          setTaskEvery={extras.setTaskEvery}
-          taskCron={extras.taskCron}
-          setTaskCron={extras.setTaskCron}
-          taskWeekdays={extras.taskWeekdays}
-          setTaskWeekdays={extras.setTaskWeekdays}
-          taskTimezone={extras.taskTimezone}
-          setTaskTimezone={extras.setTaskTimezone}
-          idleModelKey={extras.idleModelKey}
-          setIdleModelKey={extras.setIdleModelKey}
-          idleAgentMode={extras.idleAgentMode}
-          setIdleAgentMode={extras.setIdleAgentMode}
-          scheduleModels={extras.scheduleModels}
-          editingTaskId={extras.editingTaskId}
-          busy={extras.busy}
-          saveEditIdle={extras.saveEditIdle}
-          cancelEditIdle={extras.cancelEditIdle}
-          addIdle={extras.addIdle}
-          tasks={extras.tasks}
-          beginEditIdle={extras.beginEditIdle}
-          removeTask={extras.removeTask}
-        />
-      )}
+        {section === "schedule" && (
+          <ScheduleSection
+            idleTitle={extras.idleTitle}
+            setIdleTitle={extras.setIdleTitle}
+            idlePrompt={extras.idlePrompt}
+            setIdlePrompt={extras.setIdlePrompt}
+            taskKind={extras.taskKind}
+            setTaskKind={extras.setTaskKind}
+            taskOnceAt={extras.taskOnceAt}
+            setTaskOnceAt={extras.setTaskOnceAt}
+            taskAt={extras.taskAt}
+            setTaskAt={extras.setTaskAt}
+            taskEvery={extras.taskEvery}
+            setTaskEvery={extras.setTaskEvery}
+            taskCron={extras.taskCron}
+            setTaskCron={extras.setTaskCron}
+            taskWeekdays={extras.taskWeekdays}
+            setTaskWeekdays={extras.setTaskWeekdays}
+            taskTimezone={extras.taskTimezone}
+            setTaskTimezone={extras.setTaskTimezone}
+            idleModelKey={extras.idleModelKey}
+            setIdleModelKey={extras.setIdleModelKey}
+            idleAgentMode={extras.idleAgentMode}
+            setIdleAgentMode={extras.setIdleAgentMode}
+            scheduleModels={extras.scheduleModels}
+            editingTaskId={extras.editingTaskId}
+            busy={extras.busy}
+            saveEditIdle={extras.saveEditIdle}
+            cancelEditIdle={extras.cancelEditIdle}
+            addIdle={extras.addIdle}
+            tasks={extras.tasks}
+            beginEditIdle={extras.beginEditIdle}
+            removeTask={extras.removeTask}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

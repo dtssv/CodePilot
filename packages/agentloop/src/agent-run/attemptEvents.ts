@@ -19,10 +19,10 @@ const attemptEventSchema = z
     turn: z.number().int().nonnegative(),
     attemptIndex: z.number().int().nonnegative(),
     outcome: z.enum(["retry", "sealed", "aborted", "error"]),
-    failureKind: z.enum(["payload_too_large", "context_overflow", "invalid_reasoning", "content_policy", "transient", "fatal"]).optional(),
+    failureKind: z.enum(["payload_too_large", "media_limit", "context_overflow", "invalid_reasoning", "content_policy", "transient", "fatal"]).optional(),
     finishReason: z.string().optional(),
     sealedToolCalls: z.number().int().nonnegative().optional(),
-    shrinkStep: z.enum(["payload", "overflow"]).optional(),
+    shrinkStep: z.enum(["payload", "overflow", "media"]).optional(),
     usage: UsageSchema.optional(),
     ts: z.number().finite(),
   })

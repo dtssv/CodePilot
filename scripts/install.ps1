@@ -87,6 +87,10 @@ function Install-FromDist {
   if (Test-Path $helperSrc) {
     Copy-Item $helperSrc (Join-Path $BinDir "codepilot-jobobject.exe") -Force
   }
+  $flockSrc = Join-Path $DistDir "cli\codepilot-$target-session_flock.node"
+  if (Test-Path $flockSrc) {
+    Copy-Item $flockSrc (Join-Path $BinDir "session_flock.node") -Force
+  }
 }
 
 function Install-FromRelease {
@@ -122,10 +126,22 @@ function Install-FromRelease {
       $helperTmp = $null
     }
 
+    # Session writer lock addon: sidecar beside the unified binary. Best-effort
+    # so an older release without it still installs.
+    $flockTmp = Join-Path $tmp "session_flock.node"
+    try {
+      Invoke-WebRequest -Uri "$base/codepilot-$target-session_flock.node" -OutFile $flockTmp -UseBasicParsing
+    } catch {
+      $flockTmp = $null
+    }
+
     New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
     Copy-Item (Join-Path $tmp "codepilot.exe") (Join-Path $BinDir "codepilot.exe") -Force
     if ($helperTmp -and (Test-Path $helperTmp)) {
       Copy-Item $helperTmp (Join-Path $BinDir "codepilot-jobobject.exe") -Force
+    }
+    if ($flockTmp -and (Test-Path $flockTmp)) {
+      Copy-Item $flockTmp (Join-Path $BinDir "session_flock.node") -Force
     }
   } finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

@@ -20,8 +20,13 @@ import { visibleHistory } from "@codepilot/context/compaction.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import { collectInstructionLayers } from "@codepilot/memory/memory.js";
 import { projectStatePath, scratchDir } from "@codepilot/platform/projectState.js";
+import {
+  applyNativeCompactionMechanismOverrides,
+  providerNativeCompactionMechanisms,
+} from "@codepilot/providers/activeProvider.js";
 import { withProviderErrorTaxonomy } from "@codepilot/providers/errorTaxonomy.js";
 import { lookupModelReasoning, wireForEntry } from "@codepilot/providers/modelReasoning.js";
+import { buildResponsesInput } from "@codepilot/providers/openai.js";
 import { readFileOrNull } from "@codepilot/session-store/snapshots.js";
 import { reconstructGoalStates } from "@codepilot/subagent/goal.js";
 import { attachJobCommandForDisplay } from "@codepilot/tools/bashJobs.js";
@@ -41,6 +46,14 @@ import {
   confirmSteeringConsumed as confirmSteeringConsumedItems,
   releaseSteeringClaims as releaseSteeringClaimItems,
 } from "./sessionSteer.js";
+import { emitCompactionDiagnostic } from "./compactionDiagnostics.js";
+import { mediaTokenSaving } from "./mediaAccounting.js";
+import {
+  adoptNativeCompactionWindow,
+  currentNativeCompactionWindow,
+  nativeCompactionIdentity,
+  nativeCompactionWindowEvent,
+} from "./nativeCompaction.js";
 import type { PromptSpan } from "./sessionTelemetry.js";
 import { prepareCall } from "./sessionUtils.js";
 import { consumePathTriggeredSkills } from "./skillPathTrigger.js";
@@ -62,6 +75,43 @@ export function assembleTurnDeps(
     : prepareCall(turnConfig, "primary", {
         resolveReasoningWire: (wireModel) => wireForEntry(lookupModelReasoning(wireModel)),
       });
+  const nativeProvider = pState.providerOverride ?? providerCall!.adapter;
+  const configuredNative = pState.config.nativeCompaction === true;
+  const nativeIdentity = configuredNative
+    ? nativeCompactionIdentity({ config: pState.config, model: effectiveModel, providerOverride: pState.providerOverride })
+    : "";
+  const nativeMechanisms = configuredNative
+    ? applyNativeCompactionMechanismOverrides(
+        providerNativeCompactionMechanisms(nativeProvider),
+        pState.config.nativeCompactionMechanisms,
+      )
+    : { trigger: false, endpoint: false };
+  if (nativeMechanisms.trigger && pCaps.compactionState.nativeMechanismDisabled(nativeIdentity, "trigger")) {
+    nativeMechanisms.trigger = false;
+  }
+  if (nativeMechanisms.endpoint && pCaps.compactionState.nativeMechanismDisabled(nativeIdentity, "endpoint")) {
+    nativeMechanisms.endpoint = false;
+  }
+  const nativeTrigger = nativeMechanisms.trigger;
+  const nativeActive = nativeTrigger || nativeMechanisms.endpoint;
+  const nativeWindow = nativeActive ? currentNativeCompactionWindow(pCaps.compactionState, nativeIdentity) : undefined;
+  let mediaEndpoint = "";
+  try {
+    const described = nativeProvider.describeConfiguration?.();
+    if (described && typeof described.baseURL === "string") mediaEndpoint = described.baseURL;
+  } catch {
+    /* route key degrades to provider + model */
+  }
+  const mediaRouteKey = `${nativeProvider.name}|${effectiveModel}|${mediaEndpoint}`;
+  pMut.setMediaRouteKey(mediaRouteKey);
+  const mediaLimits = pCaps.mediaLimits
+    ? {
+        bounds: () => pCaps.mediaLimits.bounds(pCtx.id, mediaRouteKey),
+        recordCountFailure: (message: string, sent: import("@codepilot/contracts/provider.js").MediaCounts) =>
+          pCaps.mediaLimits.recordCountFailure(pCtx.id, mediaRouteKey, message, sent),
+        recordPayloadFailure: (sentBytes: number) => pCaps.mediaLimits.recordPayloadFailure(pCtx.id, mediaRouteKey, sentBytes),
+      }
+    : undefined;
   return {
     provider: withProviderErrorTaxonomy(pState.providerOverride ?? providerCall!.adapter),
     ...(providerCall ? { providerCall } : {}),
@@ -79,6 +129,105 @@ export function assembleTurnDeps(
     systemPrompt: pState.systemPromptCache ?? undefined,
     promptCacheKey: pCtx.id,
     ...(pState.responseFormat ? { responseFormat: pState.responseFormat } : {}),
+    ...(mediaLimits ? { mediaLimits } : {}),
+    // Mid-turn precompute: after each step, start a background summary when
+    // the transcript approaches the soft trigger so a long tool-heavy turn
+    // can reuse it instead of blocking on a foreground compaction later.
+    // The already-computed estimate rides along so the host avoids a second
+    // full transcript scan per step and skips idle-timer churn mid-turn.
+    ...(nativeActive
+      ? {}
+      : {
+          onTokenEstimate: (estimate: { tokens: number; window: number }) => {
+            if (pCtx.disposed || estimate.tokens <= 0) return;
+            const bounds = pCtx.mediaBounds?.();
+            // The agent-loop estimator sees raw media payloads; subtract the
+            // request-wide bound saving here so a media-heavy session does not
+            // start background summaries from an inflated hint.
+            const tokens = bounds ? Math.max(0, estimate.tokens - mediaTokenSaving(pState.events, bounds)) : estimate.tokens;
+            if (tokens <= 0) return;
+            void pOps
+              .precomputeCompaction({
+                hint: { tokens, window: estimate.window },
+                midTurn: true,
+              })
+              .catch(() => undefined);
+          },
+        }),
+    ...(nativeActive
+      ? {
+          nativeCompaction: true,
+          ...(nativeTrigger ? { contextManagement: { type: "compaction" as const } } : {}),
+          ...(nativeWindow
+            ? { nativePrefix: { coversMessages: nativeWindow.coversMessages, items: nativeWindow.items } }
+            : {}),
+          onNativeCompactionTriggerRejected: (message: string) => {
+            if (!nativeIdentity) return;
+            const wasDisabled = pCaps.compactionState.nativeMechanismDisabled(nativeIdentity, "trigger");
+            pCaps.compactionState.disableNativeMechanism(nativeIdentity, "trigger");
+            if (wasDisabled) return;
+            emitCompactionDiagnostic(
+              {
+                events: pState.events,
+                appendEvent: (e) => pMut.appendEvent(e),
+                notify: (e) => pCtx.notify(e),
+                persistEvent: (e) => pCtx.persistEvent(e),
+              },
+              {
+                trigger: "native",
+                phase: "adoption",
+                implementation: "provider-native",
+                reason: `provider rejected context_management; disabling native compaction trigger for this route: ${message}`,
+                cachePreserved: true,
+              },
+            );
+          },
+          onNativeCompaction: (
+            item: Record<string, unknown>,
+            coverage: number,
+            retainedUserMessages?: import("@codepilot/contracts/chatProvider.js").ProviderMessage[],
+          ) => {
+            const retainedItems =
+              retainedUserMessages && retainedUserMessages.length > 0 ? buildResponsesInput(retainedUserMessages) : [];
+            const result = adoptNativeCompactionWindow(pCaps.compactionState, item, coverage, nativeIdentity, retainedItems);
+            if (result.ok) {
+              const persisted = nativeCompactionWindowEvent({
+                window: result.window,
+                identity: nativeIdentity,
+                model: effectiveModel,
+                provider: nativeProvider.name,
+              });
+              pMut.appendEvent(persisted);
+              void pCtx.persistEvent(persisted).catch(() => undefined);
+              pCtx.notify(persisted);
+              // The prefix changed on the next request; the current request's
+              // reported usage measured the pre-compaction prompt and must not
+              // anchor the following turn's estimate.
+              pCaps.usageState.markContextChanged();
+              pCaps.usageState.markNativeAdoption();
+            }
+            emitCompactionDiagnostic(
+              {
+                events: pState.events,
+                appendEvent: (e) => pMut.appendEvent(e),
+                notify: (e) => pCtx.notify(e),
+                persistEvent: (e) => pCtx.persistEvent(e),
+              },
+              {
+                trigger: "native",
+                phase: "adoption",
+                implementation: "provider-native",
+                reason: result.ok
+                  ? `provider-native compaction window adopted for ${coverage} sent message(s)`
+                  : result.reason === "invalid-coverage"
+                    ? "provider-native compaction window had invalid coverage; adoption skipped"
+                    : "provider-native compaction item lacked an opaque payload; adoption skipped",
+                cachePreserved: true,
+              },
+            );
+          },
+        }
+      : {}),
     signal: pState.cancelController!.signal,
     agentMode: pState.mode,
     sandbox: pCaps.sandboxResolution,
@@ -105,7 +254,7 @@ export function assembleTurnDeps(
     parentSpan: promptSpan,
     dedupCache: pCaps.dedupCache,
     fileObservations: pCaps.fileObservations,
-    compactedDroppedPaths: pCaps.compactionState.droppedPaths(),
+    compactedDroppedPaths: { has: (p) => pCaps.compactionState.hasDroppedPath(p) },
     forgetCompactedDroppedPath: (p) => pCaps.compactionState.deleteDroppedPath(p),
     startupInstructionSources: async () => new Set((await collectInstructionLayers(pCtx.cwd)).map((layer) => layer.source)),
     consumeUnsurfacedSkills: async (absPath) => {
@@ -347,7 +496,7 @@ function createEventDeps(
       if (e.type === "compaction") {
         noteCompactionForCacheAttribution(pCtx);
       }
-      if (e.type === "usage" && !e.rollup && typeof e.usage?.input === "number" && e.usage.input > 0) {
+      if (e.type === "usage" && !e.rollup && !e.auxiliary && typeof e.usage?.input === "number" && e.usage.input > 0) {
         // Cache-miss attribution: feed the completed turn into the
         // per-session tracker; an attributed miss becomes a durable notice
         // so post-hoc debugging can always answer why the cache collapsed.
@@ -369,22 +518,33 @@ function createEventDeps(
             pCtx.notify(notice);
           }
         }
-        // Window utilization measures the WHOLE prompt, not the full-price
-        // lane: `input` excludes cache traffic by the UsageInfo invariant,
-        // so in a warm-cache session it collapses to the new-token delta
-        // while the cached bulk still occupies the window (the gauge then
-        // reads ~1% of a nearly full window). `promptTokens` is the
-        // contract-reserved measurement; the lane sum is the equivalent
-        // fallback since normalized lanes never overlap.
-        const promptTotal = e.usage.promptTokens ?? e.usage.input + (e.usage.cacheRead ?? 0) + (e.usage.cacheWrite ?? 0);
-        pCaps.usageState.setLastInputTokens(promptTotal);
-        // Anchor the hybrid context estimate to this measurement: the
-        // provider tokenised everything in the log up to now, so the event
-        // count here is the boundary past which later events are estimated.
-        pCaps.usageState.setAnchor({
-          input: promptTotal,
-          eventCount: pState.events.length,
-        });
+        if (pCaps.usageState.consumeNativeAdoption()) {
+          // This response adopted a provider-native compaction window; its
+          // usage measured the prompt before the opaque replacement, so leave
+          // the estimate to rebuild from the effective wire view.
+          pCaps.usageState.setLastInputTokens(0);
+          pCaps.usageState.setAnchor(null);
+          pCaps.usageState.setContextChanged(true);
+        } else {
+          // Window utilization measures the WHOLE prompt, not the full-price
+          // lane: `input` excludes cache traffic by the UsageInfo invariant,
+          // so in a warm-cache session it collapses to the new-token delta
+          // while the cached bulk still occupies the window (the gauge then
+          // reads ~1% of a nearly full window). `promptTokens` is the
+          // contract-reserved measurement; the lane sum is the equivalent
+          // fallback since normalized lanes never overlap.
+          const promptTotal = e.usage.promptTokens ?? e.usage.input + (e.usage.cacheRead ?? 0) + (e.usage.cacheWrite ?? 0);
+          pCaps.usageState.setLastInputTokens(promptTotal);
+          // Anchor the hybrid context estimate to this measurement: the
+          // provider tokenised everything in the log up to now, so the event
+          // count here is the boundary past which later events are estimated.
+          const anchorBounds = pCtx.mediaBounds?.();
+          pCaps.usageState.setAnchor({
+            input: promptTotal,
+            eventCount: pState.events.length,
+            mediaSaving: anchorBounds ? mediaTokenSaving(pState.events, anchorBounds) : 0,
+          });
+        }
       }
       // plan_done approval: leave plan mode. Land in `agent` so the
       // approved plan can be executed — UNLESS the user entered plan mode

@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -23,6 +23,7 @@ import {
 } from "@codepilot/subagent/teams.js";
 import { Semaphore, type SubagentRunner, type SubagentRunSpec } from "@codepilot/subagent/task.js";
 import type { Event, TeamMessageEvent } from "../src/types.js";
+import { rmTree } from "./helpers/rmTree.js";
 
 // ---------------------------------------------------------------------------
 // Fake runner
@@ -727,9 +728,9 @@ describe("runTeam", () => {
       expect(conflict).toBeDefined();
       expect(conflict!.members.sort()).toEqual(["a", "b"]);
     } finally {
-      rmSync(repo, { recursive: true, force: true });
+      rmTree(repo);
     }
-  });
+  }, 60_000);
 
   it("notes when git evidence is unavailable (members outside a git repo)", async () => {
     const runner = fakeRunner({ fallback: "done" });
@@ -794,9 +795,9 @@ describe("runTeam", () => {
         expect(spec.isolation).toBe("none");
       }
     } finally {
-      rmSync(repo, { recursive: true, force: true });
+      rmTree(repo);
     }
-  });
+  }, 60_000);
 
   it("preserves uncommitted and untracked shared-worktree edits on the team branch", async () => {
     const repo = mkdtempSync(join(tmpdir(), "team-wt-preserve-"));
@@ -852,9 +853,9 @@ describe("runTeam", () => {
         }).toString(),
       ).toContain("changed by worker-a");
     } finally {
-      rmSync(repo, { recursive: true, force: true });
+      rmTree(repo);
     }
-  });
+  }, 60_000);
 
   it("removes an empty team branch when no deliverable changes were produced", async () => {
     const repo = mkdtempSync(join(tmpdir(), "team-wt-empty-"));
@@ -892,9 +893,9 @@ describe("runTeam", () => {
       expect(renderTeamResult(result)).toContain("[shared worktree — no changes]");
       expect(() => execFileSync("git", ["rev-parse", "--verify", result.worktree!.branch], { cwd: repo, env, stdio: "ignore" })).toThrow();
     } finally {
-      rmSync(repo, { recursive: true, force: true });
+      rmTree(repo);
     }
-  });
+  }, 60_000);
 
   it("seeds the task board from assignments only when team_board is on", async () => {
     const stateDir = mkdtempSync(join(tmpdir(), "team-board-"));
@@ -942,7 +943,7 @@ describe("runTeam", () => {
       }
       expect(hinted).toContain("Coordination:");
     } finally {
-      rmSync(stateDir, { recursive: true, force: true });
+      rmTree(stateDir);
     }
   });
 

@@ -235,6 +235,7 @@ describe("browserHost full-chain integration", () => {
       await client.request("prompt/send", {
         sessionId,
         text: "open the login page",
+        displayAs: "/browser open the login page",
       });
 
       // The reverse command arrives when the tool executes mid-turn.

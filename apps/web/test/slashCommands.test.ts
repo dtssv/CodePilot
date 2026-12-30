@@ -128,6 +128,28 @@ describe("interpretSlash — local-first semantics", () => {
     expect(cp.send).not.toHaveBeenCalled();
   });
 
+  it("/browser <task> reports the opt-in browser setting instead of forwarding a turn without browser tools", async () => {
+    const base = mockCp();
+    const getConfig = vi.fn(async () => ({ browser: { enabled: false } }) as never);
+    const cp = mockCp({ client: { ...(base.client as object), getConfig } as never });
+    const ui = { setNotice: vi.fn(), openSettings: vi.fn() };
+    const out = await interpretSlash("/browser inspect example.com", cp, ui);
+    expect(out.handled).toBe(true);
+    expect(out.forward).toBeUndefined();
+    expect(ui.openSettings).toHaveBeenCalledWith("browser");
+    expect(ui.setNotice).toHaveBeenCalledWith("Browser control is off. Enable it in Settings → Browser, then start a new session.");
+  });
+
+  it("/browser <task> forwards the browser task once browser control is enabled", async () => {
+    const base = mockCp();
+    const getConfig = vi.fn(async () => ({ browser: { enabled: true } }) as never);
+    const cp = mockCp({ client: { ...(base.client as object), getConfig } as never });
+    const out = await interpretSlash("/browser inspect example.com", cp);
+    expect(out.handled).toBe(true);
+    expect(out.forward).toContain("The user explicitly invoked browser control.");
+    expect(out.forward).toContain("Task: inspect example.com");
+  });
+
   it("opens /invocations as a local diagnostics panel", async () => {
     const cp = mockCp();
     const ui = {

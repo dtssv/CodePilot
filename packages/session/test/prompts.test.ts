@@ -47,8 +47,9 @@ describe("subagent specialist templates", () => {
     expect(explore).not.toMatch(/### Findings/);
     expect(explore).not.toMatch(/### Blocker/);
     expect(explore).toMatch(/do not force a code-edit framing/i);
-    expect(explore).toMatch(/executable sources of truth over prose/);
-    expect(explore).toMatch(/a docstring or comment is a claim to check/);
+    expect(explore).toMatch(/\*\*Evidence\.\*\*/);
+    expect(explore).toMatch(/Don't guess/);
+    expect(explore).toMatch(/Cite what establishes the answer/);
     expect(explore).not.toMatch(/Research before you mutate/);
     expect(explore).not.toMatch(/edit_file/);
     expect(explore).not.toMatch(/check: <command/);
@@ -61,8 +62,8 @@ describe("subagent specialist templates", () => {
     expect(plan).toMatch(/Plan sub-agent/);
     expect(plan).toMatch(/READ-ONLY/);
     expect(plan).toMatch(/task footer/);
-    expect(plan).toMatch(/executable sources of truth over prose/);
-    expect(plan).toMatch(/a docstring or comment is a claim to check/);
+    expect(plan).toMatch(/\*\*Evidence\.\*\*/);
+    expect(plan).toMatch(/Don't guess/);
     expect(plan).not.toMatch(/### Plan/);
     expect(plan).not.toMatch(/### Critical files/);
     expect(plan).not.toMatch(/### Findings/);
@@ -82,8 +83,8 @@ describe("subagent specialist templates", () => {
     expect(worker).toMatch(/this run/);
     expect(worker).toMatch(/task_board/);
     expect(worker).toMatch(/Blocker `dependency`/);
-    expect(worker).toMatch(/executable sources of truth over prose/);
-    expect(worker).toMatch(/a docstring or comment is a claim to check/);
+    expect(worker).toMatch(/\*\*Evidence\.\*\*/);
+    expect(worker).toMatch(/Don't guess/);
     expect(worker).not.toMatch(/Git Etiquette/);
     expect(worker).not.toMatch(/check: <command/);
     expect(worker.length).toBeLessThan(3200);

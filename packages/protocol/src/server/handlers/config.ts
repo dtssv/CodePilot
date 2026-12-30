@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { CustomSearchTemplate, ImageGenConfig, WebSearchConfig } from "@codepilot/core";
@@ -40,6 +40,34 @@ async function loadConfigForCtx(ctx: ServerContext, cwd: string) {
     return await loadConfigWithSources(cwd, undefined, opts);
   }
   return await loadConfigWithSources(cwd);
+}
+
+// Local runtime discovery is a localhost network probe that also rewrites the
+// user config when a runtime is found. `config/get` is called by several UI
+// panes on mount, so coalesce concurrent calls and avoid re-probing within a
+// short window for the same config home.
+let localDiscoveryInFlight: Promise<unknown> | null = null;
+let localDiscoveryAt = 0;
+let localDiscoveryHome = "";
+const LOCAL_DISCOVERY_TTL_MS = 5_000;
+
+async function refreshLocalRuntimes(): Promise<void> {
+  const home = process.env.CODEPILOT_HOME?.trim() || homedir();
+  const now = Date.now();
+  if (localDiscoveryInFlight && localDiscoveryHome === home) {
+    await localDiscoveryInFlight;
+    return;
+  }
+  if (localDiscoveryHome === home && now - localDiscoveryAt < LOCAL_DISCOVERY_TTL_MS) return;
+  localDiscoveryHome = home;
+  const run = persistDiscoveredLocalRuntimes()
+    .catch(() => [])
+    .finally(() => {
+      localDiscoveryAt = Date.now();
+      if (localDiscoveryInFlight === run) localDiscoveryInFlight = null;
+    });
+  localDiscoveryInFlight = run;
+  await run;
 }
 
 export async function handleConfigGet(
@@ -85,20 +113,20 @@ export async function handleConfigGet(
     engines: Awaited<ReturnType<typeof listSearchEngines>>;
   };
   sandbox: SandboxStatusWire;
+  permissionMode: ResolvedCodepilotConfig["permissionMode"];
   statusLine?: unknown;
 }> {
   assertInitialized(ctx);
   const cwd = params?.cwd ?? ctx.defaultCwd;
-  await persistDiscoveredLocalRuntimes().catch(() => []);
+  await refreshLocalRuntimes();
   let config: ResolvedCodepilotConfig;
   try {
     const loaded = await loadConfigForCtx(ctx, cwd);
     config = loaded.config;
-    logConfigGetDiagnostics("ok", cwd, config);
   } catch (loadErr) {
     // The fallback must not swallow the reason silently — an empty config
     // response with no diagnosable cause is how load failures hid for days.
-    logConfigGetDiagnostics("error", cwd, undefined, loadErr);
+    logConfigGetDiagnostics("error", cwd, loadErr);
     config =
       ((await loadConfigSafe(cwd, {
         ...(ctx.configProfile !== undefined ? { profile: ctx.configProfile } : {}),
@@ -167,6 +195,7 @@ export async function handleConfigGet(
     },
     // Default mirrors core's resolveSandbox default (workspace-write).
     sandbox: probeSandboxStatusWire(config.sandbox?.mode ?? "workspace-write", config.sandbox, cwd),
+    permissionMode: config.permissionMode ?? "auto",
     ...(config.statusLine !== undefined ? { statusLine: config.statusLine } : {}),
   };
 }
@@ -601,23 +630,31 @@ export async function handleConfigSetActive(ctx: ServerContext, params: ConfigSe
   return { model, providerId: params.providerId };
 }
 
-/** Load diagnostics land in a file because a packaged Electron main process
- * has no recoverable stdout — console output never reaches anywhere the
- * operator can read. Append-only, best-effort, never throws. */
-function logConfigGetDiagnostics(outcome: "ok" | "error", cwd: string | undefined, config?: ResolvedCodepilotConfig, error?: unknown): void {
+/** Load failures land in a file because a packaged Electron main process has
+ * no recoverable stdout — console output never reaches anywhere the operator
+ * can read. Errors only, capped to keep repeated failures from growing the
+ * file without bound; best-effort and never throws. */
+function logConfigGetDiagnostics(outcome: "error", cwd: string | undefined, error?: unknown): void {
   try {
     const home = join(process.env.CODEPILOT_HOME?.trim() || homedir(), ".codepilot");
     const logsDir = join(home, "logs");
+    const path = join(logsDir, "config-get.log");
     mkdirSync(logsDir, { recursive: true });
     const line = JSON.stringify({
       at: new Date().toISOString(),
       outcome,
       cwd: cwd ?? null,
       home: homedir(),
-      providers: config ? Object.keys(config.providers ?? {}) : undefined,
       error: error ? String(error).slice(0, 500) : undefined,
     });
-    appendFileSync(join(logsDir, "config-get.log"), `${line}\n`);
+    let size = 0;
+    try {
+      size = statSync(path).size;
+    } catch {
+      /* absent: start a fresh file */
+    }
+    if (size > 2_000_000) writeFileSync(path, `${line}\n`, "utf8");
+    else appendFileSync(path, `${line}\n`, "utf8");
   } catch {
     /* diagnostics must never break the RPC */
   }

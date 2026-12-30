@@ -65,6 +65,24 @@ export interface LiveSession {
 
 export const liveSessions = new Map<string, LiveSession>();
 
+/** Recently resolved prompt ids so a second approval from another client or
+ * notification is acknowledged as an idempotent no-op instead of an error. */
+const settledPromptIds = new Map<string, number>();
+const SETTLED_PROMPT_CAP = 512;
+
+function rememberSettledPrompt(requestId: string): void {
+  settledPromptIds.delete(requestId);
+  settledPromptIds.set(requestId, Date.now());
+  if (settledPromptIds.size > SETTLED_PROMPT_CAP) {
+    const oldest = settledPromptIds.keys().next().value;
+    if (oldest !== undefined) settledPromptIds.delete(oldest);
+  }
+}
+
+export function wasPromptSettled(requestId: string): boolean {
+  return settledPromptIds.has(requestId);
+}
+
 /** Process/daemon-lifetime goal-loop supervisor. Goals outlive individual
  * client connections: disconnecting releases a session holder but never the
  * driver's pending objective or active-loop guard. */
@@ -99,6 +117,13 @@ function isBusySession(session: Session): boolean {
   } catch {
     return false;
   }
+}
+
+/** Whether a live session currently has an executing turn or pending prompt. */
+export function liveSessionRunning(sessionId: string): boolean {
+  const live = liveSessions.get(sessionId);
+  if (!live) return false;
+  return live.prompts.size > 0 || isBusySession(live.session);
 }
 
 /** True while this session has goal work in flight or queued. */
@@ -172,7 +197,7 @@ export async function releaseSession(ctx: ServerContext, sessionId: string, opts
   }
 }
 
-function failClosed(live: LiveSession, p: PendingPrompt, mode: PermissionMode): void {
+function failClosed(live: LiveSession, p: PendingPrompt, mode: PermissionMode | undefined): void {
   if (p.kind === "permission") settlePrompt(live, p.params.requestId, defaultDecision(mode), null);
   else settlePrompt(live, p.params.requestId, {}, null);
 }
@@ -182,6 +207,7 @@ export function settlePrompt(live: LiveSession, requestId: string, value: Permis
   const p = live.prompts.get(requestId);
   if (!p) return false;
   live.prompts.delete(requestId);
+  rememberSettledPrompt(requestId);
   if (p.kind === "permission") p.settle(value as PermissionResolution);
   else p.settle(value as QuestionAnswers);
   const method = p.kind === "permission" ? "permission/resolved" : "question/resolved";
@@ -619,7 +645,7 @@ export function toResolution(decision: PermissionDecision | "abort", feedback?: 
   return decision;
 }
 
-function defaultDecision(mode: PermissionMode): PermissionDecision {
+function defaultDecision(mode: PermissionMode | undefined): PermissionDecision {
   switch (mode) {
     case "yolo":
     case "auto-edit":
@@ -666,6 +692,7 @@ export async function requestPermissionFromClient(ctx: ServerContext, session: S
     const capable = [...live.holders].filter((h) => clientAcceptsPrompts(h.clientCapabilities));
     if (capable.length === 0) {
       live.prompts.delete(params.requestId);
+      rememberSettledPrompt(params.requestId);
       settle("deny");
       return;
     }
@@ -697,6 +724,7 @@ export async function requestQuestionFromClient(ctx: ServerContext, session: Ses
     const capable = [...live.holders].filter((h) => clientAcceptsPrompts(h.clientCapabilities));
     if (capable.length === 0) {
       live.prompts.delete(params.requestId);
+      rememberSettledPrompt(params.requestId);
       settle({});
       return;
     }

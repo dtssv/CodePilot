@@ -208,10 +208,12 @@ describe("compact() threads extraInstructions into the summariser prompt", () =>
           content: Array<{ type: string; text?: string }> | string;
         }>;
       }) {
-        capture.systemPrompt = req.systemPrompt;
-        const last = req.messages?.[req.messages.length - 1];
-        if (last && typeof last.content !== "string") {
-          capture.userText = last.content.map((b) => b.text ?? "").join("\n");
+        if (capture.userText === undefined) {
+          capture.systemPrompt = req.systemPrompt;
+          const last = req.messages?.[req.messages.length - 1];
+          if (last && typeof last.content !== "string") {
+            capture.userText = last.content.map((b) => b.text ?? "").join("\n");
+          }
         }
         yield {
           kind: "text_delta",

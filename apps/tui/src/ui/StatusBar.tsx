@@ -12,7 +12,7 @@
  * command is spawned on each update and its stdout replaces the default
  * status bar content. ANSI color codes are preserved.
  */
-import { spawnSync } from "node:child_process";
+import { readGitBranchFromDir } from "@codepilot/platform/gitBranch.js";
 import { buildPayload, renderPresetStatusLine, runStatusLine } from "@codepilot/config/statusLine.js";
 import { DEFAULT_MODEL_CONTEXT_WINDOW } from "@codepilot/contracts/modelCapabilities.js";
 import type { AgentMode, StatusLineConfig } from "@codepilot/core";
@@ -28,25 +28,14 @@ type RateLimitSnapshot = {
   resetsInSeconds?: number;
 };
 
+import { t } from "../i18n.js";
 import type { TuiState } from "./state.js";
 import { textWidth } from "./textWidth.js";
 import { color, formatTokens, glyph } from "./theme.js";
 
 /** Current git branch for the status-line payload, fail-soft (cached per cwd). */
 function readGitBranch(cwd: string): string | undefined {
-  try {
-    const r = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
-      cwd,
-      encoding: "utf8",
-      timeout: 1500,
-      windowsHide: true,
-    });
-    if (r.status !== 0) return undefined;
-    const branch = (r.stdout ?? "").trim();
-    return branch || undefined;
-  } catch {
-    return undefined;
-  }
+  return readGitBranchFromDir(cwd);
 }
 
 /** Separator between status segments. */
@@ -192,6 +181,21 @@ export function StatusBar({
     leftCandidates.push({
       text: `turn ${tb.turn + 1}/${ceiling}`,
       color: tb.warning ? color.warn : color.faint,
+    });
+  }
+  const bg = state.backgroundCompaction;
+  if (bg) {
+    const label = bg.inFlight
+      ? t("bg summary…")
+      : bg.state === "staged"
+        ? t("bg summary ready")
+        : bg.state === "failed"
+          ? t("bg summary failed")
+          : t("bg summary skipped");
+    const cost = bg.usage?.costUSD;
+    leftCandidates.push({
+      text: cost !== undefined ? `${label} $${cost.toFixed(4)}` : label,
+      color: bg.state === "failed" ? color.warn : bg.inFlight ? color.info : color.faint,
     });
   }
 

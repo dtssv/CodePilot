@@ -1,5 +1,5 @@
 import type { PaletteCommand } from "../components/CommandPalette.js";
-import { openFeature } from "../components/FeatureDialog.js";
+import { openFeature } from "../components/featureNav.js";
 import { t } from "../i18n.js";
 import { sameCwd } from "../prefs.js";
 import { describeError } from "../protocol/client.js";

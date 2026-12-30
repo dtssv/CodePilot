@@ -261,6 +261,27 @@ describe("apply_patch Add File overwrite guard", () => {
     expect(readFileSync(p, "utf-8")).toBe("a\n");
   });
 
+  it("hints a re-read when compaction dropped a patched file's content", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cp-ap-dropped-"));
+    const p = join(dir, "u.js");
+    writeFileSync(p, "a\n");
+    const store = new FileObservationStore();
+    const patch = `*** Begin Patch
+*** Update File: u.js
+@@
+-zzz
++b
+*** End Patch`;
+    const res = await applyPatchTool.execute(
+      { patch },
+      { ...patchCtx(dir, store), isCompactedDroppedPath: (path) => path === p },
+    );
+    expect(res.isError).toBe(true);
+    expect(res.content).toContain("dropped during context compaction");
+    expect(res.content).toContain("read_file");
+    expect(readFileSync(p, "utf-8")).toBe("a\n");
+  });
+
   it("applies a hunk whose context differs only by typography (curly quotes)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "cp-ap-typo-"));
     const p = join(dir, "t.js");
