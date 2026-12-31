@@ -8,6 +8,8 @@
 
 export interface WebviewLike {
   src: string;
+  /** Inline style of the real DOM element; used to show only the active tab. */
+  style?: { display: string } | undefined;
   executeJavaScript(source: string): Promise<unknown>;
   sendInputEvent(event: Record<string, unknown>): void;
   capturePage(): Promise<{ toPNG(): Uint8Array; getSize?: () => { width: number; height: number } }>;
@@ -111,6 +113,7 @@ function redactQueryValues(raw: string): string {
 
 class BrowserHostImpl implements BrowserHost {
   private readonly registry = new Map<string, WebviewLike>();
+  private activeTabId: string | null = null;
   private readonly tabByWebcontentsId = new Map<number, string>();
   private readonly inflight = new Map<
     string,
@@ -182,6 +185,16 @@ class BrowserHostImpl implements BrowserHost {
 
   tabs(): string[] {
     return [...this.registry.keys()];
+  }
+
+  /** Show one tab's webview and hide the rest so the visible panel always
+   * matches the tab the daemon is actually operating on. */
+  private setActiveTab(tabId: string | null): void {
+    this.activeTabId = tabId;
+    for (const [id, view] of this.registry) {
+      if (!view.style) continue;
+      view.style.display = id === tabId ? "flex" : "none";
+    }
   }
 
   private requireTab(tabId: string): WebviewLike {
@@ -269,6 +282,11 @@ class BrowserHostImpl implements BrowserHost {
       view.addEventListener("dom-ready", () => arm());
     }
     if (typeof command.url === "string") view.src = command.url;
+    if (command.active !== false || this.activeTabId === null) {
+      this.setActiveTab(tabId);
+    } else if (view.style) {
+      view.style.display = "none";
+    }
     return { url: view.src, title: "" };
   }
 
@@ -448,13 +466,25 @@ class BrowserHostImpl implements BrowserHost {
   async execute(command: Record<string, unknown>): Promise<unknown> {
     const kind = command.kind as string;
     const tabId = command.tabId as string;
+    // Any tab-targeted command is the page the agent is acting on: bring that
+    // tab to the foreground so the visible panel follows the work.
+    if (kind !== "openTab" && kind !== "closeTab" && typeof tabId === "string" && this.registry.has(tabId)) {
+      this.setActiveTab(tabId);
+    }
     switch (kind) {
       case "openTab":
         return this.openTab(tabId, command);
-      case "closeTab":
-        this.requireTab(tabId).remove();
+      case "closeTab": {
+        const view = this.requireTab(tabId);
+        view.remove();
+        if (view.style) view.style.display = "none";
         this.registry.delete(tabId);
+        if (this.activeTabId === tabId) {
+          const next = [...this.registry.keys()].at(-1) ?? null;
+          this.setActiveTab(next);
+        }
         return null;
+      }
       case "navigate": {
         const view = this.requireTab(tabId);
         view.src = command.url as string;
@@ -505,6 +535,7 @@ class BrowserHostImpl implements BrowserHost {
       case "closeBackend":
         for (const view of this.registry.values()) view.remove();
         this.registry.clear();
+        this.activeTabId = null;
         this.deps.pushEvent({ kind: "detached" });
         return null;
       default:

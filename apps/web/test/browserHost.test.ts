@@ -5,6 +5,7 @@ import { createBrowserHost, type WebviewLike, type BrowserHostDeps } from "../sr
  * the test drive navigation/lifecycle DOM events the way Chromium would. */
 class FakeWebview implements WebviewLike {
   src = "about:blank";
+  style = { display: "" };
   readonly inputEvents: Array<Record<string, unknown>> = [];
   readonly evaluatelog: string[] = [];
   evaluateResponse: unknown = null;
@@ -83,6 +84,22 @@ describe("browser host executor", () => {
     expect(webviews.length).toBe(1);
     expect(webviews[0]!.src).toBe("http://fixture/");
     expect(result.url).toBeTruthy();
+  });
+
+  test("only the active tab's webview is visible; acting on a tab brings it forward", async () => {
+    const { host, webviews } = makeHost();
+    await host.execute({ kind: "openTab", tabId: "tab_a", url: "http://a/", active: true });
+    await host.execute({ kind: "openTab", tabId: "tab_b", url: "http://b/", active: false });
+    expect(webviews.map((v) => v.style.display)).toEqual(["flex", "none"]);
+
+    await host.execute({ kind: "openTab", tabId: "tab_c", url: "http://c/", active: true });
+    expect(webviews.map((v) => v.style.display)).toEqual(["none", "none", "flex"]);
+
+    await host.execute({ kind: "evaluate", tabId: "tab_a", source: "1" });
+    expect(webviews.map((v) => v.style.display)).toEqual(["flex", "none", "none"]);
+
+    await host.execute({ kind: "closeTab", tabId: "tab_a" });
+    expect(webviews.map((v) => v.style.display)).toEqual(["none", "none", "flex"]);
   });
 
   test("evaluate forwards source to the owning tab's webview", async () => {

@@ -9,7 +9,12 @@ import { TrackRow } from "./Track.js";
 type Question = PendingQuestion["questions"][number];
 type QuestionOptionSpec = NonNullable<Question["options"]>[number];
 
-function isAnswered(answers: QuestionAnswers, freeText: Record<string, string>, id: string): boolean {
+export interface QuestionDraft {
+  answers: QuestionAnswers;
+  freeText: Record<string, string>;
+}
+
+export function isAnswered(answers: QuestionAnswers, freeText: Record<string, string>, id: string): boolean {
   const v = answers[id];
   if (Array.isArray(v)) return v.length > 0;
   if (typeof v === "string" && v !== "") return true;
@@ -21,16 +26,67 @@ function isPicked(answers: QuestionAnswers, id: string, label: string): boolean 
   return Array.isArray(v) ? v.includes(label) : v === label;
 }
 
-function buildAnswers(answers: QuestionAnswers, freeText: Record<string, string>): QuestionAnswers {
-  // Free text wins for its question: the user typed it because no option fit.
-  const merged: QuestionAnswers = { ...answers };
-  for (const [id, text] of Object.entries(freeText)) {
-    if (text.trim() !== "") merged[id] = text.trim();
+/** Single-select is strictly exclusive: choosing an option clears the typed
+ * custom answer, and typing a custom answer clears the chosen option. */
+export function pickQuestionOption(
+  draft: QuestionDraft,
+  id: string,
+  label: string,
+  multiPick: boolean,
+): QuestionDraft & { singleSelected: boolean } {
+  const cur = draft.answers[id];
+  if (!multiPick) {
+    const singleSelected = cur !== label;
+    return {
+      answers: { ...draft.answers, [id]: cur === label ? "" : label },
+      freeText: { ...draft.freeText, [id]: "" },
+      singleSelected,
+    };
   }
-  // Drop deselected/empty answers so a cancelled single-select doesn't submit
-  // an empty string as if it were a choice.
-  for (const [id, v] of Object.entries(merged)) {
-    if (v === "" || (Array.isArray(v) && v.length === 0)) delete merged[id];
+  const list = Array.isArray(cur) ? cur : cur ? [cur] : [];
+  return {
+    answers: {
+      ...draft.answers,
+      [id]: list.includes(label) ? list.filter((l) => l !== label) : [...list, label],
+    },
+    freeText: draft.freeText,
+    singleSelected: false,
+  };
+}
+
+export function updateQuestionFreeText(
+  draft: QuestionDraft,
+  id: string,
+  value: string,
+  multiSelect: boolean,
+): QuestionDraft {
+  return {
+    answers: multiSelect ? draft.answers : { ...draft.answers, [id]: "" },
+    freeText: { ...draft.freeText, [id]: value },
+  };
+}
+
+/** Merge option picks and the custom answer into the submitted map. A custom
+ * answer is an alternative to single-select options; for multi-select it is
+ * appended to the selected option labels. */
+export function buildAnswers(
+  questions: PendingQuestion["questions"],
+  answers: QuestionAnswers,
+  freeText: Record<string, string>,
+): QuestionAnswers {
+  const merged: QuestionAnswers = {};
+  for (const q of questions) {
+    const v = answers[q.id];
+    const custom = (freeText[q.id] ?? "").trim();
+    if (q.multiSelect === true) {
+      const list = Array.isArray(v) ? v : typeof v === "string" && v !== "" ? [v] : [];
+      const next = custom !== "" && !list.includes(custom) ? [...list, custom] : list;
+      if (next.length > 0) merged[q.id] = next;
+      continue;
+    }
+    if (custom !== "") merged[q.id] = custom;
+    else if (typeof v === "string" && v !== "") merged[q.id] = v;
+    else if (Array.isArray(v) && v.length > 0) merged[q.id] = v;
   }
   return merged;
 }
@@ -221,32 +277,29 @@ export function QuestionCard({ req, onAnswer }: { req: PendingQuestion; onAnswer
   const current = questions[Math.min(step, questions.length - 1)]!;
 
   const pick = (id: string, label: string, multiPick: boolean): void => {
-    let singleSelected = false;
-    setAnswers((prev) => {
-      if (!multiPick) {
-        // Single-select is a toggle too: clicking the already-selected option
-        // clears it, so the user can undo a pick (and submit free text instead).
-        singleSelected = prev[id] !== label;
-        return prev[id] === label ? { ...prev, [id]: "" } : { ...prev, [id]: label };
-      }
-      const cur = prev[id];
-      const list = Array.isArray(cur) ? cur : cur ? [cur] : [];
-      return {
-        ...prev,
-        [id]: list.includes(label) ? list.filter((l) => l !== label) : [...list, label],
-      };
-    });
+    // Single-select is a toggle too: clicking the already-selected option
+    // clears it, so the user can undo a pick (and submit free text instead).
+    const next = pickQuestionOption({ answers, freeText }, id, label, multiPick);
+    setAnswers(next.answers);
+    setFreeText(next.freeText);
     // Wizard flow: a definite single-select pick on a preset option walks the
     // user forward on its own. Deselects, multi-selects and typed custom
     // answers all stay put — those are still-being-edited states. The beat of
     // delay lets the check mark land before the card swaps.
-    if (singleSelected && !multiPick && step < questions.length - 1) {
+    if (next.singleSelected && !multiPick && step < questions.length - 1) {
       setTimeout(() => setStep((cur) => (cur === step ? cur + 1 : cur)), 180);
     }
   };
 
+  const changeFreeText = (id: string, value: string): void => {
+    const q = questions.find((item) => item.id === id);
+    const next = updateQuestionFreeText({ answers, freeText }, id, value, q?.multiSelect === true);
+    setAnswers(next.answers);
+    setFreeText(next.freeText);
+  };
+
   const submit = (): void => {
-    onAnswer(buildAnswers(answers, freeText));
+    onAnswer(buildAnswers(questions, answers, freeText));
   };
 
   const goNext = (): void => {
@@ -264,7 +317,7 @@ export function QuestionCard({ req, onAnswer }: { req: PendingQuestion; onAnswer
             answers={answers}
             freeText={freeText}
             onPick={pick}
-            onFreeTextChange={(id, value) => setFreeText((prev) => ({ ...prev, [id]: value }))}
+            onFreeTextChange={changeFreeText}
             onEnter={goNext}
           />
           <div className="flex items-center justify-end gap-2 py-2">

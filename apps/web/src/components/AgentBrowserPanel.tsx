@@ -27,9 +27,14 @@ interface WebviewNavElement extends HTMLElement {
 
 function activeWebview(container: HTMLElement | null): WebviewNavElement | null {
   if (!container) return null;
-  const views = container.querySelectorAll("webview");
-  const last = views[views.length - 1];
-  return (last as WebviewNavElement | undefined) ?? null;
+  const views = [...container.querySelectorAll("webview")] as WebviewNavElement[];
+  // The host shows only the tab the agent is operating on (others are
+  // display:none); pick that visible webview so chrome and actions match it.
+  for (let i = views.length - 1; i >= 0; i--) {
+    const view = views[i]!;
+    if (view.style.display !== "none") return view;
+  }
+  return null;
 }
 
 function normalizeAddress(raw: string): string {
@@ -153,6 +158,7 @@ export function AgentBrowserPanel({
 
   useEffect(() => {
     let bound: WebviewNavElement | null = null;
+    const viewEvents = ["did-navigate", "did-navigate-in-page", "did-start-loading", "did-stop-loading", "dom-ready"] as const;
     const sync = () => {
       const view = activeWebview(container);
       setHasView(view !== null);
@@ -178,18 +184,24 @@ export function AgentBrowserPanel({
         sync();
         return;
       }
+      if (bound) {
+        for (const type of viewEvents) bound.removeEventListener(type, sync);
+      }
       bound = view;
       if (view) {
-        for (const type of ["did-navigate", "did-navigate-in-page", "did-start-loading", "did-stop-loading", "dom-ready"]) {
-          view.addEventListener(type, sync);
-        }
+        for (const type of viewEvents) view.addEventListener(type, sync);
       }
       sync();
     };
     const observer = new MutationObserver(rebind);
-    observer.observe(container, { childList: true });
+    observer.observe(container, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "hidden"] });
     rebind();
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (bound) {
+        for (const type of viewEvents) bound.removeEventListener(type, sync);
+      }
+    };
   }, [container]);
 
   const navigate = useCallback(
