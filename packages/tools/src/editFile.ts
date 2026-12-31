@@ -143,7 +143,7 @@ export const editFileTool: ToolDef<typeof schema> = {
       // No fs_guard / requireObserved here: surgical edits gate on `search`
       // matching live disk. Blind full-replace (`write_file`) keeps the guard.
 
-      const edits =
+      const requestedEdits =
         input.edits && input.edits.length > 0
           ? input.edits
           : [
@@ -155,28 +155,37 @@ export const editFileTool: ToolDef<typeof schema> = {
               },
             ];
 
+      // A search/replace pair with identical text is already satisfied when the
+      // text is on disk; drop those no-op entries so they cannot fail the rest
+      // of a multi-edit batch or rewrite the file for no reason.
+      const haystack = original.replace(/\r\n/g, "\n");
+      const edits: typeof requestedEdits = [];
+      let skippedIdentical = 0;
+      for (const edit of requestedEdits) {
+        if (!edit.regex && edit.search === (edit.replace ?? "")) {
+          const needle = edit.search.replace(/\r\n/g, "\n");
+          if (needle.length > 0 && haystack.includes(needle)) {
+            skippedIdentical++;
+            continue;
+          }
+        }
+        edits.push(edit);
+      }
+      if (edits.length === 0) {
+        return {
+          content: `edit_file: no changes to apply on ${p} (content already matched).`,
+          structuredContent: {
+            path: p,
+            edits: 0,
+            linesAdded: 0,
+            linesRemoved: 0,
+          },
+        };
+      }
+
       // All edits locate against the **original** (no overlapping regions).
       const batch = applyEditsOnOriginal(original, edits);
       if (!batch.ok || batch.result === undefined) {
-        // search === replace is a no-op when that text is already on disk.
-        // Reporting it as an error cancels later exclusive tools in the batch.
-        const identical = edits.every((edit) => !edit.regex && edit.search === (edit.replace ?? ""));
-        const present = edits.every((edit) => {
-          const haystack = original.replace(/\r\n/g, "\n");
-          const needle = edit.search.replace(/\r\n/g, "\n");
-          return needle.length > 0 && haystack.includes(needle);
-        });
-        if (identical && present) {
-          return {
-            content: `edit_file: no changes to apply on ${p} (content already matched).`,
-            structuredContent: {
-              path: p,
-              edits: 0,
-              linesAdded: 0,
-              linesRemoved: 0,
-            },
-          };
-        }
         const droppedHint = ctx.isCompactedDroppedPath?.(p)
           ? ` This file's earlier content was dropped during context compaction — call read_file on ${p} before retrying.`
           : "";
@@ -188,6 +197,7 @@ export const editFileTool: ToolDef<typeof schema> = {
       const working = batch.result;
       const deltas = batch.applied;
       const applied = deltas.map((d, i) => `#${i + 1} ${d.strategy} (${d.occurrences} occurrence${d.occurrences === 1 ? "" : "s"})`);
+      const skippedNote = skippedIdentical > 0 ? `\n(skipped ${skippedIdentical} identical edit${skippedIdentical === 1 ? "" : "s"} already matched)` : "";
 
       if (working === original) {
         return {
@@ -249,7 +259,7 @@ export const editFileTool: ToolDef<typeof schema> = {
       const note = await composeWriteResultNotices(p, ctx);
       // Diff is for permission preview / UI only — keep tool_result to a short summary.
       return {
-        content: `applied ${applied.length} edit(s) to ${p} (${deltaStr})\n${applied.join("\n")}${note}`,
+        content: `applied ${applied.length} edit(s) to ${p} (${deltaStr})\n${applied.join("\n")}${skippedNote}${note}`,
         structuredContent: {
           path: p,
           edits: applied.length,

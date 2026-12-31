@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 
+import { zodToJsonSchema } from "@codepilot/kernel/types.js";
 import { askUserQuestionTool } from "@codepilot/tools/askUser.js";
 
 function host(answers: Record<string, unknown> = {}) {
@@ -19,6 +20,32 @@ function questions(n = 1) {
 }
 
 describe("askUserQuestionTool rendering", () => {
+  it("documents the UI-provided Other answer and recommended-option format", () => {
+    expect(askUserQuestionTool.description).toContain('built-in free-form "Other" answer');
+    expect(askUserQuestionTool.description).toContain("never add catch-all options");
+    expect(askUserQuestionTool.description).toContain('suffix its label with "(Recommended)"');
+    expect(askUserQuestionTool.description).toContain("Single-select is the default and mutually exclusive");
+  });
+
+  it("documents single-select and free-text defaults on the schema fields", () => {
+    const schema = zodToJsonSchema(askUserQuestionTool.inputSchema) as {
+      properties: {
+        questions: {
+          items: {
+            properties: {
+              options: { description?: string };
+              multi_select: { description?: string };
+            };
+          };
+        };
+      };
+    };
+    const fields = schema.properties.questions.items.properties;
+    expect(fields.options.description).toContain('UI always adds a free-form "Other" answer');
+    expect(fields.options.description).toContain("omit options for a free-text-only question");
+    expect(fields.multi_select.description).toContain("default false (single choice, mutually exclusive)");
+  });
+
   it("headless sessions error out with the default-and-document guidance", async () => {
     const out = await askUserQuestionTool.execute({ questions: questions() } as never, {} as never);
     expect(out.isError).toBe(true);

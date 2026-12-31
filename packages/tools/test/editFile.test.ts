@@ -388,6 +388,67 @@ describe("editFileTool (integration with disk)", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it("skips identical no-op entries in a multi-edit batch and applies the rest", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "edit-"));
+    const file = join(dir, "f.txt");
+    writeFileSync(file, "hello world\n", "utf-8");
+    const ctx = {
+      cwd: dir,
+      signal: undefined,
+      async artifact() {
+        return "art_x";
+      },
+      async readArtifact() {
+        return "";
+      },
+    };
+    const r = await editFileTool.execute(
+      {
+        path: file,
+        edits: [
+          { search: "hello", replace: "hello" },
+          { search: "world", replace: "there" },
+        ],
+      },
+      ctx,
+    );
+    expect(r.isError).toBeFalsy();
+    expect(r.structuredContent).toMatchObject({ edits: 1 });
+    expect(r.content).toMatch(/skipped 1 identical edit/i);
+    expect(readFileSync(file, "utf-8")).toBe("hello there\n");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("treats an all-identical present multi-edit batch as a successful no-op", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "edit-"));
+    const file = join(dir, "f.txt");
+    writeFileSync(file, "hello world\n", "utf-8");
+    const ctx = {
+      cwd: dir,
+      signal: undefined,
+      async artifact() {
+        return "art_x";
+      },
+      async readArtifact() {
+        return "";
+      },
+    };
+    const r = await editFileTool.execute(
+      {
+        path: file,
+        edits: [
+          { search: "hello", replace: "hello" },
+          { search: "world", replace: "world" },
+        ],
+      },
+      ctx,
+    );
+    expect(r.isError).toBeFalsy();
+    expect(r.content).toMatch(/no changes to apply/i);
+    expect(readFileSync(file, "utf-8")).toBe("hello world\n");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it("still errors when an identical search/replace is absent from the file", async () => {
     const dir = mkdtempSync(join(tmpdir(), "edit-"));
     const file = join(dir, "f.txt");
