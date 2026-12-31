@@ -265,7 +265,12 @@ setTimeout(() => {
   process.exit(3);
 }, scenario.startsWith("notice-") ? 20000 : 15000).unref();
 
-if (cfg.killAfterMs && scenario !== "mid-background-subagent" && scenario !== "mid-foreground-subagent") {
+if (
+  cfg.killAfterMs &&
+  scenario !== "mid-background-subagent" &&
+  scenario !== "mid-foreground-subagent" &&
+  scenario !== "before-tool-started"
+) {
   setTimeout(() => { void die(); }, cfg.killAfterMs);
 }
 
@@ -328,6 +333,23 @@ if (scenario === "notice-complete" || scenario === "notice-deliver" || scenario 
     () => console.log("PROMPT_ACCEPTED"),
     (err) => console.error("PROMPT_REJECTED", err?.message ?? String(err)),
   );
+  if (scenario === "before-tool-started" && cfg.killAfterMs) {
+    // Wait for the durable tool_call admission before killing; fixed delays
+    // race slow host startup on CI.
+    const deadline = Date.now() + Math.max(cfg.killAfterMs, 12_000);
+    const poll = setInterval(() => {
+      let ready = false;
+      try {
+        ready = persistedEvents().some((e) => e.type === "tool_call" && e.id === "call_chaos");
+      } catch {
+        /* log may be mid-write */
+      }
+      if (ready || Date.now() >= deadline) {
+        clearInterval(poll);
+        void die();
+      }
+    }, 25);
+  }
   if ((scenario === "mid-background-subagent" || scenario === "mid-foreground-subagent") && cfg.killAfterMs) {
     // Wait for the member's write-ahead transcript to exist so the crash lands
     // while the sub-agent is actually in flight, independent of host

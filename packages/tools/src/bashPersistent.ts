@@ -547,12 +547,17 @@ function buildPosixScript(shell: PersistentShell, req: PersistentBashRequest, to
   const rcVar = `__cp_rc_${token}_${seq}`;
   const prefix = req.prefix?.trim() ? `${req.prefix.replace(/\r\n/g, "\n").replace(/\n?$/, "\n")}` : "";
   const command = req.command.endsWith("\n") ? req.command : `${req.command}\n`;
+  const cmdVar = `__CP_CMD_${shell.token}`;
   return {
     markerPrefix,
     script:
       `cd ${shellQuote(shell.shellCwd)} || exit 1\n` +
       prefix +
-      `eval "$(cat <<'${eof}'\n${command}${eof}\n)" < /dev/null\n` +
+      // Keep the here-document OUTSIDE $(...): older bash parsers (3.2 on
+      // macOS) scan a here-doc body inside command substitution for quotes and
+      // parentheses, mangling commands that contain them.
+      `{\n  ${cmdVar}=$(cat)\n} <<'${eof}'\n${command}${eof}\n` +
+      `eval "$${cmdVar}" < /dev/null\n` +
       `${rcVar}=$?\n` +
       `cd ${shellQuote(shell.neutralCwd)} >/dev/null 2>&1 || true\n` +
       `printf '${markerPrefix}%s__' "$${rcVar}"\n`,

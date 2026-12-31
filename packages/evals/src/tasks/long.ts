@@ -194,7 +194,7 @@ export const LONG_TASKS: EvalTask[] = [
         tool: "bash",
         input: {
           command:
-            "node -e \"const fs=require('fs');for(const f of fs.readdirSync('src')){if(f.endsWith('.mjs')&&f!=='wire.mjs'){const p='src/'+f;fs.writeFileSync(p,fs.readFileSync(p,'utf8').split('logMsg').join('formatLogLine'));}}\" && node --test",
+            "node -e \"const fs=require('fs');for(const f of fs.readdirSync('src')){if(f.endsWith('.mjs')){if(f==='wire.mjs')continue;const p='src/'+f;fs.writeFileSync(p,fs.readFileSync(p,'utf8').split('logMsg').join('formatLogLine'));}}\" && node --test",
           yield_time_ms: 60_000,
         },
       },
