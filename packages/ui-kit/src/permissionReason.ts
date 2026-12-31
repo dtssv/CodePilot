@@ -26,8 +26,7 @@ const SCHEDULED_SHELL_REASON =
   "Create a scheduled shell automation. The exact command and working directory are approval-bound; " +
   "future edits must be approved again, and execution runs sandboxed without secret environment variables.";
 
-const GIT_CONFIG_REASON =
-  " GIT CONFIG: this changes repository configuration that can select hooks or helper commands.";
+const GIT_CONFIG_REASON = " GIT CONFIG: this changes repository configuration that can select hooks or helper commands.";
 
 const CODE_MODE_OPAQUE_SUMMARY = "dynamic or obfuscated calls; always-allow is unavailable for this script";
 
@@ -143,11 +142,12 @@ const SCOPED_ESCALATION_PATTERNS: Array<{ re: RegExp; fill: (m: RegExpMatchArray
     re: / SANDBOX ESCALATION: this command will retry with network access widened for this one command \(raw network\/ICMP(?: to ([^,]+))?, bypassing the sandbox proxy\); filesystem writes stay confined to the sandbox\./g,
     fill: (m) =>
       m[1]
-        ? t(" SANDBOX ESCALATION: this command will retry with network access widened for this one command (raw network/ICMP to $TARGET, bypassing the sandbox proxy); filesystem writes stay confined to the sandbox.").replaceAll(
-            "$TARGET",
-            m[1],
-          )
-        : t(" SANDBOX ESCALATION: this command will retry with network access widened for this one command (raw network/ICMP, bypassing the sandbox proxy); filesystem writes stay confined to the sandbox."),
+        ? t(
+            " SANDBOX ESCALATION: this command will retry with network access widened for this one command (raw network/ICMP to $TARGET, bypassing the sandbox proxy); filesystem writes stay confined to the sandbox.",
+          ).replaceAll("$TARGET", m[1])
+        : t(
+            " SANDBOX ESCALATION: this command will retry with network access widened for this one command (raw network/ICMP, bypassing the sandbox proxy); filesystem writes stay confined to the sandbox.",
+          ),
   },
   {
     re: / SANDBOX ESCALATION: this command will retry with network access widened(?: for ([^;]+))?; filesystem writes stay confined to the sandbox\./g,
@@ -215,9 +215,7 @@ export function localizePermissionReason(reason: string): string {
       .replaceAll("$KIND", t(`${kind} denial`))
       .replaceAll("$CAPABILITY", localizeEscalationCapability(capability));
   });
-  out = out.replace(/ Matched ask rule "([^"]+)"\./g, (_, rule: string) =>
-    t(' Matched ask rule "$RULE".').replaceAll("$RULE", rule),
-  );
+  out = out.replace(/ Matched ask rule "([^"]+)"\./g, (_, rule: string) => t(' Matched ask rule "$RULE".').replaceAll("$RULE", rule));
   out = out.replace(new RegExp(GIT_CONFIG_REASON.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"), () => t(GIT_CONFIG_REASON));
   out = out.replace(/ NETWORK UPLOAD: ([^;]+); it may send local data off this machine\./g, (_, why: string) =>
     t(" NETWORK UPLOAD: $WHY; it may send local data off this machine.").replaceAll("$WHY", localizeUploadWhy(why)),

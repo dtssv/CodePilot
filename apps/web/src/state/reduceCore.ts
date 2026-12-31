@@ -293,7 +293,7 @@ function openSession(state: AppState, action: SessionOpenedAction): AppState {
     backgroundCompaction: undefined,
     turnBudget: undefined,
     rows: [],
-    rowsRevision: (state.sessionId === action.sessionId ? state.rowsRevision ?? 0 : 0) + 1,
+    rowsRevision: (state.sessionId === action.sessionId ? (state.rowsRevision ?? 0) : 0) + 1,
     plan: [],
     usage: { input: 0, output: 0 },
     usageAuthoritative: undefined,

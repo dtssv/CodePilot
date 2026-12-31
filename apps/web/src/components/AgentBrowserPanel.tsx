@@ -265,13 +265,7 @@ export function AgentBrowserPanel({
             {t("Stop")}
           </button>
         )}
-        <button
-          type="button"
-          className="cp-icon-btn shrink-0"
-          title={t("Hide browser")}
-          aria-label={t("Hide browser")}
-          onClick={onClose}
-        >
+        <button type="button" className="cp-icon-btn shrink-0" title={t("Hide browser")} aria-label={t("Hide browser")} onClick={onClose}>
           <XIcon className="h-4 w-4" />
         </button>
       </div>

@@ -63,6 +63,12 @@ export function sandboxEscalationPermissionInput(
   };
 }
 
+function codeModeEffectsNote(profile: NonNullable<ReturnType<typeof analyzeCodeModeInput>>): string {
+  return profile.opaque
+    ? " Detected script effects: dynamic or obfuscated calls; always-allow is unavailable for this script."
+    : ` Detected script effects: ${profile.summary}.`;
+}
+
 export function buildPermissionRequest(
   deps: PermissionRequestDeps,
   requestId: string,
@@ -242,11 +248,7 @@ export function buildPermissionRequest(
       alwaysProposal = { rules: [suggestPermissionRule(tool, input)] };
     }
   }
-  if (codeModeProfile) {
-    reason += codeModeProfile.opaque
-      ? " Detected script effects: dynamic or obfuscated calls; always-allow is unavailable for this script."
-      : ` Detected script effects: ${codeModeProfile.summary}.`;
-  }
+  if (codeModeProfile) reason += codeModeEffectsNote(codeModeProfile);
   return {
     requestId,
     toolName: tool.name,

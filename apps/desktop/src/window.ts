@@ -11,11 +11,7 @@ import { TITLE_BAR_HEIGHT, menuCopy, parseTitleBarTheme, titleBarColors } from "
 import { hostState, settings, settingsFile } from "./hostState.js";
 import { discoverOrStartDaemon, preloadPath, resolveWebRoot, restartDaemon } from "./daemonHost.js";
 import { pageUrl } from "./pageUrl.js";
-import {
-  buildWindowsToastXml,
-  type DesktopNotificationAction,
-  type DesktopNotificationEvent,
-} from "./notificationProtocol.js";
+import { buildWindowsToastXml, type DesktopNotificationAction, type DesktopNotificationEvent } from "./notificationProtocol.js";
 
 let mainWindow: BrowserWindow | null = null;
 const queuedNotificationEvents: DesktopNotificationEvent[] = [];
@@ -291,7 +287,8 @@ export function registerWindowIpc(): void {
     const running = state.running === true;
     const waiting = state.waiting === true;
     const active = running || waiting;
-    const description = typeof state.description === "string" ? state.description.slice(0, 200) : waiting ? "CodePilot needs attention" : "CodePilot is running";
+    const description =
+      typeof state.description === "string" ? state.description.slice(0, 200) : waiting ? "CodePilot needs attention" : "CodePilot is running";
     if (process.platform === "win32") {
       const icon = active ? nativeImage.createFromDataURL(waiting ? WAITING_ICON : RUNNING_ICON) : null;
       if (icon && !icon.isEmpty()) win.setOverlayIcon(icon, description);
@@ -316,8 +313,7 @@ export function registerWindowIpc(): void {
     const title = typeof payload.title === "string" ? payload.title.trim().slice(0, 200) : "";
     const body = typeof payload.body === "string" ? payload.body.trim().slice(0, 800) : "";
     if (!title) return false;
-    const id =
-      typeof payload.id === "string" && payload.id.trim() ? payload.id.trim().slice(0, 200) : `codepilot-${Date.now()}`;
+    const id = typeof payload.id === "string" && payload.id.trim() ? payload.id.trim().slice(0, 200) : `codepilot-${Date.now()}`;
     const actions: DesktopNotificationAction[] = [];
     if (Array.isArray(payload.actions)) {
       for (const item of payload.actions.slice(0, 3)) {
@@ -337,9 +333,7 @@ export function registerWindowIpc(): void {
           title,
           body,
           silent: false,
-          ...(actions.length > 0
-            ? { actions: actions.map((action) => ({ type: "button" as const, text: action.text })) }
-            : {}),
+          ...(actions.length > 0 ? { actions: actions.map((action) => ({ type: "button" as const, text: action.text })) } : {}),
         });
     n.on("click", () => {
       deliverNotificationEvent({ kind: "click", id });

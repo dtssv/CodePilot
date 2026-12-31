@@ -422,8 +422,7 @@ export const applyPatchTool: ToolDef<typeof schema> = {
     const withDroppedHint = <T extends { content: string; isError?: boolean | undefined }>(result: T): T => {
       if (droppedPaths.size === 0) return result;
       const hint =
-        `\nThis file's earlier content was dropped during context compaction — ` +
-        `call read_file on ${[...droppedPaths].join(", ")} before retrying.`;
+        `\nThis file's earlier content was dropped during context compaction — ` + `call read_file on ${[...droppedPaths].join(", ")} before retrying.`;
       return { ...result, content: `${result.content}${hint}` };
     };
 

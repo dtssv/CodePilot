@@ -131,11 +131,7 @@ export function foldEvents(
       if (role === "user" && !seed.firstUserText) {
         const first = e.content.find((b) => b.type === "text");
         const shown = e.displayAs?.trim();
-        const text = shown
-          ? shown.replace(/^\/[a-zA-Z][\w-]*\s+/, "").trim()
-          : first?.type === "text"
-            ? first.text.trim()
-            : "";
+        const text = shown ? shown.replace(/^\/[a-zA-Z][\w-]*\s+/, "").trim() : first?.type === "text" ? first.text.trim() : "";
         if (text) seed.firstUserText = text;
       }
       if (role === "assistant" && e.model) seed.model = e.model;

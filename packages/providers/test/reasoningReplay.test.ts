@@ -71,7 +71,7 @@ describe("reasoning replay recordings", () => {
     expect(assistant?.tool_calls).toHaveLength(1);
   });
 
-  it("Chat Completions replays reasoning_content only within the current user turn", () => {
+  it("Chat Completions replays reasoning_content across assistant messages for a stable prefix", () => {
     const messages = buildOpenAIMessages(undefined, [
       ...history,
       { role: "user", content: [{ type: "text", text: "now explain" }] },
@@ -84,22 +84,28 @@ describe("reasoning replay recordings", () => {
       },
     ]) as Array<Record<string, unknown>>;
     const assistants = messages.filter((m) => m.role === "assistant");
-    expect(assistants[0]?.reasoning_content).toBeUndefined();
+    expect(assistants[0]?.reasoning_content).toBe("need a directory listing");
     expect(assistants[1]?.reasoning_content).toBe("current turn thought");
   });
 
-  it("Chat Completions starts a new turn for an attachment-only user message", () => {
+  it("Chat Completions keeps prior reasoning_content across attachment-only user turns", () => {
     const messages = buildOpenAIMessages(undefined, [
       ...history,
       {
         role: "user",
         content: [{ type: "image", mediaType: "image/png", base64: "AAAA" }],
       },
-      { role: "assistant", content: [{ type: "text", text: "described" }] },
+      {
+        role: "assistant",
+        content: [
+          { type: "reasoning", text: "after attachment" },
+          { type: "text", text: "described" },
+        ],
+      },
     ]) as Array<Record<string, unknown>>;
     const assistants = messages.filter((m) => m.role === "assistant");
-    expect(assistants[0]?.reasoning_content).toBeUndefined();
-    expect(assistants[1]?.reasoning_content).toBeUndefined();
+    expect(assistants[0]?.reasoning_content).toBe("need a directory listing");
+    expect(assistants[1]?.reasoning_content).toBe("after attachment");
   });
 
   it("Gemini replays thought text and thoughtSignature on the model turn", () => {

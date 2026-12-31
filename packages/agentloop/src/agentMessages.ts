@@ -11,10 +11,44 @@ import type { ProviderMessage, ProviderMessageContent, ReasoningReplayPolicy } f
 import type { Event } from "@codepilot/contracts/events.js";
 import type { MediaBounds } from "@codepilot/contracts/provider.js";
 import { formatUploadNote } from "@codepilot/contracts/uploadNote.js";
-import { boundProviderMedia } from "./mediaLimit.js";
+import { boundProviderMedia, type MediaPreflightPolicy } from "./mediaLimit.js";
 // ---------------------------------------------------------------------------
 // Transcript → provider messages
 // ---------------------------------------------------------------------------
+
+/** Provider-request view options shared by the driver and consistency
+ * reconstruction. Everything here is a provider-only transformation of the
+ * logged transcript, not a change to the durable event log. */
+export interface ProviderMessageOptions {
+  /** Hard ceiling — must not send more than this many event tokens. */
+  hardBudget?: number | undefined;
+  /** Drop every inline image from the send view. Used by the payload-too-large
+   * recovery path (images are the usual byte-size cause and can't be token-compacted). */
+  dropImages?: boolean | undefined;
+  /** Drop every signed reasoning block from the send view. Signatures bind to
+   * the exact request prefix they were minted under — once the tool list,
+   * system prompt, or earlier history shifts mid-session (compaction, live
+   * reload) the replay is a guaranteed 400. The strip-and-retry recovery uses
+   * this after the server names the failure. */
+  dropReasoning?: boolean | undefined;
+  /** Current wire model. Reasoning minted by a different model is dropped. */
+  model?: string | undefined;
+  /** Current provider adapter identity. Reasoning minted by a different
+   * provider is dropped even when the model id string matches. */
+  provider?: string | undefined;
+  /** Current provider endpoint/baseURL provenance. Mismatched endpoints drop
+   * reasoning because signatures/encrypted content are endpoint-scoped. */
+  endpoint?: string | undefined;
+  /** Provider replay rule so trimming estimates match the wire. */
+  reasoningReplay?: ReasoningReplayPolicy | undefined;
+  /** Learned media count/byte bounds applied after the view is built. */
+  mediaBounds?: MediaBounds | undefined;
+  /** Model capability policy for media preflight validation. */
+  mediaPolicy?: MediaPreflightPolicy | undefined;
+}
+
+/** Provider-only view transforms (no token-budget trimming). */
+export type ProviderViewOptions = Omit<ProviderMessageOptions, "hardBudget" | "dropReasoning">;
 
 /**
  * Build the provider message list for a turn: history (persisted transcript)
@@ -25,33 +59,7 @@ export function buildProviderMessages(
   newEvents: readonly Event[],
   userText: string,
   images?: ImageAttachment[],
-  opts: {
-    /** Hard ceiling — must not send more than this many event tokens. */
-    hardBudget?: number | undefined;
-    /** Drop every inline image from the send view. Used by the payload-too-large
-     * recovery path (images are the usual byte-size cause and can't be token-compacted). */
-    dropImages?: boolean | undefined;
-    /** Drop every signed reasoning block from the send view. Signatures bind to
-     * the exact request prefix they were minted under — once the tool list,
-     * system prompt, or earlier history shifts mid-session (compaction, live
-     * reload) the replay is a guaranteed 400. The strip-and-retry recovery uses
-     * this after the server names the failure. */
-    dropReasoning?: boolean | undefined;
-    /** Current wire model. Reasoning minted by a different model is dropped. */
-    model?: string | undefined;
-    /** Current provider adapter identity. Reasoning minted by a different
-     * provider is dropped even when the model id string matches. */
-    provider?: string | undefined;
-    /** Current provider endpoint/baseURL provenance. Mismatched endpoints drop
-     * reasoning because signatures/encrypted content are endpoint-scoped. */
-    endpoint?: string | undefined;
-    /** Provider replay rule so trimming estimates match the wire. */
-    reasoningReplay?: ReasoningReplayPolicy | undefined;
-    /** Learned media count/byte bounds applied after the view is built. */
-    mediaBounds?: MediaBounds | undefined;
-    /** Model capability policy for media preflight validation. */
-    mediaPolicy?: import("./mediaLimit.js").MediaPreflightPolicy | undefined;
-  } = {},
+  opts: ProviderMessageOptions = {},
 ): ProviderMessage[] {
   const all = [...history, ...newEvents];
   const sendView = trimSendView(all, opts.hardBudget, opts.reasoningReplay);
@@ -143,13 +151,7 @@ function hasForeignReasoningProvenance(e: Event, opts: { model?: string | undefi
  * provider-native compaction item. */
 const RETAINED_USER_MESSAGE_TOKEN_BUDGET = 16_000;
 
-const SYNTHETIC_USER_PREFIXES = [
-  "[Earlier conversation summary]",
-  "[Branch exploration summary]",
-  "[Context budget reset]",
-  "[dedup:",
-  "[system]",
-];
+const SYNTHETIC_USER_PREFIXES = ["[Earlier conversation summary]", "[Branch exploration summary]", "[Context budget reset]", "[dedup:", "[system]"];
 
 function estimateRetainedMessageTokens(message: ProviderMessage): number {
   let total = 4;
@@ -163,9 +165,7 @@ function estimateRetainedMessageTokens(message: ProviderMessage): number {
 
 function retainedUserMessage(message: ProviderMessage): ProviderMessage | undefined {
   if (message.role !== "user") return undefined;
-  const content = message.content.filter(
-    (block) => block.type === "text" || block.type === "image" || block.type === "document" || block.type === "audio",
-  );
+  const content = message.content.filter((block) => block.type === "text" || block.type === "image" || block.type === "document" || block.type === "audio");
   if (content.length === 0) return undefined;
   if (content.every((block) => block.type === "text")) {
     const text = content.map((block) => (block.type === "text" ? block.text.trim() : "")).join("\n");
@@ -177,10 +177,7 @@ function retainedUserMessage(message: ProviderMessage): ProviderMessage | undefi
 /** Select the newest real user-authored messages that fit a token budget,
  * bounded for media, in original order. Used to preserve exact recent user
  * instructions beside an opaque provider-native compaction item. */
-export function selectRetainedUserMessages(
-  messages: readonly ProviderMessage[],
-  tokenBudget = RETAINED_USER_MESSAGE_TOKEN_BUDGET,
-): ProviderMessage[] {
+export function selectRetainedUserMessages(messages: readonly ProviderMessage[], tokenBudget = RETAINED_USER_MESSAGE_TOKEN_BUDGET): ProviderMessage[] {
   const candidates: ProviderMessage[] = [];
   for (const message of messages) {
     const retained = retainedUserMessage(message);

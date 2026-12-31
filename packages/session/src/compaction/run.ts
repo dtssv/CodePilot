@@ -25,10 +25,7 @@ import { resolveCompactionProvenance } from "./provenance.js";
 import { contextWindowKnown } from "./trigger.js";
 import type { CompactionEconomyHost } from "./types.js";
 
-export function buildCacheFriendlySummaryPrefix(
-  host: CompactionEconomyHost,
-  events: readonly Event[] = host.events,
-): CacheFriendlySummaryPrefix | undefined {
+export function buildCacheFriendlySummaryPrefix(host: CompactionEconomyHost, events: readonly Event[] = host.events): CacheFriendlySummaryPrefix | undefined {
   // The prefix is built regardless of which model will summarize: when the
   // summariser is the conversation model the provider cache is warm, and when
   // it is the small model the verbatim replay still beats a lossy serialized
@@ -55,18 +52,12 @@ export function buildCacheFriendlySummaryPrefix(
   }
   const provenance = resolveCompactionProvenance({ config: host.config, model: summaryModel, provider: summariser });
   const mediaBounds = host.mediaBounds?.();
-  const messages = buildProviderMessages(
-    events,
-    [],
-    "",
-    undefined,
-    {
-      ...provenance,
-      reasoningReplay: reasoningReplayPolicyForHost(host),
-      mediaPolicy: mediaPreflightPolicyForHost(host, provenance.model, provenance.provider ?? summariser?.name),
-      ...(mediaBounds ? { mediaBounds } : {}),
-    },
-  );
+  const messages = buildProviderMessages(events, [], "", undefined, {
+    ...provenance,
+    reasoningReplay: reasoningReplayPolicyForHost(host),
+    mediaPolicy: mediaPreflightPolicyForHost(host, provenance.model, provenance.provider ?? summariser?.name),
+    ...(mediaBounds ? { mediaBounds } : {}),
+  });
   return {
     messages,
     ...cachedSystem,

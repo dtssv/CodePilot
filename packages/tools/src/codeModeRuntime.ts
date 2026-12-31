@@ -561,11 +561,7 @@ export async function runInSubprocess(
   // the wrap refuses to launch; the caller can still run the script in the
   // in-process WASM runtime rather than spawning an unconfined host process.
   const winAclHelper = isWin ? jobObjectLauncherPath() : null;
-  const wrapped = wrapCommand(
-    inner,
-    policy,
-    isWin ? (winAclHelper ? { backend: "win32-acl", jobobjectPath: winAclHelper } : { backend: "none" }) : undefined,
-  );
+  const wrapped = wrapCommand(inner, policy, isWin ? (winAclHelper ? { backend: "win32-acl", jobobjectPath: winAclHelper } : { backend: "none" }) : undefined);
 
   if (!wrapped.sandboxed && wrapped.unavailable !== undefined && wrapped.warning === undefined) {
     state.sandboxDenied = true;

@@ -30,7 +30,13 @@ export class SessionHostRunner implements HostRunner {
     const session = await this.open(workspaceDir, task);
     try {
       const started = Date.now();
-      for (const prompt of task.prompts) await session.turns.prompt(prompt);
+      for (const prompt of task.prompts) {
+        // Browser control is activated by the explicit `/browser` command, not
+        // merely by browser.enabled in config; invoke the task the same way a
+        // user would so the model tool surface includes browser_*.
+        const opts = task.category === "browser" ? { displayAs: `/browser ${prompt}` } : undefined;
+        await session.turns.prompt(prompt, undefined, undefined, opts);
+      }
       const durationMs = Date.now() - started;
       const events = session.history.getEvents();
       const failure = providerFailure(events);

@@ -164,7 +164,7 @@ export const planTool: PlanTool = {
   name: "plan",
   exposure: "direct",
   description:
-    'Maintain the structured plan. `action` is required (`update` | `done`) — never send `steps` alone. ' +
+    "Maintain the structured plan. `action` is required (`update` | `done`) — never send `steps` alone. " +
     "`update` replaces the plan with `steps:[{id?, title, status: pending|in_progress|completed}]`; keep one in_progress and finish it before the next; " +
     "`explanation` for shape changes; mark `completed` when the deliverable exists (file or non-file outcome) and was verified if claimed; omit abandoned steps. " +
     "`done` is ONLY for plan mode: submit the design (writes under plans/; user approves via the permission card → agent); " +

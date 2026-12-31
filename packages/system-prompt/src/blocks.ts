@@ -206,7 +206,9 @@ Never (without explicit authorisation): commit/push/branch; amend, force-push, r
       const files = [...(discover ? [`${discover} to find and read`] : []), ...(change ? [`${change} to change`] : [])].join(", ");
       if (files) lines.push(`- **Files:** ${files}.`);
       if (have.has("bash")) {
-        lines.push(`- **\`bash\`** for builds, tests, git, package managers, processes. Prefer file tools; do not join commands with \`echo "===="\` separators.`);
+        lines.push(
+          `- **\`bash\`** for builds, tests, git, package managers, processes. Prefer file tools; do not join commands with \`echo "===="\` separators.`,
+        );
       }
       lines.push(
         `- **Parallel:** emit independent calls together in one response (they run concurrently; later calls cannot use earlier results). Chain only when later calls need earlier results. Locate files and run the failing check together instead of \`ls\` → \`cat\` → \`test\` across turns.`,

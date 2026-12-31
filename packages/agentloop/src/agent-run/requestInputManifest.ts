@@ -95,8 +95,7 @@ export async function persistRequestInputManifest(args: {
   const { deps, wireRequest, provenance } = args;
   const components = fingerprintProviderRequestComponents(wireRequest, deps.cwd);
   const baseMessages = wireRequest.messages.slice(0, provenance.baseMessageCount);
-  const baseMessagesHash =
-    provenance.baseMessageCount === wireRequest.messages.length ? components.messages : fingerprintRequestValue(baseMessages, deps.cwd);
+  const baseMessagesHash = provenance.baseMessageCount === wireRequest.messages.length ? components.messages : fingerprintRequestValue(baseMessages, deps.cwd);
   const contextTransform = deps.contextTransform
     ? fingerprintExactRequestValue(args.preTransformMessages) === fingerprintExactRequestValue(baseMessages)
       ? "unchanged"

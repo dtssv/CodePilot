@@ -161,12 +161,7 @@ function legacyBranchPathIndices(events: readonly Event[], count: number): numbe
     const baseId = typeof event.nodeId === "string" && event.nodeId.length > 0 ? event.nodeId : legacyId(index);
     let id = baseId;
     if (nodes.has(id)) id = `${baseId}#${index}`;
-    const parentId =
-      event.treeParent === null
-        ? undefined
-        : typeof event.treeParent === "string" && event.treeParent.length > 0
-          ? event.treeParent
-          : previous;
+    const parentId = event.treeParent === null ? undefined : typeof event.treeParent === "string" && event.treeParent.length > 0 ? event.treeParent : previous;
     nodes.set(id, { parentId, index });
     previous = id;
     lastId = id;

@@ -326,10 +326,7 @@ export async function sessionMaybeCompact(
   // Explicit manual compaction and the prompt-boundary pressure guard use the
   // provider's native endpoint when the selected wire supports it; a failure
   // falls through to the local summary path.
-  if (
-    (diagnosticTrigger === "manual" || diagnosticTrigger === "usage-pressure" || diagnosticTrigger === "auto") &&
-    nativeCompactionRunnable(host)
-  ) {
+  if ((diagnosticTrigger === "manual" || diagnosticTrigger === "usage-pressure" || diagnosticTrigger === "auto") && nativeCompactionRunnable(host)) {
     try {
       const nativeResult = await runNativeCompaction(host, {
         trigger: diagnosticTrigger,
@@ -363,10 +360,7 @@ export async function sessionMaybeCompact(
   const baseEventCount = host.events.length;
   // A request that already overflowed should target below its rejected size
   // on the first summary pass instead of retrying at the full ceiling.
-  const summaryTrigger =
-    diagnosticTrigger === "overflow" || diagnosticTrigger === "payload"
-      ? Math.max(4_000, Math.floor(trigger * 0.85))
-      : trigger;
+  const summaryTrigger = diagnosticTrigger === "overflow" || diagnosticTrigger === "payload" ? Math.max(4_000, Math.floor(trigger * 0.85)) : trigger;
   let result: CompactionResult;
   try {
     result = await host.runCompaction(

@@ -84,12 +84,7 @@ export async function readMemoryUsage(dir: string): Promise<MemoryUsageFile> {
   return readUsage(dir);
 }
 
-export async function markMemoryUsedWithUsage(
-  dir: string,
-  absPaths: readonly string[],
-  usage: MemoryUsageFile,
-  now: string = today(),
-): Promise<void> {
+export async function markMemoryUsedWithUsage(dir: string, absPaths: readonly string[], usage: MemoryUsageFile, now: string = today()): Promise<void> {
   if (absPaths.length === 0) return;
   for (const abs of absPaths) {
     const key = relKey(dir, abs);

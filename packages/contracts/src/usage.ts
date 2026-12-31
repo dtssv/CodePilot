@@ -26,8 +26,7 @@ export type UsageAuxiliaryPurpose = "compaction" | "title" | "branch-summary";
  * copied onto the parent ledger; direct rows are one serving model's usage. */
 /** Add two usage observations lane-wise, preserving undefined optionals. */
 export function mergeUsageInfo(a: UsageInfo, b: UsageInfo): UsageInfo {
-  const sum = (x: number | undefined, y: number | undefined): number | undefined =>
-    x === undefined && y === undefined ? undefined : (x ?? 0) + (y ?? 0);
+  const sum = (x: number | undefined, y: number | undefined): number | undefined => (x === undefined && y === undefined ? undefined : (x ?? 0) + (y ?? 0));
   const total: UsageInfo = {
     input: (a.input ?? 0) + (b.input ?? 0),
     output: (a.output ?? 0) + (b.output ?? 0),

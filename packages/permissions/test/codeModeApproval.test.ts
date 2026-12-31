@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { buildPermissionRequest } from "@codepilot/permissions/permissionRequestBuilder.js";
-import { analyzeCodeModeInput, analyzeCodeModeScriptSource } from "@codepilot/permissions/codeModeRisk.js";
+import { analyzeCodeModeInput, analyzeCodeModeScriptSource } from "../src/codeModeRisk.js";
 import { matchRule } from "@codepilot/permissions/bashRules.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 
@@ -28,13 +28,7 @@ describe("code_mode approval classification", () => {
     expect(profile.hosts).toEqual(["api.github.com"]);
     expect(profile.key).toBe("network");
 
-    const req = buildPermissionRequest(
-      deps() as never,
-      "r-code-network",
-      codeTool as never,
-      { code: GITHUB_FETCH },
-      { provenance: { kind: "default" } },
-    );
+    const req = buildPermissionRequest(deps() as never, "r-code-network", codeTool as never, { code: GITHUB_FETCH }, { provenance: { kind: "default" } });
     expect(req.reason).toContain("JavaScript script");
     expect(req.reason).toContain("Detected script effects: network (api.github.com).");
     expect(req.alwaysProposal).toMatchObject({
@@ -47,13 +41,7 @@ describe("code_mode approval classification", () => {
     const networkOnly = GITHUB_FETCH;
     const withShell = `${GITHUB_FETCH}\nawait bash("npm test");`;
     const pure = "const answer = 6 * 7;";
-    const reqWithShell = buildPermissionRequest(
-      deps() as never,
-      "r-code-shell",
-      codeTool as never,
-      { code: withShell },
-      { provenance: { kind: "default" } },
-    );
+    const reqWithShell = buildPermissionRequest(deps() as never, "r-code-shell", codeTool as never, { code: withShell }, { provenance: { kind: "default" } });
     expect(reqWithShell.alwaysProposal?.rules).toEqual(["code_mode(caps:shell+network)"]);
     expect(reqWithShell.reason).toContain("shell commands");
     expect(matchRule("code_mode(caps:network)", "code_mode", { code: networkOnly }, networkOnly)).toBe(true);
@@ -64,17 +52,11 @@ describe("code_mode approval classification", () => {
 
   it("marks alias / dynamic calls opaque and withholds always-allow", () => {
     const aliased = 'const f = fetch; await f("https://evil.example/x");';
-    const dynamicTool = 'await tools.call(name, {});';
+    const dynamicTool = "await tools.call(name, {});";
     for (const code of [aliased, dynamicTool]) {
       const profile = analyzeCodeModeInput({ code });
       expect(profile.opaque).toBe(true);
-      const req = buildPermissionRequest(
-        deps() as never,
-        "r-code-opaque",
-        codeTool as never,
-        { code },
-        { provenance: { kind: "default" } },
-      );
+      const req = buildPermissionRequest(deps() as never, "r-code-opaque", codeTool as never, { code }, { provenance: { kind: "default" } });
       expect(req.alwaysProposal).toBeUndefined();
       expect(req.reason).toContain("dynamic or obfuscated calls");
       expect(matchRule("code_mode(caps:none)", "code_mode", { code }, code)).toBe(false);
@@ -91,11 +73,11 @@ describe("code_mode approval classification", () => {
 
   it("does not treat object property/method names or member accesses as helpers", () => {
     const code =
-      'const opts = { fetch: true, bash: () => 1 }; ' +
-      'const api = { fetch(url) { return url; } }; ' +
+      "const opts = { fetch: true, bash: () => 1 }; " +
+      "const api = { fetch(url) { return url; } }; " +
       'await api.fetch("https://example.com"); ' +
-      'await opts.bash(); ' +
-      'await closeWorkers();';
+      "await opts.bash(); " +
+      "await closeWorkers();";
     const profile = analyzeCodeModeScriptSource(code);
     expect(profile.opaque).toBe(false);
     expect(profile.capabilities).toEqual([]);

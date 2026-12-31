@@ -63,10 +63,7 @@ describe("task tool — team mode", () => {
     taskTeamTool.runner = mock.runner;
     taskTeamTool.admission = undefined;
     try {
-      const r = await taskTeamTool.execute(
-        { objective: "g", team: [{ role: "worker", objective: "work" }] },
-        ctx(),
-      );
+      const r = await taskTeamTool.execute({ objective: "g", team: [{ role: "worker", objective: "work" }] }, ctx());
       expect(r.isError).toBeFalsy();
       expect(r.content).toMatch(/1\/1 members succeeded/);
     } finally {

@@ -265,7 +265,7 @@ setTimeout(() => {
   process.exit(3);
 }, scenario.startsWith("notice-") ? 20000 : 15000).unref();
 
-if (cfg.killAfterMs && scenario !== "mid-background-subagent") {
+if (cfg.killAfterMs && scenario !== "mid-background-subagent" && scenario !== "mid-foreground-subagent") {
   setTimeout(() => { void die(); }, cfg.killAfterMs);
 }
 
@@ -328,12 +328,13 @@ if (scenario === "notice-complete" || scenario === "notice-deliver" || scenario 
     () => console.log("PROMPT_ACCEPTED"),
     (err) => console.error("PROMPT_REJECTED", err?.message ?? String(err)),
   );
-  if (scenario === "mid-background-subagent" && cfg.killAfterMs) {
-    // Wait for the detached member's write-ahead transcript to exist so the
-    // crash lands while the job is actually in flight, independent of host
+  if ((scenario === "mid-background-subagent" || scenario === "mid-foreground-subagent") && cfg.killAfterMs) {
+    // Wait for the member's write-ahead transcript to exist so the crash lands
+    // while the sub-agent is actually in flight, independent of host
     // process-startup speed.
     const subDir = projectStatePath(cwd, "subagents");
-    const deadline = Date.now() + Math.max(cfg.killAfterMs, 12_000);
+    const objective = scenario === "mid-foreground-subagent" ? "inspect the repo forever" : "watch the repo forever";
+    const deadline = Date.now() + Math.max(cfg.killAfterMs, 15_000);
     const poll = setInterval(() => {
       let ready = false;
       try {
@@ -343,7 +344,7 @@ if (scenario === "notice-complete" || scenario === "notice-deliver" || scenario 
             .filter((name) => name.endsWith(".jsonl"))
             .some((name) => {
               try {
-                return readFileSync(join(subDir, name), "utf-8").includes("watch the repo forever");
+                return readFileSync(join(subDir, name), "utf-8").includes(objective);
               } catch {
                 return false;
               }

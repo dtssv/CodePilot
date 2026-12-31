@@ -57,4 +57,11 @@ describe("reasoning replay wire policy", () => {
     expect(reasoningOf(buildProviderMessages(history(), [], "continue", undefined, { reasoningReplay: "encrypted" }))).toHaveLength(2);
     expect(reasoningOf(buildProviderMessages(history(), [], "continue", undefined, { reasoningReplay: "signed" }))).toHaveLength(2);
   });
+
+  it("full keeps prior-turn reasoning so the prompt prefix stays cache-stable", () => {
+    const blocks = reasoningOf(buildProviderMessages(history(), [], "continue", undefined, { reasoningReplay: "full" }));
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]).toMatchObject({ type: "reasoning", text: "old-thought" });
+    expect(blocks[1]).toMatchObject({ type: "reasoning", text: "new-thought" });
+  });
 });

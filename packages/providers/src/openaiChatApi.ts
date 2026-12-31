@@ -22,24 +22,6 @@ export function buildOpenAIMessages(systemPrompt: string | undefined, messages: 
   // `user` (some backends like GLM-5.2 reject a non-leading system). A leading
   // system is unaffected.
   let conversationStarted = false;
-  // Prior-turn reasoning is model-private scratch work: replay it only inside
-  // the current user turn (including tool-loop continuations). Sending old
-  // reasoning_content back on every later turn inflates prompt input on
-  // OpenAI-compatible gateways that count it.
-  let lastUserTurnIndex = -1;
-  for (let i = 0; i < messages.length; i++) {
-    const m = messages[i]!;
-    if (m.role !== "user") continue;
-    const content = m.content as unknown;
-    if (typeof content === "string") {
-      if (content.trim().length > 0) lastUserTurnIndex = i;
-    } else if (Array.isArray(content) && content.some((c: { type?: string }) => c.type !== "tool_result")) {
-      // A user message containing anything besides tool results starts a new
-      // turn (text, image, document, audio). Tool-result-only messages are
-      // continuations inside the active tool loop.
-      lastUserTurnIndex = i;
-    }
-  }
   for (let index = 0; index < messages.length; index++) {
     const m = messages[index]!;
     if (m.role === "system") {
@@ -125,7 +107,10 @@ export function buildOpenAIMessages(systemPrompt: string | undefined, messages: 
       }[] = [];
       for (const c of m.content as ProviderMessageContent[]) {
         if (c.type === "reasoning") {
-          if (c.text.length > 0 && (lastUserTurnIndex < 0 || index >= lastUserTurnIndex)) reasoningParts.push(c.text);
+          // The ProviderMessage view already applies the active replay policy.
+          // Emit every block that survived it so later turns keep a stable
+          // prompt prefix for provider-side prefix caching.
+          if (c.text.length > 0) reasoningParts.push(c.text);
         } else if (c.type === "text") {
           if (c.text.length > 0) contentParts.push(c.text);
         } else if (c.type === "tool_use") {

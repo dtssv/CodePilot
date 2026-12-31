@@ -18,14 +18,7 @@ export interface ProviderFallbackConfig {
  * by shrinking, transient ones by retrying, fatal ones end the turn. Defined in
  * the types leaf because events and blocks reference it; the classifier
  * implementation lives in providers. */
-export type ProviderFailureKind =
-  | "payload_too_large"
-  | "media_limit"
-  | "context_overflow"
-  | "invalid_reasoning"
-  | "content_policy"
-  | "transient"
-  | "fatal";
+export type ProviderFailureKind = "payload_too_large" | "media_limit" | "context_overflow" | "invalid_reasoning" | "content_policy" | "transient" | "fatal";
 
 export type MediaLimitKind = "image" | "pdf" | "video" | "audio";
 

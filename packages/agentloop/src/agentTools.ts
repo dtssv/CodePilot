@@ -89,10 +89,7 @@ export function emitTokenEstimateIfNeeded(deps: AgentDeps, history: readonly Eve
   if (!deps.onTokenEstimate) return;
   // Use the canonical estimator (compaction.ts) so the session-level estimate
   // matches the compaction and checkpoint gates.
-  const replay = resolveReasoningReplayPolicy(
-    deps.provider,
-    capabilitiesForModel(deps.config, boundWireModel(deps, deps.provider))?.reasoningReplay,
-  );
+  const replay = resolveReasoningReplayPolicy(deps.provider, capabilitiesForModel(deps.config, boundWireModel(deps, deps.provider))?.reasoningReplay);
   const previous = tokenEstimateStates.get(deps);
   let estimate = estimateIncrement(previous, history, produced, replay);
   if (!estimate) {

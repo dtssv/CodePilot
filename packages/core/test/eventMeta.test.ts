@@ -48,10 +48,12 @@ describe("eventMeta", () => {
     expect(stamped.treeParent).toBe("new-parent");
     expect(stamped.parentId).toBe("new-link");
 
-    const branchMarker = stampEventMeta(
-      { type: "branch", toNodeId: "dst", treeParent: "chosen-parent" } as Event,
-      { cwd: "/tmp/proj", parentId: "marker-link", nodeId: "marker-node", treeParent: "leaf" },
-    );
+    const branchMarker = stampEventMeta({ type: "branch", toNodeId: "dst", treeParent: "chosen-parent" } as Event, {
+      cwd: "/tmp/proj",
+      parentId: "marker-link",
+      nodeId: "marker-node",
+      treeParent: "leaf",
+    });
     expect(branchMarker.treeParent).toBe("chosen-parent");
     expect(branchMarker.nodeId).toBe("marker-node");
   });

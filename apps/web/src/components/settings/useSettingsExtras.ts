@@ -787,19 +787,7 @@ export function useSettingsExtras({ cp, section, onComposePrompt }: UseSettingsE
         })
         .catch(() => {});
     }
-  }, [
-    section,
-    state.connection,
-    reload,
-    loadSkills,
-    loadConnectors,
-    client.getConfig,
-    setImgGen,
-    setSandboxStatus,
-    setSandboxMode,
-    setSearch,
-    setPermissionModeState,
-  ]);
+  }, [section, state.connection, reload, loadSkills, loadConnectors, client.getConfig, setImgGen, setSandboxStatus, setSandboxMode, setSearch]);
 
   // Notices are section-local; clear when switching tabs so QR tips don't leak.
   useEffect(() => {

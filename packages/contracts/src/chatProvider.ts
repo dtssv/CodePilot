@@ -13,13 +13,14 @@ export type { ProviderFailureKind } from "./provider.js";
  * Context estimates must mirror this so they neither undercount replayed
  * thinking nor bill blocks the provider will drop. */
 export type ReasoningReplayPolicy =
-  /** Every reasoning block with text/signature is replayed (Gemini). */
+  /** Every reasoning block with text/signature is replayed (Gemini, Chat Completions). */
   | "full"
   /** Only signed blocks replay, carrying text + signature (Anthropic). */
   | "signed"
   /** Only signed + id-bearing encrypted items replay (Responses). */
   | "encrypted"
-  /** Only reasoning inside the latest user turn replays, text only (Chat). */
+  /** Only reasoning inside the latest user turn replays, text only (opt-in for
+   * Chat gateways where replaying prior-turn reasoning is undesirable). */
   | "current-turn";
 
 /** Description of a single tool exposed to a provider. */

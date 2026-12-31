@@ -67,12 +67,7 @@ export function escapeXml(value: string): string {
  * activation is what lets unpackaged Electron apps route button clicks back
  * into the running window (the WinRT foreground path drops structured
  * action arguments on several Electron versions). */
-export function buildWindowsToastXml(input: {
-  id: string;
-  title: string;
-  body: string;
-  actions?: readonly DesktopNotificationAction[] | undefined;
-}): string {
+export function buildWindowsToastXml(input: { id: string; title: string; body: string; actions?: readonly DesktopNotificationAction[] | undefined }): string {
   const actions = (input.actions ?? []).slice(0, 3);
   const actionXml =
     actions.length > 0

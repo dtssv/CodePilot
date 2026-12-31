@@ -20,12 +20,7 @@ export interface DesktopNotificationEvent {
 }
 
 type DesktopNotificationBridge = {
-  showNotification?(payload: {
-    id: string;
-    title: string;
-    body: string;
-    actions?: DesktopNotificationAction[];
-  }): void | Promise<unknown>;
+  showNotification?(payload: { id: string; title: string; body: string; actions?: DesktopNotificationAction[] }): unknown;
   onNotificationEvent?(handler: (event: DesktopNotificationEvent) => void): () => void;
 };
 

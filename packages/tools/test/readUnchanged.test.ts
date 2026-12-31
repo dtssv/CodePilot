@@ -58,10 +58,7 @@ describe("read_file unchanged stub", () => {
     await writeFile(join(dir, "a.ts"), "line1\nline2\n");
     const base = ctx();
     await readFileTool.execute({ path: "a.ts" }, base);
-    const again = await readFileTool.execute(
-      { path: "a.ts" },
-      { ...base, isCompactedDroppedPath: () => true },
-    );
+    const again = await readFileTool.execute({ path: "a.ts" }, { ...base, isCompactedDroppedPath: () => true });
     expect(again.content).not.toContain(FILE_UNCHANGED_STUB);
     expect(again.content).toContain("line1");
   });

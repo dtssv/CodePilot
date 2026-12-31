@@ -16,11 +16,7 @@ const ITEM = { type: "compaction", id: "cmp_1", encrypted_content: "opaque-windo
 
 type PersistedEvent = ReturnType<typeof readPersistedEvents>[number];
 
-async function waitForPersisted(
-  session: Session,
-  predicate: (events: PersistedEvent[]) => boolean,
-  timeoutMs = 5_000,
-): Promise<PersistedEvent[]> {
+async function waitForPersisted(session: Session, predicate: (events: PersistedEvent[]) => boolean, timeoutMs = 5_000): Promise<PersistedEvent[]> {
   const deadline = Date.now() + timeoutMs;
   let events: PersistedEvent[] = [];
   while (Date.now() < deadline) {
@@ -88,7 +84,11 @@ class NativeProvider implements ChatProvider {
 
   async *stream(opts: StreamChatOptions): AsyncIterable<StreamEvent> {
     if (opts.auxiliary) {
-      yield { kind: "text_delta", messageId: "s", text: "## Goals\n- x\n## Concepts\n- c\n## Key files\n- k\n## Errors\n- e\n## Done\n- d\n## Pending\n- p\n## Current\n- cur\n## Up next\n- up\n## Critical\n- crit" };
+      yield {
+        kind: "text_delta",
+        messageId: "s",
+        text: "## Goals\n- x\n## Concepts\n- c\n## Key files\n- k\n## Errors\n- e\n## Done\n- d\n## Pending\n- p\n## Current\n- cur\n## Up next\n- up\n## Critical\n- crit",
+      };
       yield { kind: "done", finishReason: "stop" };
       return;
     }
@@ -221,9 +221,7 @@ describe("provider-native compaction session wiring", () => {
     expect(provider.calls[1]?.contextManagement).toBeUndefined();
     const events = readPersistedEvents(session.id);
     expect(events.some((e) => e.type === "message" && e.role === "assistant")).toBe(true);
-    const diagnostic = events.find(
-      (e) => e.type === "compaction_diagnostic" && /context_management/.test((e as { reason?: string }).reason ?? ""),
-    );
+    const diagnostic = events.find((e) => e.type === "compaction_diagnostic" && /context_management/.test((e as { reason?: string }).reason ?? ""));
     expect(diagnostic).toBeTruthy();
   }, 30_000);
 
@@ -272,9 +270,9 @@ describe("provider-native compaction session wiring", () => {
         list.some((e) => e.type === "compaction_diagnostic" && e.implementation === "provider-native" && e.trigger === "manual"),
     );
     expect(events.some((e) => e.type === "native_compaction" && e.action === "adopt")).toBe(true);
-    const diagnostic = events.find(
-      (e) => e.type === "compaction_diagnostic" && e.implementation === "provider-native" && e.trigger === "manual",
-    ) as { tokensBefore?: number; tokensAfter?: number } | undefined;
+    const diagnostic = events.find((e) => e.type === "compaction_diagnostic" && e.implementation === "provider-native" && e.trigger === "manual") as
+      | { tokensBefore?: number; tokensAfter?: number }
+      | undefined;
     expect(diagnostic?.tokensBefore).toBeGreaterThan(0);
     expect(diagnostic?.tokensAfter).toBeGreaterThan(0);
 
@@ -352,9 +350,7 @@ describe("provider-native compaction session wiring", () => {
         list.some((e) => e.type === "native_compaction" && e.action === "adopt") &&
         list.some((e) => e.type === "compaction_diagnostic" && e.implementation === "provider-native" && e.trigger === "manual"),
     );
-    const diagnostic = events.find(
-      (e) => e.type === "compaction_diagnostic" && e.implementation === "provider-native" && e.trigger === "manual",
-    );
+    const diagnostic = events.find((e) => e.type === "compaction_diagnostic" && e.implementation === "provider-native" && e.trigger === "manual");
     expect(diagnostic).toMatchObject({ phase: "summarize" });
     expect((diagnostic as { reason?: string }).reason).toContain("pre-trimmed at level");
     expect((diagnostic as { usage?: unknown }).usage).toEqual({ input: 321, output: 45, costUSD: 0.0012 });
@@ -382,13 +378,9 @@ describe("provider-native compaction session wiring", () => {
     const state = (session as unknown as { compactionState: CompactionState }).compactionState;
     expect(state.nativeWindow()).not.toBeNull();
     const events = await waitForPersisted(session, (list) =>
-      list.some(
-        (e) => e.type === "compaction_diagnostic" && e.trigger === "usage-pressure" && e.implementation === "provider-native",
-      ),
+      list.some((e) => e.type === "compaction_diagnostic" && e.trigger === "usage-pressure" && e.implementation === "provider-native"),
     );
-    const diagnostic = events.find(
-      (e) => e.type === "compaction_diagnostic" && e.trigger === "usage-pressure" && e.implementation === "provider-native",
-    );
+    const diagnostic = events.find((e) => e.type === "compaction_diagnostic" && e.trigger === "usage-pressure" && e.implementation === "provider-native");
     expect(diagnostic).toMatchObject({ phase: "summarize" });
   }, 30_000);
 

@@ -149,12 +149,8 @@ export type UnlockHost = {
     }
   >;
   deletePendingPermissionWaiter(id: string): boolean;
-  setPendingAlwaysBasis?(
-    basis: { toolName: string; input: unknown; escalation: boolean } | undefined,
-  ): void;
-  takePendingAlwaysBasis?():
-    | { toolName: string; input: unknown; escalation: boolean }
-    | undefined;
+  setPendingAlwaysBasis?(basis: { toolName: string; input: unknown; escalation: boolean } | undefined): void;
+  takePendingAlwaysBasis?(): { toolName: string; input: unknown; escalation: boolean } | undefined;
   permissionEngine: {
     preflight(
       tool: import("@codepilot/contracts/toolDescriptor.js").ToolPermissionDescriptor,

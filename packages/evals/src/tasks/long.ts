@@ -195,6 +195,7 @@ export const LONG_TASKS: EvalTask[] = [
         input: {
           command:
             "node -e \"const fs=require('fs');for(const f of fs.readdirSync('src')){if(f.endsWith('.mjs')&&f!=='wire.mjs'){const p='src/'+f;fs.writeFileSync(p,fs.readFileSync(p,'utf8').split('logMsg').join('formatLogLine'));}}\" && node --test",
+          yield_time_ms: 60_000,
         },
       },
       {
@@ -233,13 +234,13 @@ export const LONG_TASKS: EvalTask[] = [
       ],
     },
     reference: [
-      { tool: "bash", input: { command: "node --test" } },
+      { tool: "bash", input: { command: "node --test", yield_time_ms: 60_000 } },
       { tool: "read_file", input: { path: "ledger.mjs" } },
       {
         tool: "write_file",
         input: { path: "ledger.mjs", content: ledgerFixed },
       },
-      { tool: "bash", input: { command: "node --test" } },
+      { tool: "bash", input: { command: "node --test", yield_time_ms: 60_000 } },
       {
         text: "Fixed the sign, the comparison, the refused transfer and the ranking.",
       },

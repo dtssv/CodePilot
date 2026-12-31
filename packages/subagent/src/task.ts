@@ -42,12 +42,7 @@ import type { z } from "zod";
 import type { ToolContext, ToolDef, ToolResult } from "@codepilot/kernel/types.js";
 import { isTransientError } from "@codepilot/providers/transientError.js";
 import { BackgroundSubagentRegistry } from "./subagentJobs.js";
-import {
-  taskBatchInputSchema,
-  taskInputSchema,
-  taskTeamInputSchema,
-  type TaskExecutionInput,
-} from "@codepilot/tools/taskSchema.js";
+import { taskBatchInputSchema, taskInputSchema, taskTeamInputSchema, type TaskExecutionInput } from "@codepilot/tools/taskSchema.js";
 import { spillHeadTail } from "@codepilot/kernel/spill.js";
 
 export interface TaskToolWiring {
@@ -125,7 +120,8 @@ export const taskTool = makeTaskTool({
 export const taskBatchTool = makeTaskTool({
   name: "task_batch",
   exposure: "deferred",
-  description: "Run one sub-agent per CSV row (`csv` header + rows; optional `csv_template` with {column}); returns per-row results. Use `task` for simple dispatch.",
+  description:
+    "Run one sub-agent per CSV row (`csv` header + rows; optional `csv_template` with {column}); returns per-row results. Use `task` for simple dispatch.",
   inputSchema: taskBatchInputSchema,
 });
 

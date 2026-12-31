@@ -272,10 +272,7 @@ describe("apply_patch Add File overwrite guard", () => {
 -zzz
 +b
 *** End Patch`;
-    const res = await applyPatchTool.execute(
-      { patch },
-      { ...patchCtx(dir, store), isCompactedDroppedPath: (path) => path === p },
-    );
+    const res = await applyPatchTool.execute({ patch }, { ...patchCtx(dir, store), isCompactedDroppedPath: (path) => path === p });
     expect(res.isError).toBe(true);
     expect(res.content).toContain("dropped during context compaction");
     expect(res.content).toContain("read_file");

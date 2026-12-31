@@ -594,6 +594,24 @@ async function handleFailedStreamAttempt(args: {
   };
 }
 
+function createAttemptDiscarder(
+  getScheduler: () => ToolScheduler | null,
+  setScheduler: (scheduler: ToolScheduler | null) => void,
+): (waitForInFlight?: boolean) => Promise<void> {
+  return async (waitForInFlight = false) => {
+    const prev = getScheduler();
+    setScheduler(null);
+    if (!prev) return;
+    await discardAttemptScheduler(prev, waitForInFlight);
+  };
+}
+
+function attemptDepsFor(deps: AgentDeps, contextManagement: AgentDeps["contextManagement"]): AgentDeps {
+  if (contextManagement === deps.contextManagement) return deps;
+  const { contextManagement: _ignored, ...withoutContextManagement } = deps;
+  return withoutContextManagement;
+}
+
 /** Stream one turn, regenerating or sealing failed attempts under retryGate. */
 export async function runStreamAttempts(params: StreamAttemptParams): Promise<StreamAttemptResult> {
   const {
@@ -640,13 +658,12 @@ export async function runStreamAttempts(params: StreamAttemptParams): Promise<St
   let toolScheduler: ToolScheduler | null = null;
   let provenance = boundProviderProvenance(deps, deps.provider);
   let contextManagement = deps.contextManagement;
-
-  const discardScheduler = async (waitForInFlight = false): Promise<void> => {
-    const prev = toolScheduler;
-    toolScheduler = null;
-    if (!prev) return;
-    await discardAttemptScheduler(prev, waitForInFlight);
-  };
+  const discardScheduler = createAttemptDiscarder(
+    () => toolScheduler,
+    (next) => {
+      toolScheduler = next;
+    },
+  );
 
   for (let attempt = 0; ; attempt++) {
     messageId = `msg_${randomUUID()}`;
@@ -660,13 +677,8 @@ export async function runStreamAttempts(params: StreamAttemptParams): Promise<St
     steeredMidStream = false;
     const attemptScheduler = createAttemptScheduler(deps, execLedger, emit, emitAux, agentMode, doomLoop, reviewEvidence, toolCalls);
     toolScheduler = attemptScheduler;
-    let attemptDeps = deps;
-    if (contextManagement !== deps.contextManagement) {
-      const { contextManagement: _ignored, ...withoutContextManagement } = deps;
-      attemptDeps = withoutContextManagement;
-    }
     const streamed = await streamProviderTurn(messageId, {
-      deps: attemptDeps,
+      deps: attemptDepsFor(deps, contextManagement),
       emit,
       emitAux,
       execLedger,

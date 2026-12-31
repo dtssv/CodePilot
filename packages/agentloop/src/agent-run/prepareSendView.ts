@@ -14,7 +14,7 @@ import type { ProviderMessage } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import type { AgentDeps, AgentRunInput } from "@codepilot/kernel/agentTypes.js";
 import { resolveReasoningReplayPolicy } from "@codepilot/providers/activeProvider.js";
-import { buildProviderMessages } from "../agentMessages.js";
+import { buildProviderMessages, type ProviderViewOptions } from "../agentMessages.js";
 import { boundProviderProvenance, boundWireModel } from "../providerCall.js";
 import { computeSendBudgets, runMidTurnCompaction } from "./compactionGate.js";
 import type { SealState } from "./stepDecision.js";
@@ -49,6 +49,9 @@ interface SendViewPreparation {
   lastInputTokens: number;
   /** True when the resume nudge was consumed into the trailing messages. */
   consumedPendingResume: boolean;
+  /** Provider-only transforms used to build `providerMessages`; the
+   * consistency gate applies the same transforms to its reconstruction. */
+  providerViewOptions: ProviderViewOptions;
   /** Compaction transition to apply to the transcript state (mid-turn or
    * near-window): the compacted transcript replaces the history prefix and
    * the produced increment folds into the eviction record. Absent when no
@@ -63,10 +66,7 @@ export async function prepareSendView(args: PrepareSendViewInput): Promise<SendV
   let history: readonly Event[] = args.history;
   let produced: readonly Event[] = args.produced;
   let compactedHistory: Event[] | undefined;
-  const reasoningReplay = resolveReasoningReplayPolicy(
-    deps.provider,
-    capabilitiesForModel(deps.config, boundWireModel(deps, deps.provider))?.reasoningReplay,
-  );
+  const reasoningReplay = resolveReasoningReplayPolicy(deps.provider, capabilitiesForModel(deps.config, boundWireModel(deps, deps.provider))?.reasoningReplay);
   const nativeMode = deps.nativeCompaction === true;
 
   // Mid-run: summary-compact if the live transcript still presses the window.
@@ -117,17 +117,21 @@ export async function prepareSendView(args: PrepareSendViewInput): Promise<SendV
     ...(modelCapabilities?.modalities ? { modalities: modelCapabilities.modalities } : {}),
     provider: deps.provider.name,
   };
+  const baseViewOptions: ProviderViewOptions = {
+    model: provenance.model,
+    reasoningReplay,
+    mediaPolicy,
+    ...(mediaBounds ? { mediaBounds } : {}),
+    ...(provenance.provider ? { provider: provenance.provider } : {}),
+    ...(provenance.endpoint ? { endpoint: provenance.endpoint } : {}),
+  };
   const buildSendView = (budget: number | undefined) =>
     buildProviderMessages(history, produced, userText, userImages, {
+      ...baseViewOptions,
       ...(budget !== undefined ? { hardBudget: budget } : {}),
-      model: provenance.model,
-      reasoningReplay,
-      mediaPolicy,
-      ...(mediaBounds ? { mediaBounds } : {}),
-      ...(provenance.provider ? { provider: provenance.provider } : {}),
-      ...(provenance.endpoint ? { endpoint: provenance.endpoint } : {}),
     });
   let providerMessages = nativeMode ? buildSendView(undefined) : buildSendView(trimBudget);
+  let providerViewOptions = baseViewOptions;
   // Spend a shrink owed by a sealed size rejection: the follow-up request
   // must be smaller than the one the provider just refused.
   const sealShrinkStep = sealLadder.takeShrinkStep();
@@ -135,15 +139,14 @@ export async function prepareSendView(args: PrepareSendViewInput): Promise<SendV
     const { kind, step } = sealShrinkStep;
     const hardBudgetStep = Math.max(3_000, Math.floor(sendHardBudget * step));
     const latestMediaBounds = deps.mediaLimits?.bounds();
-    providerMessages = buildProviderMessages(history, produced, userText, userImages, {
-      hardBudget: hardBudgetStep,
-      model: provenance.model,
-      reasoningReplay,
-      mediaPolicy,
+    providerViewOptions = {
+      ...baseViewOptions,
       ...(latestMediaBounds ? { mediaBounds: latestMediaBounds } : {}),
-      ...(provenance.provider ? { provider: provenance.provider } : {}),
-      ...(provenance.endpoint ? { endpoint: provenance.endpoint } : {}),
       ...(kind === "payload" ? { dropImages: true } : {}),
+    };
+    providerMessages = buildProviderMessages(history, produced, userText, userImages, {
+      ...providerViewOptions,
+      hardBudget: hardBudgetStep,
     });
   }
   if (!nativeMode && nearWindow && !attemptedCompact && deps.compactNow && deps.config.autoCompact !== false) {
@@ -158,6 +161,7 @@ export async function prepareSendView(args: PrepareSendViewInput): Promise<SendV
           produced = [];
           compactedHistory = next;
           lastInputTokens = 0;
+          providerViewOptions = baseViewOptions;
           providerMessages = buildSendView(Math.max(sendHardBudget, estimateEventTokens([...history, ...produced], estimateTokens, reasoningReplay) + 1_024));
         }
       } catch {
@@ -190,6 +194,7 @@ export async function prepareSendView(args: PrepareSendViewInput): Promise<SendV
     sendHardBudget,
     lastInputTokens,
     consumedPendingResume,
+    providerViewOptions,
     ...(compactedHistory ? { compactedHistory } : {}),
   };
 }

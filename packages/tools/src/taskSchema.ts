@@ -5,10 +5,7 @@
 
 import { z } from "zod";
 
-const agentTypeField = z
-  .string()
-  .optional()
-  .describe("explore (default) | plan | worker (shell+writes) | custom.");
+const agentTypeField = z.string().optional().describe("explore (default) | plan | worker (shell+writes) | custom.");
 
 const toolsNarrowField = z.array(z.string()).optional().describe("Narrow allowed tools (never widens).");
 
@@ -121,10 +118,7 @@ export const taskTeamInputSchema = z
     objective: z.string().optional().describe("Shared team goal."),
     team: z.array(teamMemberSpec).min(1).describe("Team roster (leader | worker | specialist)."),
     merge_strategy: z.enum(["leader_summary", "voting", "concat"]).optional().describe("leader_summary | voting | concat."),
-    team_isolation: z
-      .enum(["per-member", "shared", "none"])
-      .optional()
-      .describe("per-member (default) | shared | none."),
+    team_isolation: z.enum(["per-member", "shared", "none"]).optional().describe("per-member (default) | shared | none."),
     team_board: z.boolean().optional().describe("Seed board tasks for members."),
     run: z.enum(["await", "background"]).optional().describe("await | background."),
   })

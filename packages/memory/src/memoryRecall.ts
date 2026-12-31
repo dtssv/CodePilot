@@ -5,13 +5,7 @@
 
 import { readFile } from "node:fs/promises";
 import { autoMemoryDir, listRecallFiles } from "./autoMemory.js";
-import {
-  DEFAULT_MAX_UNUSED_DAYS,
-  expiredMemoryNotesForFiles,
-  markMemoryUsedWithUsage,
-  readMemoryUsage,
-  writeExpirySnapshotIfChanged,
-} from "./memoryUsage.js";
+import { DEFAULT_MAX_UNUSED_DAYS, expiredMemoryNotesForFiles, markMemoryUsedWithUsage, readMemoryUsage, writeExpirySnapshotIfChanged } from "./memoryUsage.js";
 import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
 
 /** Default upper bound on recalled topic files when `memory.recallMax` is unset. */

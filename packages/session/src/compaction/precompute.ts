@@ -81,8 +81,7 @@ export async function ensureContextUnderWindow(host: CompactionEconomyHost): Pro
     });
     const effective = effectiveTranscriptTokens(host);
     const pressureDue =
-      contextWindowKnown(host.config, host.model) &&
-      (effective >= policy.hardTrigger || effective >= Math.floor(window * PROVIDER_INPUT_COMPACTION_RATIO));
+      contextWindowKnown(host.config, host.model) && (effective >= policy.hardTrigger || effective >= Math.floor(window * PROVIDER_INPUT_COMPACTION_RATIO));
     if (pending && (pendingKind !== "native" || pressureDue)) {
       await pending.catch(() => undefined);
     }
@@ -138,19 +137,220 @@ export async function ensureContextUnderWindow(host: CompactionEconomyHost): Pro
   }
 }
 
+type PrecomputeOptions = {
+  idle?: boolean | undefined;
+  /** Mid-turn steps already computed the transcript token estimate; reuse it
+   * and skip full scans / idle-timer scheduling far from the trigger. */
+  hint?: { tokens: number; window?: number | undefined } | undefined;
+  midTurn?: boolean | undefined;
+};
+
+/** Native provider-side compaction path; returns true when it owned the pass. */
+async function precomputeNative(host: CompactionEconomyHost, opts: PrecomputeOptions, policy: ReturnType<typeof resolveCompactionPolicy>): Promise<boolean> {
+  if (!nativeCompactionActive(host)) return false;
+  if (!nativeCompactionRunnable(host)) {
+    // Trigger-only native routes own automatic rewriting; local precompute
+    // would race that opaque window. With neither mechanism available fall
+    // through to the local path.
+    return nativeCompactionTriggerActive(host);
+  }
+  // Account for an already-adopted opaque window: re-estimating covered
+  // history would re-fire native compaction every turn after adoption.
+  const tokens = effectiveTranscriptTokens(host);
+  if (tokens < policy.softTrigger) {
+    if (!opts.midTurn) scheduleIdlePrecompute(host, tokens, policy.hardTrigger);
+    return true;
+  }
+  if (tokens >= policy.hardTrigger) return true;
+  // Only rewrite the prefix while the latest cached prompt is still warm;
+  // after a model switch or a long break the next response compacts online.
+  const CACHE_MARGIN_MS = 30_000;
+  const ttl = cacheTtlMs(host.model, host.config.promptCache?.ttl);
+  if (ttl && host.usageState.cacheTurns().length > 0) {
+    const last = host.usageState.cacheTurns()[host.usageState.cacheTurns().length - 1]!;
+    if (ttl - (Date.now() - last.at) <= CACHE_MARGIN_MS) return true;
+  }
+  const pre = await host.hooks.runPreCompact("auto", undefined).catch(() => ({ action: "allow" as const }));
+  if (pre.action === "block") return true;
+  host.compactionState.setInFlight(true);
+  const abort = new AbortController();
+  host.compactionState.setAbort(abort);
+  let releaseWork!: () => void;
+  const work = new Promise<void>((resolve) => {
+    releaseWork = resolve;
+  });
+  host.compactionState.setInFlightPromise(work, "native");
+  const startedAt = Date.now();
+  notifyBackgroundStart(host, "provider-native", tokens);
+  try {
+    const result = await runNativeCompaction(host, {
+      trigger: "precompute",
+      tokensBefore: tokens,
+      signal: abort.signal,
+      hookTrigger: "auto",
+      background: true,
+    });
+    if (result) host.precomputeFailures = 0;
+    else host.precomputeFailures = (host.precomputeFailures ?? 0) + 1;
+  } catch (err) {
+    const failureKind = (err as { failureKind?: string | undefined } | null)?.failureKind;
+    emitCompactionDiagnostic(host, {
+      trigger: "precompute",
+      phase: "summarize",
+      implementation: "provider-native",
+      reason: `background native compaction error${failureKind ? ` (${failureKind})` : ""}: ${err instanceof Error ? err.message : String(err)}`,
+      tokensBefore: tokens,
+      tokensAfter: tokens,
+      cachePreserved: true,
+      background: true,
+      state: "failed",
+      durationMs: Date.now() - startedAt,
+    });
+    host.precomputeFailures = (host.precomputeFailures ?? 0) + 1;
+  } finally {
+    host.compactionState.setInFlight(false);
+    host.compactionState.setInFlightPromise(null);
+    if (host.compactionState.abort() === abort) host.compactionState.setAbort(null);
+    releaseWork();
+  }
+  return true;
+}
+
+/** Run the local summary once the token/TTL/precompact gates have passed. */
+async function runLocalPrecompute(
+  host: CompactionEconomyHost,
+  args: {
+    tokens: number;
+    hardTrigger: number;
+    replay: ReturnType<typeof reasoningReplayPolicyForHost>;
+    extraInstructions: string | undefined;
+    modelWindow: ReturnType<typeof modelWindowFor>["modelWindow"];
+    fingerprint: string;
+  },
+): Promise<void> {
+  const { tokens, hardTrigger, replay, extraInstructions, modelWindow, fingerprint } = args;
+  host.compactionState.setInFlight(true);
+  // Dedicated controller (cacheWarm pattern): supersede/dispose aborts the
+  // background summary rather than letting it leak past its usefulness.
+  const abort = new AbortController();
+  host.compactionState.setAbort(abort);
+  let releaseWork!: () => void;
+  const work = new Promise<void>((resolve) => {
+    releaseWork = resolve;
+  });
+  host.compactionState.setInFlightPromise(work, "local");
+  const startedAt = Date.now();
+  let auxUsage: CompactionAuxiliaryUsage | undefined;
+  const noteAuxiliaryUsage = (record: CompactionAuxiliaryUsage): void => {
+    auxUsage = auxUsage
+      ? {
+          ...((record.model ?? auxUsage.model) ? { model: record.model ?? auxUsage.model } : {}),
+          usage: mergeUsageInfo(auxUsage.usage, record.usage),
+        }
+      : { ...(record.model ? { model: record.model } : {}), usage: record.usage };
+    recordAuxiliaryUsage(host, "compaction", record.usage, record.model);
+  };
+  notifyBackgroundStart(host, "local-summary", tokens);
+  try {
+    const result = await compact(host.events, {
+      contextWindow: hardTrigger,
+      keepRecentTokens: compactionKeepRecentTokens(host, hardTrigger),
+      reasoningReplay: replay,
+      summaryMaxOutputTokens: modelWindow.maxOutputTokens,
+      force: true,
+      shrinkRung: host.compactionState.failStreak(),
+      summariser: host.providerOverride ?? prepareCall(host.config, "small").adapter,
+      summaryModel: host.config.smallModel ?? host.model,
+      extraInstructions,
+      cacheFriendlyPrefix: buildCacheFriendlySummaryPrefix(host),
+      summaryPrefixForEvents: (events) => buildCacheFriendlySummaryPrefix(host, events),
+      onAuxiliaryUsage: noteAuxiliaryUsage,
+      signal: abort.signal,
+    } as CompactionOptions);
+    // Only keep it if the history hasn't moved under us while summarising.
+    // A result whose summary failed (hard-trim fallback) is never staged:
+    // reusing it would apply the degraded trim AND block the fresh retry a
+    // transient summariser failure deserves.
+    if (!result.summaryFailure && result.events !== host.events && precomputeKey(host, extraInstructions) === fingerprint) {
+      const cutoff = result.droppedRange?.to;
+      const preLen = host.events.length;
+      // The result is [replacement prefix, ...verbatim tail of preLen-cutoff
+      // events]. Parting them here lets the tolerant reuse splice the prefix
+      // in front of the LIVE tail instead of the frozen one.
+      const replacement = cutoff !== undefined ? result.events.slice(0, result.events.length - (preLen - cutoff)) : [];
+      host.compactionState.setPrecompact({
+        fingerprint,
+        result,
+        cutoff,
+        preLen,
+        prefixHash: cutoff !== undefined ? eventSequenceHash(host.events.slice(0, cutoff)) : "",
+        tailTokens: cutoff !== undefined ? estimateBoundedEventTokens(host, host.events.slice(cutoff)) : estimateBoundedEventTokens(host, host.events),
+        replacement,
+      });
+      host.precomputeFailures = 0;
+      emitCompactionDiagnostic(host, {
+        trigger: "precompute",
+        phase: "summarize",
+        implementation: "local-summary",
+        reason: "background summary staged for reuse",
+        tokensBefore: tokens,
+        tokensAfter: estimateBoundedEventTokens(host, result.events),
+        cachePreserved: true,
+        background: true,
+        state: "staged",
+        durationMs: Date.now() - startedAt,
+        ...(result.rungs ? { rungs: result.rungs } : {}),
+        ...usageFields(result.auxiliaryUsage ?? auxUsage),
+      });
+    } else {
+      emitCompactionDiagnostic(host, {
+        trigger: "precompute",
+        phase: result.summaryFailure ? "summarize" : "unknown",
+        implementation: "local-summary",
+        reason: result.summaryFailure
+          ? `background summary failed; result discarded: ${result.summaryFailure.detail}`
+          : "background pre-compaction became stale before it could be reused",
+        tokensBefore: tokens,
+        tokensAfter: tokens,
+        cachePreserved: true,
+        background: true,
+        state: "discarded",
+        durationMs: Date.now() - startedAt,
+        ...(result.level ? { fallbackLevel: result.level } : {}),
+        ...(result.summaryFailure ? { summaryFailure: result.summaryFailure } : {}),
+        ...(result.rungs ? { rungs: result.rungs } : {}),
+        ...usageFields(result.auxiliaryUsage ?? auxUsage),
+      });
+      host.precomputeFailures = (host.precomputeFailures ?? 0) + 1;
+    }
+  } catch (err) {
+    /* best-effort: a failed pre-compaction just means the next turn blocks */
+    emitCompactionDiagnostic(host, {
+      trigger: "precompute",
+      phase: "unknown",
+      implementation: "local-summary",
+      reason: `background pre-compaction error: ${err instanceof Error ? err.message : String(err)}`,
+      tokensBefore: tokens,
+      tokensAfter: tokens,
+      cachePreserved: true,
+      background: true,
+      state: "failed",
+      durationMs: Date.now() - startedAt,
+      ...usageFields(auxUsage),
+    });
+    host.precomputeFailures = (host.precomputeFailures ?? 0) + 1;
+  } finally {
+    host.compactionState.setInFlight(false);
+    host.compactionState.setInFlightPromise(null);
+    if (host.compactionState.abort() === abort) host.compactionState.setAbort(null);
+    releaseWork();
+  }
+}
+
 /** Run `compact()` for the given trigger, reusing a valid turn-boundary
  * pre-computation when its fingerprint still matches the current history. */
 
-export async function precomputeCompaction(
-  host: CompactionEconomyHost,
-  opts: {
-    idle?: boolean | undefined;
-    /** Mid-turn steps already computed the transcript token estimate; reuse it
-     * and skip full scans / idle-timer scheduling far from the trigger. */
-    hint?: { tokens: number; window?: number | undefined } | undefined;
-    midTurn?: boolean | undefined;
-  } = {},
-): Promise<void> {
+export async function precomputeCompaction(host: CompactionEconomyHost, opts: PrecomputeOptions = {}): Promise<void> {
   if (!opts.idle) clearIdlePrecompute(host);
   if (host.config.autoCompact === false) return;
   // Honour the circuit breaker: when auto-compaction is tripped, do not spend
@@ -170,76 +370,7 @@ export async function precomputeCompaction(
     outputNeedTokens: lastObservedOutputTokens(host.events),
     ...(modelCaps?.autoCompactScope?.triggerTokens !== undefined ? { triggerTokens: modelCaps.autoCompactScope.triggerTokens } : {}),
   });
-  if (nativeCompactionActive(host)) {
-    const triggerActive = nativeCompactionTriggerActive(host);
-    if (!nativeCompactionRunnable(host)) {
-      // Trigger-only native routes own automatic rewriting; local precompute
-      // would race that opaque window. With neither mechanism available fall
-      // through to the local path.
-      if (triggerActive) return;
-    } else {
-      // Account for an already-adopted opaque window: re-estimating covered
-      // history would re-fire native compaction every turn after adoption.
-      const tokens = effectiveTranscriptTokens(host);
-      if (tokens < policy.softTrigger) {
-        if (!opts.midTurn) scheduleIdlePrecompute(host, tokens, policy.hardTrigger);
-        return;
-      }
-      if (tokens >= policy.hardTrigger) return;
-      // Only rewrite the prefix while the latest cached prompt is still warm;
-      // after a model switch or a long break the next response compacts online.
-      const CACHE_MARGIN_MS = 30_000;
-      const ttl = cacheTtlMs(host.model, host.config.promptCache?.ttl);
-      if (ttl && host.usageState.cacheTurns().length > 0) {
-        const last = host.usageState.cacheTurns()[host.usageState.cacheTurns().length - 1]!;
-        if (ttl - (Date.now() - last.at) <= CACHE_MARGIN_MS) return;
-      }
-      const pre = await host.hooks.runPreCompact("auto", undefined).catch(() => ({ action: "allow" as const }));
-      if (pre.action === "block") return;
-      host.compactionState.setInFlight(true);
-      const abort = new AbortController();
-      host.compactionState.setAbort(abort);
-      let releaseWork!: () => void;
-      const work = new Promise<void>((resolve) => {
-        releaseWork = resolve;
-      });
-      host.compactionState.setInFlightPromise(work, "native");
-      const startedAt = Date.now();
-      notifyBackgroundStart(host, "provider-native", tokens);
-      try {
-        const result = await runNativeCompaction(host, {
-          trigger: "precompute",
-          tokensBefore: tokens,
-          signal: abort.signal,
-          hookTrigger: "auto",
-          background: true,
-        });
-        if (result) host.precomputeFailures = 0;
-        else host.precomputeFailures = (host.precomputeFailures ?? 0) + 1;
-      } catch (err) {
-        const failureKind = (err as { failureKind?: string | undefined } | null)?.failureKind;
-        emitCompactionDiagnostic(host, {
-          trigger: "precompute",
-          phase: "summarize",
-          implementation: "provider-native",
-          reason: `background native compaction error${failureKind ? ` (${failureKind})` : ""}: ${err instanceof Error ? err.message : String(err)}`,
-          tokensBefore: tokens,
-          tokensAfter: tokens,
-          cachePreserved: true,
-          background: true,
-          state: "failed",
-          durationMs: Date.now() - startedAt,
-        });
-        host.precomputeFailures = (host.precomputeFailures ?? 0) + 1;
-      } finally {
-        host.compactionState.setInFlight(false);
-        host.compactionState.setInFlightPromise(null);
-        if (host.compactionState.abort() === abort) host.compactionState.setAbort(null);
-        releaseWork();
-      }
-      return;
-    }
-  }
+  if (await precomputeNative(host, opts, policy)) return;
   // Shared geometry: `softTrigger` starts a bit below `hardTrigger` so we
   // pre-compact one turn early, based on `hardTrigger` (not the raw window) so
   // a small window with a large output reserve can't invert the band. Never
@@ -313,130 +444,15 @@ export async function precomputeCompaction(
     project: projectInstructions,
     hook: (pre as { additionalInstructions?: string | undefined }).additionalInstructions,
   });
-  host.compactionState.setInFlight(true);
-  // Dedicated controller (cacheWarm pattern): supersede/dispose aborts the
-  // background summary rather than letting it leak past its usefulness.
-  const abort = new AbortController();
-  host.compactionState.setAbort(abort);
-  let releaseWork!: () => void;
-  const work = new Promise<void>((resolve) => {
-    releaseWork = resolve;
+  await runLocalPrecompute(host, {
+    tokens,
+    hardTrigger,
+    replay,
+    extraInstructions,
+    modelWindow,
+    fingerprint: precomputeKey(host, extraInstructions),
   });
-  host.compactionState.setInFlightPromise(work, "local");
-  const fingerprint = precomputeKey(host, extraInstructions);
-  const startedAt = Date.now();
-  let auxUsage: CompactionAuxiliaryUsage | undefined;
-  const noteAuxiliaryUsage = (record: CompactionAuxiliaryUsage): void => {
-    auxUsage = auxUsage
-      ? {
-          ...(record.model ?? auxUsage.model ? { model: record.model ?? auxUsage.model } : {}),
-          usage: mergeUsageInfo(auxUsage.usage, record.usage),
-        }
-      : { ...(record.model ? { model: record.model } : {}), usage: record.usage };
-    recordAuxiliaryUsage(host, "compaction", record.usage, record.model);
-  };
-  notifyBackgroundStart(host, "local-summary", tokens);
-  try {
-    const result = await compact(host.events, {
-      contextWindow: hardTrigger,
-      keepRecentTokens: compactionKeepRecentTokens(host, hardTrigger),
-      reasoningReplay: replay,
-      summaryMaxOutputTokens: modelWindow.maxOutputTokens,
-      force: true,
-      shrinkRung: host.compactionState.failStreak(),
-      summariser: host.providerOverride ?? prepareCall(host.config, "small").adapter,
-      summaryModel: host.config.smallModel ?? host.model,
-      extraInstructions,
-      cacheFriendlyPrefix: buildCacheFriendlySummaryPrefix(host),
-      summaryPrefixForEvents: (events) => buildCacheFriendlySummaryPrefix(host, events),
-      onAuxiliaryUsage: noteAuxiliaryUsage,
-      signal: abort.signal,
-    } as CompactionOptions);
-    // Only keep it if the history hasn't moved under us while summarising.
-    // A result whose summary failed (hard-trim fallback) is never staged:
-    // reusing it would apply the degraded trim AND block the fresh retry a
-    // transient summariser failure deserves.
-    if (!result.summaryFailure && result.events !== host.events && precomputeKey(host, extraInstructions) === fingerprint) {
-      const cutoff = result.droppedRange?.to;
-      const preLen = host.events.length;
-      // The result is [replacement prefix, ...verbatim tail of preLen-cutoff
-      // events]. Parting them here lets the tolerant reuse splice the prefix
-      // in front of the LIVE tail instead of the frozen one.
-      const replacement = cutoff !== undefined ? result.events.slice(0, result.events.length - (preLen - cutoff)) : [];
-      host.compactionState.setPrecompact({
-        fingerprint,
-        result,
-        cutoff,
-        preLen,
-        prefixHash: cutoff !== undefined ? eventSequenceHash(host.events.slice(0, cutoff)) : "",
-        tailTokens:
-          cutoff !== undefined
-            ? estimateBoundedEventTokens(host, host.events.slice(cutoff))
-            : estimateBoundedEventTokens(host, host.events),
-        replacement,
-      });
-      host.precomputeFailures = 0;
-      emitCompactionDiagnostic(host, {
-        trigger: "precompute",
-        phase: "summarize",
-        implementation: "local-summary",
-        reason: "background summary staged for reuse",
-        tokensBefore: tokens,
-        tokensAfter: estimateBoundedEventTokens(host, result.events),
-        cachePreserved: true,
-        background: true,
-        state: "staged",
-        durationMs: Date.now() - startedAt,
-        ...(result.rungs ? { rungs: result.rungs } : {}),
-        ...usageFields(result.auxiliaryUsage ?? auxUsage),
-      });
-    } else {
-      emitCompactionDiagnostic(host, {
-        trigger: "precompute",
-        phase: result.summaryFailure ? "summarize" : "unknown",
-        implementation: "local-summary",
-        reason: result.summaryFailure
-          ? `background summary failed; result discarded: ${result.summaryFailure.detail}`
-          : "background pre-compaction became stale before it could be reused",
-        tokensBefore: tokens,
-        tokensAfter: tokens,
-        cachePreserved: true,
-        background: true,
-        state: "discarded",
-        durationMs: Date.now() - startedAt,
-        ...(result.level ? { fallbackLevel: result.level } : {}),
-        ...(result.summaryFailure ? { summaryFailure: result.summaryFailure } : {}),
-        ...(result.rungs ? { rungs: result.rungs } : {}),
-        ...usageFields(result.auxiliaryUsage ?? auxUsage),
-      });
-      host.precomputeFailures = (host.precomputeFailures ?? 0) + 1;
-    }
-  } catch (err) {
-    /* best-effort: a failed pre-compaction just means the next turn blocks */
-    emitCompactionDiagnostic(host, {
-      trigger: "precompute",
-      phase: "unknown",
-      implementation: "local-summary",
-      reason: `background pre-compaction error: ${err instanceof Error ? err.message : String(err)}`,
-      tokensBefore: tokens,
-      tokensAfter: tokens,
-      cachePreserved: true,
-      background: true,
-      state: "failed",
-      durationMs: Date.now() - startedAt,
-      ...usageFields(auxUsage),
-    });
-    host.precomputeFailures = (host.precomputeFailures ?? 0) + 1;
-  } finally {
-    host.compactionState.setInFlight(false);
-    host.compactionState.setInFlightPromise(null);
-    if (host.compactionState.abort() === abort) host.compactionState.setAbort(null);
-    releaseWork();
-  }
 }
-
-/** Abort any in-flight background pre-compaction (superseded by a newer one
- * or the session is disposing). Mirrors cancelCacheWarm. */
 
 /** Abort any in-flight background pre-compaction (superseded by a newer one
  * or the session is disposing). Mirrors cancelCacheWarm. */
@@ -534,9 +550,7 @@ export async function refreshTitle(host: CompactionEconomyHost, firstUserText: s
   let candidate: string | null = null;
   try {
     const provider = host.providerOverride ?? prepareCall(host.config, "small").adapter;
-    candidate = await callTitleModel(provider, firstUserText, host.config.smallModel, (usage, model) =>
-      recordAuxiliaryUsage(host, "title", usage, model),
-    );
+    candidate = await callTitleModel(provider, firstUserText, host.config.smallModel, (usage, model) => recordAuxiliaryUsage(host, "title", usage, model));
   } catch {
     /* ignore */
   }

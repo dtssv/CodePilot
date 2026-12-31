@@ -5,7 +5,7 @@
  */
 import type { ProviderMessage, ProviderMessageContent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "@codepilot/contracts/events.js";
-import { compactTranscriptToProviderMessages } from "./agentMessages.js";
+import { buildProviderMessages, compactTranscriptToProviderMessages, type ProviderViewOptions } from "./agentMessages.js";
 import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
 
 /**
@@ -31,11 +31,14 @@ export class ConsistencyError extends Error {
  * Only the recent (non-folded) messages are checked — folded results may differ.
  * @throws {ConsistencyError} on any divergence in the non-folded portion.
  */
-export function assertConsistency(providerMessages: ProviderMessage[], events: Event[], keepRecent = 8): void {
+export function assertConsistency(providerMessages: ProviderMessage[], events: Event[], keepRecent = 8, viewOptions?: ProviderViewOptions | undefined): void {
   // Reconstruct the "ground truth" provider messages WITHOUT folding, then
   // compare the tail. Folding only rewrites messages older than the
-  // `keepRecent` cutoff, so the last half-window must match exactly.
-  const full = compactTranscriptToProviderMessages(events, "");
+  // `keepRecent` cutoff, so the last half-window must match exactly. When the
+  // caller supplies its provider-view options, the ground truth goes through
+  // the same provider-only transforms (reasoning replay filter, media
+  // preflight/bounds, image drop) so legitimate wire rewrites are not flagged.
+  const full = viewOptions ? buildProviderMessages(events, [], "", undefined, viewOptions) : compactTranscriptToProviderMessages(events, "");
   const tailGroundTruth = full.slice(-Math.max(1, Math.floor(keepRecent / 2)));
   const providerTail = providerMessages.slice(-tailGroundTruth.length);
   if (providerTail.length < tailGroundTruth.length) {
@@ -211,16 +214,17 @@ export async function runConsistencyGate(args: {
   mode: "warn" | "throw" | "off";
   forceThrow: boolean;
   emitAux: (e: Event) => Promise<void>;
+  viewOptions?: ProviderViewOptions | undefined;
 }): Promise<void> {
   if (args.forceThrow || args.mode === "throw") {
-    assertConsistency(args.view, args.events, 8);
+    assertConsistency(args.view, args.events, 8, args.viewOptions);
     assertNoAttemptLeak(args.events);
     assertNoForgedUserMessages(args.events);
     return;
   }
   if (args.mode !== "warn") return;
   try {
-    assertConsistency(args.view, args.events, 8);
+    assertConsistency(args.view, args.events, 8, args.viewOptions);
   } catch (err) {
     await args.emitAux(
       withRecoveryHint({

@@ -109,8 +109,6 @@ export interface PromptCapabilitiesSlice {
   compactionState: CompactionState;
   usageState: UsageState;
   mediaLimits: import("@codepilot/agentloop/mediaLimit.js").MediaLimitStore;
-  /** Learned media bounds for the current route (session method). */
-  mediaBounds?: (() => import("@codepilot/contracts/provider.js").MediaBounds | undefined) | undefined;
   pluginState: PluginState;
 }
 

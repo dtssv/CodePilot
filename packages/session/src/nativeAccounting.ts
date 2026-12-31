@@ -82,11 +82,7 @@ interface MeasurementCacheEntry {
 
 const measurementCache = new WeakMap<object, MeasurementCacheEntry>();
 
-function cacheMatches(
-  entry: MeasurementCacheEntry,
-  host: NativeAccountingHost,
-  window: NativeCompactionWindow,
-): boolean {
+function cacheMatches(entry: MeasurementCacheEntry, host: NativeAccountingHost, window: NativeCompactionWindow): boolean {
   const events = host.events;
   return (
     entry.eventsRef === events &&

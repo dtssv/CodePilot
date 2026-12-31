@@ -100,10 +100,7 @@ function webNoticeCopy(): ProjectionNoticeCopy {
               : notice.reason
                 ? t("round limit — {reason}").replaceAll("{reason}", notice.reason)
                 : t("round limit");
-      return t("Goal · round {round}{cap} · {status}")
-        .replaceAll("{round}", String(notice.round))
-        .replaceAll("{cap}", cap)
-        .replaceAll("{status}", status);
+      return t("Goal · round {round}{cap} · {status}").replaceAll("{round}", String(notice.round)).replaceAll("{cap}", cap).replaceAll("{status}", status);
     },
     editProgress: (notice) =>
       t("Editing {name} · {index}/{total}")
@@ -115,13 +112,8 @@ function webNoticeCopy(): ProjectionNoticeCopy {
       const noun = t("interrupted tool call");
       const names = notice.names.length > 0 ? `${notice.names.join(", ")}${notice.totalInvocations > 3 ? ", …" : ""}` : "";
       const sealed = names
-        ? t(" (sealed {count} {noun}: {names})")
-            .replaceAll("{count}", String(notice.sealedToolCalls))
-            .replaceAll("{noun}", noun)
-            .replaceAll("{names}", names)
-        : t(" (sealed {count} {noun})")
-            .replaceAll("{count}", String(notice.sealedToolCalls))
-            .replaceAll("{noun}", noun);
+        ? t(" (sealed {count} {noun}: {names})").replaceAll("{count}", String(notice.sealedToolCalls)).replaceAll("{noun}", noun).replaceAll("{names}", names)
+        : t(" (sealed {count} {noun})").replaceAll("{count}", String(notice.sealedToolCalls)).replaceAll("{noun}", noun);
       return `${t("Previous run was interrupted — you can continue")}${sealed}`;
     },
   };
@@ -299,12 +291,7 @@ export function applyEvent(state: AppState, e: Event, replay = false): AppState 
       break;
   }
 
-  const streamingOnly =
-    e.type === "message_delta" ||
-    e.type === "bash_output" ||
-    e.type === "activity" ||
-    e.type === "turn_budget" ||
-    e.type === "edit_delta";
+  const streamingOnly = e.type === "message_delta" || e.type === "bash_output" || e.type === "activity" || e.type === "turn_budget" || e.type === "edit_delta";
   if (!streamingOnly && next.rows !== state.rows) {
     next.rowsRevision = (state.rowsRevision ?? 0) + 1;
   }

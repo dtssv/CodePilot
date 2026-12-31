@@ -44,6 +44,7 @@ const PRIVATE_PATH = (): string => join(SECRETS_DIR(), "private.pem");
 const PUBLIC_PATH = (): string => join(SECRETS_DIR(), "public.pem");
 
 let cachedMaster: Buffer | undefined;
+let pendingMasterLoad: Promise<Buffer> | undefined;
 let cachedLegacyPrivate: string | undefined;
 let storageKind: "keychain" | "file" | undefined;
 let usedFileFallback = false;
@@ -264,8 +265,7 @@ function persistMasterSync(key: Buffer): void {
   usedFileFallback = true;
 }
 
-async function loadMaster(create: boolean): Promise<Buffer> {
-  if (cachedMaster) return cachedMaster;
+async function loadMasterUncached(create: boolean): Promise<Buffer> {
   let fromChain: Buffer | undefined;
   try {
     fromChain = readKeychain();
@@ -299,6 +299,19 @@ async function loadMaster(create: boolean): Promise<Buffer> {
   await persistMaster(key);
   cachedMaster = key;
   return key;
+}
+
+async function loadMaster(create: boolean): Promise<Buffer> {
+  if (cachedMaster) return cachedMaster;
+  // Concurrent first-use callers (e.g. parallel config loads) must share one
+  // master key: otherwise each mints a key and the last write wins, orphaning
+  // ciphertext encrypted with the other key.
+  if (!pendingMasterLoad) {
+    pendingMasterLoad = loadMasterUncached(create).finally(() => {
+      pendingMasterLoad = undefined;
+    });
+  }
+  return pendingMasterLoad;
 }
 
 function loadMasterSync(create: boolean): Buffer {

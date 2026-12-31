@@ -30,9 +30,7 @@ import { isFeatureSection, openFeature } from "../components/featureNav.js";
 const loadSettingsPanel = () => import("../components/SettingsPanel.js");
 const SettingsPanel = lazy(() => loadSettingsPanel().then((m) => ({ default: m.SettingsPanel })));
 const preloadSettingsPanel = (): void => preload(loadSettingsPanel);
-const PluginUiPanelStack = lazy(() =>
-  import("../components/PluginUiPanel.js").then((m) => ({ default: m.PluginUiPanelStack })),
-);
+const PluginUiPanelStack = lazy(() => import("../components/PluginUiPanel.js").then((m) => ({ default: m.PluginUiPanelStack })));
 const FilePreview = lazy(() => import("../components/FilePreview.js").then((m) => ({ default: m.FilePreview })));
 const TaskPanel = lazy(() => import("../components/TaskPanel.js").then((m) => ({ default: m.TaskPanel })));
 

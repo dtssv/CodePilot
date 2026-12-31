@@ -1,11 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  buildWindowsToastXml,
-  escapeXml,
-  findNotificationUri,
-  notificationEventUri,
-  parseNotificationUri,
-} from "../src/notificationProtocol.js";
+import { buildWindowsToastXml, escapeXml, findNotificationUri, notificationEventUri, parseNotificationUri } from "../src/notificationProtocol.js";
 
 describe("desktop notification protocol", () => {
   it("round-trips click and action URIs", () => {
@@ -42,7 +36,7 @@ describe("desktop notification protocol", () => {
         { id: "deny", text: "Deny" },
       ],
     });
-    expect(xml).toContain("<toast launch=\"codepilot-notify://event?kind=click&amp;id=codepilot-permission-p1\"");
+    expect(xml).toContain('<toast launch="codepilot-notify://event?kind=click&amp;id=codepilot-permission-p1"');
     expect(xml).toContain("Fix &lt;script&gt; &amp; tests");
     expect(xml).toContain("Need approval for &quot;bash&quot;");
     expect(xml).toContain('<action content="Allow once"');

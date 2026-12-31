@@ -1,5 +1,4 @@
 import { type AgentFactory, defaultAgentFactory } from "@codepilot/agentloop/agent.js";
-import { MediaLimitStore } from "@codepilot/agentloop/mediaLimit.js";
 import { type AgentRuntime } from "@codepilot/agentloop/runtime.js";
 import { type ResolvedCodepilotConfig } from "@codepilot/config/config.js";
 import { callerRestrictions } from "@codepilot/config/sessionConfig.js";
@@ -41,6 +40,7 @@ import { PluginState } from "./pluginState.js";
 import { persistInboxImpl } from "./sessionInbox.js";
 import { relativizeTouchedPath } from "./sessionPaths.js";
 import { lspDiagnosticsTimeoutMs as lspDiagnosticsTimeoutMsImpl } from "./sessionRuntime.js";
+import { SessionStateSlots } from "./sessionStateSlots.js";
 import { BackgroundSubagentRegistry } from "./tools/index.js";
 import { UndoState } from "./undoState.js";
 import { UsageState } from "./usageState.js";
@@ -53,7 +53,7 @@ export type SessionStateOwnerOptions = Omit<SessionOptions, "cwd" | "config" | "
   toolResultReplay?: import("@codepilot/kernel/toolResultReplay.js").ToolResultReplay | undefined;
 };
 
-export class SessionStateOwner {
+export class SessionStateOwner extends SessionStateSlots {
   readonly id: string;
   readonly cwd: string;
   readonly coreVersion = CORE_VERSION;
@@ -142,18 +142,6 @@ export class SessionStateOwner {
   readonly providerOverride: import("@codepilot/contracts/chatProvider.js").ChatProvider | undefined;
   readonly toolResultReplay?: import("@codepilot/kernel/toolResultReplay.js").ToolResultReplay | undefined;
   readonly undoState = new UndoState();
-  /** Learned route/session media caps and payload byte budgets. */
-  readonly mediaLimits = new MediaLimitStore();
-  private _mediaRouteKey: string | undefined;
-  get mediaRouteKey(): string | undefined {
-    return this._mediaRouteKey;
-  }
-  setMediaRouteKey(value: string): void {
-    this._mediaRouteKey = value;
-  }
-  mediaBounds(): import("@codepilot/contracts/provider.js").MediaBounds | undefined {
-    return this._mediaRouteKey ? this.mediaLimits.bounds(this.id, this._mediaRouteKey) : undefined;
-  }
   /** Unsubscribe functions for background-job completion listeners. */
   private _jobListeners: Array<() => void> = [];
   get jobListeners(): readonly (() => void)[] {
@@ -400,21 +388,6 @@ export class SessionStateOwner {
   }
   deletePendingPermissionWaiter(id: string): boolean {
     return this._pendingPermissionWaiters.delete(id);
-  }
-  private _pendingAlwaysBasis:
-    | { toolName: string; input: unknown; escalation: boolean }
-    | undefined;
-  setPendingAlwaysBasis(
-    basis: { toolName: string; input: unknown; escalation: boolean } | undefined,
-  ): void {
-    this._pendingAlwaysBasis = basis;
-  }
-  takePendingAlwaysBasis():
-    | { toolName: string; input: unknown; escalation: boolean }
-    | undefined {
-    const basis = this._pendingAlwaysBasis;
-    this._pendingAlwaysBasis = undefined;
-    return basis;
   }
   private _sandboxResolution!: ResolvedSandbox;
   get sandboxResolution(): ResolvedSandbox {
@@ -896,6 +869,7 @@ export class SessionStateOwner {
   }
 
   constructor(id: string, opts: SessionStateOwnerOptions) {
+    super();
     this.id = id;
     this.cwd = opts.cwd;
     this._deliveryRoots = [normalizeRoot(opts.cwd)];

@@ -340,7 +340,7 @@ function darwinProcessTree(): Map<number, { comm: string; children: number[] }> 
  * Returns false when no supervisor is in the tree so the caller signals the
  * group, which is the unsandboxed shell that owns the trap.
  */
-function signalInsideSandbox(rootPid: number, sig: NodeJS.Signals): boolean {
+export function signalInsideSandbox(rootPid: number, sig: NodeJS.Signals): boolean {
   if (process.platform !== "linux" && process.platform !== "darwin") return false;
   const darwin = process.platform === "darwin" ? darwinProcessTree() : null;
   const kids = (pid: number): number[] => darwin?.get(pid)?.children ?? childPids(pid);

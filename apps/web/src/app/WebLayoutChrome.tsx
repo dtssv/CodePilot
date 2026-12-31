@@ -205,19 +205,11 @@ export function WebMainHeader({
               aria-pressed={agentBrowserOpen}
               aria-label={t("Browser")}
               onClick={toggleAgentBrowser}
-              title={
-                agentBrowserActive
-                  ? t("Agent is controlling this browser")
-                  : agentBrowserOpen
-                    ? t("Hide browser")
-                    : t("Open browser")
-              }
+              title={agentBrowserActive ? t("Agent is controlling this browser") : agentBrowserOpen ? t("Hide browser") : t("Open browser")}
               disabled={!state.sessionId}
             >
               <GlobeIcon className="h-4 w-4" />
-              {agentBrowserActive && (
-                <span aria-hidden="true" className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--color-accent)]" />
-              )}
+              {agentBrowserActive && <span aria-hidden="true" className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--color-accent)]" />}
             </button>
           )}
           <button

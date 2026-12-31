@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { setLocale } from "../src/i18n.js";
 import type { SandboxStatusInfo } from "../src/protocol/clientTypes.js";
-import {
-  sandboxSessionWarning,
-  sandboxStatusHint,
-  sandboxStatusWarning,
-} from "../src/sandboxStatus.js";
+import { sandboxSessionWarning, sandboxStatusHint, sandboxStatusWarning } from "../src/sandboxStatus.js";
 
 setLocale("en");
 

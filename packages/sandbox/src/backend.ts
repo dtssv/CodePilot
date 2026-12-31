@@ -55,15 +55,7 @@ let cachedBackendExpiresAt = 0;
 const PROBE_CACHE_VERSION = 1;
 const PERSISTED_POSITIVE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const PERSISTED_NEGATIVE_TTL_MS = 60_000;
-const SANDBOX_BACKENDS: readonly SandboxBackend[] = [
-  "seatbelt",
-  "bwrap",
-  "landlock",
-  "wsl-bwrap",
-  "win32-acl",
-  "win32-jobobject",
-  "none",
-];
+const SANDBOX_BACKENDS: readonly SandboxBackend[] = ["seatbelt", "bwrap", "landlock", "wsl-bwrap", "win32-acl", "win32-jobobject", "none"];
 
 interface PersistedSandboxProbe {
   v: number;

@@ -74,9 +74,7 @@ describe("input-side output fitting", () => {
     const { provider, received } = captureProvider();
     // Plenty of room for the prompt alone, but input + 10% safety margin leaves
     // less than the minimum usable completion allowance.
-    const error = await drain(streamOnce(provider, depsFor(1_200, { maxTokens: 8_192 }), userMessage("hello"), [], "x")).catch(
-      (e: unknown) => e,
-    );
+    const error = await drain(streamOnce(provider, depsFor(1_200, { maxTokens: 8_192 }), userMessage("hello"), [], "x")).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toMatch(/context length/i);
     expect(received()).toBeUndefined();

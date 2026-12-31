@@ -478,6 +478,10 @@ async function readJsonFile(path: string): Promise<unknown> {
   }
 }
 
+/** In-flight user-config secret migrations keyed by path so concurrent loads
+ * (daemon startup + first RPC) encrypt the file once instead of racing. */
+const pendingConfigMigrations = new Map<string, Promise<void>>();
+
 async function readAndParse(path: string): Promise<ResolvedCodepilotConfig | undefined> {
   try {
     const text = await readFile(path, "utf-8");
@@ -509,8 +513,21 @@ async function readAndParse(path: string): Promise<ResolvedCodepilotConfig | und
       };
       scan(json);
       if (needsMigrate) {
-        const { value } = await encryptSecretFields(json);
-        await writeSensitiveFile(path, `${JSON.stringify(value, null, 2)}\n`);
+        const pending = pendingConfigMigrations.get(path);
+        if (pending) {
+          await pending;
+        } else {
+          const task = (async () => {
+            const { value } = await encryptSecretFields(json);
+            await writeSensitiveFile(path, `${JSON.stringify(value, null, 2)}\n`);
+          })();
+          pendingConfigMigrations.set(path, task);
+          try {
+            await task;
+          } finally {
+            if (pendingConfigMigrations.get(path) === task) pendingConfigMigrations.delete(path);
+          }
+        }
       }
     }
 

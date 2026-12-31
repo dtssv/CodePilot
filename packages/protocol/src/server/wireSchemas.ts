@@ -1,11 +1,7 @@
 /**
  * Single source of truth for JSON-RPC wire param/result shapes on the headless
- * protocol server. Zod schemas drive runtime validation affordances and JSON
- * Schema export; inferred types are the public TypeScript API.
- *
- * Domain schemas live in wireSchema{Prims,Session,Workspace,System}.ts;
- * this file is the exact original export surface plus the
- * METHOD_PARAM_SCHEMAS registry that composes them.
+ * protocol server. Domain schemas live in wireSchema{Prims,Session,Workspace,System}.ts;
+ * this file is the original export surface plus the METHOD_PARAM_SCHEMAS registry.
  */
 
 import { z } from "zod";

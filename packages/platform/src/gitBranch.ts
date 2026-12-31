@@ -22,20 +22,33 @@ interface GitDirs {
   commonDir: string;
 }
 
+/** Canonical absolute path so symlinked temp roots (e.g. /var -> /private/var)
+ * compare equal to resolved workspace roots. */
+function canonicalPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
 function gitDirsAt(dir: string): GitDirs | undefined {
   const dotGit = join(dir, ".git");
   try {
     const stat = statSync(dotGit);
-    if (stat.isDirectory()) return { gitDir: dotGit, commonDir: dotGit };
+    if (stat.isDirectory()) {
+      const canonical = canonicalPath(dotGit);
+      return { gitDir: canonical, commonDir: canonical };
+    }
     if (stat.isFile()) {
       const line = readFileSync(dotGit, "utf8").split(/\r?\n/, 1)[0] ?? "";
       const match = /^gitdir:\s*(.+?)\s*$/i.exec(line);
       if (!match?.[1]) return undefined;
-      const gitDir = resolve(dir, match[1]);
+      const gitDir = canonicalPath(resolve(dir, match[1]));
       let commonDir = gitDir;
       try {
         const common = readFileSync(join(gitDir, "commondir"), "utf8").trim();
-        if (common) commonDir = resolve(gitDir, common);
+        if (common) commonDir = canonicalPath(resolve(gitDir, common));
       } catch {
         /* submodule/unshared gitdir */
       }

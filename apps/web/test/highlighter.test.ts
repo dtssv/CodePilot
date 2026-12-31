@@ -24,11 +24,7 @@ describe("highlighter", () => {
   }, 20_000);
 
   it("supports concurrent first-use language loads", async () => {
-    const [js, py, rs] = await Promise.all([
-      highlightCode("let x = 1;", "js"),
-      highlightCode("x = 1", "python"),
-      highlightCode("fn main() {}", "rust"),
-    ]);
+    const [js, py, rs] = await Promise.all([highlightCode("let x = 1;", "js"), highlightCode("x = 1", "python"), highlightCode("fn main() {}", "rust")]);
     expect(js).not.toBeNull();
     expect(py).not.toBeNull();
     expect(rs).not.toBeNull();

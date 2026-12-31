@@ -13,14 +13,7 @@ import type { Layout, ThemeName, ThemePreference } from "../surface.js";
 import type { PanelPosition } from "./settings/GeneralSection.js";
 import { SettingsExtras } from "./settings/SettingsExtras.js";
 import { XIcon } from "./Icons.js";
-import {
-  consumePendingFeature,
-  HUB_TABS,
-  isFeatureSection,
-  isHubTab,
-  type FeatureSection,
-  type HubTab,
-} from "./featureNav.js";
+import { consumePendingFeature, HUB_TABS, isFeatureSection, isHubTab, type FeatureSection, type HubTab } from "./featureNav.js";
 
 export type { FeatureSection, HubTab } from "./featureNav.js";
 

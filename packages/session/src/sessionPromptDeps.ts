@@ -20,10 +20,7 @@ import { visibleHistory } from "@codepilot/context/compaction.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import { collectInstructionLayers } from "@codepilot/memory/memory.js";
 import { projectStatePath, scratchDir } from "@codepilot/platform/projectState.js";
-import {
-  applyNativeCompactionMechanismOverrides,
-  providerNativeCompactionMechanisms,
-} from "@codepilot/providers/activeProvider.js";
+import { applyNativeCompactionMechanismOverrides, providerNativeCompactionMechanisms } from "@codepilot/providers/activeProvider.js";
 import { withProviderErrorTaxonomy } from "@codepilot/providers/errorTaxonomy.js";
 import { lookupModelReasoning, wireForEntry } from "@codepilot/providers/modelReasoning.js";
 import { buildResponsesInput } from "@codepilot/providers/openai.js";
@@ -48,12 +45,7 @@ import {
 } from "./sessionSteer.js";
 import { emitCompactionDiagnostic } from "./compactionDiagnostics.js";
 import { mediaTokenSaving } from "./mediaAccounting.js";
-import {
-  adoptNativeCompactionWindow,
-  currentNativeCompactionWindow,
-  nativeCompactionIdentity,
-  nativeCompactionWindowEvent,
-} from "./nativeCompaction.js";
+import { adoptNativeCompactionWindow, currentNativeCompactionWindow, nativeCompactionIdentity, nativeCompactionWindowEvent } from "./nativeCompaction.js";
 import type { PromptSpan } from "./sessionTelemetry.js";
 import { prepareCall } from "./sessionUtils.js";
 import { consumePathTriggeredSkills } from "./skillPathTrigger.js";
@@ -76,42 +68,8 @@ export function assembleTurnDeps(
         resolveReasoningWire: (wireModel) => wireForEntry(lookupModelReasoning(wireModel)),
       });
   const nativeProvider = pState.providerOverride ?? providerCall!.adapter;
-  const configuredNative = pState.config.nativeCompaction === true;
-  const nativeIdentity = configuredNative
-    ? nativeCompactionIdentity({ config: pState.config, model: effectiveModel, providerOverride: pState.providerOverride })
-    : "";
-  const nativeMechanisms = configuredNative
-    ? applyNativeCompactionMechanismOverrides(
-        providerNativeCompactionMechanisms(nativeProvider),
-        pState.config.nativeCompactionMechanisms,
-      )
-    : { trigger: false, endpoint: false };
-  if (nativeMechanisms.trigger && pCaps.compactionState.nativeMechanismDisabled(nativeIdentity, "trigger")) {
-    nativeMechanisms.trigger = false;
-  }
-  if (nativeMechanisms.endpoint && pCaps.compactionState.nativeMechanismDisabled(nativeIdentity, "endpoint")) {
-    nativeMechanisms.endpoint = false;
-  }
-  const nativeTrigger = nativeMechanisms.trigger;
-  const nativeActive = nativeTrigger || nativeMechanisms.endpoint;
-  const nativeWindow = nativeActive ? currentNativeCompactionWindow(pCaps.compactionState, nativeIdentity) : undefined;
-  let mediaEndpoint = "";
-  try {
-    const described = nativeProvider.describeConfiguration?.();
-    if (described && typeof described.baseURL === "string") mediaEndpoint = described.baseURL;
-  } catch {
-    /* route key degrades to provider + model */
-  }
-  const mediaRouteKey = `${nativeProvider.name}|${effectiveModel}|${mediaEndpoint}`;
-  pMut.setMediaRouteKey(mediaRouteKey);
-  const mediaLimits = pCaps.mediaLimits
-    ? {
-        bounds: () => pCaps.mediaLimits.bounds(pCtx.id, mediaRouteKey),
-        recordCountFailure: (message: string, sent: import("@codepilot/contracts/provider.js").MediaCounts) =>
-          pCaps.mediaLimits.recordCountFailure(pCtx.id, mediaRouteKey, message, sent),
-        recordPayloadFailure: (sentBytes: number) => pCaps.mediaLimits.recordPayloadFailure(pCtx.id, mediaRouteKey, sentBytes),
-      }
-    : undefined;
+  const { nativeIdentity, nativeTrigger, nativeActive, nativeWindow } = resolveNativeCompactionConfig(pState, pCaps, nativeProvider, effectiveModel);
+  const mediaLimits = resolveMediaLimits(nativeProvider, effectiveModel, pMut, pCaps, pCtx);
   return {
     provider: withProviderErrorTaxonomy(pState.providerOverride ?? providerCall!.adapter),
     ...(providerCall ? { providerCall } : {}),
@@ -154,80 +112,18 @@ export function assembleTurnDeps(
               .catch(() => undefined);
           },
         }),
-    ...(nativeActive
-      ? {
-          nativeCompaction: true,
-          ...(nativeTrigger ? { contextManagement: { type: "compaction" as const } } : {}),
-          ...(nativeWindow
-            ? { nativePrefix: { coversMessages: nativeWindow.coversMessages, items: nativeWindow.items } }
-            : {}),
-          onNativeCompactionTriggerRejected: (message: string) => {
-            if (!nativeIdentity) return;
-            const wasDisabled = pCaps.compactionState.nativeMechanismDisabled(nativeIdentity, "trigger");
-            pCaps.compactionState.disableNativeMechanism(nativeIdentity, "trigger");
-            if (wasDisabled) return;
-            emitCompactionDiagnostic(
-              {
-                events: pState.events,
-                appendEvent: (e) => pMut.appendEvent(e),
-                notify: (e) => pCtx.notify(e),
-                persistEvent: (e) => pCtx.persistEvent(e),
-              },
-              {
-                trigger: "native",
-                phase: "adoption",
-                implementation: "provider-native",
-                reason: `provider rejected context_management; disabling native compaction trigger for this route: ${message}`,
-                cachePreserved: true,
-              },
-            );
-          },
-          onNativeCompaction: (
-            item: Record<string, unknown>,
-            coverage: number,
-            retainedUserMessages?: import("@codepilot/contracts/chatProvider.js").ProviderMessage[],
-          ) => {
-            const retainedItems =
-              retainedUserMessages && retainedUserMessages.length > 0 ? buildResponsesInput(retainedUserMessages) : [];
-            const result = adoptNativeCompactionWindow(pCaps.compactionState, item, coverage, nativeIdentity, retainedItems);
-            if (result.ok) {
-              const persisted = nativeCompactionWindowEvent({
-                window: result.window,
-                identity: nativeIdentity,
-                model: effectiveModel,
-                provider: nativeProvider.name,
-              });
-              pMut.appendEvent(persisted);
-              void pCtx.persistEvent(persisted).catch(() => undefined);
-              pCtx.notify(persisted);
-              // The prefix changed on the next request; the current request's
-              // reported usage measured the pre-compaction prompt and must not
-              // anchor the following turn's estimate.
-              pCaps.usageState.markContextChanged();
-              pCaps.usageState.markNativeAdoption();
-            }
-            emitCompactionDiagnostic(
-              {
-                events: pState.events,
-                appendEvent: (e) => pMut.appendEvent(e),
-                notify: (e) => pCtx.notify(e),
-                persistEvent: (e) => pCtx.persistEvent(e),
-              },
-              {
-                trigger: "native",
-                phase: "adoption",
-                implementation: "provider-native",
-                reason: result.ok
-                  ? `provider-native compaction window adopted for ${coverage} sent message(s)`
-                  : result.reason === "invalid-coverage"
-                    ? "provider-native compaction window had invalid coverage; adoption skipped"
-                    : "provider-native compaction item lacked an opaque payload; adoption skipped",
-                cachePreserved: true,
-              },
-            );
-          },
-        }
-      : {}),
+    ...buildNativeCompactionDeps({
+      pState,
+      pMut,
+      pCaps,
+      pCtx,
+      effectiveModel,
+      nativeProvider,
+      nativeIdentity,
+      nativeTrigger,
+      nativeActive,
+      nativeWindow,
+    }),
     signal: pState.cancelController!.signal,
     agentMode: pState.mode,
     sandbox: pCaps.sandboxResolution,
@@ -330,6 +226,147 @@ export function assembleTurnDeps(
       noteSentPrefixForCacheAttribution(pCtx, request);
     },
     lastProviderInputTokens: pCaps.usageState.lastInputTokens(),
+  };
+}
+
+function resolveNativeCompactionConfig(
+  pState: PromptStateSlice,
+  pCaps: PromptCapabilitiesSlice,
+  nativeProvider: NonNullable<Parameters<typeof providerNativeCompactionMechanisms>[0]>,
+  effectiveModel: string,
+): {
+  nativeIdentity: string;
+  nativeTrigger: boolean;
+  nativeActive: boolean;
+  nativeWindow: ReturnType<typeof currentNativeCompactionWindow>;
+} {
+  const configured = pState.config.nativeCompaction === true;
+  const nativeIdentity = configured
+    ? nativeCompactionIdentity({ config: pState.config, model: effectiveModel, providerOverride: pState.providerOverride })
+    : "";
+  const mechanisms = configured
+    ? applyNativeCompactionMechanismOverrides(providerNativeCompactionMechanisms(nativeProvider), pState.config.nativeCompactionMechanisms)
+    : { trigger: false, endpoint: false };
+  if (mechanisms.trigger && pCaps.compactionState.nativeMechanismDisabled(nativeIdentity, "trigger")) {
+    mechanisms.trigger = false;
+  }
+  if (mechanisms.endpoint && pCaps.compactionState.nativeMechanismDisabled(nativeIdentity, "endpoint")) {
+    mechanisms.endpoint = false;
+  }
+  const nativeTrigger = mechanisms.trigger;
+  const nativeActive = nativeTrigger || mechanisms.endpoint;
+  const nativeWindow = nativeActive ? currentNativeCompactionWindow(pCaps.compactionState, nativeIdentity) : undefined;
+  return { nativeIdentity, nativeTrigger, nativeActive, nativeWindow };
+}
+
+function resolveMediaLimits(
+  nativeProvider: NonNullable<Parameters<typeof providerNativeCompactionMechanisms>[0]>,
+  effectiveModel: string,
+  pMut: PromptMutationsSlice,
+  pCaps: PromptCapabilitiesSlice,
+  pCtx: PromptSessionSlice,
+): AgentDeps["mediaLimits"] {
+  let mediaEndpoint = "";
+  try {
+    const described = nativeProvider.describeConfiguration?.();
+    if (described && typeof described.baseURL === "string") mediaEndpoint = described.baseURL;
+  } catch {
+    /* route key degrades to provider + model */
+  }
+  const mediaRouteKey = `${nativeProvider.name}|${effectiveModel}|${mediaEndpoint}`;
+  pMut.setMediaRouteKey(mediaRouteKey);
+  return pCaps.mediaLimits
+    ? {
+        bounds: () => pCaps.mediaLimits.bounds(pCtx.id, mediaRouteKey),
+        recordCountFailure: (message: string, sent: import("@codepilot/contracts/provider.js").MediaCounts) =>
+          pCaps.mediaLimits.recordCountFailure(pCtx.id, mediaRouteKey, message, sent),
+        recordPayloadFailure: (sentBytes: number) => pCaps.mediaLimits.recordPayloadFailure(pCtx.id, mediaRouteKey, sentBytes),
+      }
+    : undefined;
+}
+
+function buildNativeCompactionDeps(args: {
+  pState: PromptStateSlice;
+  pMut: PromptMutationsSlice;
+  pCaps: PromptCapabilitiesSlice;
+  pCtx: PromptSessionSlice;
+  effectiveModel: string;
+  nativeProvider: NonNullable<Parameters<typeof providerNativeCompactionMechanisms>[0]>;
+  nativeIdentity: string;
+  nativeTrigger: boolean;
+  nativeActive: boolean;
+  nativeWindow: ReturnType<typeof currentNativeCompactionWindow>;
+}): Pick<AgentDeps, "nativeCompaction" | "contextManagement" | "nativePrefix" | "onNativeCompactionTriggerRejected" | "onNativeCompaction"> | object {
+  const { pState, pMut, pCaps, pCtx, effectiveModel, nativeProvider, nativeIdentity, nativeTrigger, nativeActive, nativeWindow } = args;
+  if (!nativeActive) return {};
+  return {
+    nativeCompaction: true,
+    ...(nativeTrigger ? { contextManagement: { type: "compaction" as const } } : {}),
+    ...(nativeWindow ? { nativePrefix: { coversMessages: nativeWindow.coversMessages, items: nativeWindow.items } } : {}),
+    onNativeCompactionTriggerRejected: (message: string) => {
+      if (!nativeIdentity) return;
+      const wasDisabled = pCaps.compactionState.nativeMechanismDisabled(nativeIdentity, "trigger");
+      pCaps.compactionState.disableNativeMechanism(nativeIdentity, "trigger");
+      if (wasDisabled) return;
+      emitCompactionDiagnostic(
+        {
+          events: pState.events,
+          appendEvent: (e) => pMut.appendEvent(e),
+          notify: (e) => pCtx.notify(e),
+          persistEvent: (e) => pCtx.persistEvent(e),
+        },
+        {
+          trigger: "native",
+          phase: "adoption",
+          implementation: "provider-native",
+          reason: `provider rejected context_management; disabling native compaction trigger for this route: ${message}`,
+          cachePreserved: true,
+        },
+      );
+    },
+    onNativeCompaction: (
+      item: Record<string, unknown>,
+      coverage: number,
+      retainedUserMessages?: import("@codepilot/contracts/chatProvider.js").ProviderMessage[],
+    ) => {
+      const retainedItems = retainedUserMessages && retainedUserMessages.length > 0 ? buildResponsesInput(retainedUserMessages) : [];
+      const result = adoptNativeCompactionWindow(pCaps.compactionState, item, coverage, nativeIdentity, retainedItems);
+      if (result.ok) {
+        const persisted = nativeCompactionWindowEvent({
+          window: result.window,
+          identity: nativeIdentity,
+          model: effectiveModel,
+          provider: nativeProvider.name,
+        });
+        pMut.appendEvent(persisted);
+        void pCtx.persistEvent(persisted).catch(() => undefined);
+        pCtx.notify(persisted);
+        // The prefix changed on the next request; the current request's
+        // reported usage measured the pre-compaction prompt and must not
+        // anchor the following turn's estimate.
+        pCaps.usageState.markContextChanged();
+        pCaps.usageState.markNativeAdoption();
+      }
+      emitCompactionDiagnostic(
+        {
+          events: pState.events,
+          appendEvent: (e) => pMut.appendEvent(e),
+          notify: (e) => pCtx.notify(e),
+          persistEvent: (e) => pCtx.persistEvent(e),
+        },
+        {
+          trigger: "native",
+          phase: "adoption",
+          implementation: "provider-native",
+          reason: result.ok
+            ? `provider-native compaction window adopted for ${coverage} sent message(s)`
+            : result.reason === "invalid-coverage"
+              ? "provider-native compaction window had invalid coverage; adoption skipped"
+              : "provider-native compaction item lacked an opaque payload; adoption skipped",
+          cachePreserved: true,
+        },
+      );
+    },
   };
 }
 

@@ -80,11 +80,7 @@ describe("media preflight validation", () => {
 
 describe("request-wide media bounding", () => {
   it("keeps the newest media within learned count bounds and notes removed ones", () => {
-    const messages = [
-      imageMessage("first", 20),
-      imageMessage("second", 20),
-      imageMessage("third", 20),
-    ];
+    const messages = [imageMessage("first", 20), imageMessage("second", 20), imageMessage("third", 20)];
     const bounded = boundProviderMedia(messages, { counts: { image: { trigger: 2, target: 1 } } });
     const measure = measureProviderMedia(bounded);
     expect(measure.counts.image).toBe(1);
@@ -128,11 +124,11 @@ describe("learned media caps", () => {
 describe("retained user messages for native compaction", () => {
   it("selects newest real user messages within budget, skipping tool turns and synthetic summaries", () => {
     const messages: ProviderMessage[] = [
-      { role: "user", content: [{ type: "text", text: "old task " + "word ".repeat(120) }] },
+      { role: "user", content: [{ type: "text", text: `old task ${"word ".repeat(120)}` }] },
       { role: "user", content: [{ type: "tool_result", toolCallId: "t1", content: "tool output" }] },
       { role: "user", content: [{ type: "text", text: "[Earlier conversation summary]\nold summary" }] },
       { role: "assistant", content: [{ type: "text", text: "reply" }] },
-      { role: "user", content: [{ type: "text", text: "latest task " + "word ".repeat(120) }] },
+      { role: "user", content: [{ type: "text", text: `latest task ${"word ".repeat(120)}` }] },
     ];
     const retained = selectRetainedUserMessages(messages, 100);
     expect(retained).toHaveLength(1);

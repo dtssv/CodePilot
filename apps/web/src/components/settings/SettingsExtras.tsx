@@ -144,9 +144,7 @@ export function SettingsExtras({
         </div>
       )}
 
-      <Suspense
-        fallback={<div className="p-4 text-[12px] text-[var(--color-ink-faint)]">{t("Loading…")}</div>}
-      >
+      <Suspense fallback={<div className="p-4 text-[12px] text-[var(--color-ink-faint)]">{t("Loading…")}</div>}>
         {section === "custom-mcp" && <CustomMcpPanel cp={cp} />}
 
         {section === "plugins" && <PluginsPanel cp={cp} />}

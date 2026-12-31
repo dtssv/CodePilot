@@ -161,7 +161,7 @@ export function useCodepilotFoundation(bridge: CodepilotBridge): CodepilotFounda
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [client, state.connection, dispatch]);
+  }, [client, state.connection]);
 
   return {
     state,

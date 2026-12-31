@@ -32,12 +32,8 @@ contextBridge.exposeInMainWorld("codepilotDesktop", {
     void ipcRenderer.invoke("codepilot:activity-state", state);
   },
   /** Native OS notification. Action buttons route a click back to the UI. */
-  showNotification: (payload: {
-    id: string;
-    title: string;
-    body: string;
-    actions?: Array<{ id: string; text: string }>;
-  }): Promise<boolean> => ipcRenderer.invoke("codepilot:notify", payload),
+  showNotification: (payload: { id: string; title: string; body: string; actions?: Array<{ id: string; text: string }> }): Promise<boolean> =>
+    ipcRenderer.invoke("codepilot:notify", payload),
   /** Notification body/action clicks forwarded from the main process. */
   onNotificationEvent: (handler: (event: { kind: "click" | "action"; id: string; actionId?: string }) => void): (() => void) => {
     const listener = (_event: unknown, payload: { kind: "click" | "action"; id: string; actionId?: string }): void => handler(payload);
@@ -52,9 +48,7 @@ contextBridge.exposeInMainWorld("codepilotDesktop", {
     ipcRenderer.invoke("codepilot:cdp-command", webcontentsId, method, params),
   /** Capture a webview in the main process: calling NativeImage.toPNG() from
    * a sandboxed renderer crashes it (Electron <= 42). */
-  browserCaptureGuest: (
-    webcontentsId: number,
-  ): Promise<{ pngBase64: string; width?: number; height?: number } | null> =>
+  browserCaptureGuest: (webcontentsId: number): Promise<{ pngBase64: string; width?: number; height?: number } | null> =>
     ipcRenderer.invoke("codepilot:browser-capture-guest", webcontentsId),
   /** Point the agent browser's dedicated partition at the daemon's tunnel
    * proxy and register the credential answerer for it. Narrow by design: the

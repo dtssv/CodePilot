@@ -45,7 +45,8 @@ function fakeContainers() {
 
 function attachmentIdFor(requests: Array<{ method: string; params: unknown }>, sessionId: string): string {
   const hit = requests.find((r) => r.method === "browserHost/attach" && (r.params as { sessionId?: string }).sessionId === sessionId);
-  return (hit?.params as { attachmentId: string }).attachmentId;
+  if (!hit) throw new Error(`no browserHost/attach request for ${sessionId}`);
+  return (hit.params as { attachmentId: string }).attachmentId;
 }
 
 describe("BrowserHostController", () => {
@@ -142,9 +143,9 @@ describe("BrowserHostController", () => {
     // A stopped session no longer routes daemon commands, matching the
     // explicit revocation contract.
     const s1Attachment = attachmentIdFor(requests, "s1");
-    await expect(
-      executeBrowserHostCommand({ attachmentId: s1Attachment, command: { kind: "openTab", tabId: "t1" } }),
-    ).rejects.toThrow(/unknown browser host attachment/);
+    await expect(executeBrowserHostCommand({ attachmentId: s1Attachment, command: { kind: "openTab", tabId: "t1" } })).rejects.toThrow(
+      /unknown browser host attachment/,
+    );
     // The other session keeps working.
     const s2Attachment = attachmentIdFor(requests, "s2");
     await executeBrowserHostCommand({ attachmentId: s2Attachment, command: { kind: "openTab", tabId: "t2" } });

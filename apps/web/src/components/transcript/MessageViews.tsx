@@ -28,13 +28,7 @@ import {
 import { Markdown } from "../Markdown.js";
 import { ImageLightbox, type PreviewImage } from "../ImageLightbox.js";
 import { ThinkingText } from "../ThinkingText.js";
-import {
-  EditUserMessageContext,
-  ForkUserMessageContext,
-  HistoryMediaFetchContext,
-  MediaImageFetchContext,
-  UndoUserMessageContext,
-} from "./contexts.js";
+import { EditUserMessageContext, ForkUserMessageContext, HistoryMediaFetchContext, MediaImageFetchContext, UndoUserMessageContext } from "./contexts.js";
 import { TrackRow } from "./Track.js";
 import type { Density } from "./types.js";
 import { USER_PROMPT_FOLD_SHOW, userPromptLineCount, userPromptNeedsFold } from "./userPromptFold.js";
@@ -496,7 +490,9 @@ function localizedRecoveryHint(message: string, recoveryHint: string | undefined
 
 function localizedSystemNoticeText(noticeKind: string, text: string): string {
   if (noticeKind === "unknown_context_window" && text.startsWith("Context window unknown for this model")) {
-    return t("Context window unknown for this model — automatic compaction is off. Set `contextWindow` in config (or pick a provider preset with window metadata) to enable it; manual /compact still works.");
+    return t(
+      "Context window unknown for this model — automatic compaction is off. Set `contextWindow` in config (or pick a provider preset with window metadata) to enable it; manual /compact still works.",
+    );
   }
   return text;
 }

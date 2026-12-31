@@ -116,11 +116,7 @@ function filePartsForTarget(change: FileChange, targetKey: string, targetDisplay
  * Returns null when no loaded row contains diff details for that path (for
  * example a file reported by the server's whole-session ledger whose older
  * rows have not been loaded yet). */
-export function fileChangeForPath(
-  rows: readonly Row[],
-  targetPath: string,
-  cwd?: string,
-): FileChange | null {
+export function fileChangeForPath(rows: readonly Row[], targetPath: string, cwd?: string): FileChange | null {
   const target = canonicalTouchedPath(targetPath, cwd);
   if (!target.key) return null;
   const changes: FileChange[] = [];

@@ -23,15 +23,10 @@ export interface NativeCompactionWindow {
 
 export type NativeCompactionItemRejection = "invalid-coverage" | "invalid-item";
 
-export type NativeCompactionAdoption =
-  | { ok: true; window: NativeCompactionWindow }
-  | { ok: false; reason: NativeCompactionItemRejection };
+export type NativeCompactionAdoption = { ok: true; window: NativeCompactionWindow } | { ok: false; reason: NativeCompactionItemRejection };
 
 interface NativePolicyHost {
-  config: Pick<
-    CodepilotConfig,
-    "nativeCompaction" | "nativeCompactionMechanisms" | "provider" | "apiStyle" | "fallbacks" | "baseURL" | "bedrockApi"
-  >;
+  config: Pick<CodepilotConfig, "nativeCompaction" | "nativeCompactionMechanisms" | "provider" | "apiStyle" | "fallbacks" | "baseURL" | "bedrockApi">;
   providerOverride?: Pick<ChatProvider, "name" | "describeConfiguration" | "compactContext"> | undefined;
   compactionState?: CompactionState | undefined;
   model?: string | undefined;
@@ -41,9 +36,7 @@ interface NativePolicyHost {
  * overrides, and session-learned rejections for the active producer identity. */
 export function nativeCompactionMechanisms(host: NativePolicyHost): NativeCompactionMechanisms {
   if (host.config.nativeCompaction !== true) return { trigger: false, endpoint: false };
-  const base = host.providerOverride
-    ? providerNativeCompactionMechanisms(host.providerOverride)
-    : configNativeCompactionMechanisms(host.config);
+  const base = host.providerOverride ? providerNativeCompactionMechanisms(host.providerOverride) : configNativeCompactionMechanisms(host.config);
   let support = applyNativeCompactionMechanismOverrides(base, host.config.nativeCompactionMechanisms);
   if (host.compactionState && host.model) {
     const identity = nativeCompactionIdentity({
@@ -143,10 +136,7 @@ export function adoptNativeCompactionWindow(
 
 /** Return the active window when it matches the current producer identity;
  * a stale window is cleared so another model/endpoint never receives it. */
-export function currentNativeCompactionWindow(
-  compactionState: CompactionState,
-  identity: string,
-): NativeCompactionWindow | undefined {
+export function currentNativeCompactionWindow(compactionState: CompactionState, identity: string): NativeCompactionWindow | undefined {
   const window = compactionState.nativeWindow();
   if (!window) return undefined;
   if (window.identity !== identity) {

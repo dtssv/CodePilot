@@ -104,6 +104,60 @@ const DEFAULT_MAX_CONNECTIONS = 16;
 
 const MAX_PAYLOAD_BYTES = 32 * 1024 * 1024;
 
+/** Forward-proxy wiring for the shared listener: eager when configured at
+ * startup, lazily resolved on the first proxy request when the gate is async. */
+function createTunnelForwarder(opts: WebSocketServerOptions, token: string | undefined) {
+  const eager = opts.browserTunnel === true && token ? createTunnelProxy({ token }) : undefined;
+  const lazyGate = opts.browserTunnel === undefined && typeof opts.resolveBrowserTunnel === "function";
+  let lazyProxy: ReturnType<typeof createTunnelProxy> | null = null;
+  let lazyPromise: Promise<ReturnType<typeof createTunnelProxy> | null> | null = null;
+  const resolveLazy = (): Promise<ReturnType<typeof createTunnelProxy> | null> => {
+    if (lazyPromise) return lazyPromise;
+    lazyPromise = (async () => {
+      try {
+        const enabled = (await opts.resolveBrowserTunnel?.()) === true;
+        if (enabled && token) lazyProxy = createTunnelProxy({ token });
+      } catch {
+        lazyProxy = null;
+      }
+      return lazyProxy;
+    })();
+    return lazyPromise;
+  };
+  const handleHttp = (req: IncomingMessage, res: ServerResponse, next: (req: IncomingMessage, res: ServerResponse) => void): void => {
+    // Absolute-URI requests are forward-proxy traffic from a tunneled browser,
+    // never the daemon's own API — the proxy decides them before anything else.
+    const rawUrl = req.url ?? "";
+    if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
+      if (eager) {
+        if (eager.handleProxyRequest(req, res)) return;
+      } else if (lazyGate) {
+        void resolveLazy().then((proxy) => {
+          if (proxy?.handleProxyRequest(req, res)) return;
+          next(req, res);
+        });
+        return;
+      }
+    }
+    next(req, res);
+  };
+  const installConnect = (http: Server): void => {
+    if (eager) {
+      http.on("connect", (req, socket, head) => {
+        eager.handleConnect(req, socket as never, head);
+      });
+    } else if (lazyGate) {
+      http.on("connect", (req, socket, head) => {
+        void resolveLazy().then((proxy) => {
+          if (proxy) proxy.handleConnect(req, socket as never, head);
+          else socket.destroy();
+        });
+      });
+    }
+  };
+  return { handleHttp, installConnect };
+}
+
 /**
  * Start an HTTP server that accepts WebSocket upgrades and (when `staticRoot`
  * is set) serves the web SPA over plain GET. What gates a connection is the
@@ -133,23 +187,7 @@ export async function startWebSocketServer(opts: WebSocketServerOptions = {}): P
     },
   });
 
-  const eagerTunnelProxy = opts.browserTunnel === true && token ? createTunnelProxy({ token }) : undefined;
-  const lazyTunnelGate = opts.browserTunnel === undefined && typeof opts.resolveBrowserTunnel === "function";
-  let lazyTunnelProxy: ReturnType<typeof createTunnelProxy> | null = null;
-  let lazyTunnelPromise: Promise<ReturnType<typeof createTunnelProxy> | null> | null = null;
-  const resolveLazyTunnelProxy = (): Promise<ReturnType<typeof createTunnelProxy> | null> => {
-    if (lazyTunnelPromise) return lazyTunnelPromise;
-    lazyTunnelPromise = (async () => {
-      try {
-        const enabled = (await opts.resolveBrowserTunnel?.()) === true;
-        if (enabled && token) lazyTunnelProxy = createTunnelProxy({ token });
-      } catch {
-        lazyTunnelProxy = null;
-      }
-      return lazyTunnelProxy;
-    })();
-    return lazyTunnelPromise;
-  };
+  const tunnelForwarder = createTunnelForwarder(opts, token);
 
   const handleHttpRequest = (req: IncomingMessage, res: ServerResponse): void => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -192,26 +230,7 @@ export async function startWebSocketServer(opts: WebSocketServerOptions = {}): P
       });
   };
 
-  const http = createServer((req, res) => {
-    // Absolute-URI requests are forward-proxy traffic from a tunneled browser,
-    // never the daemon's own API — the proxy decides them before anything else.
-    const rawUrl = req.url ?? "";
-    if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
-      if (eagerTunnelProxy) {
-        if (eagerTunnelProxy.handleProxyRequest(req, res)) return;
-        handleHttpRequest(req, res);
-        return;
-      }
-      if (lazyTunnelGate) {
-        void resolveLazyTunnelProxy().then((proxy) => {
-          if (proxy?.handleProxyRequest(req, res)) return;
-          handleHttpRequest(req, res);
-        });
-        return;
-      }
-    }
-    handleHttpRequest(req, res);
-  });
+  const http = createServer((req, res) => tunnelForwarder.handleHttp(req, res, handleHttpRequest));
   const wss = new WebSocketServer({
     noServer: true,
     maxPayload: MAX_PAYLOAD_BYTES,
@@ -228,18 +247,7 @@ export async function startWebSocketServer(opts: WebSocketServerOptions = {}): P
    * the socket a chance to answer instead of flashing reconnect UI. */
   const MAX_MISSED_PONGS = 2;
 
-  if (eagerTunnelProxy) {
-    http.on("connect", (req, socket, head) => {
-      eagerTunnelProxy.handleConnect(req, socket as never, head);
-    });
-  } else if (lazyTunnelGate) {
-    http.on("connect", (req, socket, head) => {
-      void resolveLazyTunnelProxy().then((proxy) => {
-        if (proxy) proxy.handleConnect(req, socket as never, head);
-        else socket.destroy();
-      });
-    });
-  }
+  tunnelForwarder.installConnect(http);
 
   http.on("upgrade", (req, socket, head) => {
     const port = boundPort(http);

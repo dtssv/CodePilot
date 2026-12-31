@@ -94,37 +94,13 @@ beforeEach(() => {
 
 describe("exposure self-declaration", () => {
   it("the direct builtins pin exactly the intended wire set", () => {
-    const direct = [
-      readFileTool,
-      writeFileTool,
-      editFileTool,
-      applyPatchTool,
-      bashTool,
-      grepTool,
-      globTool,
-      taskTool,
-      askUserQuestionTool,
-      planTool,
-    ];
+    const direct = [readFileTool, writeFileTool, editFileTool, applyPatchTool, bashTool, grepTool, globTool, taskTool, askUserQuestionTool, planTool];
     for (const t of direct) {
       expect(t.exposure, `${t.name} declares direct`).toBe("direct");
       expect(isDirectWireTool(t as ToolDef)).toBe(true);
     }
     const names = direct.map((t) => t.name).sort();
-    expect(names).toEqual(
-      [
-        "apply_patch",
-        "ask_user_question",
-        "bash",
-        "edit_file",
-        "glob",
-        "grep",
-        "plan",
-        "read_file",
-        "task",
-        "write_file",
-      ].sort(),
-    );
+    expect(names).toEqual(["apply_patch", "ask_user_question", "bash", "edit_file", "glob", "grep", "plan", "read_file", "task", "write_file"].sort());
     // Artifact retrieval and background-job controls activate on demand when
     // output spills or a job starts; they must not cost every request.
     for (const t of [readArtifactTool, bashOutputTool, bashKillTool]) {

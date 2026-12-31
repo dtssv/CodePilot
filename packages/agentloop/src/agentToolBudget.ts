@@ -99,8 +99,7 @@ function normalizePolicy(
       estimate: estimateTokens,
     };
   }
-  const resolved: ToolResultBudgetEnforcement =
-    budgetOrPolicy ?? { ...resolveToolResultBudgetPolicy(undefined), estimate: estimateTokens };
+  const resolved: ToolResultBudgetEnforcement = budgetOrPolicy ?? { ...resolveToolResultBudgetPolicy(undefined), estimate: estimateTokens };
   const maxResult =
     typeof resolved.maxResult === "number" && Number.isFinite(resolved.maxResult) && resolved.maxResult > 0
       ? Math.floor(resolved.maxResult)

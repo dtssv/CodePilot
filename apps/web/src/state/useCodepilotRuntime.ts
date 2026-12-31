@@ -455,10 +455,7 @@ export function useCodepilotRuntime(foundation: CodepilotFoundation, bridge: Cod
       const res = await client.resumeSession(id, { readOnly: true });
       history.applyResumeResult(
         res,
-        t("Read-only: session is held by pid {pid}. Close that client to edit, or open it on the holding daemon.").replaceAll(
-          "{pid}",
-          String(owner.pid),
-        ),
+        t("Read-only: session is held by pid {pid}. Close that client to edit, or open it on the holding daemon.").replaceAll("{pid}", String(owner.pid)),
       );
       void ops.syncEndpoint(id);
     }

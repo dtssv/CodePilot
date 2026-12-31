@@ -488,7 +488,24 @@ async function applyStreamEvent(args: {
   sendMessages: readonly ProviderMessage[];
   signals: StreamSignals;
 }): Promise<void> {
-  const { ev, id, deps, emit, emitAux, state, callIds, toolScheduler, execLedger, inputPrepermission, llmUsage, degenGuard, markFirstToken, nativeCoverage, sendMessages, signals } = args;
+  const {
+    ev,
+    id,
+    deps,
+    emit,
+    emitAux,
+    state,
+    callIds,
+    toolScheduler,
+    execLedger,
+    inputPrepermission,
+    llmUsage,
+    degenGuard,
+    markFirstToken,
+    nativeCoverage,
+    sendMessages,
+    signals,
+  } = args;
   switch (ev.kind) {
     case "text_delta": {
       const delta = await handleTextDeltaEvent({

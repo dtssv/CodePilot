@@ -52,7 +52,7 @@ function exploreBody(afterParent = false): string {
 Q&A / diagnostic OK — do not force a code-edit framing.`,
     afterParent
       ? "**Search.** Broad→narrow; stop when answerable. Sandbox deny → Blocker `permission`. Partial failures → Findings; Blocker only if the task cannot finish."
-      : '**Search.** Broad→narrow. Same turn: fire independent `glob`/`grep`/`read_file` together — not shell `cat`/`find`. Stop when answerable. Cite what establishes the answer; do not guess; sandbox deny → Blocker `permission`. Partial failures → Findings; Blocker only if the task cannot finish.',
+      : "**Search.** Broad→narrow. Same turn: fire independent `glob`/`grep`/`read_file` together — not shell `cat`/`find`. Stop when answerable. Cite what establishes the answer; do not guess; sandbox deny → Blocker `permission`. Partial failures → Findings; Blocker only if the task cannot finish.",
     !afterParent && EVIDENCE_LINE,
     !afterParent && SAFETY_LINE,
     DEFAULT_CONCLUSION,

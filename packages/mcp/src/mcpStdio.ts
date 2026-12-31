@@ -209,11 +209,7 @@ export function mcpSpawnSpec(config: McpStdioServerConfig, ctx?: McpTransportCon
   // the native restricted-token jail when its helper exists, otherwise run
   // plain under the policy's allow-unsandboxed fallback rather than WSL.
   const winAclHelper = win ? jobObjectLauncherPath() : null;
-  const wrapped = wrapCommand(
-    line,
-    policy,
-    win ? (winAclHelper ? { backend: "win32-acl", jobobjectPath: winAclHelper } : { backend: "none" }) : undefined,
-  );
+  const wrapped = wrapCommand(line, policy, win ? (winAclHelper ? { backend: "win32-acl", jobobjectPath: winAclHelper } : { backend: "none" }) : undefined);
   if (!wrapped.sandboxed) return plain;
   if (win) {
     return {

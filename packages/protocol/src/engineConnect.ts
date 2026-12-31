@@ -246,9 +246,7 @@ export async function resolveBestDaemonCandidate(candidates: readonly DaemonCand
  */
 export function defaultDaemonCandidates(command: string, args: readonly string[], callerBuildTime?: number): DaemonCandidate[] {
   const { prefixArgs } = splitDaemonArgs(args);
-  const list: DaemonCandidate[] = [
-    { command, prefixArgs, label: "caller", ...(callerBuildTime !== undefined ? { buildTime: callerBuildTime } : {}) },
-  ];
+  const list: DaemonCandidate[] = [{ command, prefixArgs, label: "caller", ...(callerBuildTime !== undefined ? { buildTime: callerBuildTime } : {}) }];
   try {
     const installed = installedDaemonBinaryPath();
     const sameBinary = command === installed && prefixArgs.length === 0;

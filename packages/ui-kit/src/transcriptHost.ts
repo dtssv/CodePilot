@@ -97,13 +97,9 @@ export interface ProjectionNoticeCopy {
   /** Optional host-local formatter for goal progress lines. */
   goalProgress?: ((notice: Extract<ProjectionNotice, { kind: "goal_progress" }>) => string) | undefined;
   /** Optional host-local formatter for multi-file edit progress lines. */
-  editProgress?:
-    | ((notice: { path: string; name: string; index: number; total: number }) => string)
-    | undefined;
+  editProgress?: ((notice: { path: string; name: string; index: number; total: number }) => string) | undefined;
   /** Optional host-local formatter for interrupted-run recovery notices. */
-  interruptedRun?:
-    | ((notice: Extract<ProjectionNotice, { kind: "interrupted_run" }>) => string)
-    | undefined;
+  interruptedRun?: ((notice: Extract<ProjectionNotice, { kind: "interrupted_run" }>) => string) | undefined;
 }
 
 export function formatProjectionNotice(notice: ProjectionNotice | undefined, copy: ProjectionNoticeCopy): string | undefined {

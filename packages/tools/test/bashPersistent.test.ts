@@ -67,10 +67,7 @@ describe("persistent foreground shell", () => {
     const dir = mkdtempSync(join(tmpdir(), "cp-persist-"));
     dirs.push(dir);
     const c = ctx(dir, `persist-err-${Date.now()}`);
-    const failing = await bashTool.execute(
-      { command: isWin ? "echo broken 1>&2 & exit /b 7" : "echo broken >&2; exit 7", timeout: 10_000 },
-      c,
-    );
+    const failing = await bashTool.execute({ command: isWin ? "echo broken 1>&2 & exit /b 7" : "echo broken >&2; exit 7", timeout: 10_000 }, c);
     expect(failing.content).toContain("[exit 7]");
     expect(failing.content).toContain("broken");
     expect(failing.content).not.toContain("__CP_DONE_");

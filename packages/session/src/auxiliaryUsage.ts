@@ -12,12 +12,7 @@ export interface AuxiliaryUsageHost {
   notify?(e: Event): void;
 }
 
-export function recordAuxiliaryUsage(
-  host: AuxiliaryUsageHost,
-  purpose: UsageAuxiliaryPurpose,
-  usage: UsageInfo,
-  model?: string,
-): void {
+export function recordAuxiliaryUsage(host: AuxiliaryUsageHost, purpose: UsageAuxiliaryPurpose, usage: UsageInfo, model?: string): void {
   const event = auxiliaryUsageEvent(purpose, usage, model) as Event;
   // Durable accounting only: the model-visible transcript array keeps its
   // event sequence intact so an in-flight background summary is not invalidated

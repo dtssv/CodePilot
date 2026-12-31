@@ -48,23 +48,23 @@ describe("localizePermissionReason", () => {
     );
     expect(read).toContain("读取拒绝");
     expect(read).toContain("重新开放主机读取");
-    const dropped = localizePermissionReason(
-      "Reason: OS sandbox blocked this command (write denial); retrying with the jail dropped for this one command.",
-    );
+    const dropped = localizePermissionReason("Reason: OS sandbox blocked this command (write denial); retrying with the jail dropped for this one command.");
     expect(dropped).toContain("写入拒绝");
     expect(dropped).toContain("完全解除沙箱限制");
   });
 
   it("translates plugin prefix, ask rule, git config, network upload, and scheduled-shell reasons", () => {
     expect(localizePermissionReason('[plugin "fmt"] Read-only tool (fmt_read)')).toBe("[插件“fmt”] 只读工具（fmt_read）");
-    expect(localizePermissionReason('Tool bash will execute a shell command. Matched ask rule "Bash(npm *)".')).toContain(
-      "匹配询问规则“Bash(npm *)”",
-    );
+    expect(localizePermissionReason('Tool bash will execute a shell command. Matched ask rule "Bash(npm *)".')).toContain("匹配询问规则“Bash(npm *)”");
     expect(
-      localizePermissionReason("Tool bash will execute a shell command. GIT CONFIG: this changes repository configuration that can select hooks or helper commands."),
+      localizePermissionReason(
+        "Tool bash will execute a shell command. GIT CONFIG: this changes repository configuration that can select hooks or helper commands.",
+      ),
     ).toContain("Git 配置");
     expect(
-      localizePermissionReason("Tool bash will execute a shell command. NETWORK UPLOAD: scp moves files to or from a remote host; it may send local data off this machine."),
+      localizePermissionReason(
+        "Tool bash will execute a shell command. NETWORK UPLOAD: scp moves files to or from a remote host; it may send local data off this machine.",
+      ),
     ).toContain("scp 会在本机与远程主机之间传输文件");
     expect(
       localizePermissionReason(

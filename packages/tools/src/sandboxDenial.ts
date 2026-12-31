@@ -40,20 +40,7 @@ const DEDICATED_NETWORK_PROGRAMS = new Set([...RAW_NETWORK_PROGRAMS, "curl", "wg
 /** Package managers and VCS clients that only use the network for particular
  * subcommands. Treating every non-zero exit from these as a network denial
  * raises escalation prompts for ordinary test/build/status failures. */
-const CONDITIONAL_NETWORK_PROGRAMS = new Set([
-  "git",
-  "npm",
-  "pnpm",
-  "yarn",
-  "bun",
-  "npx",
-  "pip",
-  "pip3",
-  "cargo",
-  "go",
-  "gem",
-  "bundle",
-]);
+const CONDITIONAL_NETWORK_PROGRAMS = new Set(["git", "npm", "pnpm", "yarn", "bun", "npx", "pip", "pip3", "cargo", "go", "gem", "bundle"]);
 
 const NETWORK_SUBCOMMANDS: Readonly<Record<string, ReadonlySet<string>>> = {
   git: new Set(["fetch", "pull", "push", "clone", "ls-remote", "send-email", "request-pull", "submodule"]),
@@ -125,8 +112,7 @@ const NETWORK_FAILURE_RE =
   /could not resolve|temporary failure in name resolution|name or service not known|getaddrinfo|enotfound|eai_again|network is unreachable|failed to connect|connection refused|could not connect|unable to access|econnrefused|econnreset|etimedout|proxy|403 forbidden|tunnel connection failed/i;
 
 /** Output signatures of a write blocked by the jail / shell. */
-const WRITE_FAILURE_RE =
-  /permission denied|operation not permitted|read-only file system|access is denied|access denied|拒绝访问|只读文件系统|权限|不允许/i;
+const WRITE_FAILURE_RE = /permission denied|operation not permitted|read-only file system|access is denied|access denied|拒绝访问|只读文件系统|权限|不允许/i;
 
 export interface StructuredDenial {
   kind: SandboxDenialKind;
@@ -245,11 +231,7 @@ function deniedWrite(command: string, cwd: string, policy: ResolvedSandbox): str
  * network namespaces. Treat it as a jail limitation up front so the normal
  * escalation adjudication decides a native host run instead of letting a
  * supposedly sandboxed command escape silently. */
-export function wslWindowsExecutableDenial(
-  command: string,
-  cwd: string,
-  backend: SandboxBackend | undefined,
-): StructuredDenial | undefined {
+export function wslWindowsExecutableDenial(command: string, cwd: string, backend: SandboxBackend | undefined): StructuredDenial | undefined {
   if (backend !== "wsl-bwrap") return undefined;
   const view = bashView(command, cwd);
   for (const { argv } of view.parsed.invocations) {

@@ -82,10 +82,7 @@ describe("provider failure taxonomy", () => {
   it("retries a media-count rejection with older media trimmed and learned caps applied", async () => {
     const dir = mkdtempSync(join(tmpdir(), "provider-media-recovery-"));
     try {
-      const provider = new ScriptedChatProvider([
-        errorTurn("400: too many images: at most 1 image per request"),
-        textTurn("recovered"),
-      ]);
+      const provider = new ScriptedChatProvider([errorTurn("400: too many images: at most 1 image per request"), textTurn("recovered")]);
       const events: Event[] = [];
       const mediaLimits = new (await import("@codepilot/agentloop/mediaLimit.js")).MediaLimitStore();
       const deps: AgentDeps = {

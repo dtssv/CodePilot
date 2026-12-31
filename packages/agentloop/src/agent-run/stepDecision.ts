@@ -122,9 +122,7 @@ export function decideFailedAttempt(input: FailedAttemptInput): FailedAttemptDec
 
   if (
     !input.skipSizeRecovery &&
-    (input.failureKind === "payload_too_large" ||
-      input.failureKind === "media_limit" ||
-      input.failureKind === "context_overflow")
+    (input.failureKind === "payload_too_large" || input.failureKind === "media_limit" || input.failureKind === "context_overflow")
   ) {
     const recovery = decideAttemptSizeRecovery({
       failureKind: input.failureKind,

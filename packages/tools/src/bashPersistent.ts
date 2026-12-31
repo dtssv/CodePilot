@@ -10,7 +10,7 @@ import { join, basename } from "node:path";
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import type { ResolvedSandbox, WrappedCommand } from "@codepilot/contracts/sandbox.js";
 import { modelShellEnv, shellQuote, winPathToWsl, wrapCommand, type ShellEnvOptions } from "@codepilot/sandbox/sandbox.js";
-import { spawnShellCommand, type RunResult } from "./bashProcess.js";
+import { signalInsideSandbox, spawnShellCommand, type RunResult } from "./bashProcess.js";
 import { killBashProcessTree } from "./bashKillTree.js";
 import { recordBashProcess, releaseBashProcess } from "./bashProcessLedger.js";
 
@@ -164,24 +164,14 @@ function prepareLaunch(req: PersistentBashRequest): PreparedLaunch | undefined {
     return undefined;
   }
 
-  const launchCommand =
-    protocol === "posix"
-      ? `exec ${shellQuote(innerShell)}`
-      : `"${req.shell.replace(/"/g, '""')}" /d /q /k`;
+  const launchCommand = protocol === "posix" ? `exec ${shellQuote(innerShell)}` : `"${req.shell.replace(/"/g, '""')}" /d /q /k`;
   const launchWrapped = sandboxOff ? { command: launchCommand, sandboxed: false as const, backend: "none" as const } : wrapCommand(launchCommand, req.policy);
   if (launchWrapped.unavailable) return undefined;
   if (launchWrapped.backend !== req.wrapped.backend || launchWrapped.sandboxed !== req.wrapped.sandboxed) return undefined;
   const spawnDirect = sandboxOff;
   // Keep the shell's resting cwd outside the user's workspace so an idle
   // persistent process never locks a directory that a session/test deletes.
-  const neutralCwd =
-    protocol === "cmd"
-      ? sandboxOff
-        ? process.cwd()
-        : req.policy.privateTmpDir || process.cwd()
-      : sandboxOff
-        ? process.cwd()
-        : "/";
+  const neutralCwd = protocol === "cmd" ? (sandboxOff ? process.cwd() : req.policy.privateTmpDir || process.cwd()) : sandboxOff ? process.cwd() : "/";
   const spawnCwd = sandboxOff ? neutralCwd : protocol === "cmd" ? neutralCwd : req.cwd;
   const shellCwd = backend === "wsl-bwrap" ? winPathToWsl(req.cwd) : req.cwd;
   const env = modelShellEnv(process.env, req.shellEnv);
@@ -220,11 +210,7 @@ function prepareLaunch(req: PersistentBashRequest): PreparedLaunch | undefined {
   return { protocol, innerShell, launchWrapped, spawnDirect, spawnCwd, shellCwd, neutralCwd, baseKey };
 }
 
-function createShell(
-  req: PersistentBashRequest,
-  prepared: PreparedLaunch,
-  key: string,
-): { shell: PersistentShell; ready: Promise<boolean> } {
+function createShell(req: PersistentBashRequest, prepared: PreparedLaunch, key: string): { shell: PersistentShell; ready: Promise<boolean> } {
   const token = randomUUID().replace(/-/g, "").slice(0, 12);
   const promptMarker = prepared.protocol === "cmd" ? Buffer.from(`__CPP_${token}__`) : null;
   const sandboxed = req.wrapped.sandboxed;
@@ -287,10 +273,7 @@ function createShell(
   // framing protocol works before any user output is routed.
   const initSeq = 0;
   const initPrefix = `__CP_DONE_${token}_${initSeq}__`;
-  const initScript =
-    prepared.protocol === "cmd"
-      ? `prompt __CPP_${token}__ & chcp 65001>nul & echo ${initPrefix}0__\r\n`
-      : `printf '%s' '${initPrefix}0__'\n`;
+  const initScript = prepared.protocol === "cmd" ? `prompt __CPP_${token}__ & chcp 65001>nul & echo ${initPrefix}0__\r\n` : `printf '%s' '${initPrefix}0__'\n`;
   const initPromise = new Promise<RunResult>((resolve) => {
     shell.active = {
       seq: initSeq,
@@ -558,12 +541,7 @@ function killAndRemove(shell: PersistentShell): void {
   if (shell.active) finishActive(shell, { code: null, signal: "SIGKILL", reason: "abort" });
 }
 
-function buildPosixScript(
-  shell: PersistentShell,
-  req: PersistentBashRequest,
-  token: string,
-  seq: number,
-): { script: string; markerPrefix: string } {
+function buildPosixScript(shell: PersistentShell, req: PersistentBashRequest, token: string, seq: number): { script: string; markerPrefix: string } {
   const markerPrefix = `__CP_DONE_${token}_${seq}__`;
   const eof = `__CP_EOF_${token}_${seq}__`;
   const rcVar = `__cp_rc_${token}_${seq}`;
@@ -581,35 +559,28 @@ function buildPosixScript(
   };
 }
 
-function buildCmdScript(
-  shell: PersistentShell,
-  req: PersistentBashRequest,
-): { script: string; markerPrefix: string; batchFile?: string | undefined } {
+function buildCmdScript(shell: PersistentShell, req: PersistentBashRequest): { script: string; markerPrefix: string; batchFile?: string | undefined } {
   const seq = shell.seq;
   const markerPrefix = `__CP_DONE_${shell.token}_${seq}__`;
   const batchFile = join(shell.scratchDir, `cp-cmd-${process.pid}-${shell.token}-${seq}.cmd`);
   const body = `${req.prefix?.trim() ? `${req.prefix.replace(/\r?\n/g, "\r\n")}\r\n` : ""}${req.command}\r\n`;
   writeFileSync(batchFile, `@echo off\r\n${body}`, "utf8");
   shell.tmpFiles.add(batchFile);
-  const escape = (value: string): string => value.replace(/"/g, '""');
+  const quote = (value: string): string => value.replace(/"/g, '""');
   const rcVar = `__CP_RC_${shell.token}_${shell.seq}`;
   return {
     markerPrefix,
     batchFile,
     script:
-      `pushd "${escape(req.cwd)}" || exit 1\r\n` +
-      `call "${escape(batchFile)}" <nul\r\n` +
+      `pushd "${quote(req.cwd)}" || exit 1\r\n` +
+      `call "${quote(batchFile)}" <nul\r\n` +
       `set "${rcVar}=%errorlevel%"\r\n` +
       `popd >nul 2>&1\r\n` +
       `echo ${markerPrefix}%${rcVar}%__\r\n`,
   };
 }
 
-function executeOnShell(
-  shell: PersistentShell,
-  req: PersistentBashRequest,
-  prepared: PreparedLaunch,
-): Promise<RunResult | undefined> {
+function executeOnShell(shell: PersistentShell, req: PersistentBashRequest, prepared: PreparedLaunch): Promise<RunResult | undefined> {
   if (shell.closed || shell.child.exitCode !== null || !shell.child.stdin || shell.child.stdin.destroyed) {
     return Promise.resolve(undefined);
   }
@@ -722,8 +693,11 @@ function executeOnShell(
         clearTimeout(kill);
         clearTimeout(fallback);
       };
-      if (pid) killBashProcessTree(pid, "SIGINT", shell.child);
-      else shell.child.kill("SIGINT");
+      if (pid) {
+        // Cooperative traps live inside the jail; a process-group signal stops
+        // at the sandbox supervisor, so signal the inner shell tree first.
+        if (!signalInsideSandbox(pid, "SIGINT")) killBashProcessTree(pid, "SIGINT", shell.child);
+      } else shell.child.kill("SIGINT");
     };
     if (req.signal) req.signal.addEventListener("abort", onAbort, { once: true });
     try {

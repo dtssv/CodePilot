@@ -45,11 +45,7 @@ const DEFAULT_TIMEOUT = 30_000;
 const MAX_TIMEOUT = 120_000;
 
 const schema = z.object({
-  code: z
-    .string()
-    .describe(
-      "JavaScript to execute (plain JS, no TS); `await` allowed; last expression value returned; console.log for output.",
-    ),
+  code: z.string().describe("JavaScript to execute (plain JS, no TS); `await` allowed; last expression value returned; console.log for output."),
   timeout_ms: z.number().int().positive().max(MAX_TIMEOUT).optional().describe(`Max wall-clock time in ms (default ${DEFAULT_TIMEOUT}, max ${MAX_TIMEOUT}).`),
 });
 

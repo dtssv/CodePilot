@@ -274,7 +274,9 @@ function isObjectPropertyKey(tokens: readonly Token[], index: number): boolean {
   const next = tokens[index + 1];
   const objectBoundary = prev?.kind === "punct" && (prev.value === "{" || prev.value === ",");
   const accessorBoundary =
-    prev?.kind === "ident" && (prev.value === "get" || prev.value === "set") && tokens[index - 2]?.kind === "punct" &&
+    prev?.kind === "ident" &&
+    (prev.value === "get" || prev.value === "set") &&
+    tokens[index - 2]?.kind === "punct" &&
     (tokens[index - 2]!.value === "{" || tokens[index - 2]!.value === ",");
   if (!objectBoundary && !accessorBoundary) return false;
   if (next?.kind === "punct" && next.value === ":") return true;

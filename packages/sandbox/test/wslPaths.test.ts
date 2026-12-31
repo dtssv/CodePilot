@@ -2,14 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  assertPathAllowed,
-  resolveHostPath,
-  resolveSandbox,
-  sensitivePathHit,
-  winPathToWsl,
-  wslMountToHostPath,
-} from "../src/sandbox.js";
+import { assertPathAllowed, resolveHostPath, resolveSandbox, sensitivePathHit, winPathToWsl, wslMountToHostPath } from "../src/sandbox.js";
 
 describe("WSL mount path translation", () => {
   it("translates /mnt/<drive> paths only on win32", () => {

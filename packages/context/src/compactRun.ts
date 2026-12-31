@@ -122,7 +122,7 @@ export async function compact(events: readonly Event[], opts: CompactionOptions)
     const previous = auxiliaryUsage;
     auxiliaryUsage = previous
       ? {
-          ...(record.model ?? previous.model ? { model: record.model ?? previous.model } : {}),
+          ...((record.model ?? previous.model) ? { model: record.model ?? previous.model } : {}),
           usage: mergeUsageInfo(previous.usage, record.usage),
         }
       : { ...(record.model ? { model: record.model } : {}), usage: record.usage };
@@ -412,10 +412,7 @@ async function runSummarizePass(input: SummarizePassInput): Promise<SummarizePas
  * fraction of the transcript it replaces, so the cap scales with the input
  * budget; the floor keeps small compactions writable. */
 function summaryOutputCap(budgetTokens: number, maxOutputTokens = 32_000): number {
-  const modelCeiling =
-    typeof maxOutputTokens === "number" && Number.isFinite(maxOutputTokens) && maxOutputTokens > 0
-      ? Math.floor(maxOutputTokens)
-      : 32_000;
+  const modelCeiling = typeof maxOutputTokens === "number" && Number.isFinite(maxOutputTokens) && maxOutputTokens > 0 ? Math.floor(maxOutputTokens) : 32_000;
   return Math.max(1_024, Math.min(32_000, modelCeiling, Math.floor(budgetTokens / 4)));
 }
 

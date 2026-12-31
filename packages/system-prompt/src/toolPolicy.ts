@@ -32,7 +32,9 @@ export function toolUsePolicy(toolNames: string[]): string {
     },
     {
       text: `- **Keep output small.** Results are re-sent every turn: read a window, not a whole log${
-        have.has("bash") ? "; run noisy commands with quiet flags or filter to key results, errors, and the last few dozen lines (keep the true exit status)" : ""
+        have.has("bash")
+          ? "; run noisy commands with quiet flags or filter to key results, errors, and the last few dozen lines (keep the true exit status)"
+          : ""
       }${have.has("read_artifact") ? "; leave large output as an artifact and pull slices with `read_artifact`" : ""}.`,
     },
     {

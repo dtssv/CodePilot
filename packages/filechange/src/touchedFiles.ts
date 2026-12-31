@@ -61,11 +61,7 @@ export function canonicalTouchedPath(rawPath: string, cwd?: string): { key: stri
   if (!raw) return { key: "", path: "" };
   const root = cwd ? collapse(cwd) : "";
   const win = /^[A-Za-z]:\//.test(root) || root.startsWith("//");
-  const abs = root
-    ? isAbs(raw)
-      ? collapse(raw)
-      : collapse(`${root.replace(/\/+$/, "")}/${raw}`)
-    : collapse(raw);
+  const abs = root ? (isAbs(raw) ? collapse(raw) : collapse(`${root.replace(/\/+$/, "")}/${raw}`)) : collapse(raw);
   const rootNoSlash = root.replace(/\/+$/, "");
   const under =
     root !== "" &&
@@ -109,11 +105,7 @@ export interface TouchedFileMutation {
  * is exposed (not hidden inside a one-shot helper) because the client seeds it
  * with the authoritative resume baseline and then keeps feeding live rows —
  * the merge is just continued accumulation. */
-export function accumulateTouchedFiles(
-  byPath: Map<string, Accumulator>,
-  mutations: Iterable<TouchedFileMutation>,
-  opts?: { cwd?: string | undefined },
-): void {
+export function accumulateTouchedFiles(byPath: Map<string, Accumulator>, mutations: Iterable<TouchedFileMutation>, opts?: { cwd?: string | undefined }): void {
   const cache = new Map<string, { key: string; path: string }>();
   const canon = (raw: string): { key: string; path: string } => {
     const hit = cache.get(raw);
@@ -225,10 +217,7 @@ export function touchedFilesSorted(byPath: Map<string, Accumulator>): TouchedFil
  * server ships at resume — live rows then continue accumulating on top of it.
  * Baseline entries reconstruct the accumulator state exactly (wholeFile rides
  * along on the wire for this reason). */
-export function seedTouchedFiles(
-  baseline: readonly (TouchedFile & { wholeFile?: boolean })[],
-  opts?: { cwd?: string | undefined },
-): Map<string, Accumulator> {
+export function seedTouchedFiles(baseline: readonly (TouchedFile & { wholeFile?: boolean })[], opts?: { cwd?: string | undefined }): Map<string, Accumulator> {
   const byPath = new Map<string, Accumulator>();
   for (const f of baseline) {
     const { key, path } = canonicalTouchedPath(f.path, opts?.cwd);

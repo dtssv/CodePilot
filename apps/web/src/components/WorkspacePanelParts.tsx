@@ -585,11 +585,7 @@ export function WorkspaceTerminalDock({
       </div>
       {terminalTab === "pty" ? (
         <div className="min-h-0 flex-1">
-          <Suspense
-            fallback={
-              <div className="flex h-full items-center justify-center text-[11px] text-[var(--color-ink-faint)]">{t("Loading…")}</div>
-            }
-          >
+          <Suspense fallback={<div className="flex h-full items-center justify-center text-[11px] text-[var(--color-ink-faint)]">{t("Loading…")}</div>}>
             <InteractiveTerminal client={client} cwd={cwd} connected={connected} />
           </Suspense>
         </div>

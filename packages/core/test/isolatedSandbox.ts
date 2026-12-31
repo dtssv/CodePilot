@@ -6,5 +6,4 @@ import { detectSandboxBackend } from "@codepilot/sandbox/backend.js";
 import { filesystemEnforced } from "@codepilot/sandbox/capabilityMatrix.js";
 
 const backend = detectSandboxBackend();
-export const isolatedWorkerSandboxAvailable =
-  filesystemEnforced(backend) && !(process.platform === "win32" && backend === "wsl-bwrap");
+export const isolatedWorkerSandboxAvailable = filesystemEnforced(backend) && !(process.platform === "win32" && backend === "wsl-bwrap");

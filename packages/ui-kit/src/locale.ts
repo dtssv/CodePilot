@@ -163,8 +163,7 @@ export const ZH: Record<string, string> = {
   "read denial": "读取拒绝",
   "write denial": "写入拒绝",
   "other denial": "其他拒绝",
-  "OS sandbox blocked this command ($KIND); retrying with $CAPABILITY for this one command.":
-    "OS 沙箱拦截了此命令（$KIND）；本次命令将以$CAPABILITY重试。",
+  "OS sandbox blocked this command ($KIND); retrying with $CAPABILITY for this one command.": "OS 沙箱拦截了此命令（$KIND）；本次命令将以$CAPABILITY重试。",
   "network access widened": "放宽网络访问",
   "network access widened (raw network/ICMP)": "放宽网络访问（原始网络/ICMP）",
   "network access widened (raw network/ICMP to $TARGET)": "放宽网络访问（原始网络/ICMP，目标 $TARGET）",
@@ -176,9 +175,8 @@ export const ZH: Record<string, string> = {
   "memory_write (scope=user, cross-repo): durable note will apply in other projects too.": "memory_write（scope=user，跨仓库）：持久笔记也会作用于其他项目。",
   "memory_write (scope=project): durable note for this project only.": "memory_write（scope=project）：仅作用于本项目的持久笔记。",
   '[plugin "$NAME"] ': "[插件“$NAME”] ",
-  " Matched ask rule \"$RULE\".": " 匹配询问规则“$RULE”。",
-  " GIT CONFIG: this changes repository configuration that can select hooks or helper commands.":
-    " Git 配置：这会修改仓库配置，可能选择 hooks 或辅助命令。",
+  ' Matched ask rule "$RULE".': " 匹配询问规则“$RULE”。",
+  " GIT CONFIG: this changes repository configuration that can select hooks or helper commands.": " Git 配置：这会修改仓库配置，可能选择 hooks 或辅助命令。",
   " NETWORK UPLOAD: $WHY; it may send local data off this machine.": " 网络上传：$WHY；可能会将本地数据发送到本机之外。",
   "$TOOL $FLAG sends local data": "$TOOL $FLAG 会发送本地数据",
   "wget -e sets a request body": "wget -e 设置了请求体",
@@ -526,8 +524,7 @@ export const ZH: Record<string, string> = {
     "权限分类器可能会自动批准无害调用；有风险或不确定的调用仍需审批。",
   "Auto mode is selected, but no classifier is active; uncertain calls fall back to approval.":
     "已选择自动模式，但未启用分类器；不确定的调用将回退为人工审批。",
-  "Unmatched tool calls are denied rather than prompted; explicit allows still apply.":
-    "未匹配的调用会被拒绝而不是询问；显式允许规则仍然生效。",
+  "Unmatched tool calls are denied rather than prompted; explicit allows still apply.": "未匹配的调用会被拒绝而不是询问；显式允许规则仍然生效。",
   "OS sandboxing is off; tool-level sensitive-path floors still apply.": "OS 沙箱已关闭；工具层的敏感路径限制仍然生效。",
   "no usable OS backend": "无可用 OS 后端",
   "{backend} backend with {enforcement} enforcement": "{backend} 后端（{enforcement} 强制级别）",
@@ -544,8 +541,7 @@ export const ZH: Record<string, string> = {
   "Network uses a {posture}; {count} host patterns allowed.": "网络使用{posture}；允许 {count} 个主机模式。",
   "Sandbox enforcement is {enforcement}.": "沙箱强制级别为 {enforcement}。",
   "Persisted allow rules are being ignored for the current high-risk model.": "当前高风险模型已忽略持久化的允许规则。",
-  "The network proxy is not OS-enforced; a raw socket can bypass cooperative proxy settings.":
-    "网络代理未由 OS 强制执行；原始套接字可绕过协作式代理设置。",
+  "The network proxy is not OS-enforced; a raw socket can bypass cooperative proxy settings.": "网络代理未由 OS 强制执行；原始套接字可绕过协作式代理设置。",
   "Network is blocked because the {backend} sandbox cannot force traffic through the local proxy.":
     "网络已被阻止，因为 {backend} 沙箱无法强制流量经过本地代理。",
   "Network is blocked because the local allowlist proxy is not running.": "网络已被阻止，因为本地白名单代理未运行。",

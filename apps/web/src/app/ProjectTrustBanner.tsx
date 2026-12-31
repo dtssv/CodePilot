@@ -57,7 +57,7 @@ export function ProjectTrustBanner({ cp, autoTrust = false }: { cp: Codepilot; a
     return () => {
       cancelled = true;
     };
-  }, [connected, cwd, cp.client, autoTrust]);
+  }, [connected, cwd, cp.client, autoTrust, cp.notify]);
 
   if (autoTrust || later || !trust?.undecided || !trust.resourcesPresent) return null;
 

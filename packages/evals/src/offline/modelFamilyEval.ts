@@ -19,7 +19,7 @@ export interface PromptFamilyFixture {
 }
 
 export const PROMPT_FAMILY_FIXTURES: readonly PromptFamilyFixture[] = [
-  { family: "anthropic", model: "claude-sonnet-4", expectedDeltaIncludes: ["independent tools", "cached system prefix"] },
+  { family: "anthropic", model: "claude-sonnet-4", expectedDeltaIncludes: ["independent tool calls", "cached system prefix"] },
   { family: "gpt", model: "gpt-5.4", expectedDeltaIncludes: ["apply_patch", "tool schema"] },
   { family: "kimi", model: "kimi-k2", expectedDeltaIncludes: ["declared argument object", "XML"] },
   { family: "gemini", model: "gemini-2.5-pro", expectedDeltaIncludes: ["advertised tool names", "markdown fences"] },

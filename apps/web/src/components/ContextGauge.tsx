@@ -61,6 +61,29 @@ const SEVERITY_TEXT: Record<ContextSeverity, string> = {
   critical: "var(--color-remove)",
 };
 
+/** Compact status line for the latest background-compaction run. */
+function BackgroundCompactionSummary({ info }: { info: NonNullable<AppState["backgroundCompaction"]> }): React.ReactElement {
+  return (
+    <div className="mb-2 text-[11px] text-[var(--color-ink-dim)]">
+      {info.inFlight
+        ? t("Background summary in progress")
+        : info.state === "staged"
+          ? t("Background summary ready (staged)")
+          : info.state === "failed"
+            ? t("Background summary failed")
+            : t("Background summary skipped")}
+      {info.tokensBefore !== undefined
+        ? ` · ${formatTokens(info.tokensBefore)}${info.tokensAfter !== undefined ? ` → ${formatTokens(info.tokensAfter)}` : ""}`
+        : ""}
+      {info.durationMs !== undefined ? ` · ${(info.durationMs / 1000).toFixed(1)}s` : ""}
+      {info.usage
+        ? ` · ${formatTokens((info.usage.input ?? 0) + (info.usage.output ?? 0) + (info.usage.cacheRead ?? 0) + (info.usage.cacheWrite ?? 0))} ${t("tokens")}`
+        : ""}
+      {info.usage?.costUSD !== undefined ? ` · $${info.usage.costUSD.toFixed(4)}` : ""}
+    </div>
+  );
+}
+
 /**
  * Live context-window gauge for the composer footer: a compact ring +
  * percentage always visible, opening a per-category breakdown popover on click.
@@ -181,34 +204,7 @@ export function ContextGauge({
             {t("Native compaction active · covers {n} messages").replace("{n}", String(report.nativeCompaction.coversMessages))}
           </div>
         ) : null}
-        {state.backgroundCompaction ? (
-          <div className="mb-2 text-[11px] text-[var(--color-ink-dim)]">
-            {state.backgroundCompaction.inFlight
-              ? t("Background summary in progress")
-              : state.backgroundCompaction.state === "staged"
-                ? t("Background summary ready (staged)")
-                : state.backgroundCompaction.state === "failed"
-                  ? t("Background summary failed")
-                  : t("Background summary skipped")}
-            {state.backgroundCompaction.tokensBefore !== undefined
-              ? ` · ${formatTokens(state.backgroundCompaction.tokensBefore)}${state.backgroundCompaction.tokensAfter !== undefined ? ` → ${formatTokens(state.backgroundCompaction.tokensAfter)}` : ""}`
-              : ""}
-            {state.backgroundCompaction.durationMs !== undefined
-              ? ` · ${(state.backgroundCompaction.durationMs / 1000).toFixed(1)}s`
-              : ""}
-            {state.backgroundCompaction.usage
-              ? ` · ${formatTokens(
-                  (state.backgroundCompaction.usage.input ?? 0) +
-                    (state.backgroundCompaction.usage.output ?? 0) +
-                    (state.backgroundCompaction.usage.cacheRead ?? 0) +
-                    (state.backgroundCompaction.usage.cacheWrite ?? 0),
-                )} ${t("tokens")}`
-              : ""}
-            {state.backgroundCompaction.usage?.costUSD !== undefined
-              ? ` · $${state.backgroundCompaction.usage.costUSD.toFixed(4)}`
-              : ""}
-          </div>
-        ) : null}
+        {state.backgroundCompaction ? <BackgroundCompactionSummary info={state.backgroundCompaction} /> : null}
 
         <ul className="space-y-1">
           {cats.map((c) => {
@@ -267,10 +263,7 @@ export function ContextGauge({
       >
         <Ring fraction={frac} color={ringColor} />
         {state.backgroundCompaction?.inFlight ? (
-          <span
-            className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--color-ink-faint)]"
-            title={t("Background summary in progress")}
-          />
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--color-ink-faint)]" title={t("Background summary in progress")} />
         ) : null}
         <span className="text-[11px] font-medium" style={{ color: SEVERITY_TEXT[sev] }}>
           {pct.toFixed(0)}%

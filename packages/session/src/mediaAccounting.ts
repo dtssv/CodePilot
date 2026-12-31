@@ -47,10 +47,7 @@ function collectEventMedia(events: readonly Event[]): MediaTokenEntry[] {
 /** Token estimate for the transcript excluding media blocks that the request
  * budget would drop. Pass `bounds` directly when the caller already resolved
  * learned caps for the route. */
-export function mediaTokenSaving(
-  events: readonly Event[],
-  bounds: MediaBounds | undefined,
-): number {
+export function mediaTokenSaving(events: readonly Event[], bounds: MediaBounds | undefined): number {
   const entries = collectEventMedia(events);
   if (entries.length === 0) return 0;
   const dropped = droppedMediaIndices(entries, bounds);
@@ -88,10 +85,7 @@ export function estimateBoundedEventTokens(host: AccountingHost, events: readonl
 
 /** Provider-message estimate helper retained for callers that already built
  * the bounded send view. */
-export function estimateBoundedProviderMessages(
-  messages: readonly ProviderMessage[],
-  estimate: (text: string) => number = estimateTokens,
-): number {
+export function estimateBoundedProviderMessages(messages: readonly ProviderMessage[], estimate: (text: string) => number = estimateTokens): number {
   let total = 0;
   for (const message of messages) {
     total += 4;

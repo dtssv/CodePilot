@@ -250,12 +250,7 @@ describe("notifyPermissionPending", () => {
     vi.stubGlobal("Notification", undefined);
     vi.stubGlobal("window", {
       codepilotDesktop: {
-        showNotification(payload: {
-          id: string;
-          title: string;
-          body: string;
-          actions?: Array<{ id: string; text: string }>;
-        }) {
+        showNotification(payload: { id: string; title: string; body: string; actions?: Array<{ id: string; text: string }> }) {
           calls.push(payload);
           return Promise.resolve(true);
         },

@@ -78,14 +78,10 @@ function SettingsNavList({
           <div
             key={block.group}
             className={
-              compact
-                ? "flex shrink-0 gap-1"
-                : `flex flex-col gap-0.5 ${blockIndex > 0 ? "mt-1 border-t border-[var(--color-edge-subtle)] pt-3" : ""}`
+              compact ? "flex shrink-0 gap-1" : `flex flex-col gap-0.5 ${blockIndex > 0 ? "mt-1 border-t border-[var(--color-edge-subtle)] pt-3" : ""}`
             }
           >
-            {!compact && (
-              <div className="px-3 pb-1 text-[11px] font-semibold tracking-wider text-[var(--color-accent)] uppercase">{block.group}</div>
-            )}
+            {!compact && <div className="px-3 pb-1 text-[11px] font-semibold tracking-wider text-[var(--color-accent)] uppercase">{block.group}</div>}
             {block.items.map(([id, label]) => (
               <button
                 key={id}
@@ -258,9 +254,7 @@ export function SettingsPanel({
                 />
               </ErrorBoundary>
             ) : (
-              <Suspense
-                fallback={<div className="p-4 text-[12px] text-[var(--color-ink-faint)]">{t("Loading…")}</div>}
-              >
+              <Suspense fallback={<div className="p-4 text-[12px] text-[var(--color-ink-faint)]">{t("Loading…")}</div>}>
                 <ModelsSection m={models} sheet={sheet} nav={nav} />
               </Suspense>
             )}

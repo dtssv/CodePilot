@@ -7,13 +7,7 @@ import { estimateProviderInputTokens } from "@codepilot/agentloop/inputFit.js";
 import { buildProviderToolDefs, decideLazyMcp } from "@codepilot/agentloop/toolSelection.js";
 import { splitCachedSystemPrompt } from "@codepilot/context/compaction.js";
 import { capabilitiesForModel, lookupContextWindow } from "@codepilot/context/tokens.js";
-import type {
-  ChatProvider,
-  CompactContextResult,
-  ProviderMessage,
-  ProviderToolDef,
-  StreamChatOptions,
-} from "@codepilot/contracts/chatProvider.js";
+import type { ChatProvider, CompactContextResult, ProviderMessage, ProviderToolDef, StreamChatOptions } from "@codepilot/contracts/chatProvider.js";
 import type { CompactionDiagnosticTrigger } from "@codepilot/contracts/events.js";
 import { isUnsupportedNativeCompactionEndpointError } from "@codepilot/contracts/provider.js";
 import { resolveDeferredWire } from "@codepilot/kernel/wirePolicy.js";
@@ -145,11 +139,7 @@ function buildNativeView(host: NativeCompactionHost): NativeViewSnapshot | undef
     mediaPolicy,
     ...(mediaBounds ? { mediaBounds } : {}),
   });
-  const lazyMcp = decideLazyMcp(
-    host.toolRegistry.all().filter((t) => t.source === "mcp").length,
-    host.config.mcpToolDiscovery,
-    host.config.mcpLazyThreshold,
-  );
+  const lazyMcp = decideLazyMcp(host.toolRegistry.all().filter((t) => t.source === "mcp").length, host.config.mcpToolDiscovery, host.config.mcpLazyThreshold);
   const tools = buildProviderToolDefs(host.toolRegistry, host.mode, {
     lazyMcp,
     model: resolved.model,
@@ -161,13 +151,9 @@ function buildNativeView(host: NativeCompactionHost): NativeViewSnapshot | undef
   });
   const cachedSystem = splitCachedSystemPrompt(host.systemPromptCache);
   const capabilities = capabilitiesForModel(host.config, host.model);
-  const configuredWindow =
-    typeof host.config.contextWindow === "number" && host.config.contextWindow > 0 ? host.config.contextWindow : undefined;
+  const configuredWindow = typeof host.config.contextWindow === "number" && host.config.contextWindow > 0 ? host.config.contextWindow : undefined;
   const contextWindow =
-    configuredWindow ??
-    resolved.contextWindow ??
-    capabilities?.contextWindow ??
-    lookupContextWindow(host.model, undefined, capabilities).contextWindow;
+    configuredWindow ?? resolved.contextWindow ?? capabilities?.contextWindow ?? lookupContextWindow(host.model, undefined, capabilities).contextWindow;
   return {
     provider: resolved.provider,
     model: resolved.model,
@@ -215,11 +201,7 @@ function truncateForCompaction(text: string, maxChars: number): string {
   return `${text.slice(0, head)}${marker}${tail > 0 ? text.slice(text.length - tail) : ""}`;
 }
 
-function trimProviderMessages(
-  messages: readonly ProviderMessage[],
-  level: CompactTrimLevel,
-  coveredByPrefix: number,
-): ProviderMessage[] {
+function trimProviderMessages(messages: readonly ProviderMessage[], level: CompactTrimLevel, coveredByPrefix: number): ProviderMessage[] {
   const recentStart = messages.length - level.keepRecentMessages;
   return messages.map((message, index) => {
     if (index < coveredByPrefix) return message;
@@ -262,8 +244,7 @@ function trimProviderMessages(
 
 function annotateFailure(err: unknown): Error & { failureKind?: string } {
   const wrapped = err instanceof Error ? err : new Error(String(err));
-  const failureKind =
-    (wrapped as { failureKind?: string | undefined }).failureKind ?? classifyProviderError(wrapped);
+  const failureKind = (wrapped as { failureKind?: string | undefined }).failureKind ?? classifyProviderError(wrapped);
   if (!(wrapped as { failureKind?: string | undefined }).failureKind) {
     (wrapped as { failureKind?: string | undefined }).failureKind = failureKind;
   }
@@ -296,9 +277,7 @@ export async function runNativeCompaction(
   const { provider, messages, identity } = snapshot;
   if (typeof provider.compactContext !== "function") return undefined;
   const compactContext = provider.compactContext.bind(provider);
-  const coveredByPrefix = snapshot.previousWindow
-    ? Math.max(0, Math.min(snapshot.previousWindow.coversMessages, messages.length))
-    : 0;
+  const coveredByPrefix = snapshot.previousWindow ? Math.max(0, Math.min(snapshot.previousWindow.coversMessages, messages.length)) : 0;
   const compactOptions = (wireMessages: ProviderMessage[]) => ({
     model: snapshot.model,
     messages: wireMessages,
@@ -308,9 +287,7 @@ export async function runNativeCompaction(
     promptCacheKey: host.id,
     ...(snapshot.reasoningEffort !== undefined ? { reasoningEffort: snapshot.reasoningEffort } : {}),
     ...(snapshot.reasoningWire !== undefined ? { reasoningWire: snapshot.reasoningWire } : {}),
-    ...(snapshot.previousWindow
-      ? { nativePrefix: { coversMessages: snapshot.previousWindow.coversMessages, items: snapshot.previousWindow.items } }
-      : {}),
+    ...(snapshot.previousWindow ? { nativePrefix: { coversMessages: snapshot.previousWindow.coversMessages, items: snapshot.previousWindow.items } } : {}),
     ...(opts.signal ? { signal: opts.signal } : {}),
   });
   const estimateRequestTokens = (wireMessages: readonly ProviderMessage[]): number =>
@@ -320,9 +297,7 @@ export async function runNativeCompaction(
       ...(snapshot.systemPrompt !== undefined ? { systemPrompt: snapshot.systemPrompt } : {}),
       ...(snapshot.systemPromptBlocks !== undefined ? { systemPromptBlocks: snapshot.systemPromptBlocks } : {}),
       ...(snapshot.tools.length > 0 ? { tools: snapshot.tools } : {}),
-      ...(snapshot.previousWindow
-        ? { nativePrefix: { coversMessages: snapshot.previousWindow.coversMessages, items: snapshot.previousWindow.items } }
-        : {}),
+      ...(snapshot.previousWindow ? { nativePrefix: { coversMessages: snapshot.previousWindow.coversMessages, items: snapshot.previousWindow.items } } : {}),
     } as StreamChatOptions);
 
   // Pre-trim the wire copy when the compact request already exceeds the
@@ -420,9 +395,7 @@ export async function runNativeCompaction(
     trigger: opts.trigger,
     phase: "summarize",
     implementation: "provider-native",
-    reason:
-      `provider-native compaction replaced ${coversMessages} sent message(s)` +
-      (trimLevel > 0 ? ` (pre-trimmed at level ${trimLevel})` : ""),
+    reason: `provider-native compaction replaced ${coversMessages} sent message(s)` + (trimLevel > 0 ? ` (pre-trimmed at level ${trimLevel})` : ""),
     tokensBefore: opts.tokensBefore,
     tokensAfter,
     cachePreserved: false,

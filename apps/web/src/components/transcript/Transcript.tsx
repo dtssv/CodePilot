@@ -318,21 +318,21 @@ export function Transcript(props: TranscriptProps): React.ReactElement {
       <OpenPathContext.Provider value={props.onOpenPath}>
         <OpenDiffContext.Provider value={props.onOpenDiff}>
           <HistoryMediaFetchContext.Provider value={props.fetchHistoryMedia}>
-          <MediaImageFetchContext.Provider value={props.fetchWorkspaceImage}>
-            <ResolvePathContext.Provider value={props.resolveWorkspacePath}>
-              <InsertCodeContext.Provider value={props.onInsertCode}>
-                <ForkUserMessageContext.Provider value={props.onForkUserMessage}>
-                  <EditUserMessageContext.Provider value={props.onEditUserMessage}>
-                    <UndoUserMessageContext.Provider value={undoAnchor}>
-                      <SubagentContext.Provider value={nav}>
-                        <MainTranscript {...props} />
-                      </SubagentContext.Provider>
-                    </UndoUserMessageContext.Provider>
-                  </EditUserMessageContext.Provider>
-                </ForkUserMessageContext.Provider>
-              </InsertCodeContext.Provider>
-            </ResolvePathContext.Provider>
-          </MediaImageFetchContext.Provider>
+            <MediaImageFetchContext.Provider value={props.fetchWorkspaceImage}>
+              <ResolvePathContext.Provider value={props.resolveWorkspacePath}>
+                <InsertCodeContext.Provider value={props.onInsertCode}>
+                  <ForkUserMessageContext.Provider value={props.onForkUserMessage}>
+                    <EditUserMessageContext.Provider value={props.onEditUserMessage}>
+                      <UndoUserMessageContext.Provider value={undoAnchor}>
+                        <SubagentContext.Provider value={nav}>
+                          <MainTranscript {...props} />
+                        </SubagentContext.Provider>
+                      </UndoUserMessageContext.Provider>
+                    </EditUserMessageContext.Provider>
+                  </ForkUserMessageContext.Provider>
+                </InsertCodeContext.Provider>
+              </ResolvePathContext.Provider>
+            </MediaImageFetchContext.Provider>
           </HistoryMediaFetchContext.Provider>
         </OpenDiffContext.Provider>
       </OpenPathContext.Provider>
@@ -342,44 +342,44 @@ export function Transcript(props: TranscriptProps): React.ReactElement {
     <OpenPathContext.Provider value={props.onOpenPath}>
       <OpenDiffContext.Provider value={props.onOpenDiff}>
         <HistoryMediaFetchContext.Provider value={props.fetchHistoryMedia}>
-        <MediaImageFetchContext.Provider value={props.fetchWorkspaceImage}>
-          <ResolvePathContext.Provider value={props.resolveWorkspacePath}>
-            <div className="flex flex-col gap-3">
-              <div className="sticky top-0 z-10 flex items-center gap-2 rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-3 py-2 text-[12px]">
-                <button
-                  type="button"
-                  onClick={back}
-                  className="shrink-0 rounded-sm px-1.5 py-0.5 font-medium text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
-                >
-                  ← {t("Back to main task")}
-                </button>
-                <SubagentStateIcon state={run.state} />
-                <span className="min-w-0 truncate text-[var(--color-ink)]" title={run.objective}>
-                  {t("Subtask")} {subagentTag(viewing!.toolCallId, run)}: {run.objective}
-                </span>
-                {(() => {
-                  const usage = run.view.usage;
-                  if (usage.input <= 0 && usage.output <= 0 && (usage.cacheRead ?? 0) <= 0 && (usage.cacheWrite ?? 0) <= 0) return null;
-                  const m = deriveUsageMetrics(usage);
-                  const breakdown = `${t("tokens")}: ${t("in")} ${formatTokens(m.input)} · ${t("out")} ${formatTokens(m.output)}${m.cache > 0 ? ` · ${t("cache")} ${formatTokens(m.cache)}` : ""}`;
-                  return (
-                    <span className="ml-auto shrink-0 text-[11px] text-[var(--color-ink-faint)]" title={breakdown}>
-                      {formatTokens(m.total)} {t("tokens")}
-                    </span>
-                  );
-                })()}
+          <MediaImageFetchContext.Provider value={props.fetchWorkspaceImage}>
+            <ResolvePathContext.Provider value={props.resolveWorkspacePath}>
+              <div className="flex flex-col gap-3">
+                <div className="sticky top-0 z-10 flex items-center gap-2 rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-3 py-2 text-[12px]">
+                  <button
+                    type="button"
+                    onClick={back}
+                    className="shrink-0 rounded-sm px-1.5 py-0.5 font-medium text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
+                  >
+                    ← {t("Back to main task")}
+                  </button>
+                  <SubagentStateIcon state={run.state} />
+                  <span className="min-w-0 truncate text-[var(--color-ink)]" title={run.objective}>
+                    {t("Subtask")} {subagentTag(viewing!.toolCallId, run)}: {run.objective}
+                  </span>
+                  {(() => {
+                    const usage = run.view.usage;
+                    if (usage.input <= 0 && usage.output <= 0 && (usage.cacheRead ?? 0) <= 0 && (usage.cacheWrite ?? 0) <= 0) return null;
+                    const m = deriveUsageMetrics(usage);
+                    const breakdown = `${t("tokens")}: ${t("in")} ${formatTokens(m.input)} · ${t("out")} ${formatTokens(m.output)}${m.cache > 0 ? ` · ${t("cache")} ${formatTokens(m.cache)}` : ""}`;
+                    return (
+                      <span className="ml-auto shrink-0 text-[11px] text-[var(--color-ink-faint)]" title={breakdown}>
+                        {formatTokens(m.total)} {t("tokens")}
+                      </span>
+                    );
+                  })()}
+                </div>
+                <Transcript
+                  {...props}
+                  rows={run.view.rows}
+                  status={run.state === "running" ? "thinking" : "idle"}
+                  activity={run.view.activity}
+                  subagents={run.view.subagents}
+                  planInline
+                />
               </div>
-              <Transcript
-                {...props}
-                rows={run.view.rows}
-                status={run.state === "running" ? "thinking" : "idle"}
-                activity={run.view.activity}
-                subagents={run.view.subagents}
-                planInline
-              />
-            </div>
-          </ResolvePathContext.Provider>
-        </MediaImageFetchContext.Provider>
+            </ResolvePathContext.Provider>
+          </MediaImageFetchContext.Provider>
         </HistoryMediaFetchContext.Provider>
       </OpenDiffContext.Provider>
     </OpenPathContext.Provider>

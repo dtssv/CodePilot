@@ -115,11 +115,7 @@ describe("classifyProviderFailure", () => {
   });
 
   it("classifies media-count rejections as media_limit instead of fatal", () => {
-    for (const msg of [
-      "400: too many images: at most 20 images per request",
-      "400: maximum number of PDFs is 5",
-      "400: too many attachments per message",
-    ]) {
+    for (const msg of ["400: too many images: at most 20 images per request", "400: maximum number of PDFs is 5", "400: too many attachments per message"]) {
       expect(classifyProviderFailure(msg), msg).toBe("media_limit");
     }
     expect(classifyProviderFailure("400: image exceeds 5 MB maximum")).toBe("fatal");

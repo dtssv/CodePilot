@@ -13,21 +13,18 @@ describe("reasoning replay policy resolution", () => {
   it("maps adapter dialects to the wire replay rules", () => {
     expect(resolveReasoningReplayPolicy({ name: "anthropic", describeConfiguration: () => ({}) })).toBe("signed");
     expect(resolveReasoningReplayPolicy({ name: "gemini", describeConfiguration: () => ({}) })).toBe("full");
-    expect(resolveReasoningReplayPolicy({ name: "openai", describeConfiguration: () => ({ apiStyle: "responses" }) })).toBe(
-      "encrypted",
-    );
-    expect(resolveReasoningReplayPolicy({ name: "openai", describeConfiguration: () => ({ apiStyle: "openai" }) })).toBe(
-      "current-turn",
-    );
-    expect(resolveReasoningReplayPolicy({ name: "azure", describeConfiguration: () => ({}) })).toBe("current-turn");
+    expect(resolveReasoningReplayPolicy({ name: "openai", describeConfiguration: () => ({ apiStyle: "responses" }) })).toBe("encrypted");
+    expect(resolveReasoningReplayPolicy({ name: "openai", describeConfiguration: () => ({ apiStyle: "openai" }) })).toBe("full");
+    expect(resolveReasoningReplayPolicy({ name: "azure", describeConfiguration: () => ({}) })).toBe("full");
     expect(resolveReasoningReplayPolicy({ name: "custom", describeConfiguration: () => ({}) })).toBe("full");
   });
 
   it("maps flattened config and native compaction support consistently", () => {
     expect(resolveReasoningReplayPolicyForConfig({ provider: "anthropic" })).toBe("signed");
     expect(resolveReasoningReplayPolicyForConfig({ provider: "bedrock", bedrockApi: "messages" })).toBe("signed");
-    expect(resolveReasoningReplayPolicyForConfig({ provider: "bedrock" })).toBe("current-turn");
+    expect(resolveReasoningReplayPolicyForConfig({ provider: "bedrock" })).toBe("full");
     expect(resolveReasoningReplayPolicyForConfig({ provider: "openai", apiStyle: "responses" })).toBe("encrypted");
+    expect(resolveReasoningReplayPolicyForConfig({ provider: "openai", apiStyle: "chat" })).toBe("full");
     expect(
       resolveReasoningReplayPolicyForConfig(
         {
@@ -44,9 +41,7 @@ describe("reasoning replay policy resolution", () => {
         "custom-model",
       ),
     ).toBe("full");
-    expect(
-      resolveReasoningReplayPolicy({ name: "openai", describeConfiguration: () => ({ apiStyle: "responses" }) }, "current-turn"),
-    ).toBe("current-turn");
+    expect(resolveReasoningReplayPolicy({ name: "openai", describeConfiguration: () => ({ apiStyle: "responses" }) }, "current-turn")).toBe("current-turn");
     expect(configSupportsNativeCompaction({ provider: "openai", apiStyle: "responses" })).toBe(true);
     expect(configSupportsNativeCompaction({ provider: "openai", apiStyle: "chat" })).toBe(false);
     expect(
@@ -73,12 +68,7 @@ describe("reasoning replay policy resolution", () => {
     expect(providerNativeCompactionMechanisms(withEndpoint)).toEqual({ trigger: true, endpoint: true });
     expect(providerNativeCompactionMechanisms(withoutEndpoint)).toEqual({ trigger: true, endpoint: false });
     expect(configNativeCompactionMechanisms({ provider: "openai", apiStyle: "responses" })).toEqual({ trigger: true, endpoint: true });
-    expect(
-      applyNativeCompactionMechanismOverrides(
-        { trigger: true, endpoint: true },
-        { trigger: false },
-      ),
-    ).toEqual({ trigger: false, endpoint: true });
+    expect(applyNativeCompactionMechanismOverrides({ trigger: true, endpoint: true }, { trigger: false })).toEqual({ trigger: false, endpoint: true });
     expect(
       configSupportsNativeCompaction({
         provider: "openai",

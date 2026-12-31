@@ -27,9 +27,7 @@ export const UndoUserMessageContext = createContext<{ messageId: string; undo: (
 /** Fetch a workspace image's bytes for inline transcript previews.
  * Undefined when the host cannot read workspace files — cards then fall
  * back to their text form. */
-export const MediaImageFetchContext = createContext<((path: string) => Promise<{ mediaType: string; base64: string } | null>) | undefined>(
-  undefined,
-);
+export const MediaImageFetchContext = createContext<((path: string) => Promise<{ mediaType: string; base64: string } | null>) | undefined>(undefined);
 /** Fetch one offloaded history attachment by content id. */
 export const HistoryMediaFetchContext = createContext<((mediaId: string) => Promise<{ mediaType: string; base64: string } | null>) | undefined>(
   undefined,

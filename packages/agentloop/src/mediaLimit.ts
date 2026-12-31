@@ -5,13 +5,7 @@
 
 import type { ProviderMessage, ProviderMessageContent } from "@codepilot/contracts/chatProvider.js";
 // Buffer is available in the Node runtime hosting the agent loop.
-import {
-  parseMediaCountLimit,
-  type MediaBounds,
-  type MediaCounts,
-  type MediaLimitKind,
-  type MediaWindow,
-} from "@codepilot/contracts/provider.js";
+import { parseMediaCountLimit, type MediaBounds, type MediaCounts, type MediaLimitKind, type MediaWindow } from "@codepilot/contracts/provider.js";
 
 export type { MediaBounds, MediaCounts, MediaLimitKind, MediaWindow } from "@codepilot/contracts/provider.js";
 
@@ -168,10 +162,7 @@ export function mediaPreflightNotice(label: string, reason: string): string {
   );
 }
 
-function preflightBlock(
-  block: MediaBlock,
-  policy: MediaPreflightPolicy | undefined,
-): ProviderMessageContent | undefined {
+function preflightBlock(block: MediaBlock, policy: MediaPreflightPolicy | undefined): ProviderMessageContent | undefined {
   const kind = mediaBlockKind(block);
   if (!kind) return undefined;
   const label = block.type === "document" && block.fileName ? `"${block.fileName}"` : kind;
@@ -223,10 +214,7 @@ function preflightBlock(
  * MIME types, reject corrupt base64, encrypted PDFs, and media modalities the
  * model explicitly does not accept (replacing those blocks with a concise
  * error note instead of poisoning the session with repeated 400s). */
-export function validateProviderMedia(
-  messages: readonly ProviderMessage[],
-  policy?: MediaPreflightPolicy,
-): ProviderMessage[] {
+export function validateProviderMedia(messages: readonly ProviderMessage[], policy?: MediaPreflightPolicy): ProviderMessage[] {
   let anyChanged = false;
   const out = messages.map((message) => {
     let changed = false;
@@ -293,18 +281,9 @@ function boundPass(
 
 /** Compute which flattened media entries would be dropped under the same
  * default/learned bounds. Entries follow request order. */
-export function droppedMediaIndices(
-  entries: readonly { kind: MediaLimitKind; bytes: number }[],
-  bounds?: MediaBounds,
-): Set<number> {
+export function droppedMediaIndices(entries: readonly { kind: MediaLimitKind; bytes: number }[], bounds?: MediaBounds): Set<number> {
   let alive = entries.map((_, index) => index);
-  const apply = (
-    matches: (kind: MediaLimitKind) => boolean,
-    triggerBytes: number,
-    triggerCount: number,
-    targetBytes: number,
-    targetCount: number,
-  ): void => {
+  const apply = (matches: (kind: MediaLimitKind) => boolean, triggerBytes: number, triggerCount: number, targetBytes: number, targetCount: number): void => {
     const matching = alive.filter((index) => matches(entries[index]!.kind));
     if (matching.length === 0) return;
     let cut = 0;
@@ -336,13 +315,7 @@ export function droppedMediaIndices(
     }
   }
   if (bounds?.totalBytes) {
-    apply(
-      (kind) => KINDS.includes(kind),
-      bounds.totalBytes.trigger,
-      Infinity,
-      bounds.totalBytes.target,
-      Infinity,
-    );
+    apply((kind) => KINDS.includes(kind), bounds.totalBytes.trigger, Infinity, bounds.totalBytes.target, Infinity);
   }
   const kept = new Set(alive);
   const droppedIndices = new Set<number>();
@@ -354,18 +327,9 @@ export function droppedMediaIndices(
 
 /** Keep the newest inline media within default and learned bounds, replacing
  * older blocks with retrieval notes. Runs on every provider request. */
-export function boundProviderMedia(
-  messages: readonly ProviderMessage[],
-  overrides?: MediaBounds,
-  policy?: MediaPreflightPolicy,
-): ProviderMessage[] {
+export function boundProviderMedia(messages: readonly ProviderMessage[], overrides?: MediaBounds, policy?: MediaPreflightPolicy): ProviderMessage[] {
   let current: readonly ProviderMessage[] = validateProviderMedia(messages, policy);
-  current = boundPass(
-    current,
-    (kind) => kind === "image",
-    { bytes: IMAGE_BYTES_TRIGGER, count: Infinity },
-    { bytes: IMAGE_BYTES_TARGET, count: Infinity },
-  );
+  current = boundPass(current, (kind) => kind === "image", { bytes: IMAGE_BYTES_TRIGGER, count: Infinity }, { bytes: IMAGE_BYTES_TARGET, count: Infinity });
   current = boundPass(
     current,
     (kind) => kind === "audio" || kind === "video",
@@ -376,22 +340,12 @@ export function boundProviderMedia(
     for (const kind of KINDS) {
       const window = overrides.counts[kind];
       if (!window) continue;
-      current = boundPass(
-        current,
-        (candidate) => candidate === kind,
-        { bytes: Infinity, count: window.trigger },
-        { bytes: Infinity, count: window.target },
-      );
+      current = boundPass(current, (candidate) => candidate === kind, { bytes: Infinity, count: window.trigger }, { bytes: Infinity, count: window.target });
     }
   }
   if (overrides?.totalBytes) {
     const window = overrides.totalBytes;
-    current = boundPass(
-      current,
-      (kind) => KINDS.includes(kind),
-      { bytes: window.trigger, count: Infinity },
-      { bytes: window.target, count: Infinity },
-    );
+    current = boundPass(current, (kind) => KINDS.includes(kind), { bytes: window.trigger, count: Infinity }, { bytes: window.target, count: Infinity });
   }
   return current as ProviderMessage[];
 }
@@ -471,12 +425,7 @@ export class MediaLimitStore {
         willShrink = true;
         continue;
       }
-      const halved =
-        count <= 1
-          ? parsed.max === 0 && prev > 0
-            ? 0
-            : undefined
-          : Math.max(1, Math.floor(Math.min(count, prev) / 2));
+      const halved = count <= 1 ? (parsed.max === 0 && prev > 0 ? 0 : undefined) : Math.max(1, Math.floor(Math.min(count, prev) / 2));
       if (halved === undefined || halved >= prev) continue;
       nextCounts = { ...nextCounts, [kind]: toWindow(halved) };
       willShrink = true;

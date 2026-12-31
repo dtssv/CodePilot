@@ -116,6 +116,7 @@ export function Composer({
     attachReadFiles(files, setAttachments, setAttachError);
   };
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: textarea height tracks the controlled value and size
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;

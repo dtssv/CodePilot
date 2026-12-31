@@ -20,6 +20,7 @@ import type { Event } from "@codepilot/contracts/events.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
 import type { AgentDeps, AgentRunInput, AgentRunResult } from "@codepilot/kernel/agentTypes.js";
 import type { DoomLoopDetector } from "@codepilot/kernel/doomLoop.js";
+import type { ProviderViewOptions } from "../agentMessages.js";
 import { buildLiveContext } from "../agentConvergence.js";
 import { emitTokenEstimateIfNeeded } from "../agentTools.js";
 import { consistencyAssertEnabled, runConsistencyGate } from "../consistency.js";
@@ -153,6 +154,7 @@ async function prepareStepRequest(args: {
       providerMessages: ProviderMessage[];
       providerOnlyTrailing: number;
       sendHardBudget: number;
+      providerViewOptions: ProviderViewOptions;
       providerTools: ReturnType<typeof prepareTurnWire>["providerTools"];
       liveContext: string;
     }
@@ -205,6 +207,7 @@ async function prepareStepRequest(args: {
     providerMessages,
     providerOnlyTrailing,
     sendHardBudget,
+    providerViewOptions: sendPrep.providerViewOptions,
     providerTools,
     liveContext,
   };
@@ -215,10 +218,11 @@ async function runStepConsistencyGate(args: {
   deps: AgentDeps;
   providerMessages: ProviderMessage[];
   providerOnlyTrailing: number;
+  providerViewOptions: ProviderViewOptions;
   carry: StepCarry;
   emitAux: (e: Event) => Promise<void>;
 }): Promise<void> {
-  const { deps, providerMessages, providerOnlyTrailing, carry, emitAux } = args;
+  const { deps, providerMessages, providerOnlyTrailing, providerViewOptions, carry, emitAux } = args;
   // Consistency assertion: verify the non-folded provider message tail matches
   // the persisted event log. Triggers: `consistencyCheck` config (warn/throw)
   // and `CODEPILOT_ASSERT_CONSISTENCY=1` (forces throw). The trailing
@@ -230,6 +234,7 @@ async function runStepConsistencyGate(args: {
     mode: deps.config.consistencyCheck ?? "warn",
     forceThrow: consistencyAssertEnabled(),
     emitAux,
+    viewOptions: providerViewOptions,
   });
 }
 
@@ -491,6 +496,7 @@ type StepStart =
       providerMessages: ProviderMessage[];
       providerOnlyTrailing: number;
       sendHardBudget: number;
+      providerViewOptions: ProviderViewOptions;
       providerTools: ReturnType<typeof prepareTurnWire>["providerTools"];
       liveContext: string;
     };
@@ -530,6 +536,7 @@ async function startStep(args: { ctx: StepContext; carry: StepCarry; planSigBefo
     providerMessages: requestPrep.providerMessages,
     providerOnlyTrailing: requestPrep.providerOnlyTrailing,
     sendHardBudget: requestPrep.sendHardBudget,
+    providerViewOptions: requestPrep.providerViewOptions,
     providerTools: requestPrep.providerTools,
     liveContext: requestPrep.liveContext,
   };
@@ -552,7 +559,7 @@ export async function runStep(ctx: StepContext): Promise<StepResult> {
     return { kind: "resteer", carry: start.carry };
   }
   carry = start.carry;
-  const { preSend, runAfterStep, providerMessages, providerOnlyTrailing, sendHardBudget, providerTools, liveContext } = start;
+  const { preSend, runAfterStep, providerMessages, providerOnlyTrailing, sendHardBudget, providerViewOptions, providerTools, liveContext } = start;
   // The view actually sent to the provider this request: `providerMessages`
   // after an optional plugin context transform inside the stream attempt.
   // Hoisted so the cache-warm replay can capture the SAME messages streamed.
@@ -562,6 +569,7 @@ export async function runStep(ctx: StepContext): Promise<StepResult> {
     deps,
     providerMessages,
     providerOnlyTrailing,
+    providerViewOptions,
     carry,
     emitAux,
   });

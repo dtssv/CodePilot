@@ -39,9 +39,7 @@ export type RuntimeHost = {
   deletePendingPermissionWaiter(id: string): boolean;
   notify?(e: Event): void;
   permissionEngine?: { readonly policyVersion: number };
-  setPendingAlwaysBasis?(
-    basis: { toolName: string; input: unknown; escalation: boolean } | undefined,
-  ): void;
+  setPendingAlwaysBasis?(basis: { toolName: string; input: unknown; escalation: boolean } | undefined): void;
   hooks: HookEngine;
   mcp: McpManager | null;
   mcpRequestHandler: McpServerRequestHandler | null;
@@ -110,12 +108,7 @@ export function onPermissionRequestWithBatch(host: RuntimeHost, req: PermissionR
       if (settled) return;
       settled = true;
       host.deletePendingPermissionWaiter(req.requestId);
-      if (
-        !auto &&
-        typeof r === "string" &&
-        isAlwaysGrant(r) &&
-        (req.sandboxEscalation === true || (req.alwaysProposal?.rules.length ?? 0) > 0)
-      ) {
+      if (!auto && typeof r === "string" && isAlwaysGrant(r) && (req.sandboxEscalation === true || (req.alwaysProposal?.rules.length ?? 0) > 0)) {
         host.setPendingAlwaysBasis?.({
           toolName: req.toolName,
           input: req.input,

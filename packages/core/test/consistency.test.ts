@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { assertConsistency, ConsistencyError, consistencyAssertEnabled } from "@codepilot/agentloop/consistency.js";
-import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agentMessages.js";
+import { buildProviderMessages, compactTranscriptToProviderMessages } from "@codepilot/agentloop/agentMessages.js";
 import type { Event } from "../src/types.js";
 import type { ProviderMessage } from "@codepilot/contracts/chatProvider.js";
 
@@ -321,6 +321,66 @@ describe("assertConsistency", () => {
     const tail = providerMessages[providerMessages.length - 1]!;
     tail.content = [{ type: "text", text: "tampered tail" }];
     expect(() => assertConsistency(providerMessages, events)).toThrow(ConsistencyError);
+  });
+
+  it("matches the provider view after replay-policy filtering when given build options", () => {
+    const events: Event[] = [
+      textEvent("m1", "user", "hi"),
+      {
+        type: "message",
+        id: "a1",
+        role: "assistant",
+        content: [
+          { type: "reasoning", text: "old thought" },
+          { type: "text", text: "hello" },
+        ],
+      },
+      textEvent("m2", "user", "again"),
+    ];
+    const view = buildProviderMessages(events, [], "", undefined, { reasoningReplay: "current-turn" });
+    expect(() => assertConsistency(view, events, 8, { reasoningReplay: "current-turn" })).not.toThrow();
+    // Without the matching view options the raw log keeps the reasoning block.
+    expect(() => assertConsistency(view, events, 8)).toThrow(ConsistencyError);
+  });
+
+  it("matches the provider view after foreign-provenance reasoning is stripped", () => {
+    const events: Event[] = [
+      textEvent("m1", "user", "hi"),
+      {
+        type: "message",
+        id: "a1",
+        role: "assistant",
+        model: "old-model",
+        content: [
+          { type: "reasoning", text: "old thought" },
+          { type: "text", text: "hello" },
+        ],
+      },
+      textEvent("m2", "user", "again"),
+    ];
+    const view = buildProviderMessages(events, [], "", undefined, { model: "new-model" });
+    expect(() => assertConsistency(view, events, 8, { model: "new-model" })).not.toThrow();
+    expect(() => assertConsistency(view, events, 8)).toThrow(ConsistencyError);
+  });
+
+  it("still detects tampering when build options are supplied", () => {
+    const events: Event[] = [
+      textEvent("m1", "user", "hi"),
+      {
+        type: "message",
+        id: "a1",
+        role: "assistant",
+        content: [
+          { type: "reasoning", text: "old thought" },
+          { type: "text", text: "hello" },
+        ],
+      },
+      textEvent("m2", "user", "again"),
+    ];
+    const view = buildProviderMessages(events, [], "", undefined, { reasoningReplay: "current-turn" });
+    const last = view[view.length - 1]!;
+    last.content = [{ type: "text", text: "tampered" }];
+    expect(() => assertConsistency(view, events, 8, { reasoningReplay: "current-turn" })).toThrow(ConsistencyError);
   });
 });
 

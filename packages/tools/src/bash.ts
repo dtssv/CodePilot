@@ -12,7 +12,14 @@ import type { ResolvedSandbox, SandboxDenialKind, WrappedCommand } from "@codepi
 import { spillHeadTail } from "@codepilot/kernel/spill.js";
 import type { ToolContext, ToolDef, ToolResult } from "@codepilot/kernel/types.js";
 import { isReadOnlyCommand } from "@codepilot/permissions/commandSafety.js";
-import { refreshGitProtectedSubpaths, resolveSandbox, widenSandboxForDenial, windowsIsmInWslHint, wrapCommand, detectSandboxBackend } from "@codepilot/sandbox/sandbox.js";
+import {
+  refreshGitProtectedSubpaths,
+  resolveSandbox,
+  widenSandboxForDenial,
+  windowsIsmInWslHint,
+  wrapCommand,
+  detectSandboxBackend,
+} from "@codepilot/sandbox/sandbox.js";
 import { filesystemEnforced } from "@codepilot/sandbox/capabilityMatrix.js";
 import { z } from "zod";
 import { adoptBackgroundJob, spawnBackgroundJob } from "./bashJobs.js";
@@ -44,10 +51,7 @@ function foregroundYieldMs(requested: number | undefined, timeout: number): numb
  * wsl.exe shell (without bwrap) keeps POSIX pipelines/redirection valid while
  * Windows .exe interop becomes reachable outside the jail. Native Windows
  * sandboxes escalate to cmd.exe instead. */
-export function hostEscalationShell(
-  previous: WrappedCommand | undefined,
-  widenedPolicy: ResolvedSandbox,
-): { shell: string; shellArgs: string[] } | undefined {
+export function hostEscalationShell(previous: WrappedCommand | undefined, widenedPolicy: ResolvedSandbox): { shell: string; shellArgs: string[] } | undefined {
   if (widenedPolicy.mode !== "off") return undefined;
   if (previous?.backend === "wsl-bwrap") {
     return { shell: "wsl.exe", shellArgs: ["-e", "/bin/sh", "-c"] };
@@ -182,11 +186,7 @@ async function executeBackgroundBash(
   });
   // Background job controls join the wire only once a job exists; stdin only
   // for interactive jobs, so ordinary sessions never pay for those schemas.
-  await ctx.activateDiscoveredTools?.(
-    input.tty === true
-      ? ["bash_output", "bash_kill", "write_stdin"]
-      : ["bash_output", "bash_kill"],
-  );
+  await ctx.activateDiscoveredTools?.(input.tty === true ? ["bash_output", "bash_kill", "write_stdin"] : ["bash_output", "bash_kill"]);
   const ptyNote = input.tty === true && !job.pty ? "\n[pty unavailable — pipe mode]" : "";
   return {
     content:
@@ -672,11 +672,10 @@ export const bashTool: ToolDef<typeof schema> = {
         `This output is the native host run.]\n`;
     }
 
-    const escalationShell = hostEscalationShell(priorEscalationWrap, policy);
+    const escalationShell = priorEscalationWrap ? hostEscalationShell(priorEscalationWrap, policy) : undefined;
     const inputShell = input.shell?.trim();
     const shellBin = inputShell || wrapped.shell || escalationShell?.shell || ctx.config?.shellPath?.trim() || defaultShell();
-    const shellArgs =
-      wrapped.shellArgs ?? (inputShell ? defaultShellArgs() : (escalationShell?.shellArgs ?? defaultShellArgs()));
+    const shellArgs = wrapped.shellArgs ?? (inputShell ? defaultShellArgs() : (escalationShell?.shellArgs ?? defaultShellArgs()));
 
     if (input.run_in_background) {
       return executeBackgroundBash(input, ctx, wrapped, shellBin, shellArgs, cwd, escalated);
@@ -770,17 +769,7 @@ export const bashTool: ToolDef<typeof schema> = {
     }
 
     if (finalDetached && run.r.proc) {
-      return adoptTimedOutBash(
-        run.r.proc,
-        wrapped,
-        input,
-        cwd,
-        ctx,
-        sink,
-        yieldMs,
-        escalated,
-        run.r.reason === "yield" ? "yield" : "timeout",
-      );
+      return adoptTimedOutBash(run.r.proc, wrapped, input, cwd, ctx, sink, yieldMs, escalated, run.r.reason === "yield" ? "yield" : "timeout");
     }
 
     return finalizeForegroundBash({

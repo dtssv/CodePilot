@@ -148,10 +148,7 @@ export async function executeSizeRecovery(args: {
   const sizeRecovery = decision.kind === "size" ? decision.recovery : { kind: "none" as const };
   if (
     sizeRecovery.kind === "media-shrink" ||
-    (sizeRecovery.kind === "payload-shrink" &&
-      args.mediaLimits !== undefined &&
-      (args.sentMedia?.bytes ?? 0) > 0 &&
-      state.mediaAttempt < MAX_MEDIA_RECOVERIES)
+    (sizeRecovery.kind === "payload-shrink" && args.mediaLimits !== undefined && (args.sentMedia?.bytes ?? 0) > 0 && state.mediaAttempt < MAX_MEDIA_RECOVERIES)
   ) {
     const mediaLimits = args.mediaLimits;
     const sentMedia = args.sentMedia;

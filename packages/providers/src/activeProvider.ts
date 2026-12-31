@@ -102,9 +102,9 @@ export function resolveReasoningReplayPolicy(
   if (name === "gemini") return "full";
   if (name === "openai") {
     const apiStyle = provider.describeConfiguration?.().apiStyle;
-    return apiStyle === "responses" ? "encrypted" : "current-turn";
+    return apiStyle === "responses" ? "encrypted" : "full";
   }
-  if (name === "azure" || name === "copilot") return "current-turn";
+  if (name === "azure" || name === "copilot") return "full";
   return "full";
 }
 
@@ -126,9 +126,9 @@ export function resolveReasoningReplayPolicyForConfig(
   const provider = config.provider ?? "anthropic";
   if (provider === "anthropic") return "signed";
   if (provider === "gemini") return "full";
-  if (provider === "openai") return config.apiStyle === "responses" ? "encrypted" : "current-turn";
-  if (provider === "azure" || provider === "copilot") return "current-turn";
-  if (provider === "bedrock") return config.bedrockApi === "messages" ? "signed" : "current-turn";
+  if (provider === "openai") return config.apiStyle === "responses" ? "encrypted" : "full";
+  if (provider === "azure" || provider === "copilot") return "full";
+  if (provider === "bedrock") return config.bedrockApi === "messages" ? "signed" : "full";
   return "full";
 }
 
@@ -159,9 +159,7 @@ export function providerNativeCompactionMechanisms(
 }
 
 /** Wire capabilities derived from flattened config (no adapter instance). */
-export function configNativeCompactionMechanisms(
-  config: Pick<CodepilotConfig, "provider" | "apiStyle" | "fallbacks">,
-): NativeCompactionMechanisms {
+export function configNativeCompactionMechanisms(config: Pick<CodepilotConfig, "provider" | "apiStyle" | "fallbacks">): NativeCompactionMechanisms {
   if (config.fallbacks && config.fallbacks.length > 0) return NO_NATIVE_COMPACTION;
   if (config.provider !== "openai" || config.apiStyle !== "responses") return NO_NATIVE_COMPACTION;
   return { trigger: true, endpoint: true };
@@ -188,13 +186,8 @@ export function providerSupportsNativeCompaction(provider: Pick<ChatProvider, "n
 /** True when config selects provider-native compaction on a supporting wire.
  * Fallback chains are excluded: an opaque window is only valid on the endpoint
  * that produced it, so mixed chains keep local compaction. */
-export function configSupportsNativeCompaction(
-  config: Pick<CodepilotConfig, "provider" | "apiStyle" | "fallbacks" | "nativeCompactionMechanisms">,
-): boolean {
-  const support = applyNativeCompactionMechanismOverrides(
-    configNativeCompactionMechanisms(config),
-    config.nativeCompactionMechanisms,
-  );
+export function configSupportsNativeCompaction(config: Pick<CodepilotConfig, "provider" | "apiStyle" | "fallbacks" | "nativeCompactionMechanisms">): boolean {
+  const support = applyNativeCompactionMechanismOverrides(configNativeCompactionMechanisms(config), config.nativeCompactionMechanisms);
   return support.trigger || support.endpoint;
 }
 

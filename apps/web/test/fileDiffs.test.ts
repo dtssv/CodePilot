@@ -64,9 +64,7 @@ describe("fileChangeForPath", () => {
   });
 
   it("returns null when the loaded rows have no diff details for the path", () => {
-    const rows: Row[] = [
-      toolRow("t", "bash", { command: "echo x" }, null),
-    ];
+    const rows: Row[] = [toolRow("t", "bash", { command: "echo x" }, null)];
     expect(fileChangeForPath(rows, "old.md", "/repo")).toBeNull();
   });
 });

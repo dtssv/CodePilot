@@ -41,14 +41,12 @@ describe("shared approval copy localization", () => {
         "工具 code_mode 将运行 JavaScript 脚本；嵌套工具调用会单独进行权限检查。",
       );
       expect(localizePermissionReason("Stop a background shell job (SIGTERM).")).toBe("停止后台 shell 任务（SIGTERM）。");
+      expect(localizePermissionReason('[plugin "fmt"] Tool fmt will modify files.')).toBe("[插件“fmt”] 工具 fmt 将修改文件。");
+      expect(localizePermissionReason('Tool bash will execute a shell command. Matched ask rule "Bash(rm *)".')).toContain("匹配询问规则“Bash(rm *)”");
       expect(
-        localizePermissionReason('[plugin "fmt"] Tool fmt will modify files.'),
-      ).toBe("[插件“fmt”] 工具 fmt 将修改文件。");
-      expect(localizePermissionReason('Tool bash will execute a shell command. Matched ask rule "Bash(rm *)".')).toContain(
-        "匹配询问规则“Bash(rm *)”",
-      );
-      expect(
-        localizePermissionReason("Tool bash will execute a shell command. GIT CONFIG: this changes repository configuration that can select hooks or helper commands."),
+        localizePermissionReason(
+          "Tool bash will execute a shell command. GIT CONFIG: this changes repository configuration that can select hooks or helper commands.",
+        ),
       ).toContain("Git 配置");
       expect(
         localizePermissionReason("Tool bash will execute a shell command. NETWORK UPLOAD: curl -d sends local data; it may send local data off this machine."),

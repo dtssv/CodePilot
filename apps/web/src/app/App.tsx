@@ -58,12 +58,7 @@ declare global {
       /** Reflect running/waiting activity on the taskbar/dock icon. */
       setActivityState?(state: { running: boolean; waiting: boolean; description?: string }): void;
       /** Native OS notification (permission prompts in the background). */
-      showNotification?(payload: {
-        id: string;
-        title: string;
-        body: string;
-        actions?: Array<{ id: string; text: string }>;
-      }): Promise<boolean>;
+      showNotification?(payload: { id: string; title: string; body: string; actions?: Array<{ id: string; text: string }> }): Promise<boolean>;
       /** Click/action events from a native notification. */
       onNotificationEvent?(handler: (event: { kind: "click" | "action"; id: string; actionId?: string }) => void): () => void;
       /** Live daemon endpoint, re-read when an automatic redial fails because
@@ -341,11 +336,7 @@ function AppShell({ cp, surface, layout, common, bridge, onOpenFile, onOpenDiff,
     <div className="flex h-full w-full flex-col overflow-hidden">
       {layout !== "embedded" && surface.desktop ? <DesktopTitleBar /> : null}
       <div className="relative min-h-0 flex-1 overflow-hidden">
-        <Suspense
-          fallback={
-            <div className="flex h-full w-full items-center justify-center text-[12px] text-[var(--color-ink-faint)]">{t("Loading…")}</div>
-          }
-        >
+        <Suspense fallback={<div className="flex h-full w-full items-center justify-center text-[12px] text-[var(--color-ink-faint)]">{t("Loading…")}</div>}>
           {layout === "embedded" ? (
             <EmbeddedLayout {...common} bridge={bridge} onOpenFile={onOpenFile} onOpenDiff={onOpenDiff} onInsertCode={onInsertCode} />
           ) : layout === "agent" ? (
@@ -414,7 +405,7 @@ const ACTIVITY_FAVICON = (color: string): string =>
 
 function permissionNotificationPreview(req: PendingPermission): string {
   const input = req.input && typeof req.input === "object" ? (req.input as Record<string, unknown>) : null;
-  const command = typeof input?.command === "string" ? input.command.trim().split(/\r?\n/, 1)[0] ?? "" : "";
+  const command = typeof input?.command === "string" ? (input.command.trim().split(/\r?\n/, 1)[0] ?? "") : "";
   const label = req.toolName === "bash" && command ? command.slice(0, 120) : req.toolName;
   return t("Approval needed: {tool}").replaceAll("{tool}", label);
 }
@@ -441,8 +432,7 @@ function notifyPermissionPendingEffect(
     if (!isWindowUnfocused() || notified.current.has(target.requestId)) return;
     notified.current.add(target.requestId);
     const title = sessions.find((s) => s.id === target.sessionId)?.title || "CodePilot";
-    const body =
-      pending.length > 1 ? t("{n} approvals are waiting").replaceAll("{n}", String(pending.length)) : permissionNotificationPreview(target);
+    const body = pending.length > 1 ? t("{n} approvals are waiting").replaceAll("{n}", String(pending.length)) : permissionNotificationPreview(target);
     notifyPermissionPending({
       requestId: target.requestId,
       title,
@@ -483,7 +473,11 @@ function activityIndicatorEffect(
   const anySessionRunning = sessions.some((s) => s.running === true);
   const running = busy || anySessionRunning;
   const activeTitle = sessions.find((s) => s.id === sessionId)?.title || (sessionId ? t("New chat") : "CodePilot");
-  document.title = running ? `● ${activeTitle} — ${waiting ? t("Approval needed") : t("Working")}` : activeTitle === "CodePilot" ? "CodePilot" : `${activeTitle} — CodePilot`;
+  document.title = running
+    ? `● ${activeTitle} — ${waiting ? t("Approval needed") : t("Working")}`
+    : activeTitle === "CodePilot"
+      ? "CodePilot"
+      : `${activeTitle} — CodePilot`;
   const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
   if (link) {
     if (originalFavicon.current === null) originalFavicon.current = link.getAttribute("href") ?? "./favicon-32.png";
@@ -528,6 +522,42 @@ function openFileInHost(bridge: HostBridge | null, client: Codepilot["client"], 
   else void openResolvedPath(client, cwd, path);
 }
 
+/** Surface pending-approval notifications while the window is unfocused. */
+function usePermissionPendingNotifications(cp: Codepilot): void {
+  const latestRef = useRef(cp);
+  latestRef.current = cp;
+  const notifiedPermissionsRef = useRef<Set<string>>(new Set());
+  useEffect(
+    () =>
+      notifyPermissionPendingEffect(
+        cp.state.pending?.permissions,
+        cp.state.permission,
+        cp.state.sessions,
+        notifiedPermissionsRef,
+        (sessionId) => {
+          const current = latestRef.current;
+          if (sessionId && current.state.sessionId !== sessionId) void current.resumeSession(sessionId);
+        },
+        (requestId, actionId) => {
+          const decision = actionId === "allow" ? "allow" : actionId === "deny" ? "deny" : undefined;
+          if (!decision) return;
+          const current = latestRef.current;
+          const pending = current.state.permission;
+          const local = pending?.requestId === requestId || (current.state.pending?.permissions ?? []).some((p) => p.requestId === requestId);
+          if (local) {
+            void current.decidePermission(decision, requestId);
+          } else {
+            void current.client.respondPermission(requestId, decision).catch((err: unknown) => {
+              const message = describeError(err);
+              if (!/no pending (?:permission|question) request|unknown session/i.test(message)) current.notify(message);
+            });
+          }
+        },
+      ),
+    [cp.state.pending, cp.state.permission, cp.state.sessions],
+  );
+}
+
 export function App(): React.ReactElement {
   useLocale();
   const surface = useMemo<Surface>(detectSurface, []);
@@ -562,37 +592,7 @@ export function App(): React.ReactElement {
     [cp.state.status, cp.state.rows, cp.state.sessions, cp.state.sessionId],
   );
 
-  // Notify when an approval prompt is waiting while another app is focused.
-  const notifiedPermissionsRef = useRef<Set<string>>(new Set());
-  useEffect(
-    () =>
-      notifyPermissionPendingEffect(
-        cp.state.pending?.permissions,
-        cp.state.permission,
-        cp.state.sessions,
-        notifiedPermissionsRef,
-        (sessionId) => {
-          const current = cpRef.current;
-          if (sessionId && current.state.sessionId !== sessionId) void current.resumeSession(sessionId);
-        },
-        (requestId, actionId) => {
-          const decision = actionId === "allow" ? "allow" : actionId === "deny" ? "deny" : undefined;
-          if (!decision) return;
-          const current = cpRef.current;
-          const pending = current.state.permission;
-          const local = pending?.requestId === requestId || (current.state.pending?.permissions ?? []).some((p) => p.requestId === requestId);
-          if (local) {
-            void current.decidePermission(decision, requestId);
-          } else {
-            void current.client.respondPermission(requestId, decision).catch((err: unknown) => {
-              const message = describeError(err);
-              if (!/no pending (?:permission|question) request|unknown session/i.test(message)) current.notify(message);
-            });
-          }
-        },
-      ),
-    [cp.state.pending, cp.state.permission, cp.state.sessions, cp.state.sessionId],
-  );
+  usePermissionPendingNotifications(cp);
 
   // Running/waiting indicators in the browser tab, favicon, and desktop shell.
   const originalFaviconRef = useRef<string | null>(null);

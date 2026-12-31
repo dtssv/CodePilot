@@ -345,9 +345,7 @@ export class OpenAIProvider implements ChatProvider {
       const text = await res.text().catch(() => "");
       throw new Error(`OpenAI ${res.status}: ${text.slice(0, 800)}`);
     }
-    const payload = (await res.json().catch(() => null)) as
-      | { output?: unknown; usage?: OpenAIUsagePayload }
-      | null;
+    const payload = (await res.json().catch(() => null)) as { output?: unknown; usage?: OpenAIUsagePayload } | null;
     if (!payload || !Array.isArray(payload.output) || payload.output.length === 0) {
       throw new Error("OpenAI compact response did not include output items");
     }

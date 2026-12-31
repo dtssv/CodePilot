@@ -26,10 +26,7 @@ interface ReasoningPolicyHost {
 /** Resolve the active conversation provider's replay policy. */
 export function reasoningReplayPolicyForHost(host: ReasoningPolicyHost): ReasoningReplayPolicy {
   const model = host.model ?? host.config.model;
-  const override = resolveConfiguredModelCapabilities<ReasoningReplayCaps>(
-    host.config as CapabilityConfigShape<ReasoningReplayCaps>,
-    model,
-  )?.reasoningReplay;
+  const override = resolveConfiguredModelCapabilities<ReasoningReplayCaps>(host.config as CapabilityConfigShape<ReasoningReplayCaps>, model)?.reasoningReplay;
   if (override) return override;
   if (host.providerOverride) return resolveReasoningReplayPolicy(host.providerOverride);
   return resolveReasoningReplayPolicyForConfig(host.config as Parameters<typeof resolveReasoningReplayPolicyForConfig>[0], model);

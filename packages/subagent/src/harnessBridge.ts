@@ -402,8 +402,7 @@ async function runCliHarness(
   if (r.timedOut) {
     return {
       content:
-        `harness_bridge: ${input.harness} timed out after ${timeout}ms ` +
-        `(pid killed). Partial output:\n${r.stdout + (r.stderr ? `\n${r.stderr}` : "")}`,
+        `harness_bridge: ${input.harness} timed out after ${timeout}ms ` + `(pid killed). Partial output:\n${r.stdout + (r.stderr ? `\n${r.stderr}` : "")}`,
       isError: true,
     };
   }

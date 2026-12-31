@@ -66,9 +66,7 @@ export function TaskPanel({
             {busy ? `${t("Working")}…` : t("Idle")}
           </div>
         )}
-        {client && sessionId && (
-          <UsageAttribution client={client} sessionId={sessionId} refreshKey={contextRefreshKey(state)} />
-        )}
+        {client && sessionId && <UsageAttribution client={client} sessionId={sessionId} refreshKey={contextRefreshKey(state)} />}
         {state.usage.input > 0 && (
           <div className="mt-2 text-[11px] text-[var(--color-ink-faint)]">
             {(() => {

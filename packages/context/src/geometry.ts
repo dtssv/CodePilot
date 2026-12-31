@@ -200,9 +200,7 @@ export function compactionGeometry(input: {
   const lead = Math.min(PRECOMPUTE_LEAD_TOKENS, Math.floor(window * PRECOMPUTE_LEAD_WINDOW_SHARE));
   const floor = Math.floor(hardTrigger / 2);
   const softTrigger =
-    configuredSoft !== undefined
-      ? Math.max(floor, Math.min(Math.max(1, hardTrigger - 1), configuredSoft))
-      : Math.max(floor, hardTrigger - lead);
+    configuredSoft !== undefined ? Math.max(floor, Math.min(Math.max(1, hardTrigger - 1), configuredSoft)) : Math.max(floor, hardTrigger - lead);
   return {
     window,
     fraction,
@@ -301,11 +299,7 @@ export function lastObservedOutputTokens(events: readonly Event[]): number | und
   return undefined;
 }
 
-export function estimateEventTokens(
-  events: readonly Event[],
-  estimate: (s: string) => number,
-  reasoningReplay: ReasoningReplayPolicy = "full",
-): number {
+export function estimateEventTokens(events: readonly Event[], estimate: (s: string) => number, reasoningReplay: ReasoningReplayPolicy = "full"): number {
   let lastUserIndex = -1;
   if (reasoningReplay === "current-turn") {
     for (let i = 0; i < events.length; i++) {
@@ -361,8 +355,8 @@ function serializeEventForEstimate(e: Event, reasoningReplay: ReasoningReplayPol
             if (reasoningReplay === "full") return b.text + (b.signature ?? "");
             if (reasoningReplay === "signed") return b.signature ? b.text + b.signature : "";
             if (reasoningReplay === "encrypted") return b.id && b.signature ? b.text + b.id + b.signature : "";
-            // current-turn: Chat Completions replays only the latest user turn,
-            // and omits signatures from reasoning_content.
+            // current-turn: replay only the latest user turn, text only
+            // (signatures are omitted from reasoning_content).
             return inCurrentTurn ? b.text : "";
           }
           if (b.type === "tool_use") {

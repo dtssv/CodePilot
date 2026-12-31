@@ -47,10 +47,8 @@ export function TrajectoryPanel({
   // whenever files were touched.
   const [tab, setTab] = useState<"steps" | "files">("steps");
   const [expandedFile, setExpandedFile] = useState<string | null>(null);
-  const expandedChange = useMemo(
-    () => (expandedFile ? fileChangeForPath(rows, expandedFile, cwd) : null),
-    [rows, expandedFile, cwd],
-  );
+  const expandedChange = useMemo(() => (expandedFile ? fileChangeForPath(rows, expandedFile, cwd) : null), [rows, expandedFile, cwd]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset the expanded file when the active session changes
   useEffect(() => {
     setExpandedFile(null);
   }, [sessionId]);

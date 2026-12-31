@@ -43,9 +43,7 @@ describe("reasoning replay policies", () => {
 
   it("encrypted requires both id and signature and counts the item id (Responses)", () => {
     const signedNoId = msg("assistant", [{ type: "reasoning", text: "x".repeat(50), signature: "sig" }]);
-    expect(estimateEventTokens([...events, signedNoId], est, "encrypted")).toBe(
-      baseText + 100 + 20 + "rs_old".length + 30 + 10 + "rs_new".length + 2,
-    );
+    expect(estimateEventTokens([...events, signedNoId], est, "encrypted")).toBe(baseText + 100 + 20 + "rs_old".length + 30 + 10 + "rs_new".length + 2);
   });
 
   it("current-turn drops earlier turns and signatures (Chat Completions)", () => {

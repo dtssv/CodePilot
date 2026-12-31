@@ -211,7 +211,7 @@ export function useBrowserIntegration(
       });
       browserHostRef.current = controller;
     }
-    for (const sessionId of containersRef.current.keys()) {
+    for (const sessionId of sessionIds) {
       void controller.attachSession(sessionId);
     }
   }, [surface.desktop, state.connection, sessionIds, cp.client]);

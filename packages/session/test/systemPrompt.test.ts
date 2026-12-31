@@ -174,16 +174,15 @@ describe("buildSystemPrompt static prefix", () => {
   });
 
   it("keeps tool descriptions self-contained and free of retired prompt concepts", async () => {
-    const [{ planTool }, { writeFileTool }, { readFileTool }, { globTool }, { bashTool }, { askUserQuestionTool }, { createSkillTool }] =
-      await Promise.all([
-        import("@codepilot/tools/plan.js"),
-        import("@codepilot/tools/writeFile.js"),
-        import("@codepilot/tools/readFile.js"),
-        import("@codepilot/tools/glob.js"),
-        import("@codepilot/tools/bash.js"),
-        import("@codepilot/tools/askUser.js"),
-        import("@codepilot/tools/skill.js"),
-      ]);
+    const [{ planTool }, { writeFileTool }, { readFileTool }, { globTool }, { bashTool }, { askUserQuestionTool }, { createSkillTool }] = await Promise.all([
+      import("@codepilot/tools/plan.js"),
+      import("@codepilot/tools/writeFile.js"),
+      import("@codepilot/tools/readFile.js"),
+      import("@codepilot/tools/glob.js"),
+      import("@codepilot/tools/bash.js"),
+      import("@codepilot/tools/askUser.js"),
+      import("@codepilot/tools/skill.js"),
+    ]);
     const descriptions = [
       planTool.description,
       writeFileTool.description,
