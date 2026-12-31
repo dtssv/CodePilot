@@ -34,5 +34,8 @@ jobs:
           pnpm install --frozen-lockfile --ignore-scripts
           node scripts/rebuild-whitelisted.mjs
 
+      - name: Build session-store native flock addon
+        run: node packages/session-store/native/build.mjs
+
       - name: Run every mutation
         run: node scripts/mutation-check.mjs
