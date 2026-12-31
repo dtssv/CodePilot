@@ -160,6 +160,20 @@ describe("PermissionCard approval profile presentation", () => {
     expect(write).not.toContain("Always allow unsandboxed");
   });
 
+  it("identifies a browser action approval with its tool name and action heading", () => {
+    const text = visibleText({
+      requestId: "req-browser-click",
+      sessionId: "s1",
+      toolName: "browser_click",
+      input: { tab: "tab_0a264853-76ae-4324-959b-79c5f0bdc7e6", ref: "e1421" },
+      reason: 'click on submit control button "Add to cart" on www.amazon.com — form submission is never pre-approvable',
+    });
+    expect(text).toContain("Allow this browser action?");
+    expect(text).not.toContain("Run these commands?");
+    expect(text).toContain("Tool: browser_click");
+    expect(text).toContain('click on submit control button "Add to cart" on www.amazon.com');
+  });
+
   it("renders a unified preview with inline spans from the shared model", () => {
     const text = visibleText({
       requestId: "req-preview-ui",

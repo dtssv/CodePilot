@@ -9,6 +9,7 @@ export {
 } from "@codepilot/contracts/thinking.js";
 export * from "./browserTaskPrompt.js";
 export * from "./commandArgs.js";
+export * from "./completionCopy.js";
 export type {
   DiffModel,
   DiffModelLine,

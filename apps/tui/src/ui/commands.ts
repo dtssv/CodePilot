@@ -8,7 +8,14 @@ import { REASONING_EFFORT_CHOICES, reasoningEffortFromChoice } from "@codepilot/
 import type { AgentMode, PermissionMode, PermissionPresetName, ReasoningEffort, ReasoningEffortChoice, SlashCommand } from "@codepilot/core";
 import { BUILTIN_COMMANDS } from "@codepilot/skills/builtinCommands.js";
 import { resolveSlashCommand } from "@codepilot/skills/slashCommands.js";
-import { BROWSER_TASK_USAGE, browserTaskPrompt, isBrowserDirectLine, parseExportArgs, parseRewindArgs } from "@codepilot/ui-kit";
+import {
+  BROWSER_TASK_USAGE,
+  browserTaskPrompt,
+  commandDescriptionCopy,
+  isBrowserDirectLine,
+  parseExportArgs,
+  parseRewindArgs,
+} from "@codepilot/ui-kit";
 import { t } from "../i18n.js";
 import type { SessionController } from "./controller.js";
 import { listThemeNames } from "./themes.js";
@@ -216,16 +223,17 @@ export interface HelpSection {
  * other.
  */
 export function helpSections(commands: readonly CommandInfo[] = COMMANDS): HelpSection[] {
-  const byName = new Map(commands.map((c) => [c.name, c]));
+  const localized = commands.map((c) => ({ ...c, description: commandDescriptionCopy(c.description) }));
+  const byName = new Map(localized.map((c) => [c.name, c]));
   const sections: HelpSection[] = [];
   const placed = new Set<string>();
   for (const section of HELP_SECTIONS) {
     const items = section.names.map((name) => byName.get(name)).filter((c): c is CommandInfo => c !== undefined);
     for (const c of items) placed.add(c.name);
-    if (items.length > 0) sections.push({ title: section.title, items });
+    if (items.length > 0) sections.push({ title: t(section.title), items });
   }
-  const rest = commands.filter((c) => !placed.has(c.name));
-  if (rest.length > 0) sections.push({ title: "Other", items: rest });
+  const rest = localized.filter((c) => !placed.has(c.name));
+  if (rest.length > 0) sections.push({ title: t("Other"), items: rest });
   return sections;
 }
 
@@ -565,12 +573,13 @@ export function runCommandWithCustom(raw: string, ctx: CommandContext, customCom
 }
 
 export function buildCommandList(customCommands: readonly SlashCommand[]): readonly CommandInfo[] {
+  const builtinInfos: CommandInfo[] = COMMANDS.map((c) => ({ ...c, description: commandDescriptionCopy(c.description) }));
   const customInfos: CommandInfo[] = customCommands.map((c) => ({
     name: c.name,
     description: c.description || t("(custom command)"),
     args: c.argumentHint,
   }));
-  return [...COMMANDS, ...customInfos];
+  return [...builtinInfos, ...customInfos];
 }
 
 export function isCommand(input: string): boolean {

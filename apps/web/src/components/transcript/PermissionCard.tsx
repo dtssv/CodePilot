@@ -131,6 +131,13 @@ function PermissionDetails({
         </div>
       ) : null}
       {req.pluginName ? <div className="mb-2 text-[12px] leading-5 text-[var(--color-ink-dim)]">{permissionPluginSourceCopy(req.pluginName)}</div> : null}
+      {req.toolName ? (
+        <div className="mb-2 flex items-center gap-1.5 text-[12px] leading-5 text-[var(--color-ink-dim)]">
+          <ShieldIcon className="h-3 w-3 shrink-0" />
+          <span>{t("Tool")}:</span>
+          <span className="font-mono text-[var(--color-ink)]">{req.toolName}</span>
+        </div>
+      ) : null}
       {req.reason && <div className="mb-2 text-[12px] leading-5 text-[var(--color-ink-dim)]">{localizePermissionReason(req.reason)}</div>}
       {triggerLine ? <div className="mb-2 text-[12px] text-[var(--color-ink-dim)]">{triggerLine}</div> : null}
       {net && netHostCount > 1 ? (
@@ -463,11 +470,18 @@ function DecisionActions({
   onStartFeedback(): void;
   onDecide(resolution: PermissionResolution, requestId?: string): void;
 }): React.ReactElement {
+  const heading = modeSwitch
+    ? t("Switch collaboration mode?")
+    : commandText(req.input) !== undefined
+      ? t("Run these commands?")
+      : req.toolName.startsWith("browser_")
+        ? t("Allow this browser action?")
+        : t("Allow this tool call?");
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-edge-subtle)] py-2 pr-2.5">
       <div className="flex min-w-0 items-center gap-1.5 text-[12px] leading-4 text-[var(--color-warn)]">
         <AlertIcon className="h-3.5 w-3.5 shrink-0" />
-        <span className="min-w-0 break-words">{modeSwitch ? t("Switch collaboration mode?") : t("Run these commands?")}</span>
+        <span className="min-w-0 break-words">{heading}</span>
       </div>
       <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
         <AlwaysButtons

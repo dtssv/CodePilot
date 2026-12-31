@@ -7,7 +7,15 @@
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { t } from "../i18n.js";
+import {
+  commandDescriptionCopy,
+  commandSourceBadge,
+  completionCandidateDetail,
+  completionCategoryDetail,
+  completionCategoryLabel,
+  completionKindBadge,
+  completionMoreMatches,
+} from "@codepilot/ui-kit";
 
 export type CompletionKind = "file" | "dir" | "mcp" | "git" | "skill";
 
@@ -34,17 +42,7 @@ export interface MenuProvider {
 }
 
 /** Category rows shown when the user typed `@` but hasn't chosen a kind yet. */
-const AT_CATEGORIES: Array<{
-  kind: CompletionKind;
-  label: string;
-  detail: string;
-}> = [
-  { kind: "file", label: "Files", detail: "reference a file" },
-  { kind: "dir", label: "Folders", detail: "reference a directory" },
-  { kind: "git", label: "Git", detail: "a changed file" },
-  { kind: "mcp", label: "MCP", detail: "an MCP resource" },
-  { kind: "skill", label: "Skills", detail: "a skill" },
-];
+const AT_CATEGORIES: readonly CompletionKind[] = ["file", "dir", "git", "mcp", "skill"];
 
 /** The active trigger detected in the textarea, or null. */
 export interface Trigger {
@@ -115,14 +113,6 @@ interface Row {
   disabled?: boolean;
 }
 
-const KIND_BADGE: Record<CompletionKind, string> = {
-  file: "file",
-  dir: "dir",
-  mcp: "mcp",
-  git: "git",
-  skill: "skill",
-};
-
 export interface MentionMenuProps {
   trigger: Trigger | null;
   provider: MenuProvider;
@@ -186,8 +176,8 @@ export function MentionMenu({ trigger, provider, onPick, onClose, anchorRef }: M
             .map<Row>((c) => ({
               insert: `/${c.name} `,
               primary: `/${c.name}`,
-              secondary: c.description,
-              badge: c.source === "builtin" ? undefined : c.source,
+              secondary: commandDescriptionCopy(c.description, c.source),
+              badge: c.source === "builtin" ? undefined : commandSourceBadge(c.source),
             }));
           if (id === reqId.current) setRows(filtered);
         } else if (trigger.atKind === null) {
@@ -195,13 +185,15 @@ export function MentionMenu({ trigger, provider, onPick, onClose, anchorRef }: M
           // categories, filtered by what they've typed. Picking one inserts
           // `@kind:` so the next keystrokes query that category.
           const q = trigger.query.toLowerCase();
-          const cats = AT_CATEGORIES.filter((c) => !q || c.kind.startsWith(q) || c.label.toLowerCase().startsWith(q)).map<Row>((c) => ({
-            insert: `@${c.kind}:`,
-            primary: t(c.label),
-            secondary: t(c.detail),
-            badge: c.kind,
-            keepOpen: true,
-          }));
+          const cats = AT_CATEGORIES.filter((kind) => !q || kind.startsWith(q) || completionCategoryLabel(kind).toLowerCase().startsWith(q)).map<Row>(
+            (kind) => ({
+              insert: `@${kind}:`,
+              primary: completionCategoryLabel(kind),
+              secondary: completionCategoryDetail(kind),
+              badge: completionKindBadge(kind),
+              keepOpen: true,
+            }),
+          );
           if (id === reqId.current) setRows(cats);
         } else {
           const { candidates, truncated } = await provider.complete(trigger.query, trigger.atKind);
@@ -214,22 +206,22 @@ export function MentionMenu({ trigger, provider, onPick, onClose, anchorRef }: M
               return {
                 insert: `@${atKind}:${path}`,
                 primary: c.label,
-                secondary: c.detail ?? t("open folder"),
-                badge: KIND_BADGE.dir,
+                secondary: completionCandidateDetail(c.kind, c.detail),
+                badge: completionKindBadge(c.kind),
                 keepOpen: true,
               };
             }
             return {
               insert: `@${c.value} `,
               primary: c.label,
-              secondary: c.detail,
-              badge: KIND_BADGE[c.kind],
+              secondary: completionCandidateDetail(c.kind, c.detail),
+              badge: completionKindBadge(c.kind),
             };
           });
           if (truncated) {
             mapped.push({
               insert: "",
-              primary: t("More matches — keep typing or open a folder"),
+              primary: completionMoreMatches(),
               disabled: true,
             });
           }

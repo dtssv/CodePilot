@@ -68,12 +68,12 @@ export function CommandPalette(props: CommandPaletteProps): React.ReactElement {
     <Box flexDirection="column" borderStyle="round" borderColor={color.accent} paddingX={1} marginBottom={0}>
       <Box flexShrink={0}>
         <Text color={color.accent}>{glyph.logo} </Text>
-        <Text bold>Command</Text>
-        <Text color={color.faint}>{query === "" ? " — type to filter" : ` — ${query}`}</Text>
+        <Text bold>{t("Command")}</Text>
+        <Text color={color.faint}>{query === "" ? t(" — type to filter") : ` — ${query}`}</Text>
         {overflow ? <Text color={color.info}>{`  ${overflow}`}</Text> : null}
         <Box flexGrow={1} />
         <Text color={color.faint} wrap="truncate-end">
-          ↑↓ select · Tab complete · ↵ run · esc close
+          {t("↑↓ select · Tab complete · ↵ run · esc close")}
         </Text>
       </Box>
       {filtered.length === 0 ? (

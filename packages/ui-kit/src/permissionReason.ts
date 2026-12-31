@@ -61,6 +61,34 @@ const TEMPLATES: Array<{ re: RegExp; fill: (m: RegExpMatchArray) => string }> = 
     fill: () => t(SCHEDULED_SHELL_REASON),
   },
   {
+    re: /^click on submit control (.+?) — form submission is never pre-approvable$/,
+    fill: (m) => t("click on submit control $TARGET — form submission is never pre-approvable").replaceAll("$TARGET", m[1]!),
+  },
+  {
+    re: /^fill on submit control (.+?) — form submission is never pre-approvable$/,
+    fill: (m) => t("fill on submit control $TARGET — form submission is never pre-approvable").replaceAll("$TARGET", m[1]!),
+  },
+  {
+    re: /^click into password field (.+?) — credentials are never pre-approvable$/,
+    fill: (m) => t("click into password field $TARGET — credentials are never pre-approvable").replaceAll("$TARGET", m[1]!),
+  },
+  {
+    re: /^fill into password field (.+?) — credentials are never pre-approvable$/,
+    fill: (m) => t("fill into password field $TARGET — credentials are never pre-approvable").replaceAll("$TARGET", m[1]!),
+  },
+  {
+    re: /^click into payment field (.+?) — card data entry is never pre-approvable$/,
+    fill: (m) => t("click into payment field $TARGET — card data entry is never pre-approvable").replaceAll("$TARGET", m[1]!),
+  },
+  {
+    re: /^fill into payment field (.+?) — card data entry is never pre-approvable$/,
+    fill: (m) => t("fill into payment field $TARGET — card data entry is never pre-approvable").replaceAll("$TARGET", m[1]!),
+  },
+  {
+    re: /^arbitrary JavaScript in a live page — browser\.evaluate is set to "ask" in config$/,
+    fill: () => t('arbitrary JavaScript in a live page — browser.evaluate is set to "ask" in config'),
+  },
+  {
     re: /^Tool code_mode will run a JavaScript script; nested tool calls are permission-checked separately\./,
     fill: () => t("Tool code_mode will run a JavaScript script; nested tool calls are permission-checked separately."),
   },

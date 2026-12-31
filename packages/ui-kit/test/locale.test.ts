@@ -1,6 +1,38 @@
 import { describe, expect, it } from "vitest";
 import { detectUiLocale, setUiLocale, t, ZH } from "../src/locale.js";
 
+describe("completion menu copy localization", () => {
+  it("translates builtin command descriptions, mention categories, badges, details and hints", async () => {
+    const {
+      commandDescriptionCopy,
+      commandSourceBadge,
+      completionCandidateDetail,
+      completionCategoryDetail,
+      completionCategoryLabel,
+      completionKindBadge,
+      completionMoreMatches,
+    } = await import("../src/completionCopy.js");
+    setUiLocale("en");
+    expect(commandDescriptionCopy("Pick a model", "builtin")).toBe("Pick a model");
+    expect(completionCategoryLabel("file")).toBe("Files");
+    setUiLocale("zh");
+    try {
+      expect(commandDescriptionCopy("Pick a model", "builtin")).toBe("选择模型");
+      expect(commandDescriptionCopy("Review a PR.", "project")).toBe("Review a PR.");
+      expect(commandSourceBadge("plugin")).toBe("插件");
+      expect(completionCategoryLabel("file")).toBe("文件");
+      expect(completionCategoryDetail("dir")).toBe("引用一个目录");
+      expect(completionKindBadge("dir")).toBe("目录");
+      expect(completionCandidateDetail("dir", "directory")).toBe("文件夹");
+      expect(completionCandidateDetail("dir", undefined)).toBe("打开文件夹");
+      expect(completionCandidateDetail("file", undefined)).toBeUndefined();
+      expect(completionMoreMatches()).toContain("继续输入");
+    } finally {
+      setUiLocale("en");
+    }
+  });
+});
+
 describe("ui locale", () => {
   it("keeps English keys as the default copy", () => {
     setUiLocale("en");
@@ -58,6 +90,14 @@ describe("shared approval copy localization", () => {
       ).toContain("创建计划 shell 自动化");
       expect(questionSourceCopy({ kind: "mcp", server: "notes" })).toBe("MCP 服务器 “notes” 正在询问");
       expect(questionSourceCopy()).toBe("CodePilot 正在询问");
+      const { localizePermissionReason: localizeReason } = await import("../src/permissionReason.js");
+      expect(localizeReason('click on submit control button "Add to cart" on www.amazon.com — form submission is never pre-approvable')).toBe(
+        '点击提交控件 button "Add to cart" on www.amazon.com —— 表单提交永远无法预先批准',
+      );
+      expect(localizeReason('fill into password field textbox "Password" on example.com — credentials are never pre-approvable')).toBe(
+        '填写密码输入框 textbox "Password" on example.com —— 凭据永远无法预先批准',
+      );
+      expect(localizeReason('arbitrary JavaScript in a live page — browser.evaluate is set to "ask" in config')).toContain("在活动页面上执行任意 JavaScript");
 
       const { permissionProfileCopy } = await import("../src/permissionCopy.js");
       const { networkBlockedReason } = await import("../src/networkCopy.js");
