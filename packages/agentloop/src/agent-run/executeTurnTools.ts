@@ -20,7 +20,7 @@ import { resolveToolPermission, type ToolPermissionOutcome } from "../agentToolP
 import { runOneTool, type ToolExecResult } from "../agentTools.js";
 import { boundWireModel } from "../providerCall.js";
 import { redactForTranscript } from "../redaction.js";
-import { cancelledExclusiveStub, parallelSafeFromTools, sideEffectsFromTools, type ToolCallSnapshot, ToolScheduler } from "../toolScheduler.js";
+import { parallelSafeFromTools, sideEffectsFromTools, type ToolCallSnapshot, ToolScheduler } from "../toolScheduler.js";
 import { bindExecBatch, type ExecLedger, withExecLedger } from "./execLedger.js";
 import { InputPrepermission } from "./inputPrepermission.js";
 import { stubResultFor } from "./loopAlgebra.js";
@@ -462,7 +462,6 @@ export async function executeTurnTools(params: ExecuteTurnToolsParams): Promise<
       mayEarlyStart: (tc) => !hasUnparsedInput(tc),
       isNonExecutable: (tc) => hasUnparsedInput(tc),
       maxConcurrency: deps.config.maxToolConcurrency,
-      cancelPendingExclusivesOnFailure: cancelledExclusiveStub(),
       interruptForTool: (tc) => effectiveToolInterrupt(deps.tools.get(tc.name)),
       run: (tc, signal) => withExecLedger(execLedger, (c) => runOneTool(c, deps, emit, agentMode, doomLoop, signal, reviewEvidence))(tc),
     });

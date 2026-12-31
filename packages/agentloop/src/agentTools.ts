@@ -130,20 +130,6 @@ export function emitTokenEstimateIfNeeded(deps: AgentDeps, history: readonly Eve
 // Tool execution
 // ---------------------------------------------------------------------------
 
-/**
- * True when the error proves the call never entered execution, so no side
- * effect of any kind is possible: input validation fails before `execute`
- * runs, and an unknown tool has no body to run at all. Any error code minted
- * for a failure that occurs before the tool body executes must be listed
- * here; errors from permission denial, hook blocks, or repetition refusal
- * are deliberately excluded — those carry control intent (a user or the
- * environment actively refusing), which downstream batch ordering treats as
- * a stop signal even though nothing ran.
- */
-export function errorNeverExecuted(error: { code?: string | undefined } | undefined): boolean {
-  return error?.code === "validation_failed" || error?.code === "unknown_tool";
-}
-
 /** Best-effort size of a tool input for telemetry attributes. */
 function safeInputSize(input: unknown): number {
   try {

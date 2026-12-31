@@ -1,7 +1,6 @@
-// Batch failure semantics end-to-end: when one write/execute call in a batch
-// fails, still-pending exclusives are cancelled before running — the model
-// must see the root failure and the never-started stub as distinct outcomes,
-// with retry semantics that match what actually happened.
+// Batch failure semantics end-to-end: a failed tool call returns its own error
+// result while sibling calls in the same batch still run and report their real
+// outcomes.
 
 import { describe, expect, it } from "vitest";
 import { redactSecrets } from "@codepilot/trust/redact.js";
@@ -102,7 +101,7 @@ function makeDeps(cwd: string, provider: ChatProvider, executed: string[]): () =
 }
 
 describe("batch failure semantics", () => {
-  it("distinguishes the root failure from never-started batch siblings end-to-end", async () => {
+  it("a failed edit returns its own error while batched siblings still run", async () => {
     const dir = mkdtempSync(join(tmpdir(), "batch-sem-"));
     try {
       const provider = new BatchProvider();
@@ -118,26 +117,20 @@ describe("batch failure semantics", () => {
       const results = events.filter((e): e is Extract<Event, { type: "tool_result" }> => e.type === "tool_result");
       const byId = new Map(results.map((r) => [r.toolCallId, r]));
 
-      // Root failure: the edit ran and failed with its real outcome — the
-      // actual search-miss text, never the never-started stub wording.
+      // The edit fails with its real outcome.
       const root = byId.get("c_edit")!;
       expect(root.isError).toBe(true);
       expect(root.content).toContain("search text not found");
-      expect(root.content).not.toContain("never started");
       expect(root.error?.code).not.toBe("superseded");
 
-      // The batched independent write never started: its result is explicit
-      // about having no effect, uses a distinct code, and stays retryable —
-      // re-issuing a never-started call is safe, unlike the root failure.
+      // The later write still runs and reports its real success.
       const sibling = byId.get("c_write")!;
-      expect(sibling.isError).toBe(true);
-      expect(sibling.content).toContain("never started");
-      expect(sibling.content).toContain("no effect");
-      expect(sibling.error?.code).toBe("superseded");
-      expect(sibling.error?.retryable).toBe(true);
-      expect(executed).not.toContain("write:b.ts");
+      expect(sibling.isError).not.toBe(true);
+      expect(sibling.content).toBe("wrote b.ts");
+      expect(sibling.error?.code).not.toBe("superseded");
+      expect(executed).toContain("write:b.ts");
 
-      // The parallel-safe read is never implicated by the write failure.
+      // The parallel-safe read also runs normally.
       expect(byId.get("c_read")!.isError).not.toBe(true);
       expect(executed).toContain("read:c.ts");
     } finally {

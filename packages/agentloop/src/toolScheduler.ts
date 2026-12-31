@@ -20,7 +20,7 @@
 import type { ToolErrorInfo, ToolUseBlock } from "@codepilot/contracts/blocks.js";
 import { type EffectiveToolInterruptContract, effectiveToolInterrupt, type PermissionLevel } from "@codepilot/kernel/types.js";
 import { isParallelSafeTool, normalizeToolConcurrency, runToolsWithBarrier } from "./agentBarrier.js";
-import { errorNeverExecuted, type ToolExecResult } from "./agentTools.js";
+import type { ToolExecResult } from "./agentTools.js";
 
 type ToolSchedulerRun = (tc: ToolUseBlock, signal?: AbortSignal) => Promise<ToolExecResult>;
 
@@ -48,11 +48,6 @@ interface ToolSchedulerOpts {
   run: ToolSchedulerRun;
   /** Optional notification fired as each non-discarded call settles. */
   onSettled?: ((tc: ToolUseBlock, result: ToolExecResult) => void) | undefined;
-  /** When an exclusive (write/execute) call settles with an error, settle
-   * every still-pending exclusive with this stub instead of starting it.
-   * Read/network calls are never touched, and any call that already started
-   * runs to completion — the cancellation is cooperative, not a revocation. */
-  cancelPendingExclusivesOnFailure?: ToolExecResult | undefined;
 }
 
 type ScheduleDef = {
@@ -89,25 +84,6 @@ export function sideEffectsFromTools(lookup: (name: string) => ScheduleDef | und
     }
     const permission = def?.permission;
     return permission === "write" || permission === "execute" || permission === "network" || permission === undefined;
-  };
-}
-
-/** Stub result settling exclusive calls skipped after an exclusive failure:
- * the model sequenced them on the assumption the earlier write succeeded, so
- * running them against a state the failure left behind is worse than not
- * running them at all. Failures that never entered execution (invalid input,
- * unknown tool) leave no state behind and do not trigger the skip; control
- * signals (permission denial, hook block, repetition refusal) do, because the
- * batch should pause when the environment actively refuses. Cooperative
- * cancellation — already-started calls are never touched. */
-export function cancelledExclusiveStub(): ToolExecResult {
-  return {
-    content:
-      "This tool call never started: an earlier write/execute call in the same batch failed, so the " +
-      "remaining write/execute calls were cancelled before running. It had no effect. Check the failure " +
-      "first, then re-issue the calls that are still needed.",
-    isError: true,
-    error: { code: "superseded", retryable: true, origin: "runtime" },
   };
 }
 
@@ -173,8 +149,6 @@ export class ToolScheduler {
   private readonly interruptForTool: (tc: ToolUseBlock) => EffectiveToolInterruptContract;
   private readonly maxConcurrency: number;
   private readonly onSettled?: ((tc: ToolUseBlock, result: ToolExecResult) => void) | undefined;
-  private readonly cancelOnFailure?: ToolExecResult | undefined;
-  private cancelArmed = false;
   private run: ToolSchedulerRun;
   private discarded = false;
   private draining = false;
@@ -190,7 +164,6 @@ export class ToolScheduler {
     this.interruptForTool = opts.interruptForTool ?? (() => effectiveToolInterrupt(undefined));
     this.maxConcurrency = normalizeToolConcurrency(opts.maxConcurrency);
     this.onSettled = opts.onSettled;
-    this.cancelOnFailure = opts.cancelPendingExclusivesOnFailure;
     this.run = opts.run;
   }
 
@@ -288,10 +261,6 @@ export class ToolScheduler {
       .then((result) => {
         slot.result = result;
         slot.state = "settled";
-        if (!this.cancelArmed && this.cancelOnFailure && result.isError === true && !errorNeverExecuted(result.error) && this.hasSideEffects(slot.tc)) {
-          this.cancelArmed = true;
-          this.stubMatching((tc) => this.hasSideEffects(tc), this.cancelOnFailure);
-        }
         if (!slot.discarded && this.onSettled) {
           try {
             this.onSettled(slot.tc, result);
@@ -417,31 +386,10 @@ export class ToolScheduler {
         }
       } else {
         const lateCalls = unstartedIdx.map((i) => this.slots[i]!.tc);
-        // Cascade protection on the drain path: exclusives serialize behind the
-        // barrier, so once one settles with an error the dependent exclusives
-        // behind it must not start — they were sequenced on the assumption the
-        // earlier write succeeded. Errors that never entered execution carry
-        // no state and no control intent, so they skip the arming here exactly
-        // as in the stream path. Reads and already-running work are never
-        // touched, matching the stream-path semantics of cancelArmed. Without
-        // this wrapper the drain bypassed the slot machine entirely and the
-        // option only covered failures of early-started calls.
-        const cascadeSkipped = new Set<ToolUseBlock>();
-        let cascadeFailed = false;
         const slotFor = (tc: ToolUseBlock) => this.slots.find((slot) => slot.tc === tc);
-        const drainRun =
-          this.cancelOnFailure === undefined
-            ? (tc: ToolUseBlock) => this.run(tc, slotFor(tc)?.abort.signal)
-            : (tc: ToolUseBlock): Promise<ToolExecResult> => {
-                if (cascadeFailed && this.hasSideEffects(tc)) {
-                  cascadeSkipped.add(tc);
-                  return Promise.resolve({ ...this.cancelOnFailure! });
-                }
-                return Promise.resolve(this.run(tc, slotFor(tc)?.abort.signal)).then((r) => {
-                  if (r.isError === true && !errorNeverExecuted(r.error) && this.hasSideEffects(tc)) cascadeFailed = true;
-                  return r;
-                });
-              };
+        // A failed call settles with its own error result; sibling calls still
+        // run in model order and report their own outcomes.
+        const drainRun = (tc: ToolUseBlock) => this.run(tc, slotFor(tc)?.abort.signal);
         const lateResults = await runToolsWithBarrier(lateCalls, this.isParallelSafe, drainRun, {
           ...opts,
           maxConcurrency: this.maxConcurrency,
@@ -450,10 +398,7 @@ export class ToolScheduler {
         for (let j = 0; j < unstartedIdx.length; j++) {
           const i = unstartedIdx[j]!;
           this.slots[i]!.state = "settled";
-          // A cascade-skipped call never ran — keep ran false so retryGate and
-          // the transcript treat its result as the stub it is, not as evidence
-          // of side effects.
-          this.slots[i]!.ran = !cascadeSkipped.has(this.slots[i]!.tc);
+          this.slots[i]!.ran = true;
           this.slots[i]!.result = lateResults[j]!;
         }
       }

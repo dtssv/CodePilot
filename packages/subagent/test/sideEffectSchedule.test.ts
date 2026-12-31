@@ -163,16 +163,11 @@ describe("side-effect schedule with real tools", () => {
     expect(maxInFlight).toBe(expected);
   });
 
-  it("skips later side effects after the first side-effect failure", async () => {
+  it("runs later side effects after an earlier side-effect failure", async () => {
     const ran: string[] = [];
     const sched = new ToolScheduler({
       isParallelSafe: parallelSafeFromTools(lookup),
       hasSideEffects: sideEffectsFromTools(lookup),
-      cancelPendingExclusivesOnFailure: {
-        content: "skipped",
-        isError: true,
-        error: { code: "superseded", retryable: true, origin: "runtime" },
-      },
       run: async (call) => {
         ran.push(call.id);
         if (call.id === "w")
@@ -187,10 +182,11 @@ describe("side-effect schedule with real tools", () => {
       },
     });
     sched.admit(tc(write("w", "f.txt")));
-    sched.admit(tc(edit("e", "a.txt", "hello", "nope")));
+    sched.admit(tc(edit("e", "a.txt", "hello", "hi")));
     const results = await sched.awaitAll();
-    expect(ran).toEqual(["w"]);
-    expect(results[1]?.content).toBe("skipped");
-    expect(await readFile(join(dir, "a.txt"), "utf8")).toBe("hello\n");
+    expect(ran).toEqual(["w", "e"]);
+    expect(results[0]?.isError).toBe(true);
+    expect(results[1]?.isError).not.toBe(true);
+    expect(await readFile(join(dir, "a.txt"), "utf8")).toBe("hi\n");
   });
 });

@@ -112,11 +112,6 @@ export const TRUNCATED_CALL =
   "for a large file, split the content into chunks: call write_file for the first part, then " +
   "call write_file again with append: true for each remaining part.";
 
-export const WRITE_SIBLING_FAILED_CALL =
-  "This tool call never started: an earlier write/execute call in the same batch failed, so the " +
-  "remaining write/execute calls were cancelled before running. It had no effect. Check the failure " +
-  "first, then re-issue the calls that are still needed.";
-
 /** Appended to the REAL result of a call that finished before the truncation. */
 const TRUNCATED_AFTER_RUN_NOTE =
   "\n\n[note: this call had already finished before the output-token limit cut the rest of the " +

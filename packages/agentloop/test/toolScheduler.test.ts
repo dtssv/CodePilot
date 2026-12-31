@@ -1,11 +1,10 @@
-// Cascade trigger classification: an exclusive batch failure cancels pending
-// exclusive siblings only when the failure could have left state behind.
-// Calls that never entered execution (input validation failure, unknown tool)
-// are clean — independent siblings must still run.
+// Each tool call in a batch settles independently: a failed exclusive call
+// returns its own error result and sibling calls still run in model order.
+// No failure classification suppresses siblings.
 
 import { describe, expect, it } from "vitest";
 import type { ToolUseBlock } from "@codepilot/contracts/blocks.js";
-import { ToolScheduler, cancelledExclusiveStub } from "@codepilot/agentloop/toolScheduler.js";
+import { ToolScheduler } from "@codepilot/agentloop/toolScheduler.js";
 import type { ToolExecResult } from "@codepilot/agentloop/agentTools.js";
 
 function tc(id: string, name: string): ToolUseBlock {
@@ -18,7 +17,6 @@ function schedulerWith(run: (tc: ToolUseBlock) => Promise<ToolExecResult>) {
   return new ToolScheduler({
     isParallelSafe: (t) => !EXCLUSIVE.has(t.name),
     run,
-    cancelPendingExclusivesOnFailure: cancelledExclusiveStub(),
   });
 }
 
@@ -50,7 +48,7 @@ async function drainBatch(
   return { results, ran };
 }
 
-describe("cascade trigger classification", () => {
+describe("independent batch settlement", () => {
   it("a validation failure does not cancel pending exclusive siblings", async () => {
     const { results, ran } = await drainBatch(
       [
@@ -78,7 +76,7 @@ describe("cascade trigger classification", () => {
     expect(ran).toContain("c_write");
   });
 
-  it("an execution failure still cancels pending exclusive siblings", async () => {
+  it("an execution failure does not cancel pending exclusive siblings", async () => {
     const { results, ran } = await drainBatch(
       [
         ["c_edit", "edit_file"],
@@ -87,12 +85,12 @@ describe("cascade trigger classification", () => {
       { c_edit: errResult("search_miss") },
     );
     expect(results.get("c_edit")!.error?.code).toBe("search_miss");
-    expect(results.get("c_write")!.error?.code).toBe("superseded");
-    expect(results.get("c_write")!.content).toContain("never started");
-    expect(ran).not.toContain("c_write");
+    expect(results.get("c_write")!.error?.code).not.toBe("superseded");
+    expect(results.get("c_write")!.isError).not.toBe(true);
+    expect(ran).toContain("c_write");
   });
 
-  it("a permission denial still cancels pending exclusive siblings", async () => {
+  it("a permission denial does not cancel pending exclusive siblings", async () => {
     const { results, ran } = await drainBatch(
       [
         ["c_edit", "edit_file"],
@@ -100,11 +98,12 @@ describe("cascade trigger classification", () => {
       ],
       { c_edit: errResult("permission_denied") },
     );
-    expect(results.get("c_write")!.error?.code).toBe("superseded");
-    expect(ran).not.toContain("c_write");
+    expect(results.get("c_edit")!.error?.code).toBe("permission_denied");
+    expect(results.get("c_write")!.isError).not.toBe(true);
+    expect(ran).toContain("c_write");
   });
 
-  it("a hook block still cancels pending exclusive siblings", async () => {
+  it("a hook block does not cancel pending exclusive siblings", async () => {
     const { results, ran } = await drainBatch(
       [
         ["c_edit", "edit_file"],
@@ -112,11 +111,12 @@ describe("cascade trigger classification", () => {
       ],
       { c_edit: errResult("hook_blocked") },
     );
-    expect(results.get("c_write")!.error?.code).toBe("superseded");
-    expect(ran).not.toContain("c_write");
+    expect(results.get("c_edit")!.error?.code).toBe("hook_blocked");
+    expect(results.get("c_write")!.isError).not.toBe(true);
+    expect(ran).toContain("c_write");
   });
 
-  it("a validation failure in a later sibling leaves earlier successes real", async () => {
+  it("a validation failure in a later sibling leaves earlier and later calls real", async () => {
     const { results, ran } = await drainBatch(
       [
         ["c_first", "write_file"],

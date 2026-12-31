@@ -11,7 +11,7 @@ import type { AgentDeps } from "@codepilot/kernel/agentTypes.js";
 import { effectiveToolInterrupt } from "@codepilot/kernel/types.js";
 import { runOneTool } from "../agentTools.js";
 import { hasUnparsedInput } from "../agentResume.js";
-import { ToolScheduler, cancelledExclusiveStub, parallelSafeFromTools, sideEffectsFromTools } from "../toolScheduler.js";
+import { ToolScheduler, parallelSafeFromTools, sideEffectsFromTools } from "../toolScheduler.js";
 import { withExecLedger, type ExecLedger } from "./execLedger.js";
 
 /** Constructed fresh each attempt — the settled-id set and the tool-call
@@ -39,7 +39,6 @@ export function createAttemptScheduler(
     isNonExecutable: (tc) => hasUnparsedInput(tc),
     interruptForTool: (tc) => effectiveToolInterrupt(deps.tools.get(tc.name)),
     maxConcurrency: deps.config.maxToolConcurrency,
-    cancelPendingExclusivesOnFailure: cancelledExclusiveStub(),
     run: (tc, signal) => withExecLedger(execLedger, (c) => runOneTool(c, deps, emit, agentMode, doomLoop, signal, reviewEvidence))(tc),
     onSettled: (tc) => {
       settledIds.add(tc.id);
