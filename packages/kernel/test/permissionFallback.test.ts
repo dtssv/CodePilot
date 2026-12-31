@@ -96,12 +96,12 @@ describe("override/fallback split", () => {
 
   it("fallback settles a scoped dangerous command but not a blanket bash grant", () => {
     const precise = engine({});
-    precise.addSessionRule("bash(rm -rf /tmp/x)");
-    expect(precise.preflightDetailed(bash, { command: "rm -rf /tmp/x" }).decision).toBe("allow");
+    precise.addSessionRule("bash(rm -rf ./tmp/x)");
+    expect(precise.preflightDetailed(bash, { command: "rm -rf ./tmp/x" }).decision).toBe("allow");
 
     const scoped = engine({});
     scoped.addSessionRule("bash(rm *)");
-    expect(scoped.preflightDetailed(bash, { command: "rm -rf /tmp/x" }).decision).toBe("allow");
+    expect(scoped.preflightDetailed(bash, { command: "rm -rf ./tmp/x" }).decision).toBe("allow");
 
     const blanket = engine({});
     blanket.addSessionRule("bash");

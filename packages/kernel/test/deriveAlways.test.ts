@@ -210,8 +210,8 @@ describe("system-root floor rescoping", () => {
       }),
     ).toBe("ask");
   });
-  it("read-only system commands still auto-allow without a sandbox (unchanged)", () => {
-    const e = new PermissionEngine({ permissionMode: "ask" });
+  it("read-only system commands still auto-allow without a sandbox when the read boundary is relaxed", () => {
+    const e = new PermissionEngine({ permissionMode: "ask", permissions: { workspaceBoundaryRead: "allow" } });
     expect(e.preflight(t, { command: "ls /usr/bin" })).not.toBe("ask");
   });
 });

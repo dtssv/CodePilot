@@ -8,14 +8,7 @@ import { REASONING_EFFORT_CHOICES, reasoningEffortFromChoice } from "@codepilot/
 import type { AgentMode, PermissionMode, PermissionPresetName, ReasoningEffort, ReasoningEffortChoice, SlashCommand } from "@codepilot/core";
 import { BUILTIN_COMMANDS } from "@codepilot/skills/builtinCommands.js";
 import { resolveSlashCommand } from "@codepilot/skills/slashCommands.js";
-import {
-  BROWSER_TASK_USAGE,
-  browserTaskPrompt,
-  commandDescriptionCopy,
-  isBrowserDirectLine,
-  parseExportArgs,
-  parseRewindArgs,
-} from "@codepilot/ui-kit";
+import { BROWSER_TASK_USAGE, browserTaskPrompt, commandDescriptionCopy, isBrowserDirectLine, parseExportArgs, parseRewindArgs } from "@codepilot/ui-kit";
 import { t } from "../i18n.js";
 import type { SessionController } from "./controller.js";
 import { listThemeNames } from "./themes.js";

@@ -559,8 +559,7 @@ export const ZH: Record<string, string> = {
   "fill into password field $TARGET — credentials are never pre-approvable": "填写密码输入框 $TARGET —— 凭据永远无法预先批准",
   "click into payment field $TARGET — card data entry is never pre-approvable": "点击支付字段 $TARGET —— 卡片数据录入永远无法预先批准",
   "fill into payment field $TARGET — card data entry is never pre-approvable": "填写支付字段 $TARGET —— 卡片数据录入永远无法预先批准",
-  'arbitrary JavaScript in a live page — browser.evaluate is set to "ask" in config':
-    '在活动页面上执行任意 JavaScript —— 配置中 browser.evaluate 为 "ask"',
+  'arbitrary JavaScript in a live page — browser.evaluate is set to "ask" in config': '在活动页面上执行任意 JavaScript —— 配置中 browser.evaluate 为 "ask"',
 
   // Composer `/` command and `@` mention menus.
   "Show available commands": "显示可用命令",

@@ -17,14 +17,11 @@ const questionSchema = z.object({
     )
     .optional()
     .describe(
-      "Concrete choices. The UI always adds a free-form \"Other\" answer, so never include " +
-        "catch-all options like \"Other\", \"Custom\", or \"自己填写\"; omit options for a free-text-only question. " +
-        "Put the recommended option first and suffix its label with \"(Recommended)\".",
+      'Concrete choices. The UI always adds a free-form "Other" answer, so never include ' +
+        'catch-all options like "Other", "Custom", or "自己填写"; omit options for a free-text-only question. ' +
+        'Put the recommended option first and suffix its label with "(Recommended)".',
     ),
-  multi_select: z
-    .boolean()
-    .optional()
-    .describe("Allow selecting multiple options; default false (single choice, mutually exclusive)."),
+  multi_select: z.boolean().optional().describe("Allow selecting multiple options; default false (single choice, mutually exclusive)."),
 });
 
 const askSchema = z.object({
@@ -36,8 +33,8 @@ export const askUserQuestionTool: ToolDef<typeof askSchema> = {
   exposure: "direct",
   description:
     "Ask 1–4 structured questions (preference/authorization/acceptance). Use only for choices the user must make, not facts tools can check. " +
-    "Every option question already has a built-in free-form \"Other\" answer in the UI: never add catch-all options like \"Other\", \"Custom\", or \"自己填写\". " +
-    "Put the recommended option first and suffix its label with \"(Recommended)\". " +
+    'Every option question already has a built-in free-form "Other" answer in the UI: never add catch-all options like "Other", "Custom", or "自己填写". ' +
+    'Put the recommended option first and suffix its label with "(Recommended)". ' +
     "Single-select is the default and mutually exclusive; set multi_select only when several choices apply. " +
     "Headless: pick a reasonable default and note it.",
   inputSchema: askSchema,

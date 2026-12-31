@@ -28,12 +28,7 @@ function isPicked(answers: QuestionAnswers, id: string, label: string): boolean 
 
 /** Single-select is strictly exclusive: choosing an option clears the typed
  * custom answer, and typing a custom answer clears the chosen option. */
-export function pickQuestionOption(
-  draft: QuestionDraft,
-  id: string,
-  label: string,
-  multiPick: boolean,
-): QuestionDraft & { singleSelected: boolean } {
+export function pickQuestionOption(draft: QuestionDraft, id: string, label: string, multiPick: boolean): QuestionDraft & { singleSelected: boolean } {
   const cur = draft.answers[id];
   if (!multiPick) {
     const singleSelected = cur !== label;
@@ -54,12 +49,7 @@ export function pickQuestionOption(
   };
 }
 
-export function updateQuestionFreeText(
-  draft: QuestionDraft,
-  id: string,
-  value: string,
-  multiSelect: boolean,
-): QuestionDraft {
+export function updateQuestionFreeText(draft: QuestionDraft, id: string, value: string, multiSelect: boolean): QuestionDraft {
   return {
     answers: multiSelect ? draft.answers : { ...draft.answers, [id]: "" },
     freeText: { ...draft.freeText, [id]: value },
@@ -69,11 +59,7 @@ export function updateQuestionFreeText(
 /** Merge option picks and the custom answer into the submitted map. A custom
  * answer is an alternative to single-select options; for multi-select it is
  * appended to the selected option labels. */
-export function buildAnswers(
-  questions: PendingQuestion["questions"],
-  answers: QuestionAnswers,
-  freeText: Record<string, string>,
-): QuestionAnswers {
+export function buildAnswers(questions: PendingQuestion["questions"], answers: QuestionAnswers, freeText: Record<string, string>): QuestionAnswers {
   const merged: QuestionAnswers = {};
   for (const q of questions) {
     const v = answers[q.id];
@@ -312,14 +298,7 @@ export function QuestionCard({ req, onAnswer }: { req: PendingQuestion; onAnswer
       <QuestionHeader questions={questions} step={step} answers={answers} freeText={freeText} source={req.source} onSelectStep={setStep} />
       <TrackRow signal dash>
         <div className="py-1 pr-1">
-          <QuestionStep
-            question={current}
-            answers={answers}
-            freeText={freeText}
-            onPick={pick}
-            onFreeTextChange={changeFreeText}
-            onEnter={goNext}
-          />
+          <QuestionStep question={current} answers={answers} freeText={freeText} onPick={pick} onFreeTextChange={changeFreeText} onEnter={goNext} />
           <div className="flex items-center justify-end gap-2 py-2">
             {multi && step > 0 && (
               <button type="button" onClick={() => setStep(step - 1)} className="cp-btn-ghost">

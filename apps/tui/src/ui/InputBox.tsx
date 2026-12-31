@@ -326,7 +326,7 @@ function InputBoxOverlays({
             return (
               <Box flexDirection="column" marginBottom={0} paddingLeft={2}>
                 <Text dimColor>{t("files — ↑↓ select · ↵/⇥ accept · esc dismiss")}</Text>
-                {hiddenAbove > 0 ? <Text dimColor>{" "}{t("↑ {n} more", { n: String(hiddenAbove) })}</Text> : null}
+                {hiddenAbove > 0 ? <Text dimColor> {t("↑ {n} more", { n: String(hiddenAbove) })}</Text> : null}
                 {windowed.map((c, i) => {
                   const idx = start + i;
                   return (
@@ -335,7 +335,7 @@ function InputBoxOverlays({
                     </Text>
                   );
                 })}
-                {hiddenBelow > 0 ? <Text dimColor>{" "}{t("↓ {n} more", { n: String(hiddenBelow) })}</Text> : null}
+                {hiddenBelow > 0 ? <Text dimColor> {t("↓ {n} more", { n: String(hiddenBelow) })}</Text> : null}
               </Box>
             );
           })()
