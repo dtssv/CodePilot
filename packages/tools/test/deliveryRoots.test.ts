@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -64,6 +64,24 @@ describe("deliveryRoots extraction", () => {
     writeFileSync(join(dir, "src", "components", "a.ts"), "export {}\n");
     const found = extractDeliveryRootsFromText("look at src/components/a.ts", dir);
     expect(found.some((r) => r.endsWith("components") || r.includes("components"))).toBe(true);
+  });
+
+  it("extracts quoted paths containing spaces and @-mentioned paths", () => {
+    const base = mkdtempSync(join(tmpdir(), "cp-del-space-"));
+    try {
+      const dir = join(base, "my project");
+      mkdirSync(dir, { recursive: true });
+      const file = join(dir, "note.txt");
+      writeFileSync(file, "x");
+      const quoted = extractDeliveryRootsFromText(`please read "${file}" first`, cwd);
+      expect(quoted.some((r) => r.endsWith("my project") || r.includes("my project"))).toBe(true);
+      const atDir = join(base, "atproject");
+      mkdirSync(atDir, { recursive: true });
+      const at = extractDeliveryRootsFromText(`inspect @${atDir}`, cwd);
+      expect(at.some((r) => r.includes("atproject"))).toBe(true);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
   });
 
   it("isUnderDeliveryRoots matches children", () => {

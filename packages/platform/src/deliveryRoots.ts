@@ -11,9 +11,11 @@ import { dirname, extname, isAbsolute, parse, resolve, sep } from "node:path";
 // `目录在:/Users/…/testnn` (no space after `:`) still count — otherwise the
 // session keeps delivery_roots=cwd and every write to the named dir re-asks
 // "Allow this folder". Reject `://` so `https://…` is not treated as a path.
-const ABS_OR_HOME = /(?:^|[\s"'`(：]|:(?=\/[^/]))((?:~\/|\/|[A-Za-z]:[\\/])[^\s"'`()<>|,;]+)/g;
+const ABS_OR_HOME = /(?:^|[\s"'`(@：]|:(?=\/[^/]))((?:~\/|\/|[A-Za-z]:[\\/])[^\s"'`()<>|,;]+)/g;
 /** Relative paths with at least one slash (src/foo.ts, web/test/, ../pkg). */
-const REL_PATH = /(?:^|[\s"'`(])((?:\.\.?\/|(?:[\w.-]+\/)+)[\w./\\-]+)/g;
+const REL_PATH = /(?:^|[\s"'`(@])((?:\.\.?\/|(?:[\w.-]+\/)+)[\w./\\-]+)/g;
+/** Quoted/backticked paths may contain spaces; capture the whole literal. */
+const QUOTED_PATH = /(?:^|[\s(：:=])(?:"([^"\n]+)"|'([^'\n]+)'|`([^`\n]+)`)/g;
 
 /** File extensions we accept as path tokens even when the file does not exist yet. */
 const KNOWN_FILE_EXTS = new Set([
@@ -269,6 +271,19 @@ export function extractDeliveryRootsFromText(text: string, cwd: string): string[
     const tok = m[1]!;
     if (tok.startsWith("~/") || isAbsolute(tok)) addAbs(tok);
     else addRel(tok);
+  }
+  // Quoted/backticked literals that are clearly path-shaped (absolute/home,
+  // drive-letter, or a relative path with a slash / leading ..). Plain prose
+  // and URLs are rejected by the same plausibility checks below.
+  QUOTED_PATH.lastIndex = 0;
+  while ((m = QUOTED_PATH.exec(text)) !== null) {
+    const raw = (m[1] ?? m[2] ?? m[3] ?? "").trim();
+    if (!raw || looksLikeUrl(raw)) continue;
+    if (raw.startsWith("~/") || /^[A-Za-z]:[\\/]/.test(raw) || raw.startsWith("/")) {
+      addAbs(raw);
+    } else if (raw.startsWith("./") || raw.startsWith("../") || raw.includes("/") || raw.includes("\\")) {
+      addRel(raw);
+    }
   }
   return [...found];
 }

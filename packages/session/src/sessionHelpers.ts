@@ -101,10 +101,22 @@ async function persistSandboxWritablePath(dir: string, scope: "repo" | "user", c
   const abs = resolve(dir);
   const raw = scope === "user" ? (await readUserConfigFile()).raw : await readLocalConfigFile(cwd);
   const sandbox = raw.sandbox && typeof raw.sandbox === "object" ? { ...(raw.sandbox as Record<string, unknown>) } : {};
-  const prev = Array.isArray(sandbox.writablePaths) ? (sandbox.writablePaths as string[]) : [];
-  if (prev.some((p) => resolve(p) === abs)) return;
-  sandbox.writablePaths = [...prev, abs];
+  const prevWritable = Array.isArray(sandbox.writablePaths) ? (sandbox.writablePaths as string[]) : [];
+  const permissions =
+    raw.permissions && typeof raw.permissions === "object" && !Array.isArray(raw.permissions) ? { ...(raw.permissions as Record<string, unknown>) } : {};
+  const prevWorking = Array.isArray(permissions.additionalWorkingDirectories) ? (permissions.additionalWorkingDirectories as string[]) : [];
+  let changed = false;
+  if (!prevWritable.some((p) => resolve(p) === abs)) {
+    sandbox.writablePaths = [...prevWritable, abs];
+    changed = true;
+  }
+  if (!prevWorking.some((p) => resolve(p) === abs)) {
+    permissions.additionalWorkingDirectories = [...prevWorking, abs];
+    changed = true;
+  }
+  if (!changed) return;
   raw.sandbox = sandbox;
+  raw.permissions = permissions;
   if (scope === "user") await writeUserConfigFile(raw);
   else await writeLocalConfigFile(cwd, raw);
 }

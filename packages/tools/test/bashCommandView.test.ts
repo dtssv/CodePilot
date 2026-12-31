@@ -184,7 +184,7 @@ describe("paths follow the directory in effect", () => {
     ["cd packages & echo x > a", [resolve(root, "a")]],
     ["cd packages && cp a ../../b", [resolve(root, "..", "b")]],
     ["env -C sub tee log", [resolve(root, "sub", "log")]],
-    ["bash -c 'cd sub && touch y > z'; echo > q", [resolve(root, "q"), resolve(root, "sub", "z")]],
+    ["bash -c 'cd sub && touch y > z'; echo > q", [resolve(root, "q"), resolve(root, "sub", "y"), resolve(root, "sub", "z")]],
   ])("resolves the writes of %j", (command, expected) => {
     expect(bashWritePaths(bashView(command, root)).sort()).toEqual(expected);
   });

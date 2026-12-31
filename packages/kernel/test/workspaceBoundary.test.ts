@@ -4,6 +4,9 @@
 // hard-denies out-of-boundary writes; `deny-read-write` denies reads too. The
 // same check covers file tools and bash output redirections.
 
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
@@ -176,6 +179,83 @@ describe("deny rules still win over the boundary floor", () => {
     const d = e.preflight(w, { path: `${CWD}/in.txt` });
     expect(d).toMatchObject({ decision: "deny" });
     expect((d as { reason: string }).reason).toMatch(/matched deny rule/);
+  });
+});
+
+describe("workspace boundary defaults and cross-workspace targets", () => {
+  it("defaults outside-workspace reads to ask as a hard floor", () => {
+    const e = new PermissionEngine({ permissionMode: "yolo" });
+    e.setSandbox(resolveSandbox({ mode: "workspace-write" }, CWD), CWD, { osEnforced: true });
+    const read = makeTool("read_file", "read");
+    expect(e.preflight(read, { path: "/opt/outside/x.txt" })).toBe("ask");
+    expect(e.askSeverity(read, { path: "/opt/outside/x.txt" })).toBe("hard");
+  });
+
+  it("checks the cwd alias on glob and grep", () => {
+    const e = engine("ask");
+    for (const name of ["glob", "grep"]) {
+      expect(e.preflight(makeTool(name, "read"), { cwd: "/opt/outside" })).toBe("ask");
+      expect(e.preflight(makeTool(name, "read"), { cwd: `${CWD}/src` })).not.toBe("ask");
+    }
+    const deny = engine("deny-read-write");
+    for (const name of ["glob", "grep"]) {
+      expect(deny.preflight(makeTool(name, "read"), { cwd: "/opt/outside" })).toMatchObject({ decision: "deny" });
+    }
+  });
+
+  it("asks for shell cwd, cd targets, and existing external read arguments", () => {
+    const e = engine("ask");
+    const bash = makeTool("bash", "execute");
+    expect(e.preflight(bash, { command: "ls", cwd: "/opt/outside" })).toBe("ask");
+    expect(e.preflight(bash, { command: "cd /opt/outside && ls" })).toBe("ask");
+
+    const dir = mkdtempSync(join(tmpdir(), "cp-boundary-read-"));
+    try {
+      const file = join(dir, "note.txt");
+      writeFileSync(file, "hello");
+      const shellFile = file.replace(/\\/g, "/");
+      expect(e.preflight(bash, { command: `cat "${shellFile}"` })).toBe("ask");
+      expect(e.preflight(bash, { command: `cat < "${shellFile}"` })).toBe("ask");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("asks for harness_bridge cwd outside the workspace", () => {
+    const e = engine("ask");
+    const harness = makeTool("harness_bridge", "execute");
+    expect(e.preflight(harness, { harness: "codex", prompt: "x", cwd: "/opt/outside" })).toBe("ask");
+    expect(e.preflight(harness, { harness: "codex", prompt: "x", cwd: `${CWD}/sub` })).not.toBe("ask");
+  });
+
+  it("asks for shell writes outside the workspace when no OS jail is enforced", () => {
+    const e = new PermissionEngine({ permissionMode: "yolo", permissions: { workspaceBoundary: "ask" } });
+    const bash = makeTool("bash", "execute");
+    const d = e.preflightDetailed(bash, { command: "echo hi > /opt/outside/out.txt" });
+    expect(d.decision).toBe("ask");
+    expect(d.provenance).toMatchObject({ kind: "workspace-boundary", detail: "write-ask" });
+    expect(d.provenance.subject).toMatch(/out\.txt$/);
+    expect(e.askSeverity(bash, { command: "echo hi > /opt/outside/out.txt" })).toBe("hard");
+    // File-mutating programs are write targets too (not only redirections).
+    expect(e.preflight(bash, { command: "touch /opt/outside/new.txt" })).toBe("ask");
+    expect(e.preflight(bash, { command: "rm -rf /opt/outside/tree" })).toBe("ask");
+  });
+
+  it("allows reads under granted delivery roots", () => {
+    const e = engine("ask");
+    e.setDeliveryRoots(["/deliver/here"]);
+    expect(e.preflight(makeTool("read_file", "read"), { path: "/deliver/here/report.md" })).toMatchObject({ decision: "allow" });
+  });
+
+  it("honors the explicit workspaceBoundaryRead=allow override", () => {
+    const e = new PermissionEngine({ permissionMode: "yolo", permissions: { workspaceBoundary: "ask", workspaceBoundaryRead: "allow" } });
+    e.setSandbox(resolveSandbox({ mode: "workspace-write" }, CWD), CWD, { osEnforced: true });
+    expect(e.preflight(makeTool("read_file", "read"), { path: "/opt/outside/x.txt" })).toMatchObject({ decision: "allow" });
+  });
+
+  it("extracts notebook_path for write-boundary checks", () => {
+    const deny = engine("deny-write");
+    expect(deny.preflight(makeTool("notebook_edit", "write"), { notebook_path: "/opt/outside/x.ipynb" })).toMatchObject({ decision: "deny" });
   });
 });
 

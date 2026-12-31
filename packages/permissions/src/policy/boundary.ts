@@ -1,22 +1,45 @@
 // Where a call may read and write.
 
-import { isAbsolute, resolve } from "node:path";
 import { isInsideWorkingSet } from "@codepilot/sandbox/sandbox.js";
-import { extractWritePaths } from "../bashRules.js";
+import { extractWritePaths, isSandboxEscalation } from "../bashRules.js";
+import { bashReadPaths } from "../bashView.js";
 import { ask, deny, type PolicyFacts, type StepVerdict } from "./request.js";
 
-const READ_BOUNDARY_TOOLS = new Set(["read_file", "grep", "glob", "ls", "read_image"]);
+const READ_BOUNDARY_TOOLS = new Set(["read_file", "grep", "glob", "ls", "read_image", "lsp_navigate", "diagnostics"]);
+
+function harnessCwd(input: unknown): string | undefined {
+  if (!input || typeof input !== "object") return undefined;
+  const cwd = (input as Record<string, unknown>).cwd;
+  return typeof cwd === "string" && cwd.trim().length > 0 ? cwd : undefined;
+}
 
 export function workspaceBoundaryStep({ req, roots, primary, view, writes }: PolicyFacts): StepVerdict | undefined {
   const { tool, input, cwd } = req;
   const boundary = req.workspaceBoundary ?? "ask";
   const boundaryRead = req.workspaceBoundaryRead ?? "ask";
+  const outside = (p: string): boolean => !isInsideWorkingSet(p, cwd, roots);
+  const harnessTarget = tool.name === "harness_bridge" ? harnessCwd(input) : undefined;
+  // An explicit one-command escalation is already adjudicated by the hard
+  // escalation floor later in the matrix (and a session escalation grant has
+  // its own human approval); let that path own the ask instead of duplicating
+  // the boundary prompt. Hard boundary deny modes above still win first.
+  const escalatedBash = tool.name === "bash" && isSandboxEscalation(input);
+
+  // Every explicit read target this call may touch. File read tools use their
+  // canonical path; shell calls use inferred directories plus anchored path
+  // operands; harness_bridge contributes its working directory.
+  const readTargets: string[] = [];
+  if (tool.permission === "read" && READ_BOUNDARY_TOOLS.has(tool.name)) {
+    if (primary) readTargets.push(primary);
+  } else if (tool.permission === "read" && primary) {
+    // Third-party/plugin read tools with a path-shaped primary argument keep
+    // the deny-read-write floor even when they are not in the built-in list.
+    readTargets.push(primary);
+  }
+  if (view) readTargets.push(...bashReadPaths(view));
+  if (harnessTarget) readTargets.push(harnessTarget);
 
   if (boundary !== "ask") {
-    const outside = (p: string): boolean => {
-      const abs = isAbsolute(p) ? resolve(p) : resolve(cwd, p);
-      return !isInsideWorkingSet(abs, cwd, roots);
-    };
     const targets = view ? writes : tool.permission === "write" ? extractWritePaths(tool.name, input) : [];
     for (const p of targets) {
       if (outside(p)) {
@@ -27,27 +50,35 @@ export function workspaceBoundaryStep({ req, roots, primary, view, writes }: Pol
         });
       }
     }
-    if (boundary === "deny-read-write" && tool.permission === "read" && primary && outside(primary)) {
-      return deny(`read outside the workspace boundary (deny-read-write): ${primary}`, {
+    if (harnessTarget && outside(harnessTarget)) {
+      return deny(`write outside the workspace boundary (${boundary}): ${harnessTarget}`, {
         kind: "workspace-boundary",
-        detail: "deny-read-write",
-        subject: primary,
+        detail: boundary,
+        subject: harnessTarget,
       });
     }
+    if (boundary === "deny-read-write") {
+      for (const target of readTargets) {
+        if (outside(target)) {
+          return deny(`read outside the workspace boundary (deny-read-write): ${target}`, {
+            kind: "workspace-boundary",
+            detail: "deny-read-write",
+            subject: target,
+          });
+        }
+      }
+    }
   }
-  if (
-    boundaryRead === "ask" &&
-    boundary !== "deny-read-write" &&
-    tool.permission === "read" &&
-    READ_BOUNDARY_TOOLS.has(tool.name) &&
-    primary &&
-    !isInsideWorkingSet(primary, cwd, roots)
-  ) {
-    return ask("read outside the workspace boundary", {
-      kind: "workspace-boundary",
-      detail: "read-ask",
-      subject: primary,
-    });
+  if (boundaryRead === "ask" && boundary !== "deny-read-write" && !escalatedBash) {
+    for (const target of readTargets) {
+      if (outside(target)) {
+        return ask("read outside the workspace boundary", {
+          kind: "workspace-boundary",
+          detail: "read-ask",
+          subject: target,
+        });
+      }
+    }
   }
 
   // Out-of-sandbox writes always ask so the user can grant the folder before
@@ -55,11 +86,25 @@ export function workspaceBoundaryStep({ req, roots, primary, view, writes }: Pol
   // are exempt.
   if (req.sandboxExpandFor) {
     for (const p of writes) {
-      const abs = isAbsolute(p) ? resolve(p) : resolve(cwd, p);
-      if (isInsideWorkingSet(abs, cwd, roots)) continue;
+      if (!outside(p)) continue;
       if (req.sandboxExpandFor(p)) {
         return ask("write target is outside the sandbox", {
           kind: "sandbox-expand",
+          subject: p,
+        });
+      }
+    }
+  }
+  // Without an enforced OS jail to contain them, shell writes outside the
+  // working set need an explicit approval even under yolo/allow rules. When a
+  // real OS jail is active its writable roots remain the enforcement point,
+  // preserving the sandbox-denial/escalation flow.
+  if (view && boundary === "ask" && req.sandboxOsEnforced !== true && !escalatedBash) {
+    for (const p of writes) {
+      if (outside(p)) {
+        return ask("write outside the workspace boundary", {
+          kind: "workspace-boundary",
+          detail: "write-ask",
           subject: p,
         });
       }

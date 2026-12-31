@@ -10,6 +10,7 @@ import type { PermissionRequest } from "@codepilot/contracts/permissions.js";
 import type { SandboxDenialKind } from "@codepilot/contracts/sandbox.js";
 import { ToolRegistry } from "@codepilot/kernel/types.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 import { redactSecrets } from "@codepilot/trust/redact.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { describe, expect, it } from "vitest";
@@ -69,14 +70,19 @@ async function runScenario(scenario: Scenario) {
       return { content: JSON.stringify(verdict ?? null) };
     },
   });
+  const permissions = new PermissionEngine({
+    permissionMode: "ask",
+    permissions: { allow: ["bash"] },
+  });
+  // Model the sandboxed bash shell these escalation scenarios describe; the
+  // tool body is simulated, so the policy engine needs the OS-jail posture
+  // wired explicitly to keep shell writes on the sandbox-escalation path.
+  permissions.setSandbox(resolveSandbox({ mode: "workspace-write" }, cwd), cwd, { osEnforced: true });
   const deps: AgentDeps = {
     provider: new DenyingProvider(scenario),
     tools,
     artifacts: new ArtifactStore(join(cwd, ".codepilot", "artifacts")),
-    permissions: new PermissionEngine({
-      permissionMode: "ask",
-      permissions: { allow: ["bash"] },
-    }),
+    permissions,
     redactText: redactSecrets,
     config: { model: "m", permissionMode: "ask" } as never,
     cwd,

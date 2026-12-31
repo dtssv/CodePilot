@@ -364,7 +364,7 @@ describe("PermissionEngine.policyVersion", () => {
     expect(changed()).toBe(true);
     e.setWorkspaceBoundary("deny-write");
     expect(changed()).toBe(true);
-    e.setWorkspaceBoundaryRead("ask"); // non-default now: the engine default relaxed to allow
+    e.setWorkspaceBoundaryRead("allow"); // non-default now: the engine default is ask
     expect(changed()).toBe(true);
     e.addWorkingDirectory("/var/tmp/m1-extra");
     expect(changed()).toBe(true);

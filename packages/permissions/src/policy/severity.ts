@@ -2,6 +2,7 @@
 
 import { isSandboxEscalation } from "../bashRules.js";
 import { bashEscalationHardFloorHit } from "../bashHardFloor.js";
+import { workspaceBoundaryStep } from "./boundary.js";
 import { semanticPermissionRefinement } from "./refinement.js";
 import { type PolicyDecisionInput, type PolicyFacts, policyFacts } from "./request.js";
 import { escalationRequestUnneeded, restrictingRule, undecidableRule } from "./rules.js";
@@ -14,6 +15,10 @@ export function scanAskSeverity(req: PolicyDecisionInput, facts: PolicyFacts = p
   const { view, writes } = facts;
   if (req.tool.name === "code_mode" && analyzeCodeModeInput(req.input).opaque) return "hard";
   if (scanSensitiveFloor(req, facts)) return "hard";
+  // Workspace-boundary asks are explicit user-authorization floors: a
+  // classifier/hook may not silently approve crossing out of the workspace.
+  const boundary = workspaceBoundaryStep(facts);
+  if (boundary?.decision === "ask" && boundary.provenance.kind === "workspace-boundary") return "hard";
   // Needs an explicit folder grant.
   if (writes.some((path) => req.sandboxExpandFor?.(path))) return "hard";
   if (restrictingRule(facts, "ask")) return "hard";

@@ -56,7 +56,7 @@ describe("scoped rules", () => {
     const t = makeTool("bash", "execute");
     expect(
       e.preflight(t, {
-        command: 'cd /tmp && echo "=== x ===" && grep -rn TODO packages | head -40',
+        command: 'cd src && echo "=== x ===" && grep -rn TODO packages | head -40',
       }),
     ).toEqual({
       decision: "allow",

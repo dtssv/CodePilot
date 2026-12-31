@@ -355,6 +355,48 @@ interface WriteTargetSpec {
 }
 
 const WRITE_TARGET_PROGRAMS: Record<string, WriteTargetSpec> = {
+  touch: {
+    shortValue: "dtr",
+    longValue: ["--date", "--reference", "--time"],
+    targetShort: "",
+    targetLong: [],
+    allOperands: true,
+  },
+  mkdir: {
+    shortValue: "m",
+    longValue: ["--mode", "--context"],
+    targetShort: "",
+    targetLong: [],
+    allOperands: true,
+  },
+  rmdir: {
+    shortValue: "",
+    longValue: [],
+    targetShort: "",
+    targetLong: [],
+    allOperands: true,
+  },
+  rm: {
+    shortValue: "",
+    longValue: [],
+    targetShort: "",
+    targetLong: [],
+    allOperands: true,
+  },
+  unlink: {
+    shortValue: "",
+    longValue: [],
+    targetShort: "",
+    targetLong: [],
+    allOperands: true,
+  },
+  truncate: {
+    shortValue: "sr",
+    longValue: ["--size", "--reference"],
+    targetShort: "",
+    targetLong: [],
+    allOperands: true,
+  },
   cp: {
     shortValue: "St",
     longValue: ["--suffix", "--target-directory"],

@@ -21,7 +21,7 @@ import {
   buildSandboxUnavailable,
   detectSandboxBackend,
   detectSandboxEnforcement,
-  isWriteOutsideSandbox,
+  isInsideWorkingSet,
   type ResolvedSandbox,
   resolveSandbox,
   type SandboxBackend,
@@ -142,45 +142,64 @@ export async function grantSandboxForMentionedRoots(
     onPersistGrant?: ((dir: string, scope: "repo" | "user") => Promise<void> | void) | undefined;
   } = {},
 ): Promise<void> {
-  if (host.sandboxResolution.mode === "off" || host.sandboxResolution.mode === "read-only") return;
+  const sandbox = host.sandboxResolution;
+  const sandboxActive = sandbox.mode !== "off";
+  // The in-boundary working set the permission engine uses: cwd + configured
+  // extra dirs + session delivery roots (+ sandbox writable roots only while
+  // the sandbox is active). Paths already inside need no fresh approval.
+  const workingRoots = [
+    host.cwd,
+    ...host.deliveryRoots,
+    ...(host.config.permissions?.additionalWorkingDirectories ?? []),
+    ...(sandboxActive ? (sandbox.writableRoots ?? []) : []),
+  ];
   for (const raw of dirs) {
     const dir = resolve(host.cwd, raw);
-    // Already writable in the jail → still promote as a delivery root so the
-    // model treats it as an in-boundary deliverable target.
-    if (!isWriteOutsideSandbox(dir, host.sandboxResolution, host.cwd)) {
-      addDeliveryRoot(host, dir);
+    if (isInsideWorkingSet(dir, host.cwd, workingRoots)) {
+      // Already writable in an active jail: still promote as a delivery root
+      // so the model treats it as an in-boundary deliverable target. With the
+      // sandbox off there is no jail to rely on, so leave the working set
+      // untouched (a prompt mention alone must not silently widen access).
+      if (sandboxActive) addDeliveryRoot(host, dir);
       continue;
     }
-    // Always ask. No handler → leave blocked; a later per-write prompt still
+    // Always ask. No handler → leave blocked; a later per-tool prompt still
     // guards. Never auto-expand from prose, even under yolo/auto-edit.
     if (!host.onPermissionRequest) continue;
     let resolution: PermissionResolution;
+    const sandboxReason =
+      sandbox.mode === "workspace-write"
+        ? `You asked to work in “${dir}”, which is outside the sandbox's writable roots. ` +
+          `Allow once grants it for this session; Always (project) or Always (global) also saves it to sandbox.writablePaths.`
+        : sandbox.mode === "read-only"
+          ? `You asked to work in “${dir}”, which is outside the active workspace. ` +
+            `Allow once grants this folder for this session's reads and tools; the sandbox stays read-only so writes remain blocked.`
+          : `You asked to work in “${dir}”, which is outside the active workspace. ` +
+            `Allow once grants this folder for this session; Always (project) or Always (global) also saves it to sandbox.writablePaths.`;
     try {
       resolution = await host.onPermissionRequest({
         requestId: `sandbox_grant_${Math.random().toString(36).slice(2, 10)}`,
         toolName: "sandbox",
         input: { path: dir },
-        reason:
-          `You asked to work in “${dir}”, which is outside the sandbox's writable roots. ` +
-          `Allow once grants it for this session; Always (project) or Always (global) also saves it to sandbox.writablePaths.`,
+        reason: sandboxReason,
         sandboxExpand: { path: dir },
       });
     } catch {
-      continue; // host error → leave blocked; per-write prompt still guards
+      continue; // host error → leave blocked; per-tool prompt still guards
     }
-    // A decline-with-feedback object means "don't widen the jail, but the
-    // user left a correction" — there is no tool_result to attach it to here
-    // (the sandbox grant is pre-emptive, not a tool call), so surface the
-    // feedback to the model as a steering notice so its next step sees the
-    // instruction. A plain deny stays silent. Invalid answers deny like
-    // everywhere else and leave transcript evidence of the contract breach.
+    // A decline-with-feedback object means "don't widen access, but the user
+    // left a correction" — there is no tool_result to attach it to here
+    // (the grant is pre-emptive, not a tool call), so surface the feedback to
+    // the model as a steering notice so its next step sees the instruction.
+    // A plain deny stays silent. Invalid answers deny like everywhere else
+    // and leave transcript evidence of the contract breach.
     const answer = normalizePermissionResolution(resolution);
     if ("invalid" in answer) {
       host.emitSystemNotice?.({
         id: `perm_invalid_${randomUUID()}`,
         kind: "permission_resolution_invalid",
         text:
-          `The permission handler returned an invalid resolution for the sandbox grant of ` +
+          `The permission handler returned an invalid resolution for the workspace grant of ` +
           `“${dir}” (${describeInvalidResolution(answer.invalid)}), so the grant was denied. ` +
           `Valid resolutions are ${VALID_PERMISSION_RESOLUTIONS}.`,
       });
@@ -193,7 +212,7 @@ export async function grantSandboxForMentionedRoots(
       }
       addDeliveryRoot(host, dir);
     } else if (answer.decision === "deny" && !answer.abortTurn && answer.feedback !== undefined && answer.feedback.trim().length > 0) {
-      host.steerSystem(`The user declined to extend the sandbox's writable roots to “${dir}” and ` + `instructed: ${answer.feedback.trim()}`);
+      host.steerSystem(`The user declined to grant workspace access to “${dir}” and ` + `instructed: ${answer.feedback.trim()}`);
     }
   }
 }

@@ -77,11 +77,10 @@ export class PermissionEngine {
    * directories configured for it. The working set the policy tests is cwd ∪
    * these dirs ∪ sandbox writable roots ∪ delivery roots. */
   private workspaceBoundary: "ask" | "deny-write" | "deny-read-write" = "ask";
-  /** Outside-workspace reads on file read tools. Default allow — the
-   * sensitive-path list (credentials, browser profiles, cloud tokens) is the
-   * real read defense; a blanket ask on every stray log/temp file read is
-   * friction without protection. Writes outside the workspace still ask. */
-  private workspaceBoundaryRead: "allow" | "ask" = "allow";
+  /** Outside-workspace reads on file/shell read targets. Default `ask`:
+   * reading a project outside the bound workspace needs an explicit user
+   * request (or folder grant); `allow` restores the silent-read posture. */
+  private workspaceBoundaryRead: "allow" | "ask" = "ask";
   private configWorkingDirs: string[] = [];
   private grantedWorkingDirs: string[] = [];
   /** Delivery roots the session has granted (session.ts owns the list). The
@@ -123,7 +122,7 @@ export class PermissionEngine {
     this.autoMaxConsecutiveDenials = config.permissionAuto?.maxConsecutiveDenials ?? 3;
     this.autoMaxTotalDenials = config.permissionAuto?.maxTotalDenials ?? 10;
     this.workspaceBoundary = config.permissions?.workspaceBoundary ?? "ask";
-    this.workspaceBoundaryRead = config.permissions?.workspaceBoundaryRead ?? "allow";
+    this.workspaceBoundaryRead = config.permissions?.workspaceBoundaryRead ?? "ask";
     this.configWorkingDirs = [...(config.permissions?.additionalWorkingDirectories ?? [])];
     this.approvalCategories = {
       sandbox: config.permissions?.approval?.sandbox !== false,

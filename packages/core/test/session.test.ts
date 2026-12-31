@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createSession, exportSession, getSessionsDir, listSessions } from "@codepilot/session/session.js";
+import { getLocalConfigPath } from "@codepilot/platform/configPaths.js";
 import { sessionPath } from "@codepilot/session-store/paths.js";
 import type { Event } from "../src/types.js";
 
@@ -903,6 +904,91 @@ describe("Session", () => {
     const queue = session.inbox.listSteering();
     // No noise injected for a bare deny.
     expect(queue.some((i) => i.source === "system")).toBe(false);
+  });
+
+  it("asks for a user-named dir even when the sandbox is off and grants it on allow", async () => {
+    const outside = join(tmpdir(), `cp-named-off-${Math.random().toString(36).slice(2, 8)}`);
+    const requests: Array<{ sandboxExpand?: { path: string } }> = [];
+    const session = await createSession({
+      cwd: workDir,
+      config: { sandbox: { mode: "off" }, permissionMode: "yolo" },
+      onPermissionRequest: async (req) => {
+        requests.push(req);
+        return "allow";
+      },
+    });
+    try {
+      const probe = {
+        name: "read_file",
+        permission: "read",
+      } as never;
+      expect(session.permissionEngine.preflight(probe, { path: join(outside, "note.txt") })).toBe("ask");
+      await (
+        session as unknown as {
+          grantSandboxForMentionedRoots(dirs: string[]): Promise<void>;
+        }
+      ).grantSandboxForMentionedRoots([outside]);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]!.sandboxExpand?.path).toContain(outside);
+      expect(session.sandbox.getDeliveryRoots().some((p) => p.includes(outside))).toBe(true);
+      expect(session.permissionEngine.preflight(probe, { path: join(outside, "note.txt") })).toMatchObject({ decision: "allow" });
+      expect(session.sandbox.getSandbox().mode).toBe("off");
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("grants a user-named workspace folder for reads in read-only sandbox mode", async () => {
+    const outside = join(tmpdir(), `cp-named-ro-${Math.random().toString(36).slice(2, 8)}`);
+    let asked = 0;
+    const session = await createSession({
+      cwd: workDir,
+      config: { sandbox: { mode: "read-only" }, permissionMode: "ask" },
+      onPermissionRequest: async () => {
+        asked++;
+        return "allow";
+      },
+    });
+    try {
+      await (
+        session as unknown as {
+          grantSandboxForMentionedRoots(dirs: string[]): Promise<void>;
+        }
+      ).grantSandboxForMentionedRoots([outside]);
+      expect(asked).toBe(1);
+      expect(session.sandbox.getDeliveryRoots().some((p) => p.includes(outside))).toBe(true);
+      // Reads are granted, but writes remain blocked by the read-only mode.
+      expect(session.sandbox.getSandbox().mode).toBe("read-only");
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("persists an Always workspace grant into both sandbox and permission config", async () => {
+    const outside = join(tmpdir(), `cp-named-always-${Math.random().toString(36).slice(2, 8)}`);
+    const localPath = getLocalConfigPath(workDir);
+    const session = await createSession({
+      cwd: workDir,
+      config: { sandbox: { mode: "off" }, permissionMode: "ask" },
+      onPermissionRequest: async () => "always-project",
+    });
+    try {
+      await (
+        session as unknown as {
+          grantSandboxForMentionedRoots(dirs: string[]): Promise<void>;
+        }
+      ).grantSandboxForMentionedRoots([outside]);
+      const raw = JSON.parse(readFileSync(localPath, "utf-8")) as {
+        sandbox?: { writablePaths?: string[] };
+        permissions?: { additionalWorkingDirectories?: string[] };
+      };
+      const abs = resolve(outside);
+      expect(raw.sandbox?.writablePaths).toContain(abs);
+      expect(raw.permissions?.additionalWorkingDirectories).toContain(abs);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+      rmSync(localPath, { force: true });
+    }
   });
 
   it("fork creates an independent session with shared prefix", async () => {

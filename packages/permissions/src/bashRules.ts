@@ -73,21 +73,17 @@ export function extractPrimaryArg(toolName: string, input: unknown): string | un
   if (toolName === "apply_patch" && typeof o.patch === "string") {
     return pathsFromPatchHeaders(o.patch)[0];
   }
-  const field =
-    toolName === "bash"
-      ? "command"
-      : toolName === "web_fetch"
-        ? "url"
-        : toolName === "web_search"
-          ? "query"
-          : toolName === "code_mode"
-            ? "code"
-            : "path" in o
-              ? "path"
-              : undefined;
-  if (field && typeof o[field] === "string") {
-    return o[field] as string;
+  if (toolName === "notebook_edit" && typeof o.notebook_path === "string" && o.notebook_path.length > 0) {
+    return o.notebook_path;
   }
+  if (toolName === "bash") return typeof o.command === "string" ? o.command : undefined;
+  if (toolName === "web_fetch") return typeof o.url === "string" ? o.url : undefined;
+  if (toolName === "web_search") return typeof o.query === "string" ? o.query : undefined;
+  if (toolName === "code_mode") return typeof o.code === "string" ? o.code : undefined;
+  // Path aliases: `path` is canonical; `cwd` is the documented alias on
+  // glob/grep and the working-dir target on harness_bridge.
+  if (typeof o.path === "string" && o.path.length > 0) return o.path;
+  if (typeof o.cwd === "string" && o.cwd.length > 0) return o.cwd;
   return undefined;
 }
 
@@ -97,6 +93,9 @@ export function extractWritePaths(toolName: string, input: unknown): string[] {
   const o = input as Record<string, unknown>;
   if (toolName === "apply_patch" && typeof o.patch === "string") {
     return pathsFromPatchHeaders(o.patch);
+  }
+  if (toolName === "notebook_edit" && typeof o.notebook_path === "string" && o.notebook_path.length > 0) {
+    return [o.notebook_path];
   }
   if (typeof o.path === "string" && o.path) return [o.path];
   return [];
