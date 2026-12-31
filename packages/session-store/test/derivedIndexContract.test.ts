@@ -117,16 +117,21 @@ describe("session index driver contract", () => {
     const writeCorpus = (n: number) => {
       for (let i = 0; i < n; i++) writeSession(dir!, `p${n}_${i}`, `session ${i} body`);
     };
+    const measureBatch = (): number => {
+      let best = Number.POSITIVE_INFINITY;
+      for (let round = 0; round < 5; round++) {
+        const started = performance.now();
+        for (let i = 0; i < 8; i++) idx!.listPage({ limit: 10 });
+        best = Math.min(best, performance.now() - started);
+      }
+      return best;
+    };
     writeCorpus(40);
     idx!.listPage({ limit: 10 });
-    const t40 = performance.now();
-    for (let i = 0; i < 8; i++) idx!.listPage({ limit: 10 });
-    const ms40 = performance.now() - t40;
+    const ms40 = measureBatch();
     writeCorpus(160);
     idx!.listPage({ limit: 10 });
-    const t160 = performance.now();
-    for (let i = 0; i < 8; i++) idx!.listPage({ limit: 10 });
-    const ms160 = performance.now() - t160;
+    const ms160 = measureBatch();
     expect(ms160 / Math.max(ms40, 5)).toBeLessThan(8);
   });
 });
