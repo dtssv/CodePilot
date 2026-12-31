@@ -6,8 +6,8 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { copyFileSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   RELEASE_ROOT,
   REPO_ROOT,
@@ -20,58 +20,27 @@ import {
   resolveTargets,
   run,
 } from "./_util.mjs";
+import { stageProductionNodeModules } from "./desktopDeps.mjs";
 import { buildWindowsJobObjectHelper, goToolchainAvailable } from "./jobobject.mjs";
-import { restoreDroppedLinks, sealPackedApp } from "./asar-pack.mjs";
+import { sealPackedApp } from "./asar-pack.mjs";
 
 const appDir = join(REPO_ROOT, "apps", "desktop");
 const outDir = join(RELEASE_ROOT, "desktop");
 /** The deploy tree has no .bin shims, so invoke the builder CLI directly. */
 const builderCli = join(appDir, "node_modules", "electron-builder", "cli.js");
-
-/** Copy a pnpm node_modules tree as real files, visiting each real directory once. */
-function copyDereferenced(src, dest) {
-  // pnpm points many packages at one real directory. Node still resolves each
-  // dependency from the path beside its importer, so a repeated real directory
-  // has to exist at every destination. Copying the first materialized tree
-  // avoids walking the link cycle again.
-  const copied = new Map();
-  const stack = new Set();
-  const copyEntry = (from, to) => {
-    const st = lstatSync(from);
-    if (st.isSymbolicLink()) {
-      copyEntry(realpathSync(from), to);
-      return;
-    }
-    if (st.isDirectory()) {
-      const real = realpathSync(from);
-      if (stack.has(real)) return;
-      if (copied.has(real)) {
-        mkdirSync(dirname(to), { recursive: true });
-        symlinkSync(copied.get(real), to, process.platform === "win32" ? "junction" : "dir");
-        return;
-      }
-      copied.set(real, to);
-      stack.add(real);
-      mkdirSync(to, { recursive: true });
-      for (const name of readdirSync(from)) {
-        if (name === ".bin") continue;
-        copyEntry(join(from, name), join(to, name));
-      }
-      stack.delete(real);
-      return;
-    }
-    mkdirSync(dirname(to), { recursive: true });
-    cpSync(from, to);
-  };
-  copyEntry(src, dest);
-}
+// The deploy tree carries only runtime packages, so electron-builder cannot
+// read the devDependency electron package there; pin the installed version.
+const electronVersion = JSON.parse(
+  readFileSync(join(appDir, "node_modules", "electron", "package.json"), "utf8"),
+).version;
 
 function builderArgsForFamily(family) {
   // Directory output only. The installer is built after the asar is rewritten
   // from plaintext reads, so the distributable does not embed a bad archive.
-  if (family === "win") return ["--dir", "--win", "--x64", "--arm64"];
-  if (family === "mac") return ["--dir", "--mac", "--x64", "--arm64"];
-  return ["--dir", "--linux", "--x64", "--arm64"];
+  const common = ["--dir", `-c.electronVersion=${electronVersion}`];
+  if (family === "win") return [...common, "--win", "--x64", "--arm64"];
+  if (family === "mac") return [...common, "--mac", "--x64", "--arm64"];
+  return [...common, "--linux", "--x64", "--arm64"];
 }
 
 function unpackedApps(family) {
@@ -118,6 +87,7 @@ function installerArgs(family, app) {
     "never",
     `-c.directories.output=${outDir}`,
     `-c.artifactName=CodePilot-Agent-Setup-\${version}-\${arch}.\${ext}`,
+    `-c.electronVersion=${electronVersion}`,
   ];
   if (family === "win") return [...prepackaged, "--win", "nsis", `--${app.arch}`];
   if (family === "mac") return [...prepackaged, "--mac", "dmg", `--${app.arch}`];
@@ -224,10 +194,13 @@ async function packageDesktop(deployDir, probe) {
   if (existsSync(join(appDir, "build"))) {
     copyTree(join(appDir, "build"), join(deployDir, "build"));
   }
-  // pnpm links point at packages/*, and asar packing rejects a real path that
-  // is neither under the app dir nor inside node_modules. Copy the real files.
-  // A plain dereference copy can recurse forever through workspace links.
-  copyDereferenced(join(appDir, "node_modules"), join(deployDir, "node_modules"));
+  // Stage only the runtime dependency closure as flat real files. Copying the
+  // pnpm workspace links literally nests node_modules trees past MAX_PATH,
+  // which breaks the NSIS uninstaller on the next upgrade.
+  const stagedDeps = stageProductionNodeModules(appDir, deployDir);
+  log(
+    `staged ${stagedDeps.packages} runtime packages (${stagedDeps.files} files, ${stagedDeps.bytes} bytes)`,
+  );
 
  // Trim local build residue from the workspace deps electron-builder will
  // collect (coverage reports, packed .tgz, tsbuildinfo). These are not in
@@ -271,7 +244,6 @@ async function packageDesktop(deployDir, probe) {
     if (apps.length === 0) fail(`desktop ${family} produced no unpacked app`);
     const winHelpers = new Map();
     for (const app of apps) {
-      restoreDroppedLinks(deployDir, join(app.resources, "app"));
       const packed = await sealPackedApp(app.resources, app.executable, platform);
       log(`sealed ${app.arch} asar (${packed.files} files, ${packed.bytes} bytes)`);
       if (family === "win" || family === "linux" || process.platform === "darwin") {
