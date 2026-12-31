@@ -169,9 +169,9 @@ export interface PermissionRules {
    * Policy for *reads* outside the working set — file read tools
    * (`read_file` / `grep` / `glob` / `ls` / `read_image` / `lsp_navigate` /
    * `diagnostics`), shell working directories / read targets, and
-   * `harness_bridge` cwd. Default `"ask"` prompts; set `"allow"` to restore
-   * silent outside reads. `workspaceBoundary: "deny-read-write"` still
-   * hard-denies regardless.
+   * `harness_bridge` cwd. Default `"allow"` keeps reads silent; set `"ask"` to
+   * prompt for every outside read. `workspaceBoundary: "deny-read-write"`
+   * still hard-denies regardless.
    */
   workspaceBoundaryRead?: "allow" | "ask" | undefined;
   /**

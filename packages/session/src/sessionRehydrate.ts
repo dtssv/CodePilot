@@ -3,34 +3,31 @@
 
 import { writeFile } from "node:fs/promises";
 import { seedActivatedToolNames, seedAdvertisedToolNames } from "@codepilot/agentloop/toolSelection.js";
-import { seedTreeCostLedger } from "@codepilot/context/usageAccounting.js";
-import { extractTouchedPaths } from "@codepilot/memory/pathRules.js";
-import { relativizeTouchedPath } from "./sessionPaths.js";
 import { applyToolResultPruneOverlays, liveTranscript, visibleHistory } from "@codepilot/context/compaction.js";
-import { applyProviderAndModel } from "@codepilot/providers/providerCatalog.js";
-import type { McpManager } from "@codepilot/mcp/mcp.js";
-
-import { PermissionEngine } from "@codepilot/permissions/permissions.js";
-import { type ResolvedSandbox } from "@codepilot/sandbox/sandbox.js";
-import { type CustomAgent } from "@codepilot/skills/customAgents.js";
-import type { Skill } from "@codepilot/skills/skills.js";
-import { type OutputStyle } from "@codepilot/system-prompt";
-import { linkIdForEvent } from "@codepilot/session-store/eventMeta.js";
-import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
-import { type ToolRegistry } from "@codepilot/kernel/types.js";
-
+import { seedTreeCostLedger } from "@codepilot/context/usageAccounting.js";
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
 import type { Event, InterruptedRunInfo } from "@codepilot/contracts/events.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
 import type { ForkOrigin } from "@codepilot/contracts/session.js";
-
+import { type ToolRegistry } from "@codepilot/kernel/types.js";
+import type { McpManager } from "@codepilot/mcp/mcp.js";
+import { extractTouchedPaths } from "@codepilot/memory/pathRules.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import { applyProviderAndModel } from "@codepilot/providers/providerCatalog.js";
+import { type ResolvedSandbox } from "@codepilot/sandbox/sandbox.js";
+import { invalidateSessionIndex } from "@codepilot/session-store/derivedIndex.js";
+import { linkIdForEvent } from "@codepilot/session-store/eventMeta.js";
 import { SESSION_FORMAT_VERSION } from "@codepilot/session-store/migrate.js";
+import { sessionTurnFloor } from "@codepilot/session-store/projection.js";
 import { readSessionDiskImage } from "@codepilot/session-store/read.js";
-import { buildBranchPath, normalizeCompactionKeepFrom } from "@codepilot/session-store/treePath.js";
-
-import { foldSessionProjection } from "@codepilot/session-store/projection.js";
-import { deriveTitleFromText, firstTitleWorthyUserText, isWeakTitleSource, loadTitleFromDisk, titleSidecarPath } from "./sessionUtils.js";
+import { buildBranchPathFromTree, normalizeCompactionKeepFrom } from "@codepilot/session-store/treePath.js";
+import { type CustomAgent } from "@codepilot/skills/customAgents.js";
+import type { Skill } from "@codepilot/skills/skills.js";
+import { type OutputStyle } from "@codepilot/system-prompt";
+import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { nativeCompactionActive, nativeCompactionIdentity, restoreNativeCompactionWindow } from "./nativeCompaction.js";
+import { relativizeTouchedPath } from "./sessionPaths.js";
+import { deriveTitleFromText, firstTitleWorthyUserText, isWeakTitleSource, loadTitleFromDisk, titleSidecarPath } from "./sessionUtils.js";
 
 export {
   parseSessionForkOrigin,
@@ -216,7 +213,7 @@ export async function sessionLoadFromDisk(host: PersistHost): Promise<void> {
     host.setAllPersisted(migrated);
     host.setTreeLeafNodeId(image.leafNodeId);
     host.setNodeSeq(migrated.length);
-    host.setPersisted(normalizeCompactionKeepFrom(migrated, buildBranchPath(migrated, image.leafNodeId)));
+    host.setPersisted(normalizeCompactionKeepFrom(migrated, buildBranchPathFromTree(migrated, image.branchTree, image.leafNodeId)));
     // The mirrored log carries every completion rollup; seeding here rebuilds
     // tree-budget enforcement across a restart (the in-memory ledger alone
     // would restart at zero and the configured budget would silently reset).
@@ -280,8 +277,7 @@ export async function sessionLoadFromDisk(host: PersistHost): Promise<void> {
     // Seed the turn counter from the highest claim turn already recorded (or
     // the user-message count as a fallback), so a resumed run's claim does not
     // restart numbering at 1.
-    const projected = foldSessionProjection(host.persisted);
-    host.setTurnCounter(Math.max(projected.run.maxClaimTurn, projected.turns.userTurns));
+    host.setTurnCounter(sessionTurnFloor(host.persisted));
     // Restore the last chosen model/provider from JSONL `type:"model"` events;
     // without it resume keeps the process default and a wrong model busts the
     // prompt-cache prefix.
@@ -299,7 +295,9 @@ export async function sessionLoadFromDisk(host: PersistHost): Promise<void> {
       const derived = deriveTitleFromText(first);
       if (derived && derived !== "(untitled)") {
         host.setTitle(derived);
-        await writeFile(titleSidecarPath(host.id), derived, "utf-8").catch(() => undefined);
+        await writeFile(titleSidecarPath(host.id), derived, "utf-8")
+          .then(() => invalidateSessionIndex())
+          .catch(() => undefined);
       }
     }
   }

@@ -1,7 +1,9 @@
 import { readFile, unlink } from "node:fs/promises";
 import type { Event } from "@codepilot/contracts/events.js";
-import { buildToolInvocationLedger } from "./invocationLedger.js";
+import { loadCwdFromDisk } from "./cwdSidecar.js";
+import { invalidateSessionIndex } from "./derivedIndex.js";
 import { formatSessionHeaderLine } from "./format.js";
+import { buildToolInvocationLedger } from "./invocationLedger.js";
 import {
   compressedSessionPath,
   cwdSidecarPath,
@@ -13,7 +15,6 @@ import {
   stateSidecarPath,
   titleSidecarPath,
 } from "./paths.js";
-import { loadCwdFromDisk } from "./cwdSidecar.js";
 import { readSessionEventsWithFork } from "./readEvents.js";
 
 /** Per-session UI state persisted in a `<id>.state` sidecar (JSON). Separate
@@ -228,6 +229,7 @@ export async function deleteSession(id: string, opts?: { force?: boolean | undef
   // Drop the now-empty tiered day chain when the session was the last one in
   // it — a deleted session leaves no directory garbage behind.
   pruneEmptyTierDirs(id);
+  invalidateSessionIndex();
   // Reclaim artifacts this session referenced that no sibling session in the
   // project still points at. Fail-soft and off the critical path — a GC failure
   // never fails the delete. Skipped when the cwd is unknown (we cannot resolve

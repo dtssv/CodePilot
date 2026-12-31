@@ -4,10 +4,9 @@
  * self-update. The composition shell stays in useSettingsExtras.
  */
 import { useEffect, useState } from "react";
-
-import type { Codepilot } from "../../state/useCodepilot.js";
-import { describeError } from "../../protocol/client.js";
 import { t } from "../../i18n.js";
+import { describeError } from "../../protocol/client.js";
+import type { Codepilot } from "../../state/useCodepilot.js";
 import { resolveServeUrl } from "./helpers.js";
 import type { ScheduleModelOpt, Task } from "./types.js";
 
@@ -202,7 +201,6 @@ function useTaskDraft() {
   };
 
   const beginEditIdle = (task: Task): void => {
-    if (task.lastRunAt) return;
     setEditingTaskId(task.id);
     setIdleTitle(task.title);
     setIdlePrompt(task.prompt ?? "");
@@ -382,6 +380,20 @@ function useScheduledTasks({ cp, draft, setBusy, setError, setNotice }: Schedule
     }
   };
 
+  const togglePaused = async (task: Task): Promise<void> => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await client.updateScheduledTask(task.id, { paused: !task.paused });
+      await reloadSchedule();
+      setNotice(task.paused ? t("Task resumed.") : t("Task paused."));
+    } catch (err) {
+      setError(describeError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return {
     tasks,
     scheduleModels,
@@ -389,6 +401,7 @@ function useScheduledTasks({ cp, draft, setBusy, setError, setNotice }: Schedule
     addIdle,
     saveEditIdle,
     removeTask,
+    togglePaused,
   };
 }
 
@@ -450,6 +463,7 @@ export function useEngineOps({ cp, section, setBusy, setError, setNotice }: UseE
     tasks: schedule.tasks,
     beginEditIdle: draft.beginEditIdle,
     removeTask: schedule.removeTask,
+    togglePaused: schedule.togglePaused,
     reloadSchedule: schedule.reloadSchedule,
   };
 }

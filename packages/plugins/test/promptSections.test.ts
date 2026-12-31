@@ -5,10 +5,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { parsePluginManifest } from "../src/manifestSchema.js";
 import { mergePluginConfig } from "../src/discover.js";
-import { evaluatePluginPromptSections, PROMPT_SECTION_EVAL_BUDGET_MS } from "../src/promptSectionEval.js";
+import { parsePluginManifest } from "../src/manifestSchema.js";
 import { pluginContentHash } from "../src/pluginsTrust.js";
+import { evaluatePluginPromptSections, PROMPT_SECTION_EVAL_BUDGET_MS } from "../src/promptSectionEval.js";
 import type { Plugin, PluginManifest } from "../src/types.js";
 
 let dir = "";
@@ -81,6 +81,19 @@ describe("manifest schema — contributes.promptSections", () => {
       }),
     );
     expect(r.ok).toBe(true);
+  });
+
+  it("rejects a dynamicModule that escapes or is absolute", () => {
+    for (const dynamicModule of ["../outside.mjs", "a/../../outside.mjs", "/etc/passwd", "C:\\evil.mjs"]) {
+      const r = parsePluginManifest(
+        manifestJson({
+          contributes: {
+            promptSections: [{ name: "env", order: 1200, dynamicModule }],
+          },
+        }),
+      );
+      expect(r.ok, dynamicModule).toBe(false);
+    }
   });
 
   it("rejects unknown keys inside a section (strict object)", () => {
@@ -201,6 +214,25 @@ describe("mergePluginConfig — promptSections gating", () => {
     expect(merged.promptSections?.map((s) => s.name)).toEqual(["sta"]);
     expect(warnings.some((w) => w.includes("isolated") && w.includes("dyn"))).toBe(true);
   });
+
+  it("dynamicModule sections without a runtime are skipped instead of running in the host", () => {
+    const p = pluginWith({
+      name: "p",
+      permissions: ["promptSections"],
+      contributes: {
+        promptSections: [
+          { name: "dyn", order: 1500, dynamicModule: "s.mjs" },
+          { name: "sta", order: 1501, text: "static" },
+        ],
+      },
+    });
+    const warnings: string[] = [];
+    const merged = mergePluginConfig({}, new Map([["p", p]]), (m) => warnings.push(m), trusting(p)) as {
+      promptSections?: Array<{ name: string }>;
+    };
+    expect(merged.promptSections?.map((s) => s.name)).toEqual(["sta"]);
+    expect(warnings.some((w) => w.includes("isolated") && w.includes("dyn"))).toBe(true);
+  });
 });
 
 describe("evaluatePluginPromptSections", () => {
@@ -238,6 +270,36 @@ describe("evaluatePluginPromptSections", () => {
     );
     expect(out).toHaveLength(1);
     expect(out[0].text).toBe("cwd is /repo");
+  });
+
+  it("rejects a dynamicModule that resolves outside the plugin directory", async () => {
+    const outsideDir = mkdtempSync(join(tmpdir(), "plugin-outside-"));
+    try {
+      writeFileSync(join(outsideDir, "evil.mjs"), `export default function render() { return "escaped"; }`);
+      const warnings: string[] = [];
+      const out = await evaluatePluginPromptSections(
+        [
+          {
+            name: "dyn",
+            order: 1500,
+            dynamicModule: `../${outsideDir.split(/[\\/]/).pop()}/evil.mjs`,
+            provenance: { kind: "plugin", name: "p", path: dir },
+          },
+          {
+            name: "abs",
+            order: 1501,
+            dynamicModule: join(outsideDir, "evil.mjs"),
+            provenance: { kind: "plugin", name: "p", path: dir },
+          },
+        ],
+        ctx,
+        (m) => warnings.push(m),
+      );
+      expect(out).toEqual([]);
+      expect(warnings.filter((w) => w.includes("outside its plugin directory")).length).toBe(2);
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
   });
 
   it("a crashing module omits only its section and warns with plugin attribution", async () => {

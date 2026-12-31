@@ -77,6 +77,7 @@ function widenedCapability(kind: SandboxDenialKind, opts?: { networkWidening?: S
     return "network access widened";
   }
   if (kind === "read") return "host reads reopened while writes stay jailed";
+  if (kind === "write") return opts?.target ? `write access widened for ${opts.target}` : "write access widened";
   if (kind === "other" && opts?.target) return `native host execution of ${opts.target}`;
   return "the jail dropped";
 }
@@ -115,6 +116,11 @@ const SANDBOX_ESCALATION_ADJUDICATION_MATRIX: readonly EscalationMatrixRow[] = [
             source: "none",
             reason: "strict reads are user-configured — human approval required",
           },
+  },
+  {
+    id: "write-folder-human-grant",
+    when: (f) => f.denialKind === "write" && f.humanReachable && f.mode !== "dont-ask",
+    adjudicate: async (args) => promptHuman(args.deps, args.command, args.justification, args.scope),
   },
   {
     id: "yolo-ordinary-escalation",

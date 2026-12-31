@@ -1,9 +1,11 @@
 // Widen a sandbox policy by one missing capability after a structured jail
 // denial. The denial itself is attributed from the command and the policy.
 
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import type { ResolvedSandbox, SandboxDenialKind, SandboxNetworkWidening } from "@codepilot/contracts/sandbox.js";
 import { winPathToWsl } from "./pathUtils.js";
+import { isBroadWritableRoot } from "./policyGeometry.js";
+import { sensitivePathHit } from "./sensitivePaths.js";
 
 /** The policy a retry would run under once the fence `kind` names is lifted,
  * or undefined when that fence is not up: the jail did not cause the failure,
@@ -37,7 +39,13 @@ export function widenSandboxForDenial(
   }
   if (kind === "read") return policy.strictReadModel ? { ...policy, strictReadModel: false } : undefined;
   if (kind === "write" && target) {
-    const extra = [target, dirname(target)].filter((path) => !policy.writableRoots.includes(path));
+    const cwd = policy.writableRoots[0] ?? process.cwd();
+    const wide = (path: string): boolean => {
+      const abs = resolve(path);
+      return isBroadWritableRoot(abs, cwd) || sensitivePathHit(abs, "write", cwd) !== null;
+    };
+    const extra = [target, dirname(target)].filter((path) => !policy.writableRoots.includes(path) && !wide(path));
+    if (extra.length === 0) return undefined;
     return { ...policy, writableRoots: [...policy.writableRoots, ...extra] };
   }
   return { ...policy, mode: "off" };

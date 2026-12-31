@@ -1,34 +1,33 @@
 import { type AgentDeps } from "@codepilot/agentloop/agent.js";
 import { type CompactionResult } from "@codepilot/context/compaction.js";
-
-import { sessionMaybeCompact as sessionMaybeCompactImpl } from "./compactionBind.js";
-import { collectCompactionActiveWork } from "./compaction/host.js";
-import { effectiveContextTokens as effectiveContextTokensImpl } from "./compactionMeasure.js";
-import { formatClockNow } from "@codepilot/platform/env.js";
+import { type SessionUsageSummary, summarizeSessionUsageWithTreeBudget } from "@codepilot/context/usageAccounting.js";
+import type { CompactionDiagnosticTrigger, Event, SystemNoticeEvent } from "@codepilot/contracts/events.js";
+import type { PermissionRequest, PermissionResolution } from "@codepilot/contracts/permissions.js";
 import { type PermissionClassifier } from "@codepilot/permissions/permissionClassifier.js";
 import {
   getPermissionProfile as getPermissionProfileImpl,
   getSessionRuleSnapshot as getSessionRuleSnapshotImpl,
   unlockPendingPermissionsImpl,
 } from "@codepilot/permissions/sessionBind.js";
+import { formatClockNow } from "@codepilot/platform/env.js";
 import {
   registerPluginEventSink as registerPluginEventSinkImpl,
   setPluginContextTransform as setPluginContextTransformImpl,
 } from "@codepilot/plugins/sessionBind.js";
 import { ensureSessionFormatHeader, sessionPersistEvent as sessionPersistEventImpl } from "@codepilot/session-store/append.js";
-import { type BackgroundSubagentMeta } from "./tools/index.js";
-import type { createSubagentRunner } from "./subagent/subagent.js";
 import { emitUntrustedNotice } from "@codepilot/trust/sessionBind.js";
-import type { CompactionDiagnosticTrigger, Event, SystemNoticeEvent } from "@codepilot/contracts/events.js";
-import type { PermissionRequest, PermissionResolution } from "@codepilot/contracts/permissions.js";
+import { collectCompactionActiveWork } from "./compaction/host.js";
+import { sessionMaybeCompact as sessionMaybeCompactImpl } from "./compactionBind.js";
+import { effectiveContextTokens as effectiveContextTokensImpl } from "./compactionMeasure.js";
 import {
   constructSessionTooling as constructSessionToolingImpl,
-  getPermissionClassifier as getPermissionClassifierImpl,
   getEscalationClassifier as getEscalationClassifierImpl,
+  getPermissionClassifier as getPermissionClassifierImpl,
   rebuildUndoStacks as rebuildUndoStacksImpl,
   wireSessionHooks as wireSessionHooksImpl,
   wireSessionPermissions as wireSessionPermissionsImpl,
 } from "./sessionAssembly.js";
+import { activateBrowserTools as activateBrowserToolsImpl } from "./sessionBuiltins.js";
 import {
   cancelCacheWarm as cancelCacheWarmImpl,
   cancelPrecompact as cancelPrecompactImpl,
@@ -46,6 +45,7 @@ import {
   tripAutoCompactBreaker as tripAutoCompactBreakerImpl,
 } from "./sessionCompaction.js";
 import { type ForkSeedHost, seedForkChildImpl } from "./sessionFork.js";
+import { grantSandboxForMentionedRootsWithPersist } from "./sessionHelpers.js";
 import { refreshRuntimeClockImpl, sessionRebuildSystemPrompt as sessionRebuildSystemPromptImpl } from "./sessionPromptRebuild.js";
 import { sessionLoadFromDisk as sessionLoadFromDiskImpl } from "./sessionRehydrate.js";
 import {
@@ -54,15 +54,15 @@ import {
   onPermissionRequestWithBatch as onPermissionRequestWithBatchImpl,
   wireHookResolvers as wireHookResolversImpl,
 } from "./sessionRuntime.js";
-import { grantSandboxForMentionedRootsWithPersist } from "./sessionHelpers.js";
 import { drainFollowUps as drainFollowUpsImpl, steerSystem as steerSystemImpl } from "./sessionSteer.js";
-import { summarizeSessionUsageWithTreeBudget, type SessionUsageSummary } from "@codepilot/context/usageAccounting.js";
+import type { createSubagentRunner } from "./subagent/subagent.js";
 import { emitSystemNoticeImpl } from "./systemNotices.js";
-import { activateBrowserTools as activateBrowserToolsImpl } from "./sessionBuiltins.js";
+import { type BackgroundSubagentMeta } from "./tools/index.js";
 
 export type { SandboxStatus } from "@codepilot/sandbox/sessionBind.js";
+
+import { createSessionDomainFacades } from "./sessionDomainFacades.js";
 import type {
-  SessionPublic,
   SessionCompactionDomain,
   SessionFollowUpsDomain,
   SessionHistoryDomain,
@@ -72,11 +72,11 @@ import type {
   SessionModelDomain,
   SessionModesDomain,
   SessionPermissionsDomain,
+  SessionPublic,
   SessionSandboxDomain,
   SessionSubagentsDomain,
   SessionTurnsDomain,
 } from "./sessionDomains.js";
-import { createSessionDomainFacades } from "./sessionDomainFacades.js";
 import { SessionStateOwner, type SessionStateOwnerOptions } from "./sessionStateOwner.js";
 
 export class Session extends SessionStateOwner implements SessionPublic {
@@ -438,6 +438,7 @@ export {
   deleteSession,
   exportSession,
   getSessionsDir,
+  listActiveGoalSessions,
   listSessions,
   listSessionsPage,
   loadSessionState,

@@ -4,6 +4,7 @@
  * Regenerate with `pnpm --filter @codepilot/protocol gen:client`.
  */
 
+import type { redactProviderPreset } from "@codepilot/core";
 import type {
   BranchNodeSummary,
   BrowserHostAttachParams,
@@ -45,9 +46,9 @@ import type {
   InlineCompletionParams,
   InlineCompletionResult,
   InspectMcpServerResult,
+  InstalledMcpServer,
   InstallMcpJsonResult,
   InstallSkillArchiveResult,
-  InstalledMcpServer,
   MarketplaceEntry,
   McpMarketLink,
   McpOauthState,
@@ -98,8 +99,8 @@ import type {
   SessionResumeParams,
   SessionResumeResult,
   SessionSearchParams,
-  SessionSetModeParams,
   SessionSetModelParams,
+  SessionSetModeParams,
   SessionSetReasoningEffortParams,
   SessionSubagentControlParams,
   SessionSubagentInterruptResult,
@@ -138,7 +139,6 @@ import type {
   WorkspaceWriteParams,
   WorkspaceWriteResult,
 } from "../server/wireTypes.js";
-import type { redactProviderPreset } from "@codepilot/core";
 
 /** Minimal peer shape the facade needs — the real JSON-RPC peer satisfies it. */
 export interface WireRequestPeer {
@@ -310,6 +310,10 @@ export class WireClient {
     return this.peer.request("connectors/update", params);
   }
 
+  daemonShutdown(params: Record<string, never> | undefined): Promise<{ ok: boolean }> {
+    return this.peer.request("daemon/shutdown", params);
+  }
+
   gatewayGet(params: Record<string, never>): Promise<GatewayGetResult> {
     return this.peer.request("gateway/get", params);
   }
@@ -460,6 +464,16 @@ export class WireClient {
     exposure?: string | undefined;
   }): Promise<{ ok: true }> {
     return this.peer.request("mcp/tool-exposure-live", params);
+  }
+
+  memoryDelete(params: { cwd?: string | undefined; scope: "project" | "user" | "progressive"; name: string }): Promise<{ removed: boolean }> {
+    return this.peer.request("memory/delete", params);
+  }
+
+  memoryList(
+    params: { cwd?: string | undefined } | undefined,
+  ): Promise<{ entries: Array<{ scope: "project" | "user" | "progressive"; name: string; size: number; updatedAt: number; preview: string }> }> {
+    return this.peer.request("memory/list", params);
   }
 
   permissionExplain(params: {
@@ -628,6 +642,10 @@ export class WireClient {
 
   remoteRevokeAll(params: Record<string, never>): Promise<{ revoked: boolean }> {
     return this.peer.request("remote/revoke-all", params);
+  }
+
+  sandboxProvision(params: Record<string, never> | undefined): Promise<{ ok: boolean; message: string }> {
+    return this.peer.request("sandbox/provision", params);
   }
 
   scheduleAdd(params: {
@@ -1080,7 +1098,7 @@ export class WireClient {
     return this.peer.request("workspace/search", params);
   }
 
-  workspaceSetTrust(params: { cwd: string; trusted: boolean }): Promise<{ trusted: boolean; undecided: boolean; resourcesPresent: boolean }> {
+  workspaceSetTrust(params: { cwd: string; trusted: boolean }): Promise<{ trusted: boolean; undecided: boolean; resourcesPresent: boolean; broad: boolean }> {
     return this.peer.request("workspace/set-trust", params);
   }
 
@@ -1088,7 +1106,7 @@ export class WireClient {
     return this.peer.request("workspace/stat", params);
   }
 
-  workspaceTrust(params: { cwd: string }): Promise<{ trusted: boolean; undecided: boolean; resourcesPresent: boolean }> {
+  workspaceTrust(params: { cwd: string }): Promise<{ trusted: boolean; undecided: boolean; resourcesPresent: boolean; broad: boolean }> {
     return this.peer.request("workspace/trust", params);
   }
 

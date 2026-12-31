@@ -4,20 +4,30 @@
  */
 
 import {
-  gcProjectArtifacts,
   type BranchNodeSummary,
   type BudgetReport,
   type CacheWasteReport,
-  type SessionUsageSummary,
+  gcProjectArtifacts,
+  normalizeCwd,
   type PermissionMode,
   type PermissionPresetName,
   type ReasoningEffort,
   type SessionContextReport,
+  type SessionUsageSummary,
 } from "@codepilot/core";
-import { registerMethod } from "./typedRegister.js";
 import { ErrorCode, Peer, RpcError } from "../rpc.js";
 import { assertInitialized, grantAllowedCwds, requireSession, type ServerContext } from "./context.js";
-import { normalizeCwd } from "@codepilot/core";
+import { type BrowserHostAttachParams, type BrowserHostEventParams, handleBrowserHostAttach, handleBrowserHostEvent } from "./handlers/browserHost.js";
+import { handleCompletionCancel, handleInlineCompletion } from "./handlers/completion.js";
+import {
+  handlePermissionExplain,
+  handlePromptCancel,
+  handlePromptFollowupRemove,
+  handlePromptFollowupSendNow,
+  handlePromptFollowupUpdate,
+  handlePromptResume,
+  handlePromptSend,
+} from "./handlers/prompt.js";
 import {
   handlePermissionRespond,
   handlePermissionsAdd,
@@ -30,6 +40,7 @@ import {
   handleSessionBranchFrom,
   handleSessionBranchNodes,
   handleSessionBranchTree,
+  handleSessionBrowserDirect,
   handleSessionCommandGrants,
   handleSessionDelete,
   handleSessionDescribeAgents,
@@ -40,16 +51,16 @@ import {
   handleSessionForkPoints,
   handleSessionGetBudgetReport,
   handleSessionGetCacheWaste,
-  handleSessionGetUsage,
   handleSessionGetEndpoint,
   handleSessionGetEnvironment,
   handleSessionGetPermissionProfile,
   handleSessionGetSandboxStatus,
+  handleSessionGetUsage,
   handleSessionGoal,
   handleSessionHistory,
   handleSessionInvocationLedger,
-  handleSessionMedia,
   handleSessionList,
+  handleSessionMedia,
   handleSessionNew,
   handleSessionPin,
   handleSessionPluginUiEvent,
@@ -73,11 +84,13 @@ import {
   handleSessionSubagentWait,
   handleSessionUndo,
   handleSessionUserBash,
-  handleSessionBrowserDirect,
   liveSessionOrThrow,
 } from "./handlers/session.js";
+import { assertLiveSessionInGrantScope } from "./handlers/sessionHandlerShared.js";
 import { handleCommandsExpand, handleCommandsList } from "./handlers/workspace.js";
 import { eventsSince, liveSessions } from "./liveSessions.js";
+import { type SandboxStatusWire } from "./sandboxWire.js";
+import { registerMethod } from "./typedRegister.js";
 import {
   type CommandsExpandParams,
   type CommandsExpandResult,
@@ -111,18 +124,18 @@ import {
   type SessionGetPermissionProfileResult,
   type SessionHistoryParams,
   type SessionHistoryResult,
-  type SessionMediaParams,
-  type SessionMediaResult,
   type SessionInvocationLedgerParams,
   type SessionInvocationLedgerResult,
   type SessionListParams,
   type SessionListResult,
+  type SessionMediaParams,
+  type SessionMediaResult,
   type SessionNewParams,
   type SessionResumeParams,
   type SessionResumeResult,
   type SessionSearchParams,
-  type SessionSetModeParams,
   type SessionSetModelParams,
+  type SessionSetModeParams,
   type SessionSetReasoningEffortParams,
   type SessionSubagentControlParams,
   type SessionSubagentInterruptResult,
@@ -130,18 +143,6 @@ import {
   type SessionSubagentListResult,
   type SessionSubagentWaitResult,
 } from "./wireTypes.js";
-import { type SandboxStatusWire } from "./sandboxWire.js";
-import { handleCompletionCancel, handleInlineCompletion } from "./handlers/completion.js";
-import { handleBrowserHostAttach, handleBrowserHostEvent, type BrowserHostAttachParams, type BrowserHostEventParams } from "./handlers/browserHost.js";
-import {
-  handlePermissionExplain,
-  handlePromptCancel,
-  handlePromptFollowupRemove,
-  handlePromptFollowupSendNow,
-  handlePromptFollowupUpdate,
-  handlePromptResume,
-  handlePromptSend,
-} from "./handlers/prompt.js";
 
 export function registerSessionMethods(peer: Peer, ctx: ServerContext): void {
   registerSessionCoreMethods(peer, ctx);
@@ -192,6 +193,7 @@ function registerSessionCoreMethods(peer: Peer, ctx: ServerContext): void {
   registerMethod<SessionEventsSinceParams, SessionEventsSinceResult>(peer, "session/eventsSince", (p) => {
     assertInitialized(ctx);
     if (!p?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
+    assertLiveSessionInGrantScope(ctx, p.sessionId);
     return eventsSince(p.sessionId, p.sinceSeq ?? 0, p.instanceId);
   });
 
@@ -216,7 +218,9 @@ function registerSessionCoreMethods(peer: Peer, ctx: ServerContext): void {
       kinds: ("permission" | "question")[];
     }[] = [];
     const allowed = ctx.remoteGrant ? grantAllowedCwds(ctx.remoteGrant) : null;
+    const boundSessionId = ctx.remoteGrant?.sessionId;
     for (const [sessionId, live] of liveSessions) {
+      if (boundSessionId && sessionId !== boundSessionId) continue;
       if (allowed && !allowed.has(normalizeCwd(live.session.cwd))) continue;
       const kinds = [...new Set([...live.prompts.values()].map((p) => p.kind))];
       if (kinds.length > 0) waiting.push({ sessionId, kinds });

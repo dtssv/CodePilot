@@ -5,8 +5,8 @@
 // to omitting the section with a warning.
 
 import { statSync } from "node:fs";
-import { join } from "node:path";
 import { importFileUrl } from "./esmFileUrl.js";
+import { isPluginRealPathInside, resolvePluginRelativePath } from "./pluginPath.js";
 
 /** Wall-clock budget for one dynamic section evaluation. Prompt assembly is
  * rare per session but still latency-sensitive; a module that cannot produce
@@ -96,8 +96,16 @@ export async function evaluatePluginPromptSections(
       onWarn(`[promptSections] section "${c.name}" from plugin "${plugin}" has no plugin path — skipped`);
       continue;
     }
-    const modulePath = join(pluginPath, c.dynamicModule);
+    const modulePath = resolvePluginRelativePath(pluginPath, c.dynamicModule);
+    if (!modulePath) {
+      onWarn(`[promptSections] dynamic section "${c.name}" from plugin "${plugin}" has a dynamicModule path outside its plugin directory — section omitted`);
+      continue;
+    }
     try {
+      if (!isPluginRealPathInside(pluginPath, modulePath)) {
+        onWarn(`[promptSections] dynamic section "${c.name}" from plugin "${plugin}" resolves outside its plugin directory — section omitted`);
+        continue;
+      }
       const text = await evaluateDynamicModule(modulePath, ctx);
       if (text === null) {
         onWarn(`[promptSections] dynamic section "${c.name}" from plugin "${plugin}" produced nothing (timeout, error, or no render export) — section omitted`);

@@ -4,21 +4,20 @@
 // blocks a second acquire (SessionLockedError carrying attach info); a dead
 // owner's stale lock is reclaimed; release frees the id.
 
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { existsSync, writeFileSync, rmSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
+import { Session } from "@codepilot/session/session.js";
+import { SESSIONS_DIR, sessionPath } from "@codepilot/session/sessionUtils.js";
 import {
   acquireSessionLock,
   isLockOwnerLive,
-  readSessionLock,
   liveSessionLockOwner,
-  sessionLockPath,
+  readSessionLock,
   SessionLockedError,
+  sessionLockPath,
 } from "@codepilot/session-store/sessionLock.js";
-import { SESSIONS_DIR, sessionPath } from "@codepilot/session/sessionUtils.js";
-import { mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { Session } from "@codepilot/session/session.js";
-import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Event } from "../src/types.js";
 
 const silentProvider: ChatProvider = {
@@ -133,13 +132,14 @@ describe("sessionLock — single-writer lease", () => {
     const id = freshId("live");
     expect(liveSessionLockOwner(id)).toBeNull();
     const lease = acquireSessionLock(id, {
-      url: "ws://127.0.0.1:1/rpc",
+      url: "ws://127.0.0.1:1/rpc?token=secret",
       token: "t",
     });
     const owner = liveSessionLockOwner(id);
     expect(owner?.pid).toBe(process.pid);
+    // Bearer credentials are never persisted or echoed from lock metadata.
     expect(owner?.url).toBe("ws://127.0.0.1:1/rpc");
-    expect(owner?.token).toBe("t");
+    expect(owner?.token).toBeUndefined();
     lease.release();
     expect(liveSessionLockOwner(id)).toBeNull();
   });

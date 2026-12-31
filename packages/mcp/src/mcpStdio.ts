@@ -2,10 +2,10 @@
 // process's stdout. The historical transport, used by most existing servers.
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve, sep } from "node:path";
-import { jobObjectLauncherPath, resolveSandbox, shellQuote, wrapCommand } from "@codepilot/sandbox/sandbox.js";
+import { isBroadWritableRoot, jobObjectLauncherPath, resolveSandbox, shellQuote, wrapCommand } from "@codepilot/sandbox/sandbox.js";
 import type { JsonRpcRequest, JsonRpcResponse } from "./mcpJsonrpc.js";
 import { BaseJsonRpcClient, McpRequestTimeoutError } from "./mcpJsonrpc.js";
 import { McpInitializeRejectedError } from "./mcpStateless.js";
@@ -114,23 +114,37 @@ export function mcpChildEnv(
   return { ...env, ...(config.env ?? {}) };
 }
 
-/** Package-manager and browser caches that `npx`/`uvx`/`bunx`-launched servers
- * write to on startup; writable inside the MCP sandbox. */
-function mcpCacheDirs(): string[] {
-  const h = homedir();
-  return [
-    join(h, ".npm"),
-    join(h, ".cache"),
-    join(h, ".bun"),
-    join(h, ".yarn"),
-    join(h, ".pnpm-store"),
-    join(h, ".local", "share", "pnpm"),
-    join(h, ".local", "share", "uv"),
-    join(h, ".local", "state"),
-    join(h, ".deno"),
-    join(h, "Library", "Caches"),
-    join(h, "Library", "pnpm"),
-  ];
+/** Per-process cache root for package managers launched inside an MCP
+ * sandbox. Keeping caches out of the persistent home tree prevents a server
+ * from poisoning shared npx/bun/yarn caches that the host runs later. */
+let mcpSandboxCacheRoot: string | undefined;
+function mcpCacheRoot(): string {
+  if (mcpSandboxCacheRoot && existsSync(mcpSandboxCacheRoot)) return mcpSandboxCacheRoot;
+  const dir = mkdtempSync(join(tmpdir(), "codepilot-mcp-cache-"));
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  mcpSandboxCacheRoot = dir;
+  return dir;
+}
+
+function pathEntriesOf(env: NodeJS.ProcessEnv = process.env): string[] {
+  const raw = Object.entries(env).find(([k]) => k.toUpperCase() === "PATH")?.[1] ?? "";
+  return raw
+    .split(delimiter)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => resolve(p));
+}
+
+function overlapsPathDir(candidate: string, pathEntries: readonly string[]): boolean {
+  const a = resolve(candidate);
+  const low = process.platform === "win32" || process.platform === "darwin" ? a.toLowerCase() : a;
+  for (const entry of pathEntries) {
+    const b = resolve(entry);
+    const lowB = process.platform === "win32" || process.platform === "darwin" ? b.toLowerCase() : b;
+    if (low === lowB) return true;
+    if (low.startsWith(lowB + sep) || lowB.startsWith(low + sep)) return true;
+  }
+  return false;
 }
 
 interface McpSpawnSpec {
@@ -138,19 +152,24 @@ interface McpSpawnSpec {
   args: string[];
   /** Sandbox backend the server runs under, or null when unsandboxed. */
   sandbox: string | null;
+  /** Visible warning when an explicitly allowed degraded launch runs bare. */
+  warning?: string | undefined;
+  /** Child-only environment overrides applied beneath explicit server env. */
+  env?: Record<string, string> | undefined;
 }
 
 /**
  * How to launch a stdio server. Servers run inside the OS sandbox BY DEFAULT —
- * the same posture as builtin bash — whenever the session sandbox is on and a
- * backend can enforce it; `sandbox: false` on the server entry is the explicit
- * (audit-noticed) opt-out, and `sandbox: { writablePaths }` widens the write
- * set deliberately. Network stays open (servers talk to their APIs); writes are
- * confined to the workspace, private temp and package caches; credential paths are
- * unreadable where the backend masks reads. On Windows, stdio servers run
- * through the native win32-acl restricted-token jail when the helper is
- * available (the WSL jail cannot launch a Windows executable), and stay
- * unsandboxed only when no backend can confine them.
+ * the same posture as builtin bash — whenever the session sandbox is on.
+ * `sandbox: false` on the server entry is the explicit (audit-noticed) opt-out,
+ * and `sandbox: { writablePaths }` widens the write set deliberately. Network
+ * stays open (servers talk to their APIs); writes are confined to the workspace,
+ * private temp and package caches; credential paths are unreadable where the
+ * backend masks reads. On Windows, stdio servers run through the native
+ * win32-acl restricted-token jail when the helper is available (the WSL jail
+ * cannot launch a Windows executable). When the requested sandbox cannot be
+ * enforced, launch fails closed unless the operator explicitly selected the
+ * unsandboxed fallback, in which case the degraded launch is reported loudly.
  */
 /** Host temp trees the private `/tmp` mount hides. A server script staged
  * there is invisible to the child unless its directory is bound again
@@ -187,17 +206,30 @@ export function mcpSpawnSpec(config: McpStdioServerConfig, ctx?: McpTransportCon
   };
   const sb = ctx?.sandbox;
   if (!ctx || !sb || !mcpWantsSandbox(config, ctx)) return plain;
-  const extra = (typeof config.sandbox === "object" ? (config.sandbox.writablePaths ?? []) : []).map((p) =>
-    p === "~" || p.startsWith("~/") ? join(homedir(), p.slice(1)) : p,
-  );
+  const pathEntries = pathEntriesOf();
+  const extra = (typeof config.sandbox === "object" ? (config.sandbox.writablePaths ?? []) : [])
+    .map((p) => (p === "~" || p.startsWith("~/") ? join(homedir(), p.slice(1)) : p))
+    .map((p) => resolve(p))
+    .filter((p) => !isBroadWritableRoot(p, ctx.cwd) && !overlapsPathDir(p, pathEntries));
   extra.push(...tempMaterialDirs(config.command, config.args ?? []));
+  const cacheRoot = mcpCacheRoot();
+  extra.push(cacheRoot);
+  const cacheEnv: Record<string, string> = {
+    npm_config_cache: join(cacheRoot, "npm"),
+    XDG_CACHE_HOME: join(cacheRoot, "xdg-cache"),
+    BUN_INSTALL_CACHE_DIR: join(cacheRoot, "bun"),
+    YARN_CACHE_FOLDER: join(cacheRoot, "yarn"),
+    UV_CACHE_DIR: join(cacheRoot, "uv"),
+    DENO_DIR: join(cacheRoot, "deno"),
+    PNPM_HOME: join(cacheRoot, "pnpm"),
+  };
   const policy = resolveSandbox(
     {
       ...sb,
       mode: "workspace-write",
       network: true,
-      fallback: "allow-unsandboxed",
-      writablePaths: [...(sb.writablePaths ?? []), ...mcpCacheDirs(), ...extra],
+      fallback: sb.fallback === "allow-unsandboxed" ? "allow-unsandboxed" : "deny",
+      writablePaths: [...(sb.writablePaths ?? []), ...extra],
     },
     ctx.cwd,
   );
@@ -206,22 +238,34 @@ export function mcpSpawnSpec(config: McpStdioServerConfig, ctx?: McpTransportCon
     ? [config.command!, ...(config.args ?? [])].map(windowsQuote).join(" ")
     : ["exec", ...[config.command!, ...(config.args ?? [])].map(shellQuote)].join(" ");
   // Host executables cannot run inside wsl-bwrap; Windows stdio servers enter
-  // the native restricted-token jail when its helper exists, otherwise run
-  // plain under the policy's allow-unsandboxed fallback rather than WSL.
+  // the native restricted-token jail when its helper exists. Without a capable
+  // backend the policy's fallback decides between refusal and an audited bare
+  // launch — never a silent downgrade.
   const winAclHelper = win ? jobObjectLauncherPath() : null;
   const wrapped = wrapCommand(line, policy, win ? (winAclHelper ? { backend: "win32-acl", jobobjectPath: winAclHelper } : { backend: "none" }) : undefined);
-  if (!wrapped.sandboxed) return plain;
+  if (!wrapped.sandboxed) {
+    if (policy.fallback !== "allow-unsandboxed") {
+      throw new Error(
+        `MCP stdio server cannot start: sandboxing is required but no OS sandbox backend can enforce it on this host` +
+          `${wrapped.unavailable?.hint ? ` (${wrapped.unavailable.hint})` : ""}. ` +
+          `Install an OS sandbox backend, set sandbox.mode="off" / the MCP server's sandbox:false explicitly, or opt into sandbox.fallback="allow-unsandboxed".`,
+      );
+    }
+    return { ...plain, warning: wrapped.warning ?? `[mcp] WARNING: server "MCP stdio" runs unsandboxed because no OS sandbox backend is available` };
+  }
   if (win) {
     return {
       file: wrapped.shell ?? process.env.COMSPEC ?? "cmd.exe",
       args: wrapped.shell ? [...(wrapped.shellArgs ?? []), wrapped.command] : ["/d", "/s", "/c", wrapped.command],
       sandbox: wrapped.backend,
+      env: cacheEnv,
     };
   }
   return {
     file: wrapped.shell ?? "/bin/sh",
     args: [...(wrapped.shellArgs ?? ["-c"]), wrapped.command],
     sandbox: wrapped.backend,
+    env: cacheEnv,
   };
 }
 
@@ -274,6 +318,7 @@ export class McpStdioClient extends BaseJsonRpcClient {
   }
 
   private optOutNoticed = false;
+  private degradedNoticed = false;
 
   /** Spawn the child and wire its stdio. Shared by start() and reconnect. */
   private spawnProc(): void {
@@ -290,8 +335,14 @@ export class McpStdioClient extends BaseJsonRpcClient {
           `only use this for servers you trust as much as the shell.\n`,
       );
     }
+    // Degraded fallback is visible too: the operator explicitly allowed bare
+    // execution, and every such launch must say so in the daemon log.
+    if (!this.degradedNoticed && spec.warning && this.config.sandbox !== false) {
+      this.degradedNoticed = true;
+      process.stderr.write(`[mcp] SECURITY WARNING: server "${this.serverName}" is running without OS sandbox confinement: ${spec.warning}\n`);
+    }
     const proc = spawn(spec.file, spec.args, {
-      env: mcpChildEnv(this.config),
+      env: { ...(spec.env ?? {}), ...mcpChildEnv(this.config) },
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.proc = proc;

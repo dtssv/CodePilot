@@ -24,7 +24,14 @@ function subscribeSettingsEventsEffect(
 ): () => void {
   const open = (ev: Event): void => {
     const section = (ev as CustomEvent<{ section?: string }>).detail?.section;
-    if (section === "connectors" || section === "custom-mcp" || section === "skills" || section === "remote" || section === "schedule") {
+    if (
+      section === "connectors" ||
+      section === "custom-mcp" ||
+      section === "skills" ||
+      section === "remote" ||
+      section === "schedule" ||
+      section === "memory"
+    ) {
       openFeature(section);
       return;
     }

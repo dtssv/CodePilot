@@ -14,14 +14,13 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-
-import type { Codepilot } from "../state/useCodepilot.js";
-import { describeError, type ModelCapabilities, type SelectableModelInfo } from "../protocol/client.js";
-import { loadDefaultReasoningEffort, loadReasoningEffortChoice } from "../prefs.js";
-import { REASONING_EFFORTS, type ReasoningEffort, type ReasoningEffortCaps, type ReasoningEffortChoice } from "../reasoningEffort.js";
-import { capsKey, effortChoices, effortLabel } from "./thinkingEffortChoices.js";
 import { t } from "../i18n.js";
+import { loadDefaultReasoningEffort, loadReasoningEffortChoice } from "../prefs.js";
+import { describeError, type ModelCapabilities, type SelectableModelInfo } from "../protocol/client.js";
+import { REASONING_EFFORTS, type ReasoningEffort, type ReasoningEffortCaps, type ReasoningEffortChoice } from "../reasoningEffort.js";
+import type { Codepilot } from "../state/useCodepilot.js";
 import { ChevronIcon } from "./Icons.js";
+import { capsKey, effortChoices, effortLabel } from "./thinkingEffortChoices.js";
 import { useAnchoredMenu } from "./useAnchoredMenu.js";
 
 /** `providerId::model` → tiers that model accepts, from `config/get`. */
@@ -109,6 +108,7 @@ export function ThinkingEffortPicker({ cp }: { cp: Codepilot }): React.ReactElem
     <button
       key={key}
       type="button"
+      aria-pressed={on}
       className={`rounded-sm px-1.5 py-0.5 text-[11px] ${
         on
           ? "bg-[var(--color-accent)] text-white"
@@ -129,6 +129,8 @@ export function ThinkingEffortPicker({ cp }: { cp: Codepilot }): React.ReactElem
     createPortal(
       <div
         ref={menuRef}
+        role="dialog"
+        aria-label={t("Thinking intensity")}
         className="fixed z-[200] rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-raised)] px-2 py-2 shadow-lg"
         style={{ left: pos.left, bottom: pos.bottom, width: pos.width }}
       >
@@ -154,7 +156,7 @@ export function ThinkingEffortPicker({ cp }: { cp: Codepilot }): React.ReactElem
         className="flex h-7 max-w-full min-w-0 items-center gap-1 rounded-sm bg-[var(--color-surface-sunken)] px-2 text-left text-[12px] font-medium text-[var(--color-ink-dim)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
         onClick={() => setOpen((v) => !v)}
         title={`${t("Thinking intensity")}: ${effortLabel(effective)}${followsDefault ? ` (${t("Default")})` : ""}`}
-        aria-haspopup="menu"
+        aria-haspopup="dialog"
         aria-expanded={open}
       >
         <span className="min-w-0 truncate">{effortLabel(effective)}</span>

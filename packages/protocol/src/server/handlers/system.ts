@@ -1,4 +1,5 @@
-import { applyUpdate, checkEngineUpdate, currentInstalledVersion, initProjectGuidance, listLanIPv4 } from "@codepilot/core";
+import { applyUpdate, checkEngineUpdate, currentInstalledVersion, initProjectGuidance, listLanIPv4, provisionWinAclNetwork } from "@codepilot/core";
+import { ErrorCode, RpcError } from "../../rpc.js";
 import { assertInitialized, type ServerContext } from "../context.js";
 import type { SystemUpdateApplyResult, SystemUpdateCheckResult } from "../wireTypes.js";
 
@@ -64,6 +65,23 @@ export function handleSystemLanIps(): {
     lanIps: listLanIPv4(),
     bindHostHint: "0.0.0.0",
   };
+}
+
+export function handleSandboxProvision(ctx: ServerContext): { ok: boolean; message: string } {
+  assertInitialized(ctx);
+  if (ctx.remoteGrant) {
+    throw new RpcError(ErrorCode.InvalidRequest, "Sandbox provisioning is not available over remote control");
+  }
+  return provisionWinAclNetwork();
+}
+
+export function handleDaemonShutdown(ctx: ServerContext): { ok: boolean } {
+  if (ctx.remoteGrant) {
+    throw new RpcError(ErrorCode.InvalidRequest, "Daemon shutdown is not available over remote control");
+  }
+  const request = ctx.requestShutdown;
+  if (request) setImmediate(() => request());
+  return { ok: Boolean(request) };
 }
 
 export async function handleWorkspaceInit(

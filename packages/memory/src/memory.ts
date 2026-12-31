@@ -4,22 +4,22 @@
 // Four canonical sections (Project context, Rules, Architecture decisions,
 // Discovered durable knowledge); parser also tolerates arbitrary `## <title>`.
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { realpathSync } from "node:fs";
-import { join, resolve, dirname } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { projectStatePath } from "@codepilot/platform/projectState.js";
-import {
-  resolveMemoryTopic,
-  writeAdHocMemoryNote,
-  withMemoryWriteLock,
-  normalizeMemoryText,
-  type AutoMemoryConfig,
-  type AutoMemoryCategory,
-} from "./autoMemory.js";
-import { redactSecrets, type RedactionPattern } from "@codepilot/trust/redact.js";
 import { resolveRepoRoot } from "@codepilot/platform/worktree.js";
 import { projectTrust } from "@codepilot/trust/projectTrust.js";
+import { type RedactionPattern, redactSecrets } from "@codepilot/trust/redact.js";
+import {
+  type AutoMemoryCategory,
+  type AutoMemoryConfig,
+  normalizeMemoryText,
+  resolveMemoryTopic,
+  withMemoryWriteLock,
+  writeAdHocMemoryNote,
+} from "./autoMemory.js";
 
 /** Options carried with a memory_write tool call into the sink. */
 export interface MemoryWriteOpts {
@@ -45,7 +45,7 @@ const AGENTS_MEMORY_NAME = "AGENTS.md";
 const MEMORY_CANDIDATE_NAMES = [PROJECT_MEMORY_NAME, "AGENTS.override.md", AGENTS_MEMORY_NAME, "CLAUDE.local.md", "CLAUDE.md"] as const;
 /** Agent-written project memory filename under the project-state root. */
 const PROJECT_STATE_MEMORY_NAME = "MEMORY.md";
-const USER_MEMORY_PATH = join(homedir(), ".codepilot", "MEMORY.md");
+export const USER_MEMORY_PATH = join(homedir(), ".codepilot", "MEMORY.md");
 
 /** Where `memory_write(scope=project)` persists — not the workspace. */
 export function projectMemoryPath(cwd: string): string {

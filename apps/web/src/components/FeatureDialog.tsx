@@ -10,10 +10,10 @@ import type { Locale } from "../i18n.js";
 import { t } from "../i18n.js";
 import type { Codepilot } from "../state/useCodepilot.js";
 import type { Layout, ThemeName, ThemePreference } from "../surface.js";
+import { consumePendingFeature, type FeatureSection, HUB_TABS, type HubTab, isFeatureSection, isHubTab } from "./featureNav.js";
+import { XIcon } from "./Icons.js";
 import type { PanelPosition } from "./settings/GeneralSection.js";
 import { SettingsExtras } from "./settings/SettingsExtras.js";
-import { XIcon } from "./Icons.js";
-import { consumePendingFeature, HUB_TABS, isFeatureSection, isHubTab, type FeatureSection, type HubTab } from "./featureNav.js";
 
 export type { FeatureSection, HubTab } from "./featureNav.js";
 
@@ -34,6 +34,7 @@ export type FeatureDialogProps = {
 type View =
   | { kind: "hub"; tab: HubTab }
   | { kind: "schedule" }
+  | { kind: "memory" }
   | { kind: "remote" }
   | { kind: "invocations"; args?: string }
   | { kind: "subagents" }
@@ -41,6 +42,7 @@ type View =
 
 function viewFromSection(section: FeatureSection): View {
   if (section === "schedule") return { kind: "schedule" };
+  if (section === "memory") return { kind: "memory" };
   if (section === "remote") return { kind: "remote" };
   if (section === "invocations") return { kind: "invocations" };
   if (section === "subagents") return { kind: "subagents" };
@@ -148,25 +150,29 @@ function FeatureDialogView({
       ? view.tab
       : view.kind === "schedule"
         ? "schedule"
-        : view.kind === "invocations"
-          ? "invocations"
-          : view.kind === "subagents"
-            ? "subagents"
-            : view.kind === "permissions"
-              ? "permissions"
-              : "remote";
+        : view.kind === "memory"
+          ? "memory"
+          : view.kind === "invocations"
+            ? "invocations"
+            : view.kind === "subagents"
+              ? "subagents"
+              : view.kind === "permissions"
+                ? "permissions"
+                : "remote";
   const title =
     view.kind === "hub"
       ? t("Skills · Connectors")
       : view.kind === "schedule"
         ? t("Schedule")
-        : view.kind === "invocations"
-          ? t("Invocations")
-          : view.kind === "subagents"
-            ? t("Background sub-agents")
-            : view.kind === "permissions"
-              ? t("Permissions")
-              : t("Remote");
+        : view.kind === "memory"
+          ? t("Memory")
+          : view.kind === "invocations"
+            ? t("Invocations")
+            : view.kind === "subagents"
+              ? t("Background sub-agents")
+              : view.kind === "permissions"
+                ? t("Permissions")
+                : t("Remote");
 
   return (
     <FeatureShell

@@ -4,16 +4,16 @@
  * over the existing tree; checks at startup + every 24h, skipping unless a prefix install or CODEPILOT_SKIP_UPDATE / `--no-update` / CODEPILOT_NO_UPDATE is set.
  */
 
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { homedir } from "node:os";
-import { join, sep } from "node:path";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { spawnSync } from "node:child_process";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CORE_VERSION } from "./version.js";
 import { compareVersions, normalizeVersion } from "@codepilot/contracts/versionCompare.js";
+import { CORE_VERSION } from "./version.js";
+
 export {
   compareVersions,
   normalizeVersion,
@@ -138,20 +138,44 @@ function detectInstallRoot(): string | null {
     if (idx >= 0) return p.slice(0, idx);
   }
 
+  const exeDir = dirname(process.execPath);
+  if (basename(exeDir) === "bin" && /^codepilot(\.exe)?$/i.test(basename(process.execPath))) {
+    return dirname(exeDir);
+  }
   const home = join(homedir(), ".codepilot");
+  const binary = join(home, "bin", process.platform === "win32" ? "codepilot.exe" : "codepilot");
+  if (existsSync(binary)) return home;
   if (existsSync(join(home, "lib", "node_modules", "@codepilot", "core", "package.json"))) {
     return home;
   }
   return null;
 }
 
+function installLayout(root: string): "binary" | "npm" {
+  const binary = join(root, "bin", process.platform === "win32" ? "codepilot.exe" : "codepilot");
+  return existsSync(binary) ? "binary" : "npm";
+}
+
+function timeoutSignal(ms: number): AbortSignal | undefined {
+  try {
+    return typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(ms) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const API_TIMEOUT_MS = 20_000;
+const DOWNLOAD_TIMEOUT_MS = 120_000;
+
 async function fetchLatestTag(repo: string, fetchImpl: typeof fetch): Promise<{ tag: string; version: string } | null> {
   const url = `${githubApi()}/repos/${repo}/releases/latest`;
+  const signal = timeoutSignal(API_TIMEOUT_MS);
   const res = await fetchImpl(url, {
     headers: {
       Accept: "application/vnd.github+json",
       "User-Agent": "codepilot-self-update",
     },
+    ...(signal ? { signal } : {}),
   });
   if (!res.ok) return null;
   const json = (await res.json()) as { tag_name?: string | undefined };
@@ -161,9 +185,11 @@ async function fetchLatestTag(repo: string, fetchImpl: typeof fetch): Promise<{ 
 }
 
 async function downloadFile(url: string, dest: string, fetchImpl: typeof fetch): Promise<void> {
+  const signal = timeoutSignal(DOWNLOAD_TIMEOUT_MS);
   const res = await fetchImpl(url, {
     headers: { "User-Agent": "codepilot-self-update" },
     redirect: "follow",
+    ...(signal ? { signal } : {}),
   });
   if (!res.ok) {
     throw new Error(`download failed ${res.status}: ${url}`);
@@ -187,7 +213,13 @@ function defaultVerifyAttestation(file: string, repo: string): void {
   const r = spawnSync("gh", ["attestation", "verify", file, "--repo", repo], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
+    timeout: 60_000,
+    killSignal: "SIGKILL",
+    windowsHide: true,
   });
+  if (r.error) {
+    throw new Error(`update signature check failed for ${file}: ${r.error.message}`);
+  }
   if (r.status !== 0) {
     const err = (r.stderr || r.stdout || "gh attestation verify failed").trim();
     throw new Error(`update signature check failed for ${file}: ${err.slice(0, 400)}`);
@@ -200,10 +232,133 @@ function npmInstallPrefix(prefix: string, tarballs: string[]): void {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
+    timeout: 300_000,
+    killSignal: "SIGKILL",
   });
+  if (r.error) {
+    throw new Error(`npm install failed: ${r.error.message}`);
+  }
   if (r.status !== 0) {
     const err = (r.stderr || r.stdout || "").trim();
     throw new Error(`npm install failed (exit ${r.status}): ${err.slice(0, 500)}`);
+  }
+}
+
+function releaseTarget(): { suffix: string; assetName: string; installedName: string } {
+  const family = process.platform === "darwin" ? "darwin" : process.platform === "win32" ? "win" : "linux";
+  const arch = process.arch === "arm64" ? "arm64" : "x64";
+  const suffix = `${family}-${arch}`;
+  return {
+    suffix,
+    assetName: family === "win" ? `codepilot-${suffix}.exe` : `codepilot-${suffix}`,
+    installedName: family === "win" ? "codepilot.exe" : "codepilot",
+  };
+}
+
+/** Move a staged file into place, with a deferred swap for running Windows
+ * executables (an open image cannot be replaced until the process exits). */
+function installStagedFile(staged: string, dest: string, deferred: string[]): void {
+  mkdirSync(dirname(dest), { recursive: true });
+  const sibling = `${dest}.new-${process.pid}`;
+  copyFileSync(staged, sibling);
+  if (process.platform !== "win32") {
+    try {
+      chmodSync(sibling, 0o755);
+    } catch {
+      /* best effort */
+    }
+    renameSync(sibling, dest);
+    return;
+  }
+  try {
+    const old = `${dest}.old-${process.pid}`;
+    if (existsSync(dest)) renameSync(dest, old);
+    try {
+      renameSync(sibling, dest);
+    } catch (err) {
+      if (existsSync(old) && !existsSync(dest)) renameSync(old, dest);
+      throw err;
+    }
+    rmSync(old, { force: true });
+  } catch {
+    deferred.push(sibling);
+  }
+}
+
+function scheduleWindowsReplacement(dest: string, staged: string[]): void {
+  if (staged.length === 0) return;
+  const dir = dirname(dest);
+  const script = join(dir, `.codepilot-update-${process.pid}.cmd`);
+  const lines = ["@echo off", "setlocal"];
+  for (const file of staged) {
+    const target = basename(file).startsWith(basename(dest)) ? dest : join(dir, basename(file).replace(/\.new-\d+$/, ""));
+    lines.push(
+      `for /L %%i in (1,1,120) do (`,
+      `  move /Y "${file}" "${target}" >nul 2>nul && goto :moved_${lines.length}`,
+      `  timeout /t 1 /nobreak >nul`,
+      `)`,
+      `:moved_${lines.length}`,
+    );
+  }
+  lines.push(`del /Q "%~f0" >nul 2>nul`);
+  try {
+    writeFileSync(script, `${lines.join("\r\n")}\r\n`);
+    const child = spawn("cmd.exe", ["/d", "/s", "/c", `"${script}"`], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+    });
+    child.unref();
+  } catch {
+    /* next launch can still be replaced manually */
+  }
+}
+
+async function applyBinaryUpdate(
+  installRoot: string,
+  tag: string,
+  repo: string,
+  tmp: string,
+  sums: Map<string, string>,
+  opts: SelfUpdateOptions,
+  log: (msg: string) => void,
+): Promise<void> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const target = releaseTarget();
+  const binDir = join(installRoot, "bin");
+  const dest = join(binDir, target.installedName);
+  if (!sums.has(target.assetName)) {
+    throw new Error(`SHA256SUMS.txt has no entry for ${target.assetName}`);
+  }
+  const downloads: Array<{ file: string; name: string; dest: string }> = [{ file: join(tmp, target.assetName), name: target.assetName, dest }];
+  const flockName = `codepilot-${target.suffix}-session_flock.node`;
+  if (sums.has(flockName)) {
+    downloads.push({ file: join(tmp, flockName), name: flockName, dest: join(binDir, "session_flock.node") });
+  }
+  if (target.suffix.startsWith("win-")) {
+    const helperName = `codepilot-jobobject-${target.suffix}.exe`;
+    if (sums.has(helperName)) {
+      downloads.push({ file: join(tmp, helperName), name: helperName, dest: join(binDir, "codepilot-jobobject.exe") });
+    }
+  }
+  const verify = opts.verifyAttestation ?? defaultVerifyAttestation;
+  for (const item of downloads) {
+    log(`↓ ${item.name}`);
+    await downloadFile(`${githubDl()}/${repo}/releases/download/${tag}/${item.name}`, item.file, fetchImpl);
+    const expected = sums.get(item.name);
+    const actual = createHash("sha256").update(readFileSync(item.file)).digest("hex");
+    if (actual !== expected) throw new Error(`checksum mismatch for ${item.name}`);
+    verify(item.file, repo);
+  }
+  const deferred: string[] = [];
+  for (const item of downloads) installStagedFile(item.file, item.dest, deferred);
+  if (deferred.length > 0) {
+    // The helper/sidecar still needs its final name; the executable's staged
+    // sibling encodes its own destination only for the main binary, so stage
+    // the others beside their own destinations with a suffix that maps back.
+    scheduleWindowsReplacement(dest, deferred);
+    log("Update staged; it will replace the binary after this process exits.");
   }
 }
 
@@ -281,7 +436,8 @@ export async function checkForUpdate(opts: SelfUpdateOptions = {}): Promise<Upda
 }
 
 /**
- * Download release tarballs and `npm install --prefix` over the existing tree.
+ * Download the release for this installation layout: the unified binary
+ * sidecars for installer layouts, or legacy npm tarballs when present.
  * Returns the installed version string.
  */
 export async function applyUpdate(check: UpdateCheckResult, opts: SelfUpdateOptions = {}): Promise<string> {
@@ -301,24 +457,34 @@ export async function applyUpdate(check: UpdateCheckResult, opts: SelfUpdateOpti
     const sumsPath = join(tmp, "SHA256SUMS.txt");
     await downloadFile(sumsUrl, sumsPath, fetchImpl);
     const sums = parseSha256Sums(readFileSync(sumsPath, "utf8"));
-    const tarballs: string[] = [];
-    for (const name of PACKAGES) {
-      const file = `codepilot-${name}-${ver}.tgz`;
-      const url = `${githubDl()}/${repo}/releases/download/${tag}/${file}`;
-      const dest = join(tmp, file);
-      log(`↓ ${file}`);
-      await downloadFile(url, dest, fetchImpl);
-      const expected = sums.get(file);
-      if (!expected) throw new Error(`SHA256SUMS.txt has no entry for ${file}`);
-      const actual = createHash("sha256").update(readFileSync(dest)).digest("hex");
-      if (actual !== expected) {
-        throw new Error(`checksum mismatch for ${file}`);
+    if (installLayout(check.installRoot) === "binary") {
+      await applyBinaryUpdate(check.installRoot, tag, repo, tmp, sums, opts, log);
+    } else {
+      const legacyNames = PACKAGES.map((name) => `codepilot-${name}-${ver}.tgz`);
+      const missing = legacyNames.filter((name) => !sums.has(name));
+      if (missing.length > 0) {
+        throw new Error(
+          `this legacy npm-prefix installation cannot be updated automatically (release lacks ${missing.join(", ")}); reinstall with the release installer`,
+        );
       }
       const verify = opts.verifyAttestation ?? defaultVerifyAttestation;
-      verify(dest, repo);
-      tarballs.push(dest);
+      const tarballs: string[] = [];
+      for (const file of legacyNames) {
+        const url = `${githubDl()}/${repo}/releases/download/${tag}/${file}`;
+        const dest = join(tmp, file);
+        log(`↓ ${file}`);
+        await downloadFile(url, dest, fetchImpl);
+        const expected = sums.get(file);
+        if (!expected) throw new Error(`SHA256SUMS.txt has no entry for ${file}`);
+        const actual = createHash("sha256").update(readFileSync(dest)).digest("hex");
+        if (actual !== expected) {
+          throw new Error(`checksum mismatch for ${file}`);
+        }
+        verify(dest, repo);
+        tarballs.push(dest);
+      }
+      npmInstallPrefix(check.installRoot, tarballs);
     }
-    npmInstallPrefix(check.installRoot, tarballs);
     writeUpdateState(check.installRoot, {
       lastAppliedVersion: ver,
       lastAppliedAt: new Date().toISOString(),

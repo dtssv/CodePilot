@@ -3,7 +3,6 @@
  */
 
 import { Peer } from "../rpc.js";
-import { registerMethod } from "./typedRegister.js";
 import { type ServerContext } from "./context.js";
 import {
   handleGitBranches,
@@ -20,6 +19,7 @@ import {
   handleWorkspaceGitStatus,
 } from "./handlers/git.js";
 import { handleWorkspaceSetTrust, handleWorkspaceTrust } from "./handlers/projectTrust.js";
+import { handleWorkspaceInit } from "./handlers/system.js";
 import {
   handleWorkspaceBrowse,
   handleWorkspaceComplete,
@@ -32,6 +32,7 @@ import {
   handleWorkspaceWatch,
   handleWorkspaceWrite,
 } from "./handlers/workspace.js";
+import { registerMethod } from "./typedRegister.js";
 import {
   type GitActionParams,
   type GitBranchesResult,
@@ -63,7 +64,6 @@ import {
   type WorkspaceWriteParams,
   type WorkspaceWriteResult,
 } from "./wireTypes.js";
-import { handleWorkspaceInit } from "./handlers/system.js";
 
 export function registerWorkspaceMethods(peer: Peer, ctx: ServerContext): void {
   registerMethod<WorkspaceListParams, WorkspaceListResult>(peer, "workspace/list", (p) => handleWorkspaceList(ctx, p));
@@ -108,12 +108,14 @@ export function registerWorkspaceMethods(peer: Peer, ctx: ServerContext): void {
     handleGitCommitMessage(ctx, p),
   );
 
-  registerMethod<{ cwd: string }, { trusted: boolean; undecided: boolean; resourcesPresent: boolean }>(peer, "workspace/trust", (p) =>
+  registerMethod<{ cwd: string }, { trusted: boolean; undecided: boolean; resourcesPresent: boolean; broad: boolean }>(peer, "workspace/trust", (p) =>
     handleWorkspaceTrust(ctx, p),
   );
 
-  registerMethod<{ cwd: string; trusted: boolean }, { trusted: boolean; undecided: boolean; resourcesPresent: boolean }>(peer, "workspace/set-trust", (p) =>
-    handleWorkspaceSetTrust(ctx, p),
+  registerMethod<{ cwd: string; trusted: boolean }, { trusted: boolean; undecided: boolean; resourcesPresent: boolean; broad: boolean }>(
+    peer,
+    "workspace/set-trust",
+    (p) => handleWorkspaceSetTrust(ctx, p),
   );
 
   registerMethod<WorkspaceStatParams, WorkspaceStatResult>(peer, "workspace/stat", (p) => handleWorkspaceStat(ctx, p));

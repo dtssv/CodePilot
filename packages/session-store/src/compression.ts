@@ -8,6 +8,7 @@ import { chmod, open, readFile, rename, stat, unlink, writeFile } from "node:fs/
 import { dirname } from "node:path";
 import { brotliCompressSync, brotliDecompressSync, constants as zlibConstants } from "node:zlib";
 
+import { invalidateSessionIndex } from "./derivedIndex.js";
 import { compressedSessionPath, sessionPath } from "./paths.js";
 
 /** Compress UTF-8 JSONL text with brotli (quality tuned for text). The codec
@@ -119,6 +120,7 @@ export async function freezeSession(id: string): Promise<boolean> {
     maybeCrash("synced-dir");
     await unlink(live);
     maybeCrash("removed-source");
+    invalidateSessionIndex();
     return true;
   } catch (err) {
     try {
@@ -166,6 +168,7 @@ export async function thawSession(id: string): Promise<boolean> {
     maybeCrash("synced-dir");
     await unlink(cold).catch(() => undefined);
     maybeCrash("removed-source");
+    invalidateSessionIndex();
     return true;
   } catch (err) {
     try {

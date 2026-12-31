@@ -5,19 +5,27 @@
 // dangerous-command scan → ask.
 
 import { resolve } from "node:path";
-import { assertPathAllowed, detectSandboxBackend, isWriteOutsideSandbox, type ResolvedSandbox, writableRootForTarget } from "@codepilot/sandbox/sandbox.js";
-import type { ToolPermissionDescriptor } from "@codepilot/contracts/toolDescriptor.js";
 import type { CodepilotConfig, WebSearchConfig } from "@codepilot/contracts/config.js";
 import type { PermissionMode } from "@codepilot/contracts/modes.js";
-import type { PermissionDecision, PermissionRequest, PermissionApprovalCategories } from "@codepilot/contracts/permissions.js";
+import type { PermissionApprovalCategories, PermissionDecision, PermissionRequest } from "@codepilot/contracts/permissions.js";
+import type { ToolPermissionDescriptor } from "@codepilot/contracts/toolDescriptor.js";
+import {
+  assertPathAllowed,
+  detectSandboxBackend,
+  gitMetadataWriteHit,
+  isWriteOutsideSandbox,
+  type ResolvedSandbox,
+  sensitivePathHit,
+  writableRootForTarget,
+} from "@codepilot/sandbox/sandbox.js";
 import { extractPrimaryArg, isSandboxEscalation } from "./bashRules.js";
-import { RuleStore, type RuleBuckets, type RuleEffect } from "./ruleStore.js";
-import { suggestPermissionRule } from "./suggestRule.js";
-import { enrichPermissionRequestForDisplay } from "./enrichForDisplay.js";
 import { parseCommand } from "./commandSafety.js";
+import { enrichPermissionRequestForDisplay } from "./enrichForDisplay.js";
 import { type NetworkApproval, type NetworkTarget, resolveNetworkApproval } from "./networkDomains.js";
-import { evaluatePermissionPolicyDetailed, type PolicyDecisionDetailed, scanAskSeverity } from "./policyDecision.js";
 import { buildPermissionRequest } from "./permissionRequestBuilder.js";
+import { evaluatePermissionPolicyDetailed, type PolicyDecisionDetailed, scanAskSeverity } from "./policyDecision.js";
+import { type RuleBuckets, type RuleEffect, RuleStore } from "./ruleStore.js";
+import { suggestPermissionRule } from "./suggestRule.js";
 
 export interface PermissionCheckResult {
   decision: PermissionDecision;
@@ -77,10 +85,10 @@ export class PermissionEngine {
    * directories configured for it. The working set the policy tests is cwd ∪
    * these dirs ∪ sandbox writable roots ∪ delivery roots. */
   private workspaceBoundary: "ask" | "deny-write" | "deny-read-write" = "ask";
-  /** Outside-workspace reads on file/shell read targets. Default `ask`:
-   * reading a project outside the bound workspace needs an explicit user
-   * request (or folder grant); `allow` restores the silent-read posture. */
-  private workspaceBoundaryRead: "allow" | "ask" = "ask";
+  /** Outside-workspace reads on file/shell read targets. Default `allow`:
+   * sandbox read fences and the sensitive-read floor remain the enforcement
+   * point. Explicit `ask` restores the workspace-boundary prompt. */
+  private workspaceBoundaryRead: "allow" | "ask" = "allow";
   private configWorkingDirs: string[] = [];
   private grantedWorkingDirs: string[] = [];
   /** Delivery roots the session has granted (session.ts owns the list). The
@@ -122,7 +130,7 @@ export class PermissionEngine {
     this.autoMaxConsecutiveDenials = config.permissionAuto?.maxConsecutiveDenials ?? 3;
     this.autoMaxTotalDenials = config.permissionAuto?.maxTotalDenials ?? 10;
     this.workspaceBoundary = config.permissions?.workspaceBoundary ?? "ask";
-    this.workspaceBoundaryRead = config.permissions?.workspaceBoundaryRead ?? "ask";
+    this.workspaceBoundaryRead = config.permissions?.workspaceBoundaryRead ?? "allow";
     this.configWorkingDirs = [...(config.permissions?.additionalWorkingDirectories ?? [])];
     this.approvalCategories = {
       sandbox: config.permissions?.approval?.sandbox !== false,
@@ -529,7 +537,13 @@ export class PermissionEngine {
    * details travel with it so the request can state exactly what an "always"
    * grant would record — or omit the proposal when no grant can settle the
    * ask (hard floor, invisible payload, user-authored ask rule). */
-  buildRequest(requestId: string, tool: ToolPermissionDescriptor, input: unknown, details?: PolicyDecisionDetailed): PermissionRequest {
+  buildRequest(
+    requestId: string,
+    tool: ToolPermissionDescriptor,
+    input: unknown,
+    details?: PolicyDecisionDetailed,
+    overrides?: { sandboxExpand?: { path: string } },
+  ): PermissionRequest {
     const decisionDetails = details ?? evaluatePermissionPolicyDetailed(this.policyInput(tool, input));
     return buildPermissionRequest(
       {
@@ -543,6 +557,7 @@ export class PermissionEngine {
       tool,
       input,
       decisionDetails,
+      overrides,
     );
   }
   /** Display enrichment for the approval card — presentation logic lives in
@@ -552,26 +567,22 @@ export class PermissionEngine {
   }
 
   /**
-   * Directory to grant when a file write tool targets a path outside the
-   * sandbox. Bash is not scanned (the OS jail enforces); expand happens on a
-   * write-tool allow or delivery-root approval.
+   * Directory to grant when a file-write tool targets a path outside the
+   * sandbox. Bash writes are handled after the OS jail attributes a concrete
+   * denial, through the same folder-grant flow. Sensitive and repository-
+   * metadata targets stay on their hard-floor ask and never become a reusable
+   * folder grant.
    */
-  sandboxExpandFor(tool: ToolPermissionDescriptor, primary: string | undefined): { path: string } | undefined {
-    if (
-      !this.sandbox ||
-      this.sandbox.policy.mode === "off" ||
-      this.sandbox.policy.mode === "read-only" ||
-      tool.permission !== "write" ||
-      tool.name === "bash" ||
-      !primary
-    ) {
+  sandboxExpandFor(tool: ToolPermissionDescriptor, target: string | undefined): { path: string } | undefined {
+    if (!this.sandbox || this.sandbox.policy.mode === "off" || this.sandbox.policy.mode === "read-only" || !target) {
       return undefined;
     }
-    if (!isWriteOutsideSandbox(primary, this.sandbox.policy, this.sandbox.cwd)) {
-      return undefined;
-    }
-    return {
-      path: writableRootForTarget(primary, this.sandbox.cwd),
-    };
+    if (tool.permission !== "write") return undefined;
+    const cwd = this.sandbox.cwd;
+    if (sensitivePathHit(target, "write", cwd) || gitMetadataWriteHit(target, cwd)) return undefined;
+    if (!isWriteOutsideSandbox(target, this.sandbox.policy, cwd)) return undefined;
+    const path = writableRootForTarget(target, cwd);
+    if (!path || sensitivePathHit(path, "write", cwd) || gitMetadataWriteHit(path, cwd)) return undefined;
+    return { path };
   }
 }

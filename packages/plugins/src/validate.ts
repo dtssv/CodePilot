@@ -8,8 +8,9 @@
 
 import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parsePluginManifest } from "./manifestSchema.js";
 import { describePluginCapabilities, pluginPermissionReport } from "./capabilities.js";
+import { parsePluginManifest } from "./manifestSchema.js";
+import { isPluginRealPathInside, resolvePluginRelativePath } from "./pluginPath.js";
 import type { PluginCapabilityReport, PluginManifest, PluginPermissionReport } from "./types.js";
 
 export interface PluginValidationIssue {
@@ -123,13 +124,30 @@ function validatePromptSections(manifest: PluginManifest, dir: string, issues: P
       seen.set(s.name, i);
     }
     if (s.dynamicModule) {
+      const modulePath = resolvePluginRelativePath(dir, s.dynamicModule);
+      if (!modulePath) {
+        issues.push({
+          severity: "error",
+          code: "prompt-section-module-escape",
+          message: `dynamicModule ${JSON.stringify(s.dynamicModule)} must stay inside the plugin directory`,
+          where,
+        });
+        return;
+      }
       checks.push(
-        fileExists(join(dir, s.dynamicModule)).then((ok) => {
+        fileExists(modulePath).then((ok) => {
           if (!ok) {
             issues.push({
               severity: "error",
               code: "prompt-section-module-missing",
               message: `dynamicModule ${JSON.stringify(s.dynamicModule)} does not exist in the plugin directory`,
+              where,
+            });
+          } else if (!isPluginRealPathInside(dir, modulePath)) {
+            issues.push({
+              severity: "error",
+              code: "prompt-section-module-escape",
+              message: `dynamicModule ${JSON.stringify(s.dynamicModule)} resolves outside the plugin directory`,
               where,
             });
           }
@@ -148,27 +166,61 @@ async function validateModulePaths(manifest: PluginManifest, dir: string, issues
   })();
   const checks: Promise<void>[] = [];
   if (runtimeMod) {
-    checks.push(
-      fileExists(join(dir, runtimeMod)).then((ok) => {
-        if (!ok) {
-          issues.push({
-            severity: "error",
-            code: "runtime-module-missing",
-            message: `runtime module ${JSON.stringify(runtimeMod)} does not exist in the plugin directory`,
-            where: "runtime",
-          });
-        }
-      }),
-    );
+    const modulePath = resolvePluginRelativePath(dir, runtimeMod);
+    if (!modulePath) {
+      issues.push({
+        severity: "error",
+        code: "runtime-module-escape",
+        message: `runtime module ${JSON.stringify(runtimeMod)} must stay inside the plugin directory`,
+        where: "runtime",
+      });
+    } else {
+      checks.push(
+        fileExists(modulePath).then((ok) => {
+          if (!ok) {
+            issues.push({
+              severity: "error",
+              code: "runtime-module-missing",
+              message: `runtime module ${JSON.stringify(runtimeMod)} does not exist in the plugin directory`,
+              where: "runtime",
+            });
+          } else if (!isPluginRealPathInside(dir, modulePath)) {
+            issues.push({
+              severity: "error",
+              code: "runtime-module-escape",
+              message: `runtime module ${JSON.stringify(runtimeMod)} resolves outside the plugin directory`,
+              where: "runtime",
+            });
+          }
+        }),
+      );
+    }
   }
   for (const toolMod of manifest.contributes?.tools ?? []) {
+    const modulePath = resolvePluginRelativePath(dir, toolMod);
+    if (!modulePath) {
+      issues.push({
+        severity: "error",
+        code: "tool-module-escape",
+        message: `contributed tool module ${JSON.stringify(toolMod)} must stay inside the plugin directory`,
+        where: "contributes.tools",
+      });
+      continue;
+    }
     checks.push(
-      fileExists(join(dir, toolMod)).then((ok) => {
+      fileExists(modulePath).then((ok) => {
         if (!ok) {
           issues.push({
             severity: "error",
             code: "tool-module-missing",
             message: `contributed tool module ${JSON.stringify(toolMod)} does not exist in the plugin directory`,
+            where: "contributes.tools",
+          });
+        } else if (!isPluginRealPathInside(dir, modulePath)) {
+          issues.push({
+            severity: "error",
+            code: "tool-module-escape",
+            message: `contributed tool module ${JSON.stringify(toolMod)} resolves outside the plugin directory`,
             where: "contributes.tools",
           });
         }
@@ -241,10 +293,15 @@ export async function validatePluginLoad(dir: string, manifest: PluginManifest, 
   const r = manifest.runtime;
   if (!r) return [];
   const runtimeMod = typeof r === "string" ? r : r.module;
-  const modulePath = join(dir, runtimeMod);
-  if (!(await fileExists(modulePath))) return []; // already an error in the static scan
-
-  const toolModulePaths = (manifest.contributes?.tools ?? []).map((t) => join(dir, t));
+  const modulePath = resolvePluginRelativePath(dir, runtimeMod);
+  if (!modulePath || !(await fileExists(modulePath))) return []; // already an error in the static scan
+  if (!isPluginRealPathInside(dir, modulePath)) return [];
+  const toolModulePaths: string[] = [];
+  for (const tool of manifest.contributes?.tools ?? []) {
+    const toolPath = resolvePluginRelativePath(dir, tool);
+    if (!toolPath || !(await fileExists(toolPath)) || !isPluginRealPathInside(dir, toolPath)) return [];
+    toolModulePaths.push(toolPath);
+  }
   const issues: PluginValidationIssue[] = [];
   // Dynamic import: the isolated runtime pulls worker machinery that the
   // static-only scan never needs — keeping it out of the static import graph

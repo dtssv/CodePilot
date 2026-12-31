@@ -3,6 +3,7 @@
 // package exports map.
 
 export * from "./autoMemory.js";
+export * from "./management.js";
 export * from "./memory.js";
 export * from "./memoryConsolidation.js";
 export * from "./memoryRecall.js";

@@ -2,9 +2,9 @@
  * Session branching handlers: fork/branch/branchTree. Split from handlers/session.ts.
  */
 
-import { summarizeBranchEvent, type BranchNodeSummary } from "@codepilot/core";
+import { type BranchNodeSummary, summarizeBranchEvent } from "@codepilot/core";
 import { ErrorCode, RpcError } from "../../rpc.js";
-import { assertInitialized, type ServerContext } from "../context.js";
+import { assertInitialized, requireSession, type ServerContext } from "../context.js";
 import { registerSession } from "../liveSessions.js";
 import { type SessionBranchParams, type SessionBranchTreeParams, type SessionForkParams } from "../wireTypes.js";
 import { liveSessionOrThrow } from "./sessionHandlerShared.js";
@@ -73,10 +73,7 @@ export function handleSessionForkPoints(
 
 export async function handleSessionFork(ctx: ServerContext, params: SessionForkParams): Promise<{ sessionId: string }> {
   assertInitialized(ctx);
-  const session = ctx.sessions.get(params.sessionId);
-  if (!session) {
-    throw new RpcError(ErrorCode.SessionNotFound, `session not found: ${params.sessionId}`);
-  }
+  const session = requireSession(ctx, params.sessionId);
   const forked = await session.history.fork(params.atEventIndex);
   return registerSession(ctx, forked as import("@codepilot/core").Session);
 }
@@ -84,10 +81,7 @@ export async function handleSessionFork(ctx: ServerContext, params: SessionForkP
 /** Move the in-file branch leaf. New events become children of `nodeId`. */
 export async function handleSessionBranch(ctx: ServerContext, params: SessionBranchParams): Promise<{ leaf?: string | undefined }> {
   assertInitialized(ctx);
-  const session = ctx.sessions.get(params.sessionId);
-  if (!session) {
-    throw new RpcError(ErrorCode.SessionNotFound, `session not found: ${params.sessionId}`);
-  }
+  const session = requireSession(ctx, params.sessionId);
   await session.history.branchFrom(params.nodeId);
   return { leaf: session.history.getLeafNodeId() };
 }
@@ -108,10 +102,7 @@ export async function handleSessionBranchTree(
   }>;
 }> {
   assertInitialized(ctx);
-  const session = ctx.sessions.get(params.sessionId);
-  if (!session) {
-    throw new RpcError(ErrorCode.SessionNotFound, `session not found: ${params.sessionId}`);
-  }
+  const session = requireSession(ctx, params.sessionId);
   const tree = await session.history.getBranchTree();
   const leaf = session.history.getLeafNodeId();
   return {

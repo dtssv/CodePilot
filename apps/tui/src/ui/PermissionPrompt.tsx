@@ -367,6 +367,7 @@ export function PermissionPrompt(props: PermissionPromptProps): React.ReactEleme
     setFeedback(feedbackRef.current);
   }, []);
   const [explanation, setExplanation] = React.useState<{ status: "loading" } | { status: "ok"; text: string } | { status: "error"; text: string } | null>(null);
+  const [expandedPreview, setExpandedPreview] = React.useState(false);
 
   const act = React.useCallback(
     (action: OptionAction) => {
@@ -424,6 +425,7 @@ export function PermissionPrompt(props: PermissionPromptProps): React.ReactEleme
           );
       } else if (ch === "5" || ch === "f" || ch === "F") act("deny-feedback");
       else if (ch === "6" || ch === "s" || ch === "S") onDecide({ decision: "abort" });
+      else if ((ch === "d" || ch === "D") && preview) setExpandedPreview((value) => !value);
     },
     { isActive: true },
   );
@@ -512,7 +514,7 @@ export function PermissionPrompt(props: PermissionPromptProps): React.ReactEleme
         </Box>
       ) : null}
 
-      {preview ? <LivePreview text={preview} /> : <DetailPreview toolName={toolName} input={input} />}
+      {preview ? <LivePreview text={preview} expanded={expandedPreview} /> : <DetailPreview toolName={toolName} input={input} />}
 
       {explanation !== null ? (
         <Box flexDirection="column" marginTop={1} borderStyle="single" borderColor={color.info} paddingX={1}>
@@ -538,10 +540,11 @@ export function PermissionPrompt(props: PermissionPromptProps): React.ReactEleme
 }
 
 /** Precomputed live-disk diff from core (`req.preview`). */
-function LivePreview({ text }: { text: string }): React.ReactElement {
+function LivePreview({ text, expanded }: { text: string; expanded: boolean }): React.ReactElement {
   const model = parseUnifiedPreview(text);
   const max = 14;
-  const lines = model.lines.slice(0, max);
+  const truncated = !expanded && model.lines.length > max;
+  const lines = truncated ? model.lines.slice(0, max) : model.lines;
   return (
     <Box flexDirection="column" marginTop={1} borderStyle="single" borderColor={color.edge} paddingX={1}>
       {lines.map((line, i) => {
@@ -551,13 +554,20 @@ function LivePreview({ text }: { text: string }): React.ReactElement {
             <Text color={line.kind === "add" ? color.add : line.kind === "remove" ? color.remove : color.faint}>{prefix}</Text>
             {line.spans.map((span, j) => (
               <Text key={j} color={span.kind === "add" ? color.add : span.kind === "del" ? color.remove : color.faint}>
-                {oneLine(span.text, 120)}
+                {oneLine(span.text, expanded ? 1000 : 120)}
               </Text>
             ))}
           </Text>
         );
       })}
-      {model.lines.length > max ? <Text color={color.faint}> {t("… {n} more lines", { n: String(model.lines.length - max) })}</Text> : null}
+      {truncated ? (
+        <Text color={color.faint}>
+          {" "}
+          {t("… {n} more lines", { n: String(model.lines.length - max) })} · {t("d expand")}
+        </Text>
+      ) : expanded && model.lines.length > max ? (
+        <Text color={color.faint}> {t("d collapse")}</Text>
+      ) : null}
     </Box>
   );
 }

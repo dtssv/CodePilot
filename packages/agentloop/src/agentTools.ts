@@ -7,11 +7,10 @@ import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { estimateEventTokens } from "@codepilot/context/compaction.js";
 import { capabilitiesForModel, estimateTokens, lookupContextWindow } from "@codepilot/context/tokens.js";
-import { resolveReasoningReplayPolicy } from "@codepilot/providers/activeProvider.js";
 import type { ToolErrorInfo, ToolUseBlock } from "@codepilot/contracts/blocks.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
-import { isAlwaysGrant, normalizePermissionResolution } from "@codepilot/contracts/permissionResolution.js";
+import { alwaysPersistScope, isAlwaysGrant, normalizePermissionResolution } from "@codepilot/contracts/permissionResolution.js";
 import type { HookEngine } from "@codepilot/hooks/hooks.js";
 import type { AgentDeps, ToolExecResult } from "@codepilot/kernel/agentTypes.js";
 import { cancelledBeforeStartResult, signalAborted } from "@codepilot/kernel/cancelTree.js";
@@ -22,6 +21,7 @@ import { ToolTimeoutError, withToolTimeout } from "@codepilot/kernel/toolTimeout
 import { effectiveToolInterrupt, invalidInputContent, type ToolContext, validateToolOutput } from "@codepilot/kernel/types.js";
 import { isSearchActivatableTool } from "@codepilot/kernel/wirePolicy.js";
 import { effectiveBashCwd, isReadOnlyCommand } from "@codepilot/permissions/commandSafety.js";
+import { resolveReasoningReplayPolicy } from "@codepilot/providers/activeProvider.js";
 import { getTracer } from "@codepilot/telemetry/telemetry.js";
 import { resolveToolPermission, type ToolPermissionOutcome } from "./agentToolPermission.js";
 import { boundProviderCall, boundWireModel } from "./providerCall.js";
@@ -262,7 +262,7 @@ function buildToolContext(
     toolCallId: tc.id,
     evaluateSandboxEscalation: async (escReq) => {
       const { evaluateSandboxEscalation } = await import("@codepilot/permissions/bashEscalation.js");
-      const { sandboxEscalationPermissionInput } = await import("@codepilot/permissions/permissionRequestBuilder.js");
+      const { sandboxEscalationPermissionInput, writeDenialFolderGrant } = await import("@codepilot/permissions/permissionRequestBuilder.js");
       const bashTool = deps.tools.get("bash");
       const requestHuman =
         deps.onPermissionRequest && bashTool
@@ -272,6 +272,46 @@ function buildToolContext(
               scope: import("@codepilot/contracts/permissions.js").SandboxEscalationScope,
             ): Promise<"allow" | "always" | "deny"> => {
               const reqId = `perm_esc_${randomUUID()}`;
+              // A denied write is a capability gap, not a command-risk ask:
+              // offer the same folder grant as file-write tools so once/session/
+              // project/global choices update the sandbox writable roots.
+              if (scope.denialKind === "write" && scope.target) {
+                const folderGrant = writeDenialFolderGrant(scope.target, deps.cwd);
+                if (folderGrant) {
+                  const permReq = deps.permissions.buildRequest(reqId, bashTool, { command, justification }, undefined, { sandboxExpand: folderGrant });
+                  if (justification) permReq.reason = `${permReq.reason} ${justification}`;
+                  await deps.permissions.enrichForDisplay(permReq, deps.cwd).catch(() => undefined);
+                  try {
+                    const resolution = await deps.onPermissionRequest!(permReq);
+                    const answer = normalizePermissionResolution(resolution);
+                    if (answer.decision === "deny") return "deny";
+                    if (answer.decision !== "allow" && !isAlwaysGrant(answer.decision)) return "deny";
+                    if (deps.expandSandboxWritable) {
+                      const persistScope = alwaysPersistScope(answer.decision);
+                      try {
+                        await deps.expandSandboxWritable(folderGrant.path, {
+                          persist: persistScope !== undefined,
+                          ...(persistScope ? { persistScope } : {}),
+                        });
+                      } catch (err) {
+                        await deps.onEvent?.({
+                          type: "system_notice",
+                          id: `perm_expand_failed_${randomUUID()}`,
+                          kind: "sandbox_expand_failed",
+                          text: `failed to expand sandbox writable path ${folderGrant.path}: ${(err as Error).message}`,
+                          ts: Date.now(),
+                        });
+                        return "deny";
+                      }
+                    }
+                    // The folder grant itself is the durable approval; do not
+                    // also record a one-command escalation rule.
+                    return "allow";
+                  } catch {
+                    return "deny";
+                  }
+                }
+              }
               const synthetic = sandboxEscalationPermissionInput(command, justification, scope);
               const permReq = deps.permissions.buildRequest(reqId, bashTool, synthetic);
               await deps.permissions.enrichForDisplay(permReq, deps.cwd).catch(() => undefined);
@@ -558,7 +598,8 @@ async function executeValidatedTool(args: {
     if (result.isError === true) endToolSpan(new Error(`tool ${tc.name} returned an error`));
     else endToolSpan();
     if (doomLoop && didMutateWorkspace(tc.name, tool.permission, effectiveInput, result.isError === true)) {
-      doomLoop.noteMutation();
+      if (ATOMIC_WRITE_TOOLS.has(tc.name)) doomLoop.noteProgress(tc.name, effectiveInput);
+      else doomLoop.noteMutation();
     }
     // Cache successful idempotent reads so a later identical call can replay.
     if (doomLoop && result.isError !== true) {

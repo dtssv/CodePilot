@@ -263,6 +263,17 @@ export async function updateScheduledTask(id: string, patch: Partial<ScheduledTa
     const i = store.tasks.findIndex((t) => t.id === id);
     if (i < 0) return null;
     const next = { ...store.tasks[i]!, ...patch, id };
+    if (patch.kind !== undefined) {
+      // Switching task kinds must not leave stale schedule fields from the
+      // previous kind behind (e.g. cron expression on an interval task).
+      if (next.kind !== "once") delete next.runAt;
+      if (next.kind !== "daily" && next.kind !== "weekly" && next.kind !== "once") delete next.at;
+      if (next.kind !== "weekly") delete next.daysOfWeek;
+      if (next.kind !== "cron") delete next.cron;
+      if (next.kind !== "interval") delete next.everyMinutes;
+      if (next.kind !== "idle") delete next.idleAfterMs;
+      if (next.kind !== "daily" && next.kind !== "weekly" && next.kind !== "cron") delete next.timezone;
+    }
     const definitionEdited = patch.shellCommand !== undefined || patch.cwd !== undefined;
     if (next.shellCommand && definitionEdited) {
       next.shellApproval = await signShellDefinition(next.cwd, next.shellCommand);

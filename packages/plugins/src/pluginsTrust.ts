@@ -54,6 +54,14 @@ export function pluginTreeContentHash(pluginPath: string): string {
       if (lstatSync(full).isSymbolicLink()) {
         hash.update("symlink\0");
         hash.update(readlinkSync(full));
+        hash.update("\0");
+        // Follow the link for trust hashing too: mutating the external target
+        // must invalidate consent even though the link text is unchanged.
+        try {
+          hash.update(readFileSync(full));
+        } catch {
+          hash.update("unreadable-target");
+        }
       } else {
         hash.update(readFileSync(full));
       }

@@ -1,14 +1,14 @@
 // Tests for the extended permission rule system.
 
-import { getLocalConfigPath } from "@codepilot/platform/configPaths.js";
-import { describe, it, expect } from "vitest";
 import { mkdtemp, readFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { PermissionEngine, matchRule, persistRule, stripLeadingCd } from "@codepilot/permissions/permissions.js";
+import { join, resolve } from "node:path";
+import { matchRule, PermissionEngine, persistRule, stripLeadingCd } from "@codepilot/permissions/permissions.js";
+import { getLocalConfigPath } from "@codepilot/platform/configPaths.js";
 import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
-import type { ToolDef } from "../src/types.js";
+import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import type { ToolDef } from "../src/types.js";
 
 function makeTool(name: string, permission: "read" | "write" | "execute" | "network"): ToolDef {
   return {
@@ -258,6 +258,8 @@ describe("sandbox-confined writes", () => {
     });
     expect(req.sandboxExpand?.path).toBe(resolve("/other/proj"));
     expect(req.reason).toMatch(/writablePaths/);
+    // Sensitive targets stay on the hard-floor ask without a reusable folder grant.
+    expect(e.buildRequest("r-sensitive", t, { path: "/etc/x.conf", content: "x" }).sandboxExpand).toBeUndefined();
   });
 
   it("asks to expand sandbox even in yolo mode for out-of-root writes", () => {

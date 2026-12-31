@@ -3,12 +3,12 @@
  */
 import { lazy, Suspense } from "react";
 
-import { t, type Locale } from "../../i18n.js";
+import { type Locale, t } from "../../i18n.js";
 import type { Codepilot } from "../../state/useCodepilot.js";
 import type { Layout, ThemeName, ThemePreference } from "../../surface.js";
 import type { PanelPosition } from "./GeneralSection.js";
-import { useSettingsExtras } from "./useSettingsExtras.js";
 import type { SettingsExtraSection } from "./types.js";
+import { useSettingsExtras } from "./useSettingsExtras.js";
 
 export type { SettingsExtraSection } from "./types.js";
 
@@ -24,6 +24,7 @@ const GeneralSection = lazy(() => import("./GeneralSection.js").then((m) => ({ d
 const InvocationsSection = lazy(() => import("./InvocationsSection.js").then((m) => ({ default: m.InvocationsSection })));
 const RemoteSection = lazy(() => import("./RemoteSection.js").then((m) => ({ default: m.RemoteSection })));
 const ScheduleSection = lazy(() => import("./ScheduleSection.js").then((m) => ({ default: m.ScheduleSection })));
+const MemorySection = lazy(() => import("./MemorySection.js").then((m) => ({ default: m.MemorySection })));
 const SubagentsSection = lazy(() => import("./SubagentsSection.js").then((m) => ({ default: m.SubagentsSection })));
 const SkillsSection = lazy(() => import("./SkillsSection.js").then((m) => ({ default: m.SkillsSection })));
 
@@ -186,6 +187,7 @@ export function SettingsExtras({
             sandboxStatus={extras.sandboxStatus}
             sandboxBusy={extras.sandboxBusy}
             changeSandboxMode={extras.changeSandboxMode}
+            provisionSandboxNetwork={extras.provisionSandboxNetwork}
             updateInfo={extras.updateInfo}
             updateBusy={extras.updateBusy}
             applyUpdate={extras.applyUpdate}
@@ -213,6 +215,8 @@ export function SettingsExtras({
             revokeAllRemote={extras.revokeAllRemote}
           />
         )}
+
+        {section === "memory" && <MemorySection cp={cp} />}
 
         {section === "schedule" && (
           <ScheduleSection
@@ -247,6 +251,7 @@ export function SettingsExtras({
             tasks={extras.tasks}
             beginEditIdle={extras.beginEditIdle}
             removeTask={extras.removeTask}
+            togglePaused={extras.togglePaused}
           />
         )}
       </Suspense>

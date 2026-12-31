@@ -1,23 +1,24 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import type { AgentBrowserPanelView } from "./browserIntegration.js";
 import { Composer, ThemeToggle, WorkspaceSessionNav } from "../components/Chrome.js";
 import { CommandPalette, type PaletteCommand } from "../components/CommandPalette.js";
-import { LazyFeatureDialogHost } from "../components/LazyFeatureDialog.js";
-import { preload } from "../components/preload.js";
 import { FeatureMenu } from "../components/FeatureMenu.js";
 import { FindOverlay } from "../components/FindOverlay.js";
 import { FolderIcon, GitIcon, GlobeIcon, ListIcon, LogoMark, PanelRightIcon, RocketIcon, SidebarIcon, WrenchIcon } from "../components/Icons.js";
+import { LazyFeatureDialogHost } from "../components/LazyFeatureDialog.js";
+import { preload } from "../components/preload.js";
 import { Transcript } from "../components/Transcript.js";
 import { TranscriptSearchContext } from "../components/transcript/contexts.js";
 import { t } from "../i18n.js";
-import { detectTailInterrupted } from "../state/selectors.js";
+import { describeError } from "../protocol/client.js";
 import { resolveWorkspacePathCached } from "../state/pathResolution.js";
+import { detectTailInterrupted } from "../state/selectors.js";
 import type { Surface } from "../surface.js";
+import type { AgentBrowserPanelView } from "./browserIntegration.js";
 import { ChatEmpty } from "./ChatEmpty.js";
 import { fillComposer, openResolvedPath } from "./helpers.js";
 import type { LayoutProps } from "./layoutTypes.js";
-import { openNewWorkspaceFor, resumeSessionInWorkspace } from "./paletteCommands.js";
 import { ProjectTrustBanner } from "./ProjectTrustBanner.js";
+import { openNewWorkspaceFor, resumeSessionInWorkspace } from "./paletteCommands.js";
 import { ReconnectBanner } from "./ReconnectBanner.js";
 import { useComposer } from "./useComposer.js";
 
@@ -442,6 +443,12 @@ export function WebSidePanels({
   stopAgentBrowser,
 }: WebSidePanelsProps): React.ReactElement {
   const { state } = cp;
+  const handoffPrompt = (prompt: string): void => {
+    const run = state.sessionId ? cp.send(prompt) : cp.startTask(prompt);
+    void run.catch((err: unknown) => {
+      cp.notify(describeError(err));
+    });
+  };
   return (
     <>
       {connected && showTrajectory && state.sessionId && (
@@ -471,12 +478,13 @@ export function WebSidePanels({
               setShowWorkspace(false);
               setWorkspaceMax(false);
             }}
+            onHandoff={handoffPrompt}
           />
         </Suspense>
       )}
       {connected && showGit && state.cwd && (
         <Suspense fallback={null}>
-          <GitPanel client={cp.client} cwd={state.cwd} sessionId={state.sessionId} onClose={() => setShowGit(false)} />
+          <GitPanel client={cp.client} cwd={state.cwd} sessionId={state.sessionId} onClose={() => setShowGit(false)} onHandoff={handoffPrompt} />
         </Suspense>
       )}
       {browserUrl && (

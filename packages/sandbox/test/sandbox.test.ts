@@ -1,45 +1,45 @@
 // Sandbox unit tests: path guard, seatbelt profile, dangerous command scan,
 // WSL path translation. No real sandbox binary is invoked.
 
-import { describe, it, expect } from "vitest";
+import { existsSync, realpathSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { projectStatePath } from "@codepilot/platform/projectState.js";
+import { describe, expect, it } from "vitest";
 import {
-  resolveSandbox,
-  refreshGitProtectedSubpaths,
+  addWritableRoot,
   assertPathAllowed,
   assertPathAllowedAsync,
-  addWritableRoot,
-  cloneSandbox,
-  isWriteOutsideSandbox,
-  writableRootForTarget,
+  buildSandboxUnavailable,
   buildSeatbeltProfile,
-  checkDangerousCommand,
-  sensitivePathHit,
-  gitMetadataWriteHit,
-  windowsIsmInWslHint,
-  parseWslEnvironmentProbe,
-  winPathToWsl,
   bwrapSensitiveMasks,
-  wrapCommand,
+  checkDangerousCommand,
+  cloneSandbox,
   codepilotControlPaths,
   controlPathHit,
   detectSandboxBackend,
   detectSandboxEnforcement,
-  proxyNetworkEnforcement,
-  landlockLauncherCapabilities,
-  resetSandboxBackendCache,
-  modelShellEnv,
-  sandboxUnavailableHint,
-  buildSandboxUnavailable,
   formatSandboxOffNote,
   formatSandboxPromptNote,
   formatShellEnvironment,
+  gitMetadataWriteHit,
+  isWriteOutsideSandbox,
+  landlockLauncherCapabilities,
+  modelShellEnv,
+  parseWslEnvironmentProbe,
+  proxyNetworkEnforcement,
+  refreshGitProtectedSubpaths,
+  resetSandboxBackendCache,
+  resolveSandbox,
   SANDBOX_PROMPT_EXTRA_ROOTS_CAP,
+  sandboxUnavailableHint,
+  sensitivePathHit,
+  windowsIsmInWslHint,
+  winPathToWsl,
+  wrapCommand,
+  writableRootForTarget,
 } from "../src/sandbox.js";
-import { chmod, mkdtemp, writeFile, symlink, mkdir, rm } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { homedir, tmpdir } from "node:os";
-import { existsSync, realpathSync } from "node:fs";
-import { projectStatePath } from "@codepilot/platform/projectState.js";
 
 const cwd = resolve("/repo/project");
 const dirLinkType = process.platform === "win32" ? "junction" : undefined;
@@ -117,6 +117,20 @@ describe("assertPathAllowed", () => {
     expect(next.writableRoots).not.toContain(outsideParent);
     expect(isWriteOutsideSandbox(join(outsideRoot, "a.ts"), next, cwd)).toBe(false);
     expect(assertPathAllowed(join(outsideRoot, "b.ts"), "write", next, cwd).ok).toBe(true);
+  });
+
+  it("refuses overly broad writable-root grants", () => {
+    expect(writableRootForTarget(resolve("/foo.txt"), cwd)).toBeUndefined();
+    expect(writableRootForTarget(join(homedir(), "outside.txt"), cwd)).toBeUndefined();
+    expect(writableRootForTarget(join(tmpdir(), "outside.txt"), cwd)).toBeUndefined();
+    expect(writableRootForTarget(join(dirname(cwd), "sibling.txt"), cwd)).toBeUndefined();
+    const next = resolveSandbox(undefined, cwd);
+    expect(() => addWritableRoot(next, resolve("/"))).toThrow(/overly broad/);
+    expect(() => addWritableRoot(next, homedir())).toThrow(/overly broad/);
+    expect(() => addWritableRoot(next, tmpdir())).toThrow(/overly broad/);
+    expect(next.writableRoots).not.toContain(resolve("/"));
+    expect(next.writableRoots).not.toContain(resolve(homedir()));
+    expect(next.writableRoots).not.toContain(resolve(tmpdir()));
   });
 
   it("addWritableRoot never widens a missing root to its parent", async () => {

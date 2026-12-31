@@ -413,3 +413,16 @@ export async function updateScheduledTask(
 export async function removeScheduledTask(host: ClientRpcHost, id: string): Promise<{ removed: boolean }> {
   return host.wire.scheduleRemove({ id });
 }
+
+export async function listMemory(
+  host: ClientRpcHost,
+  cwd?: string,
+): Promise<{
+  entries: Array<{ scope: "project" | "user" | "progressive"; name: string; size: number; updatedAt: number; preview: string }>;
+}> {
+  return host.wire.memoryList(cwd ? { cwd } : {});
+}
+
+export async function deleteMemory(host: ClientRpcHost, scope: "project" | "user" | "progressive", name: string, cwd?: string): Promise<{ removed: boolean }> {
+  return host.wire.memoryDelete({ ...(cwd ? { cwd } : {}), scope, name });
+}

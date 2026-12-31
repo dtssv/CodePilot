@@ -3,7 +3,7 @@
 
 import { reasoningEffortFromChoice } from "@codepilot/config/reasoningEffort.js";
 import type { Event } from "@codepilot/core";
-import { createEventCoalescer, PROJECT_TRUST_COPY } from "@codepilot/ui-kit";
+import { createEventCoalescer, projectTrustCopy } from "@codepilot/ui-kit";
 import { type DOMElement, measureElement, useStdout } from "ink";
 import React from "react";
 import { tuiConfigRpc } from "../../configRpc.js";
@@ -287,12 +287,21 @@ export function useBridgeSubscriptions(
   }, [permissionBridge, questionBridge, dispatch]);
 }
 
-export function useRunBell(busy: boolean): void {
-  // Ring the terminal bell when a run finishes, so a user who switched away
-  // gets a nudge. Only for runs long enough to matter, and the bell is skipped
-  // when CODEPILOT_NO_BELL is set (some terminals turn it into a noisy flash).
+export function useRunBell(busy: boolean, attentionKey?: string): void {
+  // Ring the terminal bell when a run finishes or a permission/question prompt
+  // starts waiting, so a user who switched away gets a nudge. Only runs long
+  // enough to matter ring on finish; the bell is skipped when CODEPILOT_NO_BELL
+  // is set (some terminals turn it into a noisy flash).
   const runStartRef = React.useRef<number | undefined>(undefined);
   const prevBusyRef = React.useRef(busy);
+  const prevAttentionRef = React.useRef<string | undefined>(undefined);
+  React.useEffect(() => {
+    const prev = prevAttentionRef.current;
+    prevAttentionRef.current = attentionKey;
+    if (attentionKey && prev !== attentionKey && !process.env.CODEPILOT_NO_BELL) {
+      process.stdout.write("\x07");
+    }
+  }, [attentionKey]);
   React.useEffect(() => {
     const prev = prevBusyRef.current;
     if (!prev && busy) {
@@ -317,13 +326,13 @@ export function useProjectTrustPrompt(session: AppProps["session"], cwd: string,
     if (trustAskedFor.current === session.id) return;
     trustAskedFor.current = session.id;
     void (async () => {
-      const t = await session.meta.getProjectTrust();
-      if (!t.undecided || !t.resourcesPresent) return;
+      const trust = await session.meta.getProjectTrust();
+      if (!trust.undecided || !trust.resourcesPresent) return;
       const grants = await tuiEngineRpc()
         .commandGrants(cwd, session.id)
         .catch(() => []);
-      const warning =
-        grants.length > 0 ? `${PROJECT_TRUST_COPY.commandGrants}\n${grants.map((g) => `  /${g.name}: ${g.allowedTools.join(", ")}`).join("\n")}` : undefined;
+      const copy = projectTrustCopy();
+      const warning = grants.length > 0 ? `${copy.commandGrants}\n${grants.map((g) => `  /${g.name}: ${g.allowedTools.join(", ")}`).join("\n")}` : undefined;
       dispatch({
         type: "question-pending",
         req: {
@@ -331,21 +340,21 @@ export function useProjectTrustPrompt(session: AppProps["session"], cwd: string,
           questions: [
             {
               id: "trust",
-              header: "Project trust",
-              question: `${PROJECT_TRUST_COPY.question} ${PROJECT_TRUST_COPY.explanation}`,
+              header: copy.header,
+              question: `${copy.question} ${copy.explanation}`,
               ...(warning !== undefined ? { warning } : {}),
               options: [
                 {
-                  label: PROJECT_TRUST_COPY.trust,
-                  description: PROJECT_TRUST_COPY.trustDetail,
+                  label: copy.trust,
+                  description: copy.trustDetail,
                 },
                 {
-                  label: PROJECT_TRUST_COPY.decline,
-                  description: PROJECT_TRUST_COPY.declineDetail,
+                  label: copy.decline,
+                  description: copy.declineDetail,
                 },
                 {
-                  label: PROJECT_TRUST_COPY.later,
-                  description: PROJECT_TRUST_COPY.laterDetail,
+                  label: copy.later,
+                  description: copy.laterDetail,
                 },
               ],
             },

@@ -18,6 +18,7 @@ export type SettingsExtraSection =
   | "skills"
   | "remote"
   | "schedule"
+  | "memory"
   | "invocations"
   | "subagents"
   | "gateway"
@@ -74,6 +75,7 @@ export type Task = {
   lastStatus?: string;
   lastRunAt?: number;
   lastError?: string;
+  lastOutput?: string;
   idleAfterMs?: number;
   at?: string;
   daysOfWeek?: number[];

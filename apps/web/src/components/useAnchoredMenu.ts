@@ -80,20 +80,47 @@ export function useAnchoredMenu(options: AnchoredMenuOptions = {}) {
 
   useEffect(() => {
     if (!open) return;
+    const focusables = (): HTMLElement[] =>
+      Array.from(menuRef.current?.querySelectorAll<HTMLElement>('button:not([disabled]), [role="option"], [role="menuitem"]') ?? []).filter(
+        (el, i, all) => all.indexOf(el) === i,
+      );
+    // Move focus into the menu once it is rendered so keyboard users can act
+    // immediately; preserve focus if the user already moved inside it.
+    const timer = window.setTimeout(() => {
+      if (!menuRef.current?.contains(document.activeElement)) focusables()[0]?.focus();
+    }, 0);
     const onDoc = (e: MouseEvent): void => {
       const target = e.target as Node;
       if (btnRef.current?.contains(target) || menuRef.current?.contains(target)) return;
       setOpen(false);
     };
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setOpen(false);
+        btnRef.current?.focus();
+        return;
+      }
+      if (!menuRef.current?.contains(document.activeElement)) return;
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+      const items = focusables();
+      if (items.length === 0) return;
+      e.preventDefault();
+      const current = items.indexOf(document.activeElement as HTMLElement);
+      let next = current;
+      if (e.key === "Home") next = 0;
+      else if (e.key === "End") next = items.length - 1;
+      else if (e.key === "ArrowDown") next = (current + 1 + items.length) % items.length;
+      else next = (current - 1 + items.length) % items.length;
+      items[next]?.focus();
     };
     // Deferred binding: the click that opened the menu must not immediately
     // count as the outside click that closes it.
-    const timer = window.setTimeout(() => document.addEventListener("mousedown", onDoc), 0);
+    const bindTimer = window.setTimeout(() => document.addEventListener("mousedown", onDoc), 0);
     window.addEventListener("keydown", onKey);
     return () => {
       window.clearTimeout(timer);
+      window.clearTimeout(bindTimer);
       document.removeEventListener("mousedown", onDoc);
       window.removeEventListener("keydown", onKey);
     };

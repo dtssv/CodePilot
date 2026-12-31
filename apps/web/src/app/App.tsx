@@ -1,10 +1,24 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-
+import { DesktopTitleBar, Toast } from "../components/Chrome.js";
+import { openFeature } from "../components/featureNav.js";
 import type { PanelPosition } from "../components/settings/GeneralSection.js";
+import { dispatchSettingsNav } from "../components/settings/settingsNav.js";
+import { applyHostLocale, getLocale, hasSavedLocale, type Locale, setLocale, t, useLocale } from "../i18n.js";
+import { applyFontScale, loadPrefs, sameCwd, saveEndpointPref, savePrefs, setEndpointPrefSink } from "../prefs.js";
 import { HostBridge, type HostUiPrefs } from "../protocol/bridge.js";
-import { useCodepilot, type Codepilot } from "../state/useCodepilot.js";
+import type { PendingPermission, PendingQuestion } from "../protocol/client.js";
+import { describeError } from "../protocol/client.js";
 import { mergeRefsIntoPrompt, newComposerRef } from "../state/composerRefs.js";
-import { loadPrefs, saveEndpointPref, savePrefs, sameCwd, setEndpointPrefSink, applyFontScale } from "../prefs.js";
+import {
+  isWindowUnfocused,
+  notifyPermissionPending,
+  notifyQuestionPending,
+  notifySessionWaiting,
+  notifyTurnComplete,
+  primeNotifications,
+} from "../state/notifications.js";
+import { parseReference } from "../state/paths.js";
+import { type Codepilot, useCodepilot } from "../state/useCodepilot.js";
 import {
   applyLayout,
   applyTheme,
@@ -13,24 +27,16 @@ import {
   detectSystemTheme,
   initialThemeName,
   initialThemePreference,
+  type Layout,
   resolveTheme,
+  type Surface,
   saveLayout,
   saveThemePreference,
-  type Layout,
-  type Surface,
+  THEME_NAMES,
   type Theme,
   type ThemeName,
   type ThemePreference,
-  THEME_NAMES,
 } from "../surface.js";
-import { applyHostLocale, getLocale, hasSavedLocale, setLocale, t, useLocale, type Locale } from "../i18n.js";
-import { DesktopTitleBar, Toast } from "../components/Chrome.js";
-import { parseReference } from "../state/paths.js";
-import { dispatchSettingsNav } from "../components/settings/settingsNav.js";
-import { openFeature } from "../components/featureNav.js";
-import { isWindowUnfocused, notifyPermissionPending, notifyTurnComplete, primeNotifications } from "../state/notifications.js";
-import type { PendingPermission } from "../protocol/client.js";
-import { describeError } from "../protocol/client.js";
 import { openResolvedPath } from "./helpers.js";
 import type { LayoutProps } from "./layoutTypes.js";
 
@@ -196,6 +202,7 @@ function bootstrapConnectionEffect({
           section === "skills" ||
           section === "remote" ||
           section === "schedule" ||
+          section === "memory" ||
           section === "invocations"
         ) {
           openFeature(section);
@@ -410,6 +417,12 @@ function permissionNotificationPreview(req: PendingPermission): string {
   return t("Approval needed: {tool}").replaceAll("{tool}", label);
 }
 
+function questionNotificationPreview(req: PendingQuestion): string {
+  const first = req.questions[0];
+  const label = (first?.header || first?.question || "").trim().slice(0, 120);
+  return label ? t("Waiting for your answer: {question}").replaceAll("{question}", label) : t("Waiting for your answer");
+}
+
 function notifyPermissionPendingEffect(
   pendingInput: readonly PendingPermission[] | undefined,
   active: PendingPermission | undefined,
@@ -460,24 +473,121 @@ function notifyPermissionPendingEffect(
   };
 }
 
+function notifyQuestionPendingEffect(
+  pendingInput: readonly PendingQuestion[] | undefined,
+  active: PendingQuestion | undefined,
+  sessions: Codepilot["state"]["sessions"],
+  notified: { current: Set<string> },
+  onOpenSession: (sessionId: string) => void,
+): (() => void) | undefined {
+  const pending = pendingInput ?? [];
+  if (pending.length === 0) {
+    notified.current.clear();
+    return undefined;
+  }
+  for (const id of Array.from(notified.current)) {
+    if (!pending.some((p) => p.requestId === id)) notified.current.delete(id);
+  }
+  const target = active ?? pending[0];
+  if (!target) return undefined;
+  const maybeNotify = (): void => {
+    if (!isWindowUnfocused() || notified.current.has(target.requestId)) return;
+    notified.current.add(target.requestId);
+    const title = sessions.find((s) => s.id === target.sessionId)?.title || "CodePilot";
+    const body = pending.length > 1 ? t("{n} questions are waiting").replaceAll("{n}", String(pending.length)) : questionNotificationPreview(target);
+    notifyQuestionPending({
+      requestId: target.requestId,
+      title,
+      body,
+      onClick: () => {
+        window.focus();
+        onOpenSession(target.sessionId);
+      },
+    });
+  };
+  maybeNotify();
+  const onAway = (): void => {
+    if (isWindowUnfocused()) maybeNotify();
+  };
+  window.addEventListener("blur", onAway);
+  document.addEventListener("visibilitychange", onAway);
+  return () => {
+    window.removeEventListener("blur", onAway);
+    document.removeEventListener("visibilitychange", onAway);
+  };
+}
+
+function notifyBackgroundWaitingEffect(
+  waiting: Codepilot["state"]["waiting"],
+  pendingPermissions: readonly PendingPermission[] | undefined,
+  pendingQuestions: readonly PendingQuestion[] | undefined,
+  activeSessionId: string | undefined,
+  sessions: Codepilot["state"]["sessions"],
+  notified: { current: Set<string> },
+  onOpenSession: (sessionId: string) => void,
+): () => void {
+  const pendingIds = new Set<string>([...(pendingPermissions ?? []).map((p) => p.sessionId), ...(pendingQuestions ?? []).map((p) => p.sessionId)]);
+  const entries: Array<{ key: string; sessionId: string; kind: "permission" | "question" }> = [];
+  for (const [sessionId, kinds] of Object.entries(waiting)) {
+    if (sessionId === activeSessionId || pendingIds.has(sessionId) || kinds.length === 0) continue;
+    const kind = kinds.includes("question") && !kinds.includes("permission") ? "question" : "permission";
+    entries.push({ key: `${sessionId}:${kind}`, sessionId, kind });
+  }
+  const activeKeys = new Set(entries.map((e) => e.key));
+  const maybeNotify = (): void => {
+    for (const key of Array.from(notified.current)) {
+      if (!activeKeys.has(key)) notified.current.delete(key);
+    }
+    if (!isWindowUnfocused()) return;
+    for (const entry of entries) {
+      if (notified.current.has(entry.key)) continue;
+      notified.current.add(entry.key);
+      const title = sessions.find((s) => s.id === entry.sessionId)?.title || "CodePilot";
+      notifySessionWaiting({
+        sessionId: entry.sessionId,
+        kind: entry.kind,
+        title,
+        body: entry.kind === "question" ? t("Waiting for your answer") : t("Waiting for your approval"),
+        onClick: () => {
+          window.focus();
+          onOpenSession(entry.sessionId);
+        },
+      });
+    }
+  };
+  maybeNotify();
+  window.addEventListener("blur", maybeNotify);
+  document.addEventListener("visibilitychange", maybeNotify);
+  return () => {
+    window.removeEventListener("blur", maybeNotify);
+    document.removeEventListener("visibilitychange", maybeNotify);
+  };
+}
+
 function activityIndicatorEffect(
   status: Codepilot["state"]["status"],
   permission: PendingPermission | undefined,
   pendingPermissionCount: number,
+  question: PendingQuestion | undefined,
+  pendingQuestionCount: number,
   sessionId: Codepilot["state"]["sessionId"],
   sessions: Codepilot["state"]["sessions"],
+  waitingBySession: Codepilot["state"]["waiting"],
   originalFavicon: { current: string | null },
 ): void {
-  const waiting = status === "waiting_permission" || status === "waiting_question" || permission !== undefined || pendingPermissionCount > 0;
-  const busy = status !== "idle" || permission !== undefined || pendingPermissionCount > 0;
+  const waitingPermission = status === "waiting_permission" || permission !== undefined || pendingPermissionCount > 0;
+  const waitingQuestion = status === "waiting_question" || question !== undefined || pendingQuestionCount > 0;
+  const backgroundWaiting = Object.entries(waitingBySession ?? {}).filter(([id, kinds]) => id !== sessionId && kinds.length > 0);
+  const backgroundPermission = backgroundWaiting.some(([, kinds]) => kinds.includes("permission"));
+  const backgroundQuestion = backgroundWaiting.some(([, kinds]) => kinds.includes("question"));
+  const waiting = waitingPermission || waitingQuestion || backgroundWaiting.length > 0;
+  const busy = status !== "idle" || waitingPermission || waitingQuestion;
   const anySessionRunning = sessions.some((s) => s.running === true);
-  const running = busy || anySessionRunning;
+  const running = busy || anySessionRunning || backgroundWaiting.length > 0;
+  const waitingLabel =
+    waitingPermission || backgroundPermission ? t("Approval needed") : waitingQuestion || backgroundQuestion ? t("Question waiting") : t("Working");
   const activeTitle = sessions.find((s) => s.id === sessionId)?.title || (sessionId ? t("New chat") : "CodePilot");
-  document.title = running
-    ? `● ${activeTitle} — ${waiting ? t("Approval needed") : t("Working")}`
-    : activeTitle === "CodePilot"
-      ? "CodePilot"
-      : `${activeTitle} — CodePilot`;
+  document.title = running ? `● ${activeTitle} — ${waitingLabel}` : activeTitle === "CodePilot" ? "CodePilot" : `${activeTitle} — CodePilot`;
   const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
   if (link) {
     if (originalFavicon.current === null) originalFavicon.current = link.getAttribute("href") ?? "./favicon-32.png";
@@ -486,7 +596,7 @@ function activityIndicatorEffect(
   window.codepilotDesktop?.setActivityState?.({
     running,
     waiting,
-    description: waiting ? t("Approval needed") : t("Working"),
+    description: waitingLabel,
   });
 }
 
@@ -558,6 +668,42 @@ function usePermissionPendingNotifications(cp: Codepilot): void {
   );
 }
 
+function useQuestionPendingNotifications(cp: Codepilot): void {
+  const latestRef = useRef(cp);
+  latestRef.current = cp;
+  const notifiedQuestionsRef = useRef<Set<string>>(new Set());
+  useEffect(
+    () =>
+      notifyQuestionPendingEffect(cp.state.pending?.questions, cp.state.question, cp.state.sessions, notifiedQuestionsRef, (sessionId) => {
+        const current = latestRef.current;
+        if (sessionId && current.state.sessionId !== sessionId) void current.resumeSession(sessionId);
+      }),
+    [cp.state.pending, cp.state.question, cp.state.sessions],
+  );
+}
+
+function useBackgroundWaitingNotifications(cp: Codepilot): void {
+  const latestRef = useRef(cp);
+  latestRef.current = cp;
+  const notifiedWaitingRef = useRef<Set<string>>(new Set());
+  useEffect(
+    () =>
+      notifyBackgroundWaitingEffect(
+        cp.state.waiting,
+        cp.state.pending?.permissions,
+        cp.state.pending?.questions,
+        cp.state.sessionId,
+        cp.state.sessions,
+        notifiedWaitingRef,
+        (sessionId) => {
+          const current = latestRef.current;
+          if (sessionId && current.state.sessionId !== sessionId) void current.resumeSession(sessionId);
+        },
+      ),
+    [cp.state.waiting, cp.state.pending, cp.state.sessionId, cp.state.sessions],
+  );
+}
+
 export function App(): React.ReactElement {
   useLocale();
   const surface = useMemo<Surface>(detectSurface, []);
@@ -593,6 +739,8 @@ export function App(): React.ReactElement {
   );
 
   usePermissionPendingNotifications(cp);
+  useQuestionPendingNotifications(cp);
+  useBackgroundWaitingNotifications(cp);
 
   // Running/waiting indicators in the browser tab, favicon, and desktop shell.
   const originalFaviconRef = useRef<string | null>(null);
@@ -602,11 +750,14 @@ export function App(): React.ReactElement {
         cp.state.status,
         cp.state.permission,
         cp.state.pending?.permissions.length ?? 0,
+        cp.state.question,
+        cp.state.pending?.questions.length ?? 0,
         cp.state.sessionId,
         cp.state.sessions,
+        cp.state.waiting,
         originalFaviconRef,
       ),
-    [cp.state.status, cp.state.permission, cp.state.pending, cp.state.sessionId, cp.state.sessions],
+    [cp.state.status, cp.state.permission, cp.state.pending, cp.state.question, cp.state.sessionId, cp.state.sessions, cp.state.waiting],
   );
   useEffect(
     () => () => {

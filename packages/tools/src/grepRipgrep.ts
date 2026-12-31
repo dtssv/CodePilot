@@ -360,10 +360,19 @@ export async function runRipgrep(opts: RipgrepOpts): Promise<RipgrepOutcome> {
       return;
     }
     let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearKillTimer = (): void => {
+      if (killTimer) {
+        clearTimeout(killTimer);
+        killTimer = undefined;
+      }
+    };
     const finish = (v: RipgrepOutcome): void => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
+      clearKillTimer();
       if (opts.signal) opts.signal.removeEventListener("abort", onAbort);
       resolveHits(v);
     };
@@ -373,13 +382,17 @@ export async function runRipgrep(opts: RipgrepOpts): Promise<RipgrepOutcome> {
       } catch {
         /* already gone */
       }
-      setTimeout(() => {
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          /* ignore */
-        }
-      }, 3_000);
+      if (!killTimer) {
+        killTimer = setTimeout(() => {
+          killTimer = undefined;
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            /* ignore */
+          }
+        }, 3_000);
+        killTimer.unref?.();
+      }
     };
     const onAbort = (): void => {
       killChild();
@@ -393,33 +406,39 @@ export async function runRipgrep(opts: RipgrepOpts): Promise<RipgrepOutcome> {
       }
       opts.signal.addEventListener("abort", onAbort, { once: true });
     }
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
       killChild();
       finish({
         error: `grep timed out after ${RG_TIMEOUT_MS}ms (pattern=${JSON.stringify(pattern)})`,
       });
     }, RG_TIMEOUT_MS);
 
-    let out = "";
-    let stderr = "";
+    const outChunks: string[] = [];
+    const errChunks: string[] = [];
     let bytes = 0;
+    let stderrBytes = 0;
     const SOFT_CAP = 8 * 1024 * 1024;
     // Content-mode budget ≈ global cap × clamped line × context window, so we
     // stop rg once we have enough for parseRipgrep to fill `cap` hits.
     const contentBudget = mode === "content" ? Math.min(SOFT_CAP, cap * (MAX_GREP_LINE_CHARS + 96) * (ctxLines * 2 + 1) + 8192) : SOFT_CAP;
     child.stdout.setEncoding("utf-8");
     child.stdout.on("data", (b: string) => {
+      if (settled) return;
       bytes += b.length;
-      out += b;
-      if (bytes > contentBudget) child.kill();
+      outChunks.push(b);
+      if (bytes > contentBudget) killChild();
     });
     child.stderr.setEncoding("utf-8");
-    child.stderr.on("data", (b: string) => (stderr += b));
+    child.stderr.on("data", (b: string) => {
+      if (settled || stderrBytes > 64 * 1024) return;
+      stderrBytes += b.length;
+      errChunks.push(b);
+    });
     child.on("error", () => finish(null)); // binary missing / not executable
     child.on("close", (code) => {
       // rg exits 1 for "no matches" (not an error); >1 is a real failure.
       if (code !== null && code > 1) {
-        const detail = stderr.trim();
+        const detail = errChunks.join("").trim();
         if (detail && isInvalidRgPattern(detail)) {
           finish({
             error:
@@ -433,6 +452,7 @@ export async function runRipgrep(opts: RipgrepOpts): Promise<RipgrepOutcome> {
         finish(null);
         return;
       }
+      const out = outChunks.join("");
       if (mode === "files_with_matches") {
         const files = out
           .split("\n")

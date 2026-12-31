@@ -12,7 +12,7 @@
  */
 
 import { type PermissionResolution } from "@codepilot/core";
-import { environmentHeaderLine, PROJECT_TRUST_COPY, projectTrustFailedCopy } from "@codepilot/ui-kit";
+import { environmentHeaderLine, projectTrustCopy, projectTrustFailedCopy } from "@codepilot/ui-kit";
 import { Box, useInput } from "ink";
 import React from "react";
 import { readClipboardImage } from "../clipboardImage.js";
@@ -473,7 +473,7 @@ function useAppFoundation(props: AppProps) {
     setHistoryEpoch((n) => n + 1);
   }, [dispatch]);
   useBridgeSubscriptions(permissionBridge, questionBridge, goalBridge, dispatch, goal.recordPendingGoal, eventCoalescerRef);
-  useRunBell(state.busy);
+  useRunBell(state.busy, state.permission?.requestId ?? state.question?.requestId);
   useProjectTrustPrompt(session, cwd, dispatch);
 
   const onQuestionDone = React.useCallback(
@@ -482,14 +482,16 @@ function useAppFoundation(props: AppProps) {
       if (pending !== undefined) {
         if (pending.requestId.startsWith("trust:")) {
           const { trust: answer } = answers;
-          if (answer === PROJECT_TRUST_COPY.trust || answer === PROJECT_TRUST_COPY.decline) {
-            const grant = answer === PROJECT_TRUST_COPY.trust;
+          const copy = projectTrustCopy();
+          if (answer === copy.trust || answer === copy.decline) {
+            const grant = answer === copy.trust;
             void session.meta.setProjectTrust(grant).then(
               () => {
                 refreshTranscript();
+                const done = projectTrustCopy();
                 dispatch({
                   type: "set-notice",
-                  text: grant ? PROJECT_TRUST_COPY.trusted : PROJECT_TRUST_COPY.declined,
+                  text: grant ? done.trusted : done.declined,
                 });
               },
               (err: unknown) =>

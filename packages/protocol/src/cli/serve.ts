@@ -166,7 +166,6 @@ export async function cmdServeWeb(flags: Record<string, string | boolean>, opts?
     token?: string | undefined;
   } = {
     host: "daemon",
-    ...(token ? { token } : {}),
   };
 
   const started = await startServeWebSocketServer({
@@ -187,6 +186,7 @@ export async function cmdServeWeb(flags: Record<string, string | boolean>, opts?
         idleShutdown.arm();
       }
     },
+    requestShutdown: () => requestShutdown(),
   });
   if ("exitCode" in started) {
     opts?.signal?.removeEventListener("abort", onExternalAbort);
@@ -291,8 +291,9 @@ async function startServeWebSocketServer(input: {
   allowOrigin: string | boolean | undefined;
   daemonMode: boolean;
   onConnection: (info: { count: number }) => void;
+  requestShutdown?: (() => void) | undefined;
 }): Promise<{ handle: Awaited<ReturnType<typeof startWebSocketServer>> } | { exitCode: number }> {
-  const { lockIdentity, port, host, socketPath, token, noAuth, webRoot, allowOrigin, daemonMode, onConnection } = input;
+  const { lockIdentity, port, host, socketPath, token, noAuth, webRoot, allowOrigin, daemonMode, onConnection, requestShutdown } = input;
   try {
     const handle = await startWebSocketServer({
       lockIdentity,
@@ -319,6 +320,7 @@ async function startServeWebSocketServer(input: {
       staticRoot: webRoot,
       allowedOrigins: typeof allowOrigin === "string" ? allowOrigin.split(",").map((s) => s.trim()) : undefined,
       onConnection,
+      ...(requestShutdown ? { requestShutdown } : {}),
     });
     return { handle };
   } catch (err) {
@@ -339,6 +341,17 @@ async function startServeWebSocketServer(input: {
   }
 }
 
+function stripTokenQuery(url: string): string {
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.delete("token");
+    const out = parsed.toString();
+    return out.endsWith("?") ? out.slice(0, -1) : out;
+  } catch {
+    return url.replace(/([?&])token=[^&]*&?/g, "").replace(/[?&]$/, "");
+  }
+}
+
 async function announceServeStartup(
   handle: Awaited<ReturnType<typeof startWebSocketServer>>,
   webRoot: string | undefined,
@@ -354,8 +367,8 @@ async function announceServeStartup(
 
   // Now that the port is bound, record this daemon's attach url in the shared
   // lock-identity object so session lock files written from here carry a usable
-  // redirect target.
-  lockIdentity.url = handle.url;
+  // redirect target. The bearer token is never written to lock files.
+  lockIdentity.url = stripTokenQuery(handle.url);
 
   process.stdout.write(`${handle.url}\n`);
   process.stderr.write(
@@ -400,14 +413,15 @@ async function publishServeInfo(
     const { readProcessIdentity } = await import("../processIdentity.js");
     self = readProcessIdentity(process.pid);
   }
-  const serveInfo = {
+  const startedAt = new Date().toISOString();
+  const baseServeInfo = {
     url: handle.url,
     token: handle.token ?? "",
     pid: process.pid,
     host: handle.host,
     port: handle.port,
     ...(handle.socketPath ? { socketPath: handle.socketPath } : {}),
-    startedAt: new Date().toISOString(),
+    startedAt,
     ...(self?.started ? { procStart: self.started } : {}),
     ...(self?.executable ? { executable: self.executable } : {}),
     version,
@@ -416,7 +430,7 @@ async function publishServeInfo(
     buildTime: BUILD_TIME,
     buildSha: BUILD_SHA,
   };
-  await writeServeInfo(serveInfo);
+  await writeServeInfo({ ...baseServeInfo, heartbeatAt: Date.now() });
   // Re-assert the discovery file while the daemon lives. A racing reader that
   // momentarily saw a stale pid can delete serve.json (readLiveServeInfo cleans
   // up dead-pid files); without this, a live daemon would stay undiscoverable
@@ -424,7 +438,7 @@ async function publishServeInfo(
   // keep it frequent; unref so it never keeps the process alive on its own.
   const reassert = daemonMode
     ? setInterval(() => {
-        void writeServeInfo(serveInfo);
+        void writeServeInfo({ ...baseServeInfo, heartbeatAt: Date.now() });
       }, 5_000)
     : null;
   reassert?.unref?.();
@@ -441,7 +455,7 @@ function launchBootBackgroundTasks(): void {
   // delays startup.
   void (async () => {
     try {
-      const { loadConfig, recoverSuspendedSessions, listSessions, readSessionEventsWithFork, createSession } = await import("@codepilot/core");
+      const { loadConfig, recoverSuspendedSessions, listActiveGoalSessions, readSessionEventsWithFork, createSession } = await import("@codepilot/core");
       const { autoResumeOnSealed } = await import("../server/autoResumeSweep.js");
       const cfg = await loadConfig(process.cwd()).catch(() => undefined);
       if (cfg?.sessions?.reconcileOnBoot !== false) {
@@ -469,7 +483,7 @@ function launchBootBackgroundTasks(): void {
       try {
         const { recoverUnfinishedGoalsOnBoot, recordPendingGoal } = await import("../server/liveSessions.js");
         const goals = await recoverUnfinishedGoalsOnBoot({
-          listSessions: async () => (await listSessions()).map((s) => ({ id: s.id, cwd: s.cwd })),
+          listSessions: async () => await listActiveGoalSessions(),
           readEvents: async (id) => await readSessionEventsWithFork(id),
           loadSession: async (candidate) => {
             const cwd = candidate.cwd && candidate.cwd !== "(unknown)" ? candidate.cwd : process.cwd();

@@ -2,9 +2,10 @@
 // config schemas. Unknown hook event names and malformed entries are rejected
 // at load — a plugin that cannot parse never merges anything (fail-closed).
 
-import { z } from "zod";
+import { isAbsolute } from "node:path";
 import { HooksConfigSchema } from "@codepilot/hooks/configSchema.js";
 import { McpServerConfigSchema } from "@codepilot/mcp/configSchema.js";
+import { z } from "zod";
 import { PLUGIN_PERMISSIONS } from "./types.js";
 
 export const PluginProviderTemplateSchema = z
@@ -39,6 +40,12 @@ const PluginRuntimeSchema = z.union([
  * one of the two must be present. The order floor keeps plugin text inside
  * the user zone: core policy sections occupy orders below 1000 and a plugin
  * must not interleave with them. */
+function isContainedModulePath(value: string): boolean {
+  if (!value || value.includes("\0")) return false;
+  if (isAbsolute(value) || /^[a-zA-Z]:/.test(value) || value.startsWith("\\") || value.startsWith("/")) return false;
+  return !value.split(/[\\/]+/).includes("..");
+}
+
 export const PluginPromptSectionSchema = z
   .strictObject({
     name: z.string().min(1),
@@ -49,6 +56,9 @@ export const PluginPromptSectionSchema = z
   })
   .refine((s) => (s.text !== undefined) !== (s.dynamicModule !== undefined), {
     message: "exactly one of text or dynamicModule is required",
+  })
+  .refine((s) => s.dynamicModule === undefined || isContainedModulePath(s.dynamicModule), {
+    message: "dynamicModule must be a relative path inside the plugin directory",
   });
 
 /** One user-facing configuration field a plugin declares. The settings UI

@@ -9,6 +9,7 @@
 //   node scripts/verify-release.mjs <dir-with-release-assets>
 //   node scripts/verify-release.mjs --tag vX.Y.Z [--dir <download-dir>]
 //       (downloads the release assets with `gh release download` first)
+//   --checksums-only verifies checksums without provenance attestations
 
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, existsSync, mkdirSync } from "node:fs";
@@ -29,9 +30,11 @@ function fail(msg) {
 const args = process.argv.slice(2);
 let dir = null;
 let tag = null;
+let checksumsOnly = false;
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "--tag") tag = args[++i];
   else if (args[i] === "--dir") dir = args[++i];
+  else if (args[i] === "--checksums-only") checksumsOnly = true;
   else if (!args[i].startsWith("-")) dir = args[i];
 }
 
@@ -93,14 +96,15 @@ try {
   ghAvailable = false;
 }
 
+if (!checksumsOnly && !ghAvailable) {
+  console.log("ATTEST-UNAVAILABLE gh CLI not found; provenance verification cannot run.");
+  console.log("Install gh (https://cli.github.com/) or pass --checksums-only to explicitly skip attestations.");
+  process.exit(1);
+}
+
 for (const { file } of entries) {
   const path = join(dir, file);
-  if (!existsSync(path) || SKIP_ATTEST.has(basename(file))) {
-    attestSkipped++;
-    continue;
-  }
-  if (!ghAvailable) {
-    console.log(`ATTEST-SKIPPED (no gh CLI)  ${file}`);
+  if (!existsSync(path) || SKIP_ATTEST.has(basename(file)) || checksumsOnly) {
     attestSkipped++;
     continue;
   }
@@ -120,7 +124,7 @@ console.log(
     `; attestations: ${attested} verified, ${attestFailures} failed, ${attestSkipped} skipped`,
 );
 if (checksumFailures > 0 || attestFailures > 0) process.exit(1);
-if (!ghAvailable) {
-  console.log("note: gh CLI not found — attestation layer unverified; checksums alone do not prove provenance");
+if (checksumsOnly) {
+  console.log("WARNING: --checksums-only skipped provenance attestations; checksums alone do not prove provenance");
 }
 console.log("release verification PASSED");

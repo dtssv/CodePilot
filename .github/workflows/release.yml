@@ -18,10 +18,7 @@ on:
       - "v*.*.*"
 
 permissions:
-  contents: write
-  # Build/sign layering: the attest job mints build-provenance attestations.
-  id-token: write
-  attestations: write
+  contents: read
 
 jobs:
   # ---------------------------------------------------------------------
@@ -54,7 +51,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          node scripts/rebuild-whitelisted.mjs
 
       - name: Build all TS packages
         run: pnpm build
@@ -194,12 +193,8 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          if [ "${{ matrix.family }}" = "win" ]; then
-            pnpm install --frozen-lockfile --ignore-scripts 2>&1 | tee /tmp/install.log
-            pnpm rebuild electron 2>&1 | tee -a /tmp/install.log
-          else
-            pnpm install --frozen-lockfile 2>&1 | tee /tmp/install.log
-          fi
+          pnpm install --frozen-lockfile --ignore-scripts 2>&1 | tee /tmp/install.log
+          node scripts/rebuild-whitelisted.mjs 2>&1 | tee -a /tmp/install.log
 
       - name: Install diagnostics
         if: always()
@@ -213,6 +208,12 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Package desktop app
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: pnpm package:desktop
 
       - name: Collect desktop artifacts
@@ -338,12 +339,8 @@ jobs:
         # --ignore-scripts to skip native compilation, then rebuild only the
         # packages that have prebuilds or need compilation for this host.
         run: |
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            pnpm install --frozen-lockfile --ignore-scripts
-            pnpm rebuild node-pty
-          else
-            pnpm install --frozen-lockfile
-          fi
+          pnpm install --frozen-lockfile --ignore-scripts
+          node scripts/rebuild-whitelisted.mjs
 
       # Cross-compiled targets embed a ripgrep binary for the target arch, not
       # the runner's. The host platform package comes from pnpm; install the
@@ -479,6 +476,8 @@ jobs:
     name: Publish to npm
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -529,8 +528,12 @@ jobs:
   # ---------------------------------------------------------------------
   attest:
     name: Attest build provenance
-    needs: [binaries, desktop]
+    needs: [build, binaries, desktop]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - name: Download binary artifacts
         uses: actions/download-artifact@v4
@@ -546,6 +549,20 @@ jobs:
           path: ./attest-subjects
           merge-multiple: true
 
+      - name: Download VSCode extension
+        uses: actions/download-artifact@v4
+        with:
+          name: vscode-vsix
+          path: ./attest-ide
+          merge-multiple: true
+
+      - name: Download IDEA plugin
+        uses: actions/download-artifact@v4
+        with:
+          name: idea-plugin
+          path: ./attest-ide
+          merge-multiple: true
+
       - name: Attest binaries
         uses: actions/attest-build-provenance@v2
         with:
@@ -559,6 +576,13 @@ jobs:
             ./attest-subjects/*.exe
             ./attest-subjects/*.AppImage
 
+      - name: Attest IDE extensions
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            ./attest-ide/*.vsix
+            ./attest-ide/*.zip
+
   # ---------------------------------------------------------------------
   # Create the GitHub Release with the final installable artifacts.
   # The SDK tarball is published to the npm registry by the publish-npm
@@ -568,6 +592,8 @@ jobs:
     name: GitHub Release
     needs: [build, desktop, binaries, attest]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4

@@ -2,7 +2,7 @@
  * Session lifecycle commands: connect/resume/reload/fork/login/trust. Split from commandHandlers.ts.
  */
 
-import { cloneNoticeCopy, forkNoticeCopy, PROJECT_TRUST_COPY, projectTrustFailedCopy } from "@codepilot/ui-kit";
+import { cloneNoticeCopy, forkNoticeCopy, projectTrustCopy, projectTrustFailedCopy } from "@codepilot/ui-kit";
 import { tuiConfigRpc } from "../../configRpc.js";
 import { t } from "../../i18n.js";
 import type { CommandResult } from "../commands.js";
@@ -586,13 +586,15 @@ export async function handleTrust(result: Extract<CommandResult, { kind: "trust"
   const notice = (text: string): void => host.dispatch({ type: "set-notice", text });
   const { meta } = host.session;
   try {
+    const copy = projectTrustCopy();
     if (!(await meta.getProjectTrust()).resourcesPresent) {
-      notice(PROJECT_TRUST_COPY.nothingToDecide);
+      notice(copy.nothingToDecide);
       return { kind: "done" };
     }
     const grant = result.revoke !== true;
     await meta.setProjectTrust(grant);
-    notice(grant ? PROJECT_TRUST_COPY.trusted : PROJECT_TRUST_COPY.declined);
+    const done = projectTrustCopy();
+    notice(grant ? done.trusted : done.declined);
     host.refreshTranscript();
   } catch (err: unknown) {
     notice(projectTrustFailedCopy(err));

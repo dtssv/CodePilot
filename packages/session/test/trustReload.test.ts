@@ -2,13 +2,13 @@
 // at session start, and granting trust brings them live WITHOUT restart.
 // Also covers the reload config swap preserving session-mutated model state.
 
-import { afterEach, describe, expect, it } from "vitest";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createSession } from "../src/session.js";
-import { setProjectTrust } from "@codepilot/trust/projectTrust.js";
 import { discoverCustomAgents } from "@codepilot/skills/customAgents.js";
+import { setProjectTrust } from "@codepilot/trust/projectTrust.js";
+import { afterEach, describe, expect, it } from "vitest";
+import { createSession } from "../src/session.js";
 
 // This file exercises the trust gate itself — strip the suite-wide
 // trust-everything escape hatch (forked workers are file-scoped).
@@ -138,9 +138,11 @@ describe("trust grant reload end-to-end", () => {
 
   it("revoking trust takes back what the project had opened, and nothing else", async () => {
     const proj = tmp();
-    const opened = join(tmp(), "opened");
+    const opened = join(proj, "opened");
+    const outside = join(tmp(), "outside");
     const granted = join(tmp(), "granted");
     mkdirSync(join(proj, ".codepilot"), { recursive: true });
+    mkdirSync(opened, { recursive: true });
     writeFileSync(
       join(proj, ".codepilot", "config.json"),
       JSON.stringify({
@@ -150,7 +152,7 @@ describe("trust grant reload end-to-end", () => {
           deny: ["bash(make install)"],
           additionalWorkingDirectories: [opened],
         },
-        sandbox: { writablePaths: [opened] },
+        sandbox: { writablePaths: [opened, outside] },
       }),
     );
     setProjectTrust(proj, true);
@@ -163,6 +165,8 @@ describe("trust grant reload end-to-end", () => {
       await session.sandbox.expandWritablePath(granted);
       expect(engine.rules().allow).toContain("bash(make)");
       expect(engine.getMode()).toBe("auto-edit");
+      // A project may widen writes inside its own tree only; the external path
+      // in its config is ignored rather than granted implicitly.
       expect(session.sandboxResolution.writablePaths).toEqual([opened, granted]);
 
       await session.meta.setProjectTrust(false);

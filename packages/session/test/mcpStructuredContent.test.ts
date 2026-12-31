@@ -2,18 +2,18 @@
 // with outputSchema; its structured result must reach the ToolResult channel
 // and be kernel-validated against the server-declared schema — a violating
 // server surfaces as a tool error, never silent corruption.
-import { describe, expect, it, afterEach } from "vitest";
+
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { startMcp } from "../src/mcp/sessionBind.js";
-import type { SessionMcpHost } from "../src/mcp/sessionBind.js";
-import type { CodepilotConfig } from "@codepilot/contracts/config.js";
-import { ToolRegistry } from "@codepilot/kernel/types.js";
 import { runOneTool } from "@codepilot/agentloop/agentTools.js";
+import type { CodepilotConfig } from "@codepilot/contracts/config.js";
 import type { AgentDeps } from "@codepilot/kernel/agentTypes.js";
+import { ToolRegistry } from "@codepilot/kernel/types.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import { afterEach, describe, expect, it } from "vitest";
+import type { SessionMcpHost } from "../src/mcp/sessionBind.js";
+import { startMcp } from "../src/mcp/sessionBind.js";
 
 let dir: string | undefined;
 afterEach(() => {
@@ -92,7 +92,7 @@ async function startWithServer(serverPath: string): Promise<{
   const registry = new ToolRegistry();
   const config = {
     mcpServers: {
-      structtest: { command: process.execPath, args: [serverPath] },
+      structtest: { command: process.execPath, args: [serverPath], sandbox: false },
     },
   } as unknown as CodepilotConfig;
   const host: SessionMcpHost = {

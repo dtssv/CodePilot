@@ -3,11 +3,10 @@
 // because every action shells out to the real `git` in the workspace.
 
 import { useCallback, useEffect, useState } from "react";
-
+import { t } from "../i18n.js";
 import type { CodepilotClient } from "../protocol/client.js";
 import { describeError } from "../protocol/client.js";
-import { t } from "../i18n.js";
-import { GitBranchMenu, GitCommitBox, GitPanelHeader, type GitBranch } from "./GitPanelParts.js";
+import { type GitBranch, GitBranchMenu, GitCommitBox, GitPanelHeader } from "./GitPanelParts.js";
 
 type GitFile = {
   path: string;
@@ -22,6 +21,7 @@ export function GitPanel({
   sessionId,
   onClose,
   onChanged,
+  onHandoff,
 }: {
   client: CodepilotClient;
   cwd: string;
@@ -30,6 +30,8 @@ export function GitPanel({
   onClose(): void;
   /** Called after any mutating action so the file tree / status can refresh. */
   onChanged?(): void;
+  /** Hand a review/PR workflow prompt to the active or a fresh chat session. */
+  onHandoff?: ((prompt: string) => void) | undefined;
 }): React.ReactElement {
   const [branches, setBranches] = useState<GitBranch[]>([]);
   const [tags, setTags] = useState<string[]>([]);
@@ -198,6 +200,26 @@ export function GitPanel({
             }
             onPull={() => void run("pull", () => client.gitPull({ cwd }))}
             onPush={() => void run("push", () => client.gitPush({ cwd }))}
+            onReview={
+              onHandoff
+                ? () =>
+                    onHandoff(
+                      t(
+                        "Ask agent to review the current changes for bugs and risks. Report concrete findings with file and line references; do not modify files.",
+                      ),
+                    )
+                : undefined
+            }
+            onCreatePr={
+              onHandoff
+                ? () =>
+                    onHandoff(
+                      t(
+                        "Create a pull request for the current branch: stage and commit remaining changes if appropriate, push the branch, and use `gh pr create --fill`. Report the PR URL.",
+                      ),
+                    )
+                : undefined
+            }
           />
         </div>
       )}

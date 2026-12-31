@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { resolve } from "node:path";
+import { promisify } from "node:util";
 import { buildSingleProvider, userMessage } from "@codepilot/core";
 import { ErrorCode, RpcError } from "../../rpc.js";
-import { assertInitialized, gitCwd, workspacePath, WORKSPACE_MAX_BYTES, type ServerContext } from "../context.js";
-import { loadConfigSafe } from "../loadConfigSafe.js";
+import { assertInitialized, gitCwd, type ServerContext, WORKSPACE_MAX_BYTES, workspacePath } from "../context.js";
 import { liveSessions } from "../liveSessions.js";
+import { loadConfigSafe } from "../loadConfigSafe.js";
 import type {
   GitActionParams,
   GitBranchesResult,
@@ -18,6 +18,7 @@ import type {
   WorkspaceGitDiffResult,
   WorkspaceGitStatusResult,
 } from "../wireTypes.js";
+import { assertSessionInGrantScope } from "./sessionHandlerShared.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -204,6 +205,7 @@ export async function handleGitCommitMessage(
 ): Promise<GitCommitMessageResult> {
   assertInitialized(ctx);
   const root = gitCwd(ctx, params?.cwd);
+  if (params?.sessionId) await assertSessionInGrantScope(ctx, params.sessionId);
   let diff = await runGit(root, ["diff", "--cached", "--no-ext-diff", "--no-color", "--stat", "-p"]);
   if (!diff.trim()) {
     // Nothing staged — fall back to the full working-tree diff.

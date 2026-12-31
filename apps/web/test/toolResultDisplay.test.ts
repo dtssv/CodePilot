@@ -239,6 +239,16 @@ describe("formatToolResultForDisplay", () => {
     expect(formatToolResultForDisplay("", { status: "ok", translate: identity }).text).toBe("(no output)");
   });
 
+  it("shows a blocked-call message when the repetition guard refuses a call", () => {
+    const raw = "doom_loop: you're repeating a batch of tool calls you already made in the same form (4 recent calls match earlier ones).";
+    const shown = formatToolResultForDisplay(raw, { status: "error", translate: identity });
+    expect(shown.kind).toBe("harness_error");
+    expect(shown.text).toContain("blocked this call");
+    const zh = (key: string) => ZH[key] ?? key;
+    const localized = formatToolResultForDisplay(raw, { status: "error", translate: zh });
+    expect(localized.text).toContain("已阻止本次调用");
+  });
+
   it("localizes capability, schedule, job, and tool errors with real zh entries", () => {
     const zh = (key: string) => ZH[key] ?? key;
     const expectZh = (raw: string, contains: string) => {

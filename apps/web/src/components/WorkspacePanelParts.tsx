@@ -1,12 +1,12 @@
 // biome-ignore-all lint/suspicious/noArrayIndexKey: positional rendered rows have no stable id; index preserves display order
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { canSave, type EditorFile } from "../state/workspaceEditor.js";
+import { t } from "../i18n.js";
+import type { CodepilotClient } from "../protocol/client.js";
 import type { GitDiffController, GitDiffState } from "../state/gitDiff.js";
 import type { Row } from "../state/rows.js";
 import { formatToolResultForDisplay } from "../state/toolResultDisplay.js";
-import { t } from "../i18n.js";
+import { canSave, type EditorFile } from "../state/workspaceEditor.js";
 import { FileIcon, FolderIcon, GitIcon, PanelRightIcon, RefreshIcon, SaveIcon, SearchIcon, TerminalIcon, XIcon } from "./Icons.js";
-import type { CodepilotClient } from "../protocol/client.js";
 
 // CodeMirror and xterm are heavy and only needed once their panels open —
 // load them on demand so the chat-only flow never pays for either.
@@ -281,10 +281,12 @@ export function WorkspaceGitDiffView({
   gitDiff,
   onToggleStaged,
   onClose,
+  onAskAgent,
 }: {
   gitDiff: GitDiffState;
   onToggleStaged(): void;
   onClose(): void;
+  onAskAgent?: ((prompt: string) => void) | undefined;
 }): React.ReactElement {
   return (
     <section aria-label={t("Git diff")} className="max-h-[40%] shrink-0 overflow-auto border-b border-[var(--color-edge-subtle)] bg-[var(--color-surface)]">
@@ -293,6 +295,19 @@ export function WorkspaceGitDiffView({
         <span className="truncate font-mono">{gitDiff.path}</span>
         <span className="rounded-sm bg-[var(--color-surface-hover)] px-1 text-[11px]">{gitDiff.staged ? t("staged") : t("unstaged")}</span>
         <div className="ml-auto flex shrink-0 gap-2">
+          {onAskAgent && !gitDiff.loading && gitDiff.diff ? (
+            <button
+              type="button"
+              onClick={() =>
+                onAskAgent(
+                  `${t("Review this diff and flag bugs or risks. Do not modify files yet.")}\n\n${gitDiff.path}\n\`\`\`diff\n${gitDiff.diff.slice(0, 8000)}\n\`\`\``,
+                )
+              }
+              className="text-[var(--color-ink-dim)] hover:underline"
+            >
+              {t("Ask agent")}
+            </button>
+          ) : null}
           <button type="button" aria-pressed={gitDiff.staged} onClick={onToggleStaged} className="text-[var(--color-ink-dim)] hover:underline">
             {t("Toggle staged")}
           </button>
@@ -483,6 +498,7 @@ export function WorkspaceFileArea({
   onCloseSelected,
   onToggleDiff,
   onChangeContent,
+  onAskAgent,
 }: {
   path: string;
   entries: WorkspaceEntry[];
@@ -502,13 +518,16 @@ export function WorkspaceFileArea({
   onCloseSelected(): void;
   onToggleDiff(): void;
   onChangeContent(content: string): void;
+  onAskAgent?: ((prompt: string) => void) | undefined;
 }): React.ReactElement {
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
       <WorkspaceFileTree path={path} entries={entries} selectedPath={selected?.path} onParent={onParent} onEntryClick={onEntryClick} />
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-surface-sunken)]">
-        {gitDiff !== null && <WorkspaceGitDiffView gitDiff={gitDiff} onToggleStaged={onToggleStaged} onClose={() => diffController.close()} />}
+        {gitDiff !== null && (
+          <WorkspaceGitDiffView gitDiff={gitDiff} onToggleStaged={onToggleStaged} onClose={() => diffController.close()} onAskAgent={onAskAgent} />
+        )}
 
         {selected ? (
           <WorkspaceFileEditor
@@ -583,13 +602,12 @@ export function WorkspaceTerminalDock({
           <XIcon className="h-3 w-3" />
         </button>
       </div>
-      {terminalTab === "pty" ? (
-        <div className="min-h-0 flex-1">
-          <Suspense fallback={<div className="flex h-full items-center justify-center text-[11px] text-[var(--color-ink-faint)]">{t("Loading…")}</div>}>
-            <InteractiveTerminal client={client} cwd={cwd} connected={connected} />
-          </Suspense>
-        </div>
-      ) : (
+      <div className={terminalTab === "pty" ? "min-h-0 flex-1" : "hidden"}>
+        <Suspense fallback={<div className="flex h-full items-center justify-center text-[11px] text-[var(--color-ink-faint)]">{t("Loading…")}</div>}>
+          <InteractiveTerminal client={client} cwd={cwd} connected={connected} />
+        </Suspense>
+      </div>
+      {terminalTab === "pty" ? null : (
         <div className="min-h-0 flex-1 overflow-auto bg-[var(--color-surface-sunken)] p-3 font-mono text-[11px]">
           <div className="mb-1 flex items-center gap-1.5 text-[var(--color-ink-faint)]">
             <TerminalIcon className="h-3 w-3" />

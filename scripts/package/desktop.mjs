@@ -289,10 +289,17 @@ async function packageDesktop(deployDir, probe) {
   }
   // electron-builder signs the mac bundles, but the seal can end up stale by
   // the time both arch slices + the DMG step are done (macOS then refuses to
-  // launch with securityd error -67062). Re-sign adhoc after everything is
-  // finished so the shipped .app always verifies. No-op on other platforms.
+  // launch with securityd error -67062). Release builds must carry a real
+  // Developer ID signature; local builds without credentials may fall back to
+  // an ad-hoc signature so the app still verifies on the build host.
   if (families.includes("mac") && process.platform === "darwin") {
     const { readdirSync } = await import("node:fs");
+    const requireSigning =
+      process.env.CODEPILOT_REQUIRE_MAC_SIGNING === "1" ||
+      Boolean(process.env.GITHUB_ACTIONS) ||
+      Boolean(process.env.CSC_LINK);
+    const signatureInfo = (bundle) =>
+      spawnSync("codesign", ["-dv", "--verbose=4", bundle], { encoding: "utf8" });
     for (const entry of readdirSync(outDir)) {
       if (!entry.startsWith("mac")) continue;
       const dir = join(outDir, entry);
@@ -300,9 +307,24 @@ async function packageDesktop(deployDir, probe) {
       for (const app of readdirSync(dir)) {
         if (!app.endsWith(".app")) continue;
         const bundle = join(dir, app);
+        const info = signatureInfo(bundle);
+        const desc = `${info.stdout ?? ""}\n${info.stderr ?? ""}`;
+        const realIdentity = info.status === 0 && /Authority=Developer ID Application/.test(desc);
+        if (realIdentity) {
+          const verify = run("codesign", ["--verify", "--deep", "--strict", bundle], { allowFail: true });
+          if (verify !== 0) fail(`macOS signature verification failed for ${bundle}`);
+          log(`signed ${app} (${entry})`);
+          continue;
+        }
+        if (requireSigning) {
+          fail(
+            `macOS app ${bundle} is not signed with a Developer ID Application certificate. ` +
+              `Configure CSC_LINK/CSC_KEY_PASSWORD (and notarization credentials) before packaging a release.`,
+          );
+        }
         const rc = run("codesign", ["--force", "--deep", "--sign", "-", bundle], { allowFail: true });
         if (rc !== 0) fail(`adhoc re-sign failed for ${bundle}`);
-        log(`re-signed ${app} (${entry})`);
+        log(`re-signed ${app} ad-hoc for local testing (${entry})`);
       }
     }
   }

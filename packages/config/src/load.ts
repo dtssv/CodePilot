@@ -3,10 +3,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
 import type { ProviderName } from "@codepilot/contracts/provider.js";
-import { type ProjectTrust, type ProjectTrustPolicy, projectTrust as resolveTrust } from "@codepilot/trust/projectTrust.js";
-import { annotateHookProvenance, enforceManagedHooks, enforceManagedPermissions, type HookProvenanceValue, mergeOne } from "./internal.js";
-import { applyConfigPatch, resolveProfile, validateConfigTolerant } from "./merge.js";
-import { type IgnoredSetting, projectLayer } from "./projectLayer.js";
+import { loadClaudeCompatHooks } from "@codepilot/hooks/claudeCompatHooks.js";
 import {
   getLocalConfigPath,
   getManagedConfigPath,
@@ -15,14 +12,18 @@ import {
   MANAGED_LOCK_KEYS,
   samePath,
 } from "@codepilot/platform/configPaths.js";
-import { refreshProviderCredentials } from "@codepilot/providers/providerPorts.js";
-import type { GatewayConfig, LoggingConfig, ModelsConfig, ProvidersConfig, SkillsConfig, TelemetryConfig, UsageConfig } from "./schema.js";
-import { decryptSecretFields, encryptSecretFields, isEncryptedSecret } from "@codepilot/trust/secretCrypto.js";
 import { writeSensitiveFile } from "@codepilot/platform/sensitiveWrite.js";
-import { loadClaudeCompatHooks } from "@codepilot/hooks/claudeCompatHooks.js";
+import { refreshProviderCredentials } from "@codepilot/providers/providerPorts.js";
+import { type ProjectTrust, type ProjectTrustPolicy, projectTrust as resolveTrust } from "@codepilot/trust/projectTrust.js";
+import { decryptSecretFields, encryptSecretFields, isEncryptedSecret } from "@codepilot/trust/secretCrypto.js";
+import { annotateHookProvenance, enforceManagedHooks, enforceManagedPermissions, type HookProvenanceValue, mergeOne } from "./internal.js";
+import { applyConfigPatch, resolveProfile, validateConfigTolerant } from "./merge.js";
+import { type IgnoredSetting, projectLayer } from "./projectLayer.js";
+import type { GatewayConfig, LoggingConfig, ModelsConfig, ProvidersConfig, SkillsConfig, TelemetryConfig, UsageConfig } from "./schema.js";
+
 export {
-  useProvider,
   resolveModelAlias,
+  useProvider,
 } from "@codepilot/providers/activeProvider.js";
 
 const ENV_INTERPOLATION = /\$\{([A-Z_][A-Z0-9_]*)(?::-(.*?))?\}/g;
@@ -414,6 +415,7 @@ async function loadProjectConfigLayers(input: {
       const layer = projectLayer(raw, {
         trusted: projectTrusted,
         reservedServers,
+        cwd,
       });
       if (layer.ignored.length > 0) ignoredProjectSettings.push({ source, settings: layer.ignored });
       if (Object.keys(layer.value).length > 0) sources.push({ name, source, value: layer.value });

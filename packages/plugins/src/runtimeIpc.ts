@@ -6,9 +6,13 @@
 
 const DEPS_DATA_KEYS = ["cwd", "sessionId", "systemPrompt", "promptCacheKey", "responseFormat", "agentMode"] as const;
 
+/** Only these snapshot fields may be modified by plugin code and sent back;
+ * identity/host location fields stay owned by the host. */
+const DEPS_MUTABLE_DATA_KEYS = ["systemPrompt", "promptCacheKey", "responseFormat"] as const;
+
 const DEPS_HANDLE_KEYS = ["provider", "tools", "artifacts", "permissions", "config", "advertisedToolNames"] as const;
 
-const DEPS_FN_KEYS = [
+export const DEPS_FN_KEYS = [
   "onEvent",
   "onUsage",
   "onRateLimit",
@@ -18,6 +22,13 @@ const DEPS_FN_KEYS = [
   "onPermissionRequest",
   "onModeSuggestionAlways",
 ] as const;
+
+const DEPS_FN_KEY_SET = new Set<string>(DEPS_FN_KEYS);
+
+/** Whether a worker-originated callback name is on the deps RPC allowlist. */
+export function isAllowedDepsFn(name: unknown): name is (typeof DEPS_FN_KEYS)[number] {
+  return typeof name === "string" && DEPS_FN_KEY_SET.has(name);
+}
 
 /** deps as it crosses the wire, either direction. */
 export interface WireDeps {
@@ -44,12 +55,14 @@ export function serializeDeps(deps: Record<string, unknown>): WireDeps {
  * copy semantic). Function members and live objects always stay the host's —
  * the wire cannot influence them. */
 export function reconstituteDeps(realDeps: Record<string, unknown>, wire: WireDeps): Record<string, unknown> {
-  // The wire itself is adversarial — a worker crafts it wholesale. Only keys
-  // on the data list may override; anything else is dropped here even though
-  // honest serialization never writes it.
+  // The wire itself is adversarial — a worker crafts it wholesale. Only
+  // mutable snapshot fields may override; identity fields (cwd/sessionId/
+  // agentMode), live objects, and callbacks stay the host's originals.
   const safeData: Record<string, unknown> = {};
-  for (const k of DEPS_DATA_KEYS) {
-    if (wire.data[k] !== undefined) safeData[k] = wire.data[k];
+  const rawData = wire && typeof wire === "object" ? (wire as { data?: unknown }).data : undefined;
+  const data = rawData && typeof rawData === "object" ? (rawData as Record<string, unknown>) : {};
+  for (const k of DEPS_MUTABLE_DATA_KEYS) {
+    if (data[k] !== undefined) safeData[k] = data[k];
   }
   return { ...realDeps, ...safeData };
 }

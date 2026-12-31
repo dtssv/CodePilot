@@ -3,12 +3,12 @@
  * the protocol handlers end-to-end via an in-memory transport pair.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { deflateSync } from "node:zlib";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PermissionRequestParamsSchema } from "../src/server/wireTypes.js";
 import { removeTempTree } from "./tempTree.js";
 
@@ -671,8 +671,9 @@ vi.mock("@codepilot/core", async (importOriginal) => {
 
 // Now we can import the modules under test.
 import { createSession, deleteSession, listSessions, loadConfig, probeImageDimensions, renameSession, SessionLockedError } from "@codepilot/core";
-import { PROTOCOL_VERSION, registerServer, type InitializeParams } from "../src/server.js";
 import { Peer, RpcError, type RpcTransport } from "../src/rpc.js";
+import { liveSessions } from "../src/server/liveSessions.js";
+import { type InitializeParams, PROTOCOL_VERSION, registerServer } from "../src/server.js";
 
 /**
  * Two peers talking over in-memory line transports: each side has its own
@@ -2265,6 +2266,121 @@ describe("server / protocol handlers", () => {
       clientInfo: { name: "t", version: "0" },
     });
     await expect(client.request("prompt/send", { sessionId: "s1", text: "hi" })).rejects.toBeInstanceOf(RpcError);
+  });
+
+  it("a remote grant cannot reach a live session outside its granted workspaces", async () => {
+    const outsideId = "outside-live-session";
+    const outside = new FakeSession({ id: outsideId, cwd: "/work/b" });
+    liveSessions.set(outsideId, {
+      session: outside as never,
+      holders: new Set(),
+      prompts: new Map([
+        [
+          `${outsideId}#req1`,
+          {
+            kind: "permission",
+            params: {
+              sessionId: outsideId,
+              requestId: `${outsideId}#req1`,
+              toolName: "bash",
+              input: {},
+              reason: "test",
+            },
+            settle: () => {},
+            declined: new Set(),
+          },
+        ],
+      ]),
+      instanceId: "outside-instance",
+      seq: 1,
+      backlog: [{ seq: 1, event: { type: "status", status: "busy" } }],
+    });
+    try {
+      serverHandle = registerServer(server, {
+        defaultCwd: "/work/a",
+        remoteGrant: {
+          token: "t",
+          createdAt: Date.now(),
+          expiresAt: Date.now() + 3_600_000,
+          cwd: "/work/a",
+          cwds: ["/work/a"],
+          caps: ["prompt", "cancel", "follow", "answer", "manage"],
+        },
+      });
+      await client.request("initialize", {
+        protocolVersion: PROTOCOL_VERSION,
+        cwd: "/work/a",
+        permissionMode: "ask",
+        clientInfo: { name: "t", version: "0" },
+      });
+      const denied = [
+        ["session/sandbox/status", { sessionId: outsideId }],
+        ["session/project-trust", { sessionId: outsideId }],
+        ["session/eventsSince", { sessionId: outsideId, sinceSeq: 0 }],
+        ["session/history/undo", { sessionId: outsideId }],
+        ["permission/respond", { requestId: `${outsideId}#req1`, decision: "allow" }],
+        ["session/pin", { sessionId: outsideId, pinned: true }],
+        ["session/archive", { sessionId: outsideId, archived: true }],
+        ["session/rename", { sessionId: outsideId, name: "hijacked" }],
+        ["session/delete", { sessionId: outsideId }],
+      ] as const;
+      for (const [method, params] of denied) {
+        await expect(client.request(method, params), method).rejects.toBeInstanceOf(RpcError);
+      }
+      expect(vi.mocked(renameSession)).not.toHaveBeenCalled();
+      expect(vi.mocked(deleteSession)).not.toHaveBeenCalled();
+      // The foreign prompt was not settled by the rejected answer.
+      expect(liveSessions.get(outsideId)?.prompts.has(`${outsideId}#req1`)).toBe(true);
+    } finally {
+      liveSessions.delete(outsideId);
+    }
+  });
+
+  it("a remote grant cannot use cwd-based endpoints against a foreign workspace", async () => {
+    const allowed = mkdtempSync(join(tmpdir(), "cp-grant-allowed-"));
+    const outside = mkdtempSync(join(tmpdir(), "cp-grant-outside-"));
+    try {
+      serverHandle = registerServer(server, {
+        defaultCwd: allowed,
+        remoteGrant: {
+          token: "t",
+          createdAt: Date.now(),
+          expiresAt: Date.now() + 3_600_000,
+          cwd: allowed,
+          cwds: [allowed],
+          caps: ["prompt", "cancel", "follow", "answer"],
+        },
+      });
+      await client.request("initialize", {
+        protocolVersion: PROTOCOL_VERSION,
+        cwd: allowed,
+        permissionMode: "ask",
+        clientInfo: { name: "t", version: "0" },
+      });
+      const denied = [
+        ["session/list", { cwd: outside }],
+        ["session/search", { query: "x", cwd: outside }],
+        ["session/introspection/describeAgents", { cwd: outside }],
+        ["session/introspection/describeSkills", { cwd: outside }],
+        ["session/introspection/commandGrants", { cwd: outside }],
+        ["workspace/browse", { path: outside }],
+        ["workspace/trust", { cwd: outside }],
+        ["workspace/set-trust", { cwd: outside, trusted: true }],
+        ["config/get", { cwd: outside }],
+        ["session/new", { cwd: "" }],
+      ] as const;
+      for (const [method, params] of denied) {
+        await expect(client.request(method, params), method).rejects.toBeInstanceOf(RpcError);
+      }
+      // Browsing defaults to the granted workspace and never advertises host roots.
+      const browse = await client.request<{}, { path: string; roots: Array<{ path: string }> }>("workspace/browse", {});
+      expect(browse.path).toBe(resolve(allowed));
+      expect(browse.roots.map((r) => r.path)).toEqual([allowed]);
+    } finally {
+      await serverHandleDispose();
+      rmSync(allowed, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   it("the local (ungranted) connection is unaffected by cwd-scope enforcement", async () => {

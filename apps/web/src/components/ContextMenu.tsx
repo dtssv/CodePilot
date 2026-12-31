@@ -21,8 +21,26 @@ export function ContextMenu({ menu, onClose }: { menu: ContextMenuState | null; 
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!menu) return;
+    const items = (): HTMLElement[] => Array.from(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])') ?? []);
+    const focusTimer = window.setTimeout(() => items()[0]?.focus(), 0);
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (!ref.current?.contains(document.activeElement)) return;
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+      const list = items();
+      if (list.length === 0) return;
+      e.preventDefault();
+      const current = list.indexOf(document.activeElement as HTMLElement);
+      let next = current;
+      if (e.key === "Home") next = 0;
+      else if (e.key === "End") next = list.length - 1;
+      else if (e.key === "ArrowDown") next = (current + 1 + list.length) % list.length;
+      else next = (current - 1 + list.length) % list.length;
+      list[next]?.focus();
     };
     const onDown = (e: MouseEvent): void => {
       if (ref.current && !ref.current.contains(e.target as Node)) onClose();
@@ -30,6 +48,7 @@ export function ContextMenu({ menu, onClose }: { menu: ContextMenuState | null; 
     window.addEventListener("keydown", onKey);
     window.addEventListener("mousedown", onDown);
     return () => {
+      window.clearTimeout(focusTimer);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("mousedown", onDown);
     };

@@ -205,11 +205,12 @@ function methodField(method) {
     .replace(/[^A-Za-z0-9_]/g, "");
 }
 
-const typeNames = [...new Set(
+const sortNames = (names) => [...names].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" }));
+const typeNames = sortNames(new Set(
   typed.flatMap((m) => [m.params, m.result])
     .flatMap((t) => (NAMED.test(t) ? [t] : referencedTypeNames(t)))
     .filter((n) => NAMED.test(n) && exportableNames.has(n) && !BUILTIN_TYPE_NAMES.has(n) && !/^handle[A-Z]/.test(n)),
-)].sort();
+));
 
 // value bindings needed for `typeof` references, grouped by module
 const valueImportsByModule = new Map();
@@ -228,12 +229,19 @@ lines.push(" * Typed facade over the wire peer: one method per server registrati
 lines.push(" * Regenerate with `pnpm --filter @codepilot/protocol gen:client`.");
 lines.push(" */");
 lines.push("");
-lines.push("import type {");
-for (const t of typeNames) lines.push(`  ${t},`);
-lines.push('} from "../server/wireTypes.js";');
-for (const [mod, names] of [...valueImportsByModule.entries()].sort()) {
-  lines.push(`import type { ${[...names].sort().join(", ")} } from "${mod}";`);
-}
+const importBlocks = [
+  {
+    mod: "../server/wireTypes.js",
+    text: ["import type {", ...typeNames.map((t) => `  ${t},`), '} from "../server/wireTypes.js";'].join("\n"),
+  },
+  ...[...valueImportsByModule.entries()].map(([mod, names]) => ({
+    mod,
+    text: `import type { ${sortNames(names).join(", ")} } from "${mod}";`,
+  })),
+];
+const moduleRank = (mod) => (mod.startsWith(".") ? 1 : 0);
+importBlocks.sort((a, b) => moduleRank(a.mod) - moduleRank(b.mod) || a.mod.localeCompare(b.mod));
+for (const block of importBlocks) lines.push(block.text);
 lines.push("");
 lines.push("/** Minimal peer shape the facade needs — the real JSON-RPC peer satisfies it. */");
 lines.push("export interface WireRequestPeer {");
@@ -270,6 +278,7 @@ function formatGenerated(text, filePath) {
       encoding: "utf8",
       cwd: root,
       maxBuffer: 64 * 1024 * 1024,
+      shell: process.platform === "win32",
     });
     if (res.status !== 0 || typeof res.stdout !== "string" || res.stdout.length === 0) {
       process.stderr.write(`biome format failed for ${filePath}: ${res.stderr ?? res.error ?? "unknown error"}\n`);

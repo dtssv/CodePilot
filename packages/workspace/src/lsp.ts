@@ -4,11 +4,11 @@
 // One server per (command, workspace root), spawned lazily and reused (Content-
 // Length framed JSON-RPC). Fail-soft (returns "not available"); selection via `lsp.servers`.
 
-import { spawn, type ChildProcess } from "node:child_process";
-import { pathToFileURL, fileURLToPath } from "node:url";
-import { readFile } from "node:fs/promises";
+import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { delimiter, extname, isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Diagnostic, DiagnosticsProvider } from "@codepilot/contracts/diagnostics.js";
 
 export interface LspServerConfig {
@@ -18,6 +18,9 @@ export interface LspServerConfig {
   args?: string[] | undefined;
   /** Language ids this server handles (e.g. ["typescript","javascript"]). */
   languages: string[];
+  /** File extensions handled by this server (e.g. [".rb"]). Custom servers
+   * use this to cover types outside the built-in extension map. */
+  extensions?: string[] | undefined;
   /** Server-specific `initializationOptions` passed verbatim to `initialize`
    * (e.g. `{ tsserver: { path } }` to pin a TypeScript install). */
   initializationOptions?: Record<string, unknown> | undefined;
@@ -48,6 +51,49 @@ export function languageIdForPath(path: string): string | null {
     default:
       return null;
   }
+}
+
+/** Common extensions beyond the built-in map, so a user-configured server
+ * listing a standard language id also receives those files. */
+const INFERRED_LANGUAGE_BY_EXT: Record<string, string> = {
+  rb: "ruby",
+  kt: "kotlin",
+  kts: "kotlin",
+  swift: "swift",
+  php: "php",
+  java: "java",
+  c: "c",
+  h: "c",
+  cc: "cpp",
+  cpp: "cpp",
+  cxx: "cpp",
+  hpp: "cpp",
+  cs: "csharp",
+  lua: "lua",
+  sql: "sql",
+  sh: "shellscript",
+  bash: "shellscript",
+  zsh: "shellscript",
+  yaml: "yaml",
+  yml: "yaml",
+  json: "json",
+  css: "css",
+  scss: "scss",
+  html: "html",
+  vue: "vue",
+  svelte: "svelte",
+  dart: "dart",
+  ex: "elixir",
+  exs: "elixir",
+  hs: "haskell",
+  scala: "scala",
+  zig: "zig",
+  tf: "terraform",
+};
+
+function inferredLanguageForPath(path: string): string | null {
+  const ext = extname(path).toLowerCase().replace(/^\./, "");
+  return ext ? (INFERRED_LANGUAGE_BY_EXT[ext] ?? null) : null;
 }
 
 /** Built-in server defaults, used when the user configures none. Covers the
@@ -550,18 +596,29 @@ export class LspManager {
     this.configs = this.usingDefaults ? DEFAULT_LSP_SERVERS : configs!;
   }
 
-  /** The server config that handles this file's language, or null. With the
-   * built-in defaults and a `root`, a project-local TypeScript 7+ replaces
-   * `typescript-language-server`. */
+  /** The server config that handles this file's language or extension, or
+   * null. With the built-in defaults and a `root`, a project-local TypeScript
+   * 7+ replaces `typescript-language-server`. */
   configFor(path: string, root?: string): { config: LspServerConfig; languageId: string } | null {
-    const languageId = languageIdForPath(path);
-    if (!languageId) return null;
-    if (this.usingDefaults && root !== undefined) {
+    const ext = extname(path).toLowerCase();
+    const matchesExt = (c: LspServerConfig): boolean =>
+      ext !== "" &&
+      (c.extensions ?? []).some((item) => {
+        const normalized = item.startsWith(".") ? item.toLowerCase() : `.${item.toLowerCase()}`;
+        return normalized === ext;
+      });
+    const languageId = languageIdForPath(path) ?? inferredLanguageForPath(path);
+    if (!languageId) {
+      const custom = this.configs.find(matchesExt);
+      if (!custom) return null;
+      return { config: custom, languageId: custom.languages[0] ?? "plaintext" };
+    }
+    if (this.usingDefaults && languageIdForPath(path) && root !== undefined) {
       if (!this.nativeTs.has(root)) this.nativeTs.set(root, nativeTypeScriptServer(root));
       const native = this.nativeTs.get(root);
       if (native?.languages.includes(languageId)) return { config: native, languageId };
     }
-    const config = this.configs.find((c) => c.languages.includes(languageId));
+    const config = this.configs.find((c) => c.languages.includes(languageId) || matchesExt(c));
     return config ? { config, languageId } : null;
   }
 

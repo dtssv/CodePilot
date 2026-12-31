@@ -1,9 +1,11 @@
-import type { Event } from "@codepilot/contracts/events.js";
+import { branchFromImpl } from "@codepilot/context/branchSummary.js";
 import { analyzeBudgetUsage } from "@codepilot/context/budgetStats.js";
 import { analyzeCacheWaste } from "@codepilot/context/cacheStats.js";
 import { cacheTtlMs } from "@codepilot/context/cacheWarmer.js";
 import { visibleHistory } from "@codepilot/context/compaction.js";
-import { describeSearchBackend } from "@codepilot/tools/webSearch.js";
+import { sessionSetTitleImpl } from "@codepilot/context/sessionTitle.js";
+import { summarizeSessionUsageWithTreeBudget } from "@codepilot/context/usageAccounting.js";
+import type { Event } from "@codepilot/contracts/events.js";
 import {
   addSavedPermissionRule as addSavedPermissionRuleImpl,
   getPermissionMode as getPermissionModeImpl,
@@ -22,11 +24,12 @@ import {
   getSandboxStatus as getSandboxStatusImpl,
   setSandboxMode as setSandboxModeImpl,
 } from "@codepilot/sandbox/sessionBind.js";
-import { buildBranchTree } from "@codepilot/session-store/treePath.js";
+import { buildToolInvocationLedger } from "@codepilot/session-store/invocationLedger.js";
+import { type BranchTree, buildBranchTree } from "@codepilot/session-store/treePath.js";
 import { mergeLiveBackgroundSubagentJobs, projectBackgroundSubagentJobs } from "@codepilot/subagent/backgroundJobs.js";
+import { describeSearchBackend } from "@codepilot/tools/webSearch.js";
 import { projectTrustState, setProjectTrustImpl } from "@codepilot/trust/sessionBind.js";
-import { branchFromImpl } from "@codepilot/context/branchSummary.js";
-import { summarizeSessionUsageWithTreeBudget } from "@codepilot/context/usageAccounting.js";
+import { sessionRunBrowserDirect } from "./browserDirect.js";
 import {
   clearWorkingContext as clearWorkingContextImpl,
   pinMessage as pinMessageImpl,
@@ -34,7 +37,8 @@ import {
   sessionCompact,
 } from "./compactionBind.js";
 import { contextReport as contextReportImpl, preciseContextCount as preciseContextCountImpl } from "./compactionMeasure.js";
-import { buildToolInvocationLedger } from "@codepilot/session-store/invocationLedger.js";
+import { bindPluginWatch } from "./pluginWatchBind.js";
+import type { Session } from "./session.js";
 import { getRuntime as getRuntimeImpl } from "./sessionAssembly.js";
 import {
   clearTurnOverrides as clearTurnOverridesImpl,
@@ -59,11 +63,26 @@ import {
   setReasoningEffort as setReasoningEffortImpl,
   setTurnOverrides as setTurnOverridesImpl,
 } from "./sessionConfig.js";
+import type {
+  SessionCompactionDomain,
+  SessionFollowUpsDomain,
+  SessionHistoryDomain,
+  SessionIntrospectionDomain,
+  SessionLifecycleDomain,
+  SessionMetaDomain,
+  SessionModelDomain,
+  SessionModesDomain,
+  SessionPermissionsDomain,
+  SessionSandboxDomain,
+  SessionSubagentsDomain,
+  SessionTurnsDomain,
+} from "./sessionDomains.js";
 import {
   forkSession as forkSessionImpl,
   getRichSessionSummary as getRichSessionSummaryImpl,
   getSessionSummary as getSessionSummaryImpl,
 } from "./sessionFork.js";
+import { expandWritablePathWithPersist } from "./sessionHelpers.js";
 import {
   editContext as editContextImpl,
   rewindConversation as rewindConversationImpl,
@@ -90,8 +109,6 @@ import {
   sessionResumeLastTurn as sessionResumeLastTurnImpl,
 } from "./sessionPromptResume.js";
 import { sessionReloadFromDisk as sessionReloadFromDiskImpl } from "./sessionRehydrate.js";
-import { bindPluginWatch } from "./pluginWatchBind.js";
-import { bindSkillWatch } from "./skillWatchBind.js";
 import {
   clearFollowUps as clearFollowUpsImpl,
   enqueueFollowUp as enqueueFollowUpImpl,
@@ -101,26 +118,9 @@ import {
   steer as steerMessage,
   updateFollowUp as updateFollowUpImpl,
 } from "./sessionSteer.js";
-import { expandWritablePathWithPersist } from "./sessionHelpers.js";
-import { sessionSetTitleImpl } from "@codepilot/context/sessionTitle.js";
+import { bindSkillWatch } from "./skillWatchBind.js";
 import { queueSystemCompletionWake as queueSystemCompletionWakeImpl } from "./systemNotices.js";
 import { sessionRunUserBash } from "./userBash.js";
-import { sessionRunBrowserDirect } from "./browserDirect.js";
-import type { Session } from "./session.js";
-import type {
-  SessionCompactionDomain,
-  SessionFollowUpsDomain,
-  SessionHistoryDomain,
-  SessionIntrospectionDomain,
-  SessionLifecycleDomain,
-  SessionMetaDomain,
-  SessionModelDomain,
-  SessionModesDomain,
-  SessionPermissionsDomain,
-  SessionSandboxDomain,
-  SessionSubagentsDomain,
-  SessionTurnsDomain,
-} from "./sessionDomains.js";
 
 async function waitBackgroundSubagent(host: Session, sessionId: string) {
   const list = async () => mergeLiveBackgroundSubagentJobs(projectBackgroundSubagentJobs(visibleHistory(host.persisted)), host.backgroundSubagents.list());
@@ -224,6 +224,27 @@ function createPermissionDomainFacades(host: Session): SessionPermissionsDomain 
   };
 }
 
+type BranchTreeCacheEntry = {
+  source: readonly Event[];
+  length: number;
+  last: Event | undefined;
+  tree: BranchTree;
+};
+
+const branchTreeCache = new WeakMap<object, BranchTreeCacheEntry>();
+
+/** Reuse the branch graph across repeated picker/tree RPCs until an event is
+ * appended or the persisted log is replaced. */
+function cachedBranchTree(host: { allPersisted: readonly Event[]; persisted: readonly Event[] }): BranchTree {
+  const source = host.allPersisted.length > 0 ? host.allPersisted : host.persisted;
+  const last = source[source.length - 1];
+  const hit = branchTreeCache.get(host);
+  if (hit && hit.source === source && hit.length === source.length && hit.last === last) return hit.tree;
+  const tree = buildBranchTree(source);
+  branchTreeCache.set(host, { source, length: source.length, last, tree });
+  return tree;
+}
+
 export function createSessionDomainFacades(host: Session): SessionDomainFacades {
   return {
     compaction: {
@@ -266,7 +287,7 @@ export function createSessionDomainFacades(host: Session): SessionDomainFacades 
     history: {
       getEvents: () => host.events.slice(),
       getHistory: () => visibleHistory(host.persisted),
-      getBranchTree: async () => buildBranchTree(host.allPersisted.length > 0 ? host.allPersisted : host.persisted),
+      getBranchTree: async () => cachedBranchTree(host),
       branchFrom: (n) => branchFromImpl(host, n),
       fork: (a, o) => forkSessionImpl(host, a, o),
       getLeafNodeId: () => host.treeLeafNodeId,

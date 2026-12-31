@@ -1,11 +1,11 @@
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { getLocalConfigPath } from "@codepilot/platform/configPaths.js";
 
 import { createSession, exportSession, getSessionsDir, listSessions } from "@codepilot/session/session.js";
-import { getLocalConfigPath } from "@codepilot/platform/configPaths.js";
 import { sessionPath } from "@codepilot/session-store/paths.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Event } from "../src/types.js";
 
 // HOME is redirected in test/setup.ts before this module is loaded, so
@@ -922,7 +922,9 @@ describe("Session", () => {
         name: "read_file",
         permission: "read",
       } as never;
-      expect(session.permissionEngine.preflight(probe, { path: join(outside, "note.txt") })).toBe("ask");
+      // Outside reads are allowed by default; the explicit folder grant still
+      // asks and records the directory in the session working set.
+      expect(session.permissionEngine.preflight(probe, { path: join(outside, "note.txt") })).toMatchObject({ decision: "allow" });
       await (
         session as unknown as {
           grantSandboxForMentionedRoots(dirs: string[]): Promise<void>;

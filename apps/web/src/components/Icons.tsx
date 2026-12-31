@@ -152,6 +152,14 @@ export function XIcon(p: IconProps): React.ReactElement {
   );
 }
 
+export function TrashIcon(p: IconProps): React.ReactElement {
+  return (
+    <Svg {...p}>
+      <path d="M4.5 7h15M9.5 7V4.8h5V7M7 7l.8 12.2h8.4L17 7M10.2 10.5v5.5M13.8 10.5v5.5" />
+    </Svg>
+  );
+}
+
 export function AlertIcon(p: IconProps): React.ReactElement {
   return (
     <Svg {...p}>

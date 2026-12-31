@@ -1,27 +1,27 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: literal template placeholders are fixture, seed, or config data
 import type { AgentMode, PermissionMode } from "@codepilot/core";
-import { Toggle } from "../Toggle.js";
-import { useState } from "react";
 import type React from "react";
-import type { SearchEngineInfo } from "../../protocol/client.js";
-import type { SandboxStatusInfo } from "../../protocol/clientTypes.js";
-import { sandboxStatusHint } from "../../sandboxStatus.js";
-import { getLocale, t, type Locale } from "../../i18n.js";
+import { useState } from "react";
+import { getLocale, type Locale, t } from "../../i18n.js";
 import {
+  type FontScale,
   loadDefaultReasoningEffort,
   loadFontScale,
   loadSendKey,
+  type SendKey,
   saveDefaultAgentMode,
   saveFontScale,
   savePermissionMode,
   saveSendKey,
-  type FontScale,
-  type SendKey,
 } from "../../prefs.js";
+import type { SearchEngineInfo } from "../../protocol/client.js";
+import type { SandboxStatusInfo } from "../../protocol/clientTypes.js";
 import { REASONING_EFFORTS, type ReasoningEffort } from "../../reasoningEffort.js";
-import { effortLabel } from "../thinkingEffortChoices.js";
-import { THEME_NAMES, type Layout, type ThemeName, type ThemePreference } from "../../surface.js";
+import { sandboxStatusHint } from "../../sandboxStatus.js";
 import type { Codepilot } from "../../state/useCodepilot.js";
+import { type Layout, THEME_NAMES, type ThemeName, type ThemePreference } from "../../surface.js";
+import { Toggle } from "../Toggle.js";
+import { effortLabel } from "../thinkingEffortChoices.js";
 import { GeneralRow } from "./GeneralRow.js";
 import { listTemplateEnvVars, parseHeaderLines } from "./helpers.js";
 import { THEME_NAME_LABELS } from "./types.js";
@@ -54,6 +54,7 @@ export type GeneralSectionProps = {
   sandboxStatus: SandboxStatusInfo | null;
   sandboxBusy: boolean;
   changeSandboxMode: (next: "off" | "workspace-write" | "read-only") => Promise<void>;
+  provisionSandboxNetwork: () => Promise<void>;
   updateInfo: {
     current: string;
     latest: string | null;
@@ -230,6 +231,7 @@ function ConversationPane({
   sandboxStatus,
   sandboxBusy,
   changeSandboxMode,
+  provisionSandboxNetwork,
 }: {
   cp: Codepilot;
   state: Codepilot["state"];
@@ -244,6 +246,7 @@ function ConversationPane({
   sandboxStatus: SandboxStatusInfo | null;
   sandboxBusy: boolean;
   changeSandboxMode: (next: "off" | "workspace-write" | "read-only") => Promise<void>;
+  provisionSandboxNetwork: () => Promise<void>;
 }): React.ReactElement {
   return (
     <div className={CARD}>
@@ -317,17 +320,29 @@ function ConversationPane({
       </GeneralRow>
       {sandboxMode !== null && (
         <GeneralRow title={t("Tool sandbox")} hint={sandboxStatusHint(sandboxStatus)} detail={t("Limits where tools can write")}>
-          <select
-            className="cp-input cp-select py-1.5 text-[13px]"
-            value={sandboxMode}
-            aria-label={t("Tool sandbox")}
-            disabled={sandboxBusy}
-            onChange={(e) => void changeSandboxMode(e.target.value as "off" | "workspace-write" | "read-only")}
-          >
-            <option value="workspace-write">{t("Workspace write")}</option>
-            <option value="read-only">{t("Read-only")}</option>
-            <option value="off">{t("Off (no sandbox)")}</option>
-          </select>
+          <div className="flex flex-col items-end gap-1.5">
+            <select
+              className="cp-input cp-select py-1.5 text-[13px]"
+              value={sandboxMode}
+              aria-label={t("Tool sandbox")}
+              disabled={sandboxBusy}
+              onChange={(e) => void changeSandboxMode(e.target.value as "off" | "workspace-write" | "read-only")}
+            >
+              <option value="workspace-write">{t("Workspace write")}</option>
+              <option value="read-only">{t("Read-only")}</option>
+              <option value="off">{t("Off (no sandbox)")}</option>
+            </select>
+            {sandboxStatus?.backend === "win32-acl" && sandboxStatus.missing?.includes("network-namespace") ? (
+              <>
+                <button type="button" className="cp-btn py-1 text-[11px]" disabled={sandboxBusy} onClick={() => void provisionSandboxNetwork()}>
+                  {sandboxBusy ? `${t("Applying")}…` : t("Set up network sandbox")}
+                </button>
+                <span className="max-w-[22rem] text-right text-[10px] text-[var(--color-ink-faint)]">
+                  {t("One-time administrator setup (UAC) enables enforced network isolation for the Windows sandbox.")}
+                </span>
+              </>
+            ) : null}
+          </div>
         </GeneralRow>
       )}
     </div>
@@ -751,6 +766,7 @@ export function GeneralSection({
   sandboxStatus,
   sandboxBusy,
   changeSandboxMode,
+  provisionSandboxNetwork,
   updateInfo,
   updateBusy,
   applyUpdate,
@@ -812,6 +828,7 @@ export function GeneralSection({
           sandboxStatus={sandboxStatus}
           sandboxBusy={sandboxBusy}
           changeSandboxMode={changeSandboxMode}
+          provisionSandboxNetwork={provisionSandboxNetwork}
         />
       )}
       {pane === "general" && (

@@ -1,17 +1,17 @@
-import { describe, expect, it } from "vitest";
 import {
-  DoomLoopDetector,
   DedupCache,
-  PATH_WARN_THRESHOLD,
+  DoomLoopDetector,
   PATH_OVERLAP_THRESHOLD,
-  WARN_THRESHOLD,
-  REFUSE_THRESHOLD,
-  SEQ_WINDOW,
-  SEQ_REPEAT,
-  readWindow,
-  windowOverlapFraction,
+  PATH_WARN_THRESHOLD,
   pathKey,
+  REFUSE_THRESHOLD,
+  readWindow,
+  SEQ_REPEAT,
+  SEQ_WINDOW,
+  WARN_THRESHOLD,
+  windowOverlapFraction,
 } from "@codepilot/kernel/doomLoop.js";
+import { describe, expect, it } from "vitest";
 
 // Layer 1 — exact (tool, input) repetition. This is the ONLY layer that
 // hard-denies (refuse) on a count. Because a refusal stops real work, the
@@ -337,6 +337,44 @@ describe("DoomLoopDetector path aggregation", () => {
       questions: [{ id: "raise", question: "给谁加薪？" }],
     });
     expect(q2.refuse).toBe(false);
+  });
+});
+
+describe("DoomLoopDetector progress reset", () => {
+  it("a successful edit resets the verification-command budget (edit→build is not a loop)", () => {
+    const d = new DoomLoopDetector();
+    const build = { command: "pnpm build" };
+    for (let i = 0; i < 6; i++) {
+      const r = d.check("bash", build);
+      expect(r.warn).toBe(false);
+      expect(r.refuse).toBe(false);
+      const edit = { path: "src/a.ts", search: `a${i}`, replace: `b${i}` };
+      d.check("edit_file", edit);
+      d.noteProgress("edit_file", edit);
+    }
+  });
+
+  it("keeps the editing call's own count so repeated no-op edits still warn", () => {
+    const d = new DoomLoopDetector();
+    const edit = { path: "a.ts", search: "x", replace: "x" };
+    expect(d.check("edit_file", edit).warn).toBe(false); // 1
+    d.noteProgress("edit_file", edit);
+    expect(d.check("edit_file", edit).warn).toBe(false); // 2
+    d.noteProgress("edit_file", edit);
+    const third = d.check("edit_file", edit); // 3
+    expect(third.warn).toBe(true);
+    expect(third.refuse).toBe(false);
+  });
+
+  it("a shell mutation does not clear a repeated verify command's count", () => {
+    const d = new DoomLoopDetector();
+    const build = { command: "pnpm build" };
+    for (let i = 0; i < 3; i++) {
+      const r = d.check("bash", build);
+      d.noteMutation();
+      if (i < 2) expect(r.warn).toBe(false);
+      else expect(r.warn).toBe(true);
+    }
   });
 });
 

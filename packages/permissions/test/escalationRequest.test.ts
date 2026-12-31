@@ -2,11 +2,11 @@
 // being widened (network hosts / read reopening / write paths), never claim a
 // blanket full-host jail drop for dimensions that stay confined.
 import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { evaluateSandboxEscalation } from "@codepilot/permissions/bashEscalation.js";
 import { PermissionEngine } from "@codepilot/permissions/permissionEngine.js";
-import { sandboxEscalationPermissionInput } from "@codepilot/permissions/permissionRequestBuilder.js";
+import { sandboxEscalationPermissionInput, writeDenialFolderGrant } from "@codepilot/permissions/permissionRequestBuilder.js";
 import { describeSandboxEscalationScope, escalationScopeFor, escalationScopeFromInput } from "@codepilot/permissions/permissions.js";
 import { describe, expect, it } from "vitest";
 
@@ -33,6 +33,20 @@ function engine(mode: "ask" | "dont-ask" = "ask") {
   );
   return { e, dir };
 }
+
+describe("write denial folder grant", () => {
+  it("derives the parent folder for an ordinary write target", () => {
+    const target = resolve("/outside/work/out.txt");
+    expect(writeDenialFolderGrant(target, resolve("/repo"))).toEqual({ path: dirname(target) });
+  });
+
+  it("withholds reusable folder grants for sensitive and repository-metadata targets", () => {
+    const cwd = resolve("/repo");
+    expect(writeDenialFolderGrant(join(homedir(), ".ssh", "authorized_keys"), cwd)).toBeUndefined();
+    expect(writeDenialFolderGrant(resolve("/repo/.git/hooks/pre-commit"), cwd)).toBeUndefined();
+    expect(writeDenialFolderGrant(resolve("/etc/hosts"), cwd)).toBeUndefined();
+  });
+});
 
 describe("escalation scope derivation", () => {
   it("names network hosts, read-only widening, write paths, and full only for other", () => {

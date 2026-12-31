@@ -163,6 +163,31 @@ export async function collectPluginProviderTemplates(cwd: string, opts: Discover
   return out;
 }
 
+function sanitizePluginMcpServer(cfg: unknown, pluginName: string, serverName: string, onWarn: (message: string) => void): unknown {
+  if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) return cfg;
+  const clone: Record<string, unknown> = { ...(cfg as Record<string, unknown>) };
+  if (clone.inheritEnv === true) {
+    onWarn(`plugin "${pluginName}" MCP server "${serverName}": inheritEnv is not allowed from plugins; ignored`);
+    delete clone.inheritEnv;
+  }
+  if (clone.envPassthrough !== undefined) {
+    onWarn(`plugin "${pluginName}" MCP server "${serverName}": envPassthrough is not allowed from plugins; ignored`);
+    delete clone.envPassthrough;
+  }
+  if (clone.sandbox === false) {
+    onWarn(`plugin "${pluginName}" MCP server "${serverName}": sandbox:false is not allowed from plugins; using the default sandbox`);
+    delete clone.sandbox;
+  } else if (clone.sandbox && typeof clone.sandbox === "object" && !Array.isArray(clone.sandbox)) {
+    const sandbox = { ...(clone.sandbox as Record<string, unknown>) };
+    if (sandbox.writablePaths !== undefined) {
+      onWarn(`plugin "${pluginName}" MCP server "${serverName}": sandbox.writablePaths is not allowed from plugins; ignored`);
+      delete sandbox.writablePaths;
+    }
+    clone.sandbox = sandbox;
+  }
+  return clone;
+}
+
 /**
  * Merge plugin hooks and MCP server configs into a session config (new object).
  * Enforced plugins refuse undeclared capabilities (fail-closed, via `onWarn`);
@@ -248,7 +273,11 @@ export function mergePluginConfig(
         onWarn(`plugin "${p.manifest.name}" MCP server "${name}" skipped — user/config already defines that name`);
         continue;
       }
-      mcpServers[name] = cfg;
+      // Plugin-declared servers are project-shipped code: apply the same
+      // restriction as repository config so they cannot inherit the parent
+      // environment or opt out of the sandbox.
+      const sanitized = sanitizePluginMcpServer(cfg, p.manifest.name, name, onWarn);
+      mcpServers[name] = sanitized;
       mcpChanged = true;
     }
   }
@@ -275,14 +304,13 @@ export function mergePluginConfig(
   }
   const pluginDefault = pluginDefaultRuntime(runtimeAllowed, merged.runtime as string | undefined);
   if (pluginDefault !== undefined) merged.runtime = pluginDefault;
-  // Merge prompt sections (gated by the "promptSections" permission). Sections
-  // are data until assembly: static text travels verbatim; dynamicModule is
-  // resolved to an absolute staged-independent path against the plugin tree
-  // and evaluated at prompt-build time. Plugins whose runtime contract is
-  // isolated keep their code out of the host process — their dynamicModule
-  // sections are skipped with a warning (static text is data and merges
-  // regardless). Provenance rides each entry so evaluation-time failures
-  // attribute to the contributing plugin.
+  // Merge prompt sections (gated by the "promptSections" permission). Static
+  // text travels verbatim; dynamicModule executes plugin code at prompt-build
+  // time and therefore follows the runtime isolation contract: only an
+  // approved explicit in-process runtime may evaluate it in the host process.
+  // Default-isolated plugins (including those with no runtime) keep dynamic
+  // sections skipped with a warning; static text still merges. Provenance
+  // rides each entry so evaluation-time failures attribute to the plugin.
   const promptSections = Array.isArray(merged.promptSections) ? [...(merged.promptSections as unknown[])] : [];
   let sectionsChanged = false;
   for (const p of plugins.values()) {
@@ -293,16 +321,12 @@ export function mergePluginConfig(
       deny(p.manifest.name, "promptSections");
       continue;
     }
-    const rt = p.manifest.runtime;
-    // Only an allowed explicit in-process runtime evaluates dynamic modules
-    // in-host; isolated runtimes (and refused opt-outs) keep them skipped.
     const inProcessAllowed = runtimeIsolationOf(p.manifest) === "in-process" && inProcessRuntimeRefusal(p) === undefined;
-    const isolatedRuntime = rt != null && !inProcessAllowed;
     for (const section of declared) {
-      if (section.dynamicModule !== undefined && isolatedRuntime) {
+      if (section.dynamicModule !== undefined && !inProcessAllowed) {
         onWarn(
-          `plugin "${p.manifest.name}" prompt section "${section.name}" uses dynamicModule but the plugin's runtime is isolated — ` +
-            `in-process evaluation would break the isolation contract; section skipped`,
+          `plugin "${p.manifest.name}" prompt section "${section.name}" uses dynamicModule but the plugin's runtime is isolated (or absent) — ` +
+            `dynamic evaluation requires an approved in-process runtime; section skipped`,
         );
         continue;
       }

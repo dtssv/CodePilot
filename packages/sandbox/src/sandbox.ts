@@ -25,6 +25,7 @@ export {
   landlockLauncherCapabilities,
   landlockLauncherPath,
   parseWslEnvironmentProbe,
+  provisionWinAclNetwork,
   proxyNetworkEnforcement,
   resetSandboxBackendCache,
   resetWinAclNetProvisionedCache,
@@ -35,6 +36,7 @@ export {
   winAclNetProvisioned,
   wslEnvironmentProbe,
 } from "./backend.js";
+export { resolveHostPath, wslMountToHostPath } from "./pathUtils.js";
 export type { NetworkUploadCheck } from "./policy.js";
 export {
   addWritableRoot,
@@ -48,6 +50,7 @@ export {
   defaultNetworkMode,
   formatSandboxPromptNote,
   gitMetadataWriteHit,
+  isBroadWritableRoot,
   isCodepilotKeyConfigFile,
   isDotenvSecretFile,
   isInsideWorkingSet,
@@ -69,7 +72,6 @@ export {
   formatShellEnvironment,
   shellEnvironmentNote,
 } from "./shellEnvironment.js";
-export { resolveHostPath, wslMountToHostPath } from "./pathUtils.js";
 export {
   buildSeatbeltProfile,
   bwrapSensitiveMasks,

@@ -9,11 +9,11 @@ import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import type { SandboxBackend, SandboxCapability, SandboxEnforcement, SandboxMissingCapability, SandboxUnavailable } from "@codepilot/contracts/sandbox.js";
 import { SANDBOX_CAPABILITIES } from "@codepilot/contracts/sandbox.js";
+import { embeddedJobObjectPath } from "./jobObjectEmbed.js";
 // Circular by design and safe under ESM: policyResolve/wrap import detection
 // helpers from this module, but every binding here is dereferenced only at
 // probe call time — long after all three modules finished initializing.
 import { resolveSandbox } from "./policyResolve.js";
-import { embeddedJobObjectPath } from "./jobObjectEmbed.js";
 import { probeWinAclConfinedSpawn } from "./winAcl.js";
 import { winPathToWsl, wrapCommand } from "./wrap.js";
 
@@ -54,6 +54,7 @@ let cachedBackendExpiresAt = 0;
 // authoritative through their own short-lived cache.
 const PROBE_CACHE_VERSION = 1;
 const PERSISTED_POSITIVE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const PERSISTED_NET_POSITIVE_TTL_MS = 5 * 60 * 1000;
 const PERSISTED_NEGATIVE_TTL_MS = 60_000;
 const SANDBOX_BACKENDS: readonly SandboxBackend[] = ["seatbelt", "bwrap", "landlock", "wsl-bwrap", "win32-acl", "win32-jobobject", "none"];
 
@@ -266,7 +267,7 @@ export function winAclNetProvisioned(helper: string): boolean {
   }
   const persisted = readPersistedProbe()?.net;
   if (persisted) {
-    const ttl = persisted.ok ? PERSISTED_POSITIVE_TTL_MS : PERSISTED_NEGATIVE_TTL_MS;
+    const ttl = persisted.ok ? PERSISTED_NET_POSITIVE_TTL_MS : PERSISTED_NEGATIVE_TTL_MS;
     const age = now - persisted.at;
     if (age >= 0 && age < ttl) {
       cachedNetProvisioned = persisted.ok;
@@ -304,6 +305,45 @@ export function winAclNetworkProvisioned(): boolean {
   const helper = jobObjectLauncherPath();
   if (netProvisionedOverride !== null) return winAclNetProvisioned(helper ?? "");
   return !!helper && winAclNetProvisioned(helper);
+}
+
+/** Run the one-time elevated Windows sandbox network setup (UAC prompt) and
+ * invalidate every cached probe verdict so the next status read re-probes. */
+export function provisionWinAclNetwork(): { ok: boolean; message: string } {
+  if (process.platform !== "win32") {
+    return { ok: false, message: "Windows sandbox network provisioning is only available on Windows." };
+  }
+  const helper = jobObjectLauncherPath();
+  if (!helper) {
+    return {
+      ok: false,
+      message: "codepilot-jobobject.exe helper not found; reinstall CodePilot to restore the Windows sandbox helper.",
+    };
+  }
+  const r = spawnSync(helper, ["setup-elevated"], {
+    encoding: "utf8",
+    timeout: 120_000,
+    killSignal: "SIGKILL",
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+  });
+  cachedNetProvisioned = undefined;
+  cachedNetProvisionedUntil = 0;
+  persistedProbe = undefined;
+  const file = probeCachePath();
+  if (file) {
+    try {
+      unlinkSync(file);
+    } catch {
+      /* absent */
+    }
+  }
+  if (r.error) return { ok: false, message: `setup-elevated failed to start: ${r.error.message}` };
+  const output = `${r.stdout ?? ""}${r.stderr ?? ""}`.trim();
+  if (r.status !== 0) {
+    return { ok: false, message: output || `setup-elevated exited ${r.status ?? "?"}` };
+  }
+  return { ok: true, message: output || "Windows sandbox network provisioning completed." };
 }
 
 /** The loopback span the WFP policy permanently exempts for sandbox proxies.

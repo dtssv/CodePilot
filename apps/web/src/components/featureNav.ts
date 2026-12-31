@@ -5,7 +5,7 @@
 
 export type HubTab = "skills" | "connectors" | "custom-mcp";
 
-export type FeatureSection = HubTab | "remote" | "schedule" | "invocations" | "subagents" | "permissions";
+export type FeatureSection = HubTab | "remote" | "schedule" | "memory" | "invocations" | "subagents" | "permissions";
 
 export const FEATURE_SECTIONS: readonly FeatureSection[] = [
   "connectors",
@@ -13,6 +13,7 @@ export const FEATURE_SECTIONS: readonly FeatureSection[] = [
   "skills",
   "remote",
   "schedule",
+  "memory",
   "invocations",
   "subagents",
   "permissions",

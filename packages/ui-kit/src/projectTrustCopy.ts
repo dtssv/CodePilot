@@ -1,3 +1,5 @@
+import { t } from "./locale.js";
+
 /** Wording for the project trust question, shared by every client. */
 export const PROJECT_TRUST_COPY = {
   question: "Trust this project?",
@@ -15,8 +17,33 @@ export const PROJECT_TRUST_COPY = {
   exit: "Exit",
   trusted: "Project trusted. Its files are loaded.",
   declined: "Project not trusted. Its files are not loaded.",
+  revoke: "Revoke trust",
   nothingToDecide: "This project has no files that need trust.",
 } as const;
+
+export type ProjectTrustCopy = Record<keyof typeof PROJECT_TRUST_COPY | "header", string>;
+
+/** Locale-aware project trust wording for client render paths. */
+export function projectTrustCopy(): ProjectTrustCopy {
+  return {
+    header: t("Project trust"),
+    question: t(PROJECT_TRUST_COPY.question),
+    explanation: t(PROJECT_TRUST_COPY.explanation),
+    broadFolder: t(PROJECT_TRUST_COPY.broadFolder),
+    commandGrants: t(PROJECT_TRUST_COPY.commandGrants),
+    trust: t(PROJECT_TRUST_COPY.trust),
+    trustDetail: t(PROJECT_TRUST_COPY.trustDetail),
+    decline: t(PROJECT_TRUST_COPY.decline),
+    declineDetail: t(PROJECT_TRUST_COPY.declineDetail),
+    later: t(PROJECT_TRUST_COPY.later),
+    laterDetail: t(PROJECT_TRUST_COPY.laterDetail),
+    exit: t(PROJECT_TRUST_COPY.exit),
+    trusted: t(PROJECT_TRUST_COPY.trusted),
+    declined: t(PROJECT_TRUST_COPY.declined),
+    revoke: t(PROJECT_TRUST_COPY.revoke),
+    nothingToDecide: t(PROJECT_TRUST_COPY.nothingToDecide),
+  };
+}
 
 export const IGNORED_PROJECT_SETTING_REASONS = {
   "user-only": "only your own config can set this",
@@ -27,7 +54,7 @@ export const IGNORED_PROJECT_SETTING_REASONS = {
 } as const;
 
 export function projectTrustFailedCopy(error: unknown): string {
-  return `Could not change project trust: ${error instanceof Error ? error.message : String(error)}`;
+  return t("Could not change project trust: {error}").replaceAll("{error}", error instanceof Error ? error.message : String(error));
 }
 
 export function ignoredProjectSettingsCopy(

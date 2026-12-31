@@ -1,6 +1,7 @@
 import type { FSWatcher } from "node:fs";
+import { lstat, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { relative, resolve, sep } from "node:path";
+import { dirname, relative, resolve, sep } from "node:path";
 import type { AgentMode, PermissionMode, RemoteGrant, Session } from "@codepilot/core";
 import { normalizeCwd } from "@codepilot/core";
 import { normalizeInputPath, parseReference } from "../paths.js";
@@ -61,6 +62,8 @@ export interface ServerContext {
     | undefined;
   /** Interactive PTYs owned by this connection. */
   terminals: TerminalHost;
+  /** Ask the hosting daemon process to shut down gracefully (local only). */
+  requestShutdown?: (() => void) | undefined;
   /** In-flight inline completions keyed by the client's opaque requestId, so a
    * `completion/cancel` notification can abort the upstream model call instead
    * of letting a discarded completion keep burning tokens. */
@@ -80,7 +83,22 @@ export function requireSession(ctx: ServerContext, sessionId: string): Session {
   if (!session) {
     throw new RpcError(ErrorCode.SessionNotFound, `unknown session: ${sessionId}`);
   }
+  assertSessionCwdInGrantScope(ctx, session);
   return session;
+}
+
+/** Enforce that a session belongs to a workspace a scoped remote grant
+ * authorizes. Local connections are unaffected. */
+export function assertSessionCwdInGrantScope(ctx: ServerContext, session: Session): void {
+  const grant = ctx.remoteGrant;
+  if (!grant) return;
+  if (grant.sessionId && grant.sessionId !== session.id) {
+    throw new RpcError(ErrorCode.InvalidRequest, "remote grant does not authorize this session");
+  }
+  const cwd = session.cwd;
+  if (!cwd || typeof cwd !== "string" || !cwd.trim() || !grantAllowedCwds(grant).has(normalizeCwd(cwd))) {
+    throw new RpcError(ErrorCode.InvalidRequest, "remote grant does not authorize this workspace");
+  }
 }
 
 /** Normalized set of workspaces a remote grant authorizes. */
@@ -97,10 +115,16 @@ export function grantAllowedCwds(grant: RemoteGrant): Set<string> {
 export function assertCwdInGrantScope(ctx: ServerContext, cwd: string | undefined): void {
   const grant = ctx.remoteGrant;
   if (!grant) return;
-  if (!cwd || typeof cwd !== "string" || !cwd.trim()) return;
+  // An omitted cwd falls back to ctx.defaultCwd, which a remote connection
+  // initializes to a granted workspace. Explicit blank or foreign paths must
+  // never resolve through the host process cwd instead.
+  if (cwd === undefined) return;
+  if (typeof cwd !== "string" || !cwd.trim()) {
+    throw new RpcError(ErrorCode.InvalidRequest, "remote grant does not authorize this workspace");
+  }
   const allowed = grantAllowedCwds(grant);
   if (!allowed.has(normalizeCwd(cwd))) {
-    throw new RpcError(ErrorCode.InvalidRequest, "Remote grant does not authorize this workspace");
+    throw new RpcError(ErrorCode.InvalidRequest, "remote grant does not authorize this workspace");
   }
 }
 
@@ -149,4 +173,60 @@ export function workspacePath(
 export function gitCwd(ctx: ServerContext, cwd?: string): string {
   assertCwdInGrantScope(ctx, cwd);
   return cwd && cwd.trim() ? resolve(cwd) : resolve(ctx.defaultCwd);
+}
+
+function realPathKey(path: string): string {
+  return process.platform === "win32" || process.platform === "darwin" ? path.toLowerCase() : path;
+}
+
+/** Resolve the nearest existing ancestor (or the target itself), rejecting a
+ * dangling symlink so a later write cannot create its target outside the tree. */
+async function resolvePathForGrant(abs: string): Promise<string> {
+  let probe = abs;
+  for (;;) {
+    let linkInfo: Awaited<ReturnType<typeof lstat>> | null = null;
+    try {
+      linkInfo = await lstat(probe);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw new RpcError(ErrorCode.InvalidRequest, "workspace path is not accessible");
+      }
+    }
+    if (linkInfo) {
+      try {
+        return await realpath(probe);
+      } catch {
+        throw new RpcError(ErrorCode.InvalidRequest, "workspace path resolves outside the remote grant");
+      }
+    }
+    const parent = dirname(probe);
+    if (parent === probe) {
+      throw new RpcError(ErrorCode.InvalidRequest, "workspace path resolves outside the remote grant");
+    }
+    probe = parent;
+  }
+}
+
+/** A scoped remote grant must not escape its workspace through a symlink.
+ * Resolves both the target (or its nearest existing ancestor for new files)
+ * and every authorized root before checking containment. */
+export async function assertWorkspaceRealPathInGrantScope(ctx: ServerContext, cwd: string | undefined, abs: string): Promise<void> {
+  const grant = ctx.remoteGrant;
+  if (!grant) return;
+  assertCwdInGrantScope(ctx, cwd);
+  const realTarget = await resolvePathForGrant(abs);
+  const roots = grant.cwds && grant.cwds.length > 0 ? grant.cwds : [grant.cwd];
+  const key = realPathKey(realTarget);
+  for (const root of roots) {
+    if (!root) continue;
+    let realRoot: string;
+    try {
+      realRoot = await realpath(resolve(root));
+    } catch {
+      realRoot = resolve(root);
+    }
+    const rootKey = realPathKey(realRoot);
+    if (key === rootKey || key.startsWith(rootKey.endsWith(sep) ? rootKey : rootKey + sep)) return;
+  }
+  throw new RpcError(ErrorCode.InvalidRequest, "workspace path resolves outside the remote grant");
 }

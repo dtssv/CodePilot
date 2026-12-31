@@ -47,9 +47,10 @@ import {
   handleGatewayTokenReveal,
   handleGatewayTokenRevoke,
 } from "./handlers/gateway.js";
+import { handleMemoryDelete, handleMemoryList } from "./handlers/memory.js";
 import { handleRemotePairMint, handleRemotePairRedeem, handleRemoteRevokeAll } from "./handlers/remote.js";
 import { handleScheduleAdd, handleScheduleList, handleScheduleRemove, handleScheduleUpdate } from "./handlers/schedule.js";
-import { handleSystemLanIps, handleSystemUpdateApply, handleSystemUpdateCheck } from "./handlers/system.js";
+import { handleDaemonShutdown, handleSandboxProvision, handleSystemLanIps, handleSystemUpdateApply, handleSystemUpdateCheck } from "./handlers/system.js";
 import { type SandboxStatusWire } from "./sandboxWire.js";
 import { registerMethod } from "./typedRegister.js";
 import {
@@ -77,6 +78,25 @@ export function registerSystemMethods(peer: Peer, ctx: ServerContext): void {
   registerSystemSearchAndBrowserMethods(peer, ctx);
   registerSystemLifecycleMethods(peer, ctx);
   registerTerminalMethods(peer, ctx);
+  registerMemoryMethods(peer, ctx);
+}
+
+function registerMemoryMethods(peer: Peer, ctx: ServerContext): void {
+  registerMethod<
+    { cwd?: string | undefined } | undefined,
+    {
+      entries: Array<{
+        scope: "project" | "user" | "progressive";
+        name: string;
+        size: number;
+        updatedAt: number;
+        preview: string;
+      }>;
+    }
+  >(peer, "memory/list", (p) => handleMemoryList(ctx, p));
+  registerMethod<{ cwd?: string | undefined; scope: "project" | "user" | "progressive"; name: string }, { removed: boolean }>(peer, "memory/delete", (p) =>
+    handleMemoryDelete(ctx, p),
+  );
 }
 
 function registerSystemConfigMethods(peer: Peer, ctx: ServerContext): void {
@@ -272,6 +292,8 @@ function registerSystemLifecycleMethods(peer: Peer, ctx: ServerContext): void {
   >(peer, "remote/pair-mint", (p) => handleRemotePairMint(ctx, p));
 
   registerMethod<Record<string, never>, { lanIps: string[]; bindHostHint: string }>(peer, "system/lan-ips", () => handleSystemLanIps());
+  registerMethod<Record<string, never> | undefined, { ok: boolean; message: string }>(peer, "sandbox/provision", () => handleSandboxProvision(ctx));
+  registerMethod<Record<string, never> | undefined, { ok: boolean }>(peer, "daemon/shutdown", () => handleDaemonShutdown(ctx));
 
   registerMethod<
     { code: string; secret: string },

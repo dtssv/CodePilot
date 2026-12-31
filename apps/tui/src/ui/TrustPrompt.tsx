@@ -1,28 +1,29 @@
 /** Asks whether to trust a project, before a session loads any of its files. */
-import React from "react";
-import { PROJECT_TRUST_COPY as copy } from "@codepilot/ui-kit";
+
+import { projectTrustCopy } from "@codepilot/ui-kit";
 import { Box, useInput } from "ink";
+import React from "react";
+import { isEscape } from "./keys.js";
 import { Text } from "./safeText.js";
 import { brand, color, glyph, shortPath } from "./theme.js";
-import { isEscape } from "./keys.js";
 
 export type TrustAnswer = "trust" | "decline" | "exit";
 
-const OPTIONS: { answer: TrustAnswer; label: string; key: string }[] = [
-  { answer: "trust", label: copy.trust, key: "y" },
-  { answer: "decline", label: copy.decline, key: "n" },
-  { answer: "exit", label: copy.exit, key: "q" },
-];
-
 export function TrustPrompt({ cwd, broad, onDecide }: { cwd: string; broad: boolean; onDecide: (answer: TrustAnswer) => void }): React.ReactElement {
+  const copy = projectTrustCopy();
+  const options: { answer: TrustAnswer; label: string; key: string }[] = [
+    { answer: "trust", label: copy.trust, key: "y" },
+    { answer: "decline", label: copy.decline, key: "n" },
+    { answer: "exit", label: copy.exit, key: "q" },
+  ];
   const [idx, setIdx] = React.useState(0);
   useInput((ch, key) => {
-    if (key.upArrow) setIdx((i) => (i + OPTIONS.length - 1) % OPTIONS.length);
-    else if (key.downArrow || key.tab) setIdx((i) => (i + 1) % OPTIONS.length);
-    else if (key.return) onDecide(OPTIONS[idx]!.answer);
+    if (key.upArrow) setIdx((i) => (i + options.length - 1) % options.length);
+    else if (key.downArrow || key.tab) setIdx((i) => (i + 1) % options.length);
+    else if (key.return) onDecide(options[idx]!.answer);
     else if (isEscape(ch, key) || (key.ctrl && ch === "c")) onDecide("exit");
     else {
-      const chosen = OPTIONS.find((option, i) => ch === String(i + 1) || ch.toLowerCase() === option.key);
+      const chosen = options.find((option, i) => ch === String(i + 1) || ch.toLowerCase() === option.key);
       if (chosen) onDecide(chosen.answer);
     }
   });
@@ -46,7 +47,7 @@ export function TrustPrompt({ cwd, broad, onDecide }: { cwd: string; broad: bool
         ) : null}
       </Box>
       <Box marginTop={1} flexDirection="column">
-        {OPTIONS.map(({ answer, label }, i) => (
+        {options.map(({ answer, label }, i) => (
           <Text key={answer} color={i === idx ? color.accent : undefined} bold={i === idx}>
             {i === idx ? "❯ " : "  "}
             {i + 1}. {label}

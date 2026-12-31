@@ -1,10 +1,9 @@
-import type { SessionSummary } from "@codepilot/contracts/session.js";
-import type Database from "better-sqlite3";
-import type { AgentMode } from "@codepilot/contracts/modes.js";
 import { readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { AgentMode } from "@codepilot/contracts/modes.js";
+import type { SessionSummary } from "@codepilot/contracts/session.js";
+import type Database from "better-sqlite3";
 import { forkParentIdSync } from "./forkChain.js";
-import { scanSessionsDirSync } from "./paths.js";
 import {
   decodeCursor,
   decodeSearchCursor,
@@ -12,11 +11,32 @@ import {
   encodeSearchCursor,
   escapeFtsQuery,
   ftsBody,
-  parseSession,
-  storedCwd,
   type IndexRow,
+  parseSession,
   type SuspendedSession,
+  sidecars,
+  storedCwd,
 } from "./indexParse.js";
+import { scanSessionsDirSync } from "./paths.js";
+
+/** Summary columns exclude the large `body` and incremental-parse fields so
+ * list/search never materialize FTS source text just to map a summary. */
+const SUMMARY_COLUMNS =
+  "id,title,cwd,mode,model,message_count,first_user,pinned,archived,parent_id,updated_at,mtime_ms,size_bytes,parsed_bytes,prefix_sha,last_status,goal_id,goal_status";
+const SUMMARY_COLUMNS_S = SUMMARY_COLUMNS.split(",")
+  .map((col) => `s.${col}`)
+  .join(",");
+
+interface IndexMetaRow {
+  id: string;
+  title: string;
+  cwd: string;
+  first_user: string | null;
+  mtime_ms: number;
+  size_bytes: number;
+  updated_at: number;
+  parent_id: string | null;
+}
 
 export interface SessionListPage {
   sessions: RichSessionSummary[];
@@ -29,9 +49,9 @@ export interface SessionSearchPage {
 }
 
 export interface SessionIndex {
-  list(cwd?: string): RichSessionSummary[];
+  list(cwd?: string, opts?: { fresh?: boolean | undefined }): RichSessionSummary[];
   /** Stable keyset page. `cursor` is the previous page's `nextCursor`. */
-  listPage(opts?: { cwd?: string | undefined; limit?: number | undefined; cursor?: string | undefined }): SessionListPage;
+  listPage(opts?: { cwd?: string | undefined; limit?: number | undefined; cursor?: string | undefined; fresh?: boolean | undefined }): SessionListPage;
   /** Last indexed snapshot for one session. Does not walk the sessions
    * directory — resume uses this so sticky-model lookup is not a full
    * reconcile. Missing means "unknown", not "does not exist"; callers that
@@ -48,6 +68,7 @@ export interface SessionIndex {
       cwd?: string | undefined;
       limit?: number | undefined;
       cursor?: string | undefined;
+      fresh?: boolean | undefined;
     },
   ): RichSessionSummary[];
   searchPage(
@@ -56,11 +77,16 @@ export interface SessionIndex {
       cwd?: string | undefined;
       limit?: number | undefined;
       cursor?: string | undefined;
+      fresh?: boolean | undefined;
     },
   ): SessionSearchPage;
   /** Sessions whose last recorded status is in-flight (running /
    * waiting_permission) — candidates for crash recovery. Reconciles first. */
   suspended(): SuspendedSession[];
+  /** Sessions whose latest persisted goal is still running. Reconciles first. */
+  activeGoalSessions(): Array<{ id: string; cwd: string }>;
+  /** Drop the reconcile throttle after a known local write. */
+  invalidate(): void;
   close(): void;
 }
 
@@ -100,27 +126,38 @@ export class SqliteSessionIndex implements SessionIndex {
   private readonly upsert: Database.Statement;
   private readonly del: Database.Statement;
   private readonly selectById: Database.Statement;
+  private readonly selectMeta: Database.Statement;
+  private readonly selectPrev: Database.Statement;
+  private readonly selectBody: Database.Statement;
+  private readonly updateSidecar: Database.Statement;
   private readonly ftsUpsert: Database.Statement | null;
   private readonly ftsDel: Database.Statement | null;
   private readonly ftsMatch: Database.Statement | null;
+  private readonly stmtCache = new Map<string, Database.Statement>();
+  private lastReconcileAt = 0;
 
   constructor(
     private readonly db: Database.Database,
     private readonly dir: string,
     ftsEnabled: boolean,
+    private readonly reconcileMinIntervalMs = 0,
   ) {
     this.upsert = db.prepare(
       `INSERT INTO sessions
-         (id,title,cwd,mode,model,message_count,first_user,pinned,archived,parent_id,updated_at,mtime_ms,size_bytes,parsed_bytes,prefix_sha,body,last_status)
-       VALUES (@id,@title,@cwd,@mode,@model,@message_count,@first_user,@pinned,@archived,@parent_id,@updated_at,@mtime_ms,@size_bytes,@parsed_bytes,@prefix_sha,@body,@last_status)
+         (id,title,cwd,mode,model,message_count,first_user,pinned,archived,parent_id,updated_at,mtime_ms,size_bytes,parsed_bytes,prefix_sha,body,last_status,goal_id,goal_status)
+       VALUES (@id,@title,@cwd,@mode,@model,@message_count,@first_user,@pinned,@archived,@parent_id,@updated_at,@mtime_ms,@size_bytes,@parsed_bytes,@prefix_sha,@body,@last_status,@goal_id,@goal_status)
        ON CONFLICT(id) DO UPDATE SET
          title=@title, cwd=@cwd, mode=@mode, model=@model, message_count=@message_count,
          first_user=@first_user, pinned=@pinned, archived=@archived, parent_id=@parent_id,
          updated_at=@updated_at, mtime_ms=@mtime_ms, size_bytes=@size_bytes, parsed_bytes=@parsed_bytes,
-         prefix_sha=@prefix_sha, body=@body, last_status=@last_status`,
+         prefix_sha=@prefix_sha, body=@body, last_status=@last_status, goal_id=@goal_id, goal_status=@goal_status`,
     );
     this.del = db.prepare(`DELETE FROM sessions WHERE id = ?`);
-    this.selectById = db.prepare(`SELECT * FROM sessions WHERE id = ?`);
+    this.selectById = db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM sessions WHERE id = ?`);
+    this.selectMeta = db.prepare(`SELECT id,title,cwd,first_user,mtime_ms,size_bytes,updated_at,parent_id FROM sessions`);
+    this.selectPrev = db.prepare(`SELECT * FROM sessions WHERE id = ?`);
+    this.selectBody = db.prepare(`SELECT body FROM sessions WHERE id = ?`);
+    this.updateSidecar = db.prepare(`UPDATE sessions SET title=?, cwd=?, pinned=?, archived=?, updated_at=?, mtime_ms=? WHERE id=?`);
     if (ftsEnabled) {
       // Standalone FTS5: delete+insert keeps id↔body in sync with sessions.
       this.ftsDel = db.prepare(`DELETE FROM sessions_fts WHERE id = ?`);
@@ -133,9 +170,22 @@ export class SqliteSessionIndex implements SessionIndex {
     }
   }
 
+  private prepareCached(sql: string): Database.Statement {
+    let stmt = this.stmtCache.get(sql);
+    if (!stmt) {
+      stmt = this.db.prepare(sql);
+      this.stmtCache.set(sql, stmt);
+    }
+    return stmt;
+  }
+
   /** Bring the index in line with the sessions directory. Only re-parses files
    * whose mtime/size changed since they were last indexed. */
-  private reconcile(): void {
+  private reconcile(fresh = true): void {
+    const now = Date.now();
+    if (!fresh && this.reconcileMinIntervalMs > 0 && this.lastReconcileAt > 0 && now - this.lastReconcileAt < this.reconcileMinIntervalMs) {
+      return;
+    }
     const entries = scanSessionsDirSync(this.dir);
     // `updatedAt` = the .jsonl mtime (session recency, drives list order).
     // `stamp` = max(.jsonl, .title, .cwd) mtime — the staleness key, so a
@@ -182,16 +232,12 @@ export class SqliteSessionIndex implements SessionIndex {
         /* vanished between readdir and stat */
       }
     }
-    const indexed = new Map<string, IndexRow>();
-    const indexedParent = new Map<string, string | null>();
-    for (const r of this.db.prepare(`SELECT * FROM sessions`).all() as IndexRow[]) {
-      indexed.set(r.id, r);
-      indexedParent.set(r.id, r.parent_id);
-    }
+    const indexedMeta = new Map<string, IndexMetaRow>();
+    for (const r of this.selectMeta.all() as IndexMetaRow[]) indexedMeta.set(r.id, r);
     // Chain stamps use cached parent ids for already-indexed sessions so a
     // warm list never reopens JSONL. New files still read only the header.
     const parentOf = (id: string): string | undefined => {
-      if (indexedParent.has(id)) return indexedParent.get(id) ?? undefined;
+      if (indexedMeta.has(id)) return indexedMeta.get(id)?.parent_id ?? undefined;
       return forkParentIdSync(this.dir, id);
     };
     const chainStamp = (id: string, seen: Set<string> = new Set()): number => {
@@ -206,37 +252,78 @@ export class SqliteSessionIndex implements SessionIndex {
       row.stamp = Math.max(row.stamp, chainStamp(id));
     }
 
+    // Parse changed transcripts OUTSIDE the write transaction: file IO and
+    // hashing under SQLite's IMMEDIATE lock blocks every other process.
+    const parseJobs: Array<{
+      id: string;
+      st: { updatedAt: number; stamp: number; size: number };
+      m: ReturnType<typeof parseSession>;
+    }> = [];
+    const sidecarJobs: Array<{
+      id: string;
+      st: { updatedAt: number; stamp: number; size: number };
+      meta: IndexMetaRow;
+      side: ReturnType<typeof sidecars>;
+    }> = [];
+    for (const [id, st] of onDisk) {
+      const meta = indexedMeta.get(id);
+      if (meta && meta.mtime_ms === st.stamp && meta.size_bytes === st.size) continue;
+      if (meta && meta.updated_at === st.updatedAt && meta.size_bytes === st.size) {
+        // Sidecar-only change (title/cwd/state): no JSONL reparse or hashing.
+        sidecarJobs.push({ id, st, meta, side: sidecars(this.dir, id, meta.first_user ?? "") });
+        continue;
+      }
+      const prev = meta ? (this.selectPrev.get(id) as IndexRow | undefined) : undefined;
+      const parentId = prev?.parent_id ?? forkParentIdSync(this.dir, id) ?? null;
+      const parentPrev = parentId ? indexedMeta.get(parentId) : undefined;
+      const parentNow = parentId ? onDisk.get(parentId) : undefined;
+      const parentChanged = Boolean(
+        parentId && (!parentPrev || !parentNow || parentPrev.size_bytes !== parentNow.size || parentPrev.mtime_ms !== parentNow.stamp),
+      );
+      const m = parseSession(
+        this.dir,
+        id,
+        prev
+          ? {
+              parsedBytes: prev.parsed_bytes ?? 0,
+              indexedSize: prev.size_bytes,
+              size: st.size,
+              prefixSha: prev.prefix_sha ?? "",
+              parentId,
+              parentChanged,
+              firstUser: prev.first_user,
+              mode: prev.mode,
+              model: prev.model,
+              messageCount: prev.message_count,
+              lastStatus: prev.last_status,
+              goalId: prev.goal_id ?? null,
+              goalStatus: prev.goal_status ?? null,
+              body: prev.body ?? "",
+            }
+          : undefined,
+      );
+      parseJobs.push({ id, st, m });
+    }
+    const deletes: string[] = [];
+    for (const id of indexedMeta.keys()) {
+      if (!onDisk.has(id)) deletes.push(id);
+    }
+
     const reconcileTxn = this.db.transaction(() => {
+      for (const { id, st, meta, side } of sidecarJobs) {
+        this.updateSidecar.run(side.title, side.cwd, side.pinned, side.archived, st.updatedAt, st.stamp, id);
+        if ((side.title !== meta.title || side.cwd !== meta.cwd) && this.ftsDel && this.ftsUpsert) {
+          try {
+            const bodyRow = this.selectBody.get(id) as { body?: string | null | undefined } | undefined;
+            this.ftsDel.run(id);
+            this.ftsUpsert.run(id, ftsBody(side.title, side.cwd, meta.first_user, bodyRow?.body ?? ""));
+          } catch {
+            /* FTS write fail-soft — metadata row still valid */
+          }
+        }
+      }
       // Upsert new/changed.
-      for (const [id, st] of onDisk) {
-        const prev = indexed.get(id);
-        if (prev && prev.mtime_ms === st.stamp && prev.size_bytes === st.size) continue;
-        const parentId = prev?.parent_id ?? forkParentIdSync(this.dir, id) ?? null;
-        const parentPrev = parentId ? indexed.get(parentId) : undefined;
-        const parentNow = parentId ? onDisk.get(parentId) : undefined;
-        const parentChanged = Boolean(
-          parentId && (!parentPrev || !parentNow || parentPrev.size_bytes !== parentNow.size || parentPrev.mtime_ms !== parentNow.stamp),
-        );
-        const m = parseSession(
-          this.dir,
-          id,
-          prev
-            ? {
-                parsedBytes: prev.parsed_bytes ?? 0,
-                indexedSize: prev.size_bytes,
-                size: st.size,
-                prefixSha: prev.prefix_sha ?? "",
-                parentId,
-                parentChanged,
-                firstUser: prev.first_user,
-                mode: prev.mode,
-                model: prev.model,
-                messageCount: prev.message_count,
-                lastStatus: prev.last_status,
-                body: prev.body ?? "",
-              }
-            : undefined,
-        );
+      for (const { id, st, m } of parseJobs) {
         this.upsert.run({
           id,
           title: m.title,
@@ -255,6 +342,8 @@ export class SqliteSessionIndex implements SessionIndex {
           prefix_sha: m.prefixSha,
           body: m.body,
           last_status: m.lastStatus,
+          goal_id: m.goalId,
+          goal_status: m.goalStatus,
         });
         if (this.ftsDel && this.ftsUpsert) {
           try {
@@ -266,25 +355,28 @@ export class SqliteSessionIndex implements SessionIndex {
         }
       }
       // Delete rows whose files are gone.
-      for (const id of indexed.keys()) {
-        if (!onDisk.has(id)) {
-          this.del.run(id);
-          this.ftsDel?.run(id);
-        }
+      for (const id of deletes) {
+        this.del.run(id);
+        this.ftsDel?.run(id);
       }
     });
-    // IMMEDIATE so only one process reparses a batch at a time; others wait up
+    // IMMEDIATE so only one process writes a batch at a time; others wait up
     // to busy_timeout then see the committed rows. If the lock can't be taken,
     // proceed with existing rows (bounded staleness, self-heals next call).
     try {
       reconcileTxn.immediate();
+      this.lastReconcileAt = Date.now();
     } catch {
       /* SQLITE_BUSY or similar — serve stale rows this call */
     }
   }
 
-  private listSql(opts: { cwd?: string | undefined; limit?: number | undefined; cursor?: string | undefined }): IndexRow[] {
-    this.reconcile();
+  invalidate(): void {
+    this.lastReconcileAt = 0;
+  }
+
+  private listSql(opts: { cwd?: string | undefined; limit?: number | undefined; cursor?: string | undefined; fresh?: boolean | undefined }): IndexRow[] {
+    this.reconcile(opts.fresh !== false);
     const clauses = ["message_count > 0"];
     const params: unknown[] = [];
     if (opts.cwd) {
@@ -298,19 +390,20 @@ export class SqliteSessionIndex implements SessionIndex {
     }
     const limitSql = opts.limit !== undefined ? " LIMIT ?" : "";
     if (opts.limit !== undefined) params.push(opts.limit);
-    return this.db
-      .prepare(
-        `SELECT * FROM sessions WHERE ${clauses.join(" AND ")}
+    return this.prepareCached(
+      `SELECT ${SUMMARY_COLUMNS} FROM sessions WHERE ${clauses.join(" AND ")}
          ORDER BY updated_at DESC, id ASC${limitSql}`,
-      )
-      .all(...params) as IndexRow[];
+    ).all(...params) as IndexRow[];
   }
 
-  list(cwd?: string): RichSessionSummary[] {
-    return this.listSql({ ...(cwd ? { cwd } : {}) }).map(rowToSummary);
+  list(cwd?: string, opts?: { fresh?: boolean | undefined }): RichSessionSummary[] {
+    return this.listSql({
+      ...(cwd ? { cwd } : {}),
+      ...(opts?.fresh !== undefined ? { fresh: opts.fresh } : {}),
+    }).map(rowToSummary);
   }
 
-  listPage(opts: { cwd?: string | undefined; limit?: number | undefined; cursor?: string | undefined } = {}): SessionListPage {
+  listPage(opts: { cwd?: string | undefined; limit?: number | undefined; cursor?: string | undefined; fresh?: boolean | undefined } = {}): SessionListPage {
     const limit = opts.limit ?? 50;
     const rows = this.listSql({ ...opts, limit: limit + 1 });
     const page = rows.slice(0, limit);
@@ -328,13 +421,11 @@ export class SqliteSessionIndex implements SessionIndex {
   }
 
   newestModelRows(cwd?: string): Array<{ cwd: string; model: string }> {
-    const rows = this.db
-      .prepare(
-        `SELECT cwd, model FROM sessions
+    const rows = this.prepareCached(
+      `SELECT cwd, model FROM sessions
          WHERE message_count > 0 AND model IS NOT NULL AND model != ''
          ORDER BY updated_at DESC, id ASC`,
-      )
-      .all() as Array<{ cwd: string; model: string }>;
+    ).all() as Array<{ cwd: string; model: string }>;
     if (!cwd) return rows;
     const want = storedCwd(cwd);
     const same = rows.filter((r) => r.cwd === want);
@@ -348,6 +439,7 @@ export class SqliteSessionIndex implements SessionIndex {
       cwd?: string | undefined;
       limit?: number | undefined;
       cursor?: string | undefined;
+      fresh?: boolean | undefined;
     } = {},
   ): RichSessionSummary[] {
     return this.searchPage(query, opts).sessions;
@@ -359,16 +451,17 @@ export class SqliteSessionIndex implements SessionIndex {
       cwd?: string | undefined;
       limit?: number | undefined;
       cursor?: string | undefined;
+      fresh?: boolean | undefined;
     } = {},
   ): SessionSearchPage {
     const q = query.trim().toLowerCase();
     if (!q) {
       if (opts.limit === undefined && !opts.cursor) {
-        return { sessions: this.list(opts.cwd) };
+        return { sessions: this.list(opts.cwd, opts.fresh !== undefined ? { fresh: opts.fresh } : undefined) };
       }
       return this.listPage(opts);
     }
-    this.reconcile();
+    this.reconcile(opts.fresh !== false);
     const like = `%${q.replace(/[!%_]/g, (c) => `!${c}`)}%`;
     const titleLike = like;
     const ftsEnabled = Boolean(this.ftsMatch);
@@ -401,7 +494,7 @@ export class SqliteSessionIndex implements SessionIndex {
     }
     clauses.push(`(${matchClauses.join(" OR ")})`);
     const decoded = opts.cursor ? decodeSearchCursor(opts.cursor) : undefined;
-    const rankedSql = `SELECT s.*, ${scoreSql} AS search_score
+    const rankedSql = `SELECT ${SUMMARY_COLUMNS_S}, ${scoreSql} AS search_score
          FROM sessions s
          WHERE ${clauses.join(" AND ")}`;
     const pageClauses: string[] = [];
@@ -412,13 +505,11 @@ export class SqliteSessionIndex implements SessionIndex {
     const limit = opts.limit;
     const limitSql = limit !== undefined ? " LIMIT ?" : "";
     if (limit !== undefined) params.push(limit + 1);
-    const rows = this.db
-      .prepare(
-        `SELECT * FROM (${rankedSql}) ranked
+    const rows = this.prepareCached(
+      `SELECT * FROM (${rankedSql}) ranked
          ${pageClauses.length ? `WHERE ${pageClauses.join(" AND ")}` : ""}
          ORDER BY search_score DESC, updated_at DESC, id ASC${limitSql}`,
-      )
-      .all(...params) as Array<IndexRow & { search_score: number }>;
+    ).all(...params) as Array<IndexRow & { search_score: number }>;
     if (limit === undefined) {
       return { sessions: rows.map(rowToSummary) };
     }
@@ -437,13 +528,19 @@ export class SqliteSessionIndex implements SessionIndex {
   suspended(): SuspendedSession[] {
     this.reconcile();
     return (
-      this.db
-        .prepare(
-          `SELECT id, cwd, last_status FROM sessions
+      this.prepareCached(
+        `SELECT id, cwd, last_status FROM sessions
              WHERE last_status IN ('running','waiting_permission')`,
-        )
-        .all() as Array<{ id: string; cwd: string; last_status: string }>
+      ).all() as Array<{ id: string; cwd: string; last_status: string }>
     ).map((r) => ({ id: r.id, cwd: r.cwd, lastStatus: r.last_status }));
+  }
+
+  activeGoalSessions(): Array<{ id: string; cwd: string }> {
+    this.reconcile();
+    return this.prepareCached(`SELECT id, cwd FROM sessions WHERE goal_status = 'running'`).all() as Array<{
+      id: string;
+      cwd: string;
+    }>;
   }
 
   close(): void {

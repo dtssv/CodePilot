@@ -69,6 +69,9 @@ export async function prepareSendView(args: PrepareSendViewInput): Promise<SendV
   const reasoningReplay = resolveReasoningReplayPolicy(deps.provider, capabilitiesForModel(deps.config, boundWireModel(deps, deps.provider))?.reasoningReplay);
   const nativeMode = deps.nativeCompaction === true;
 
+  // Estimate once for both the mid-turn pressure check and the send budget;
+  // only compaction changes the history and forces a re-estimate below.
+  let estLive = estimateEventTokens([...history, ...produced], estimateTokens, reasoningReplay);
   // Mid-run: summary-compact if the live transcript still presses the window.
   // Native server-side compaction owns prefix rewriting while enabled.
   const midTurn = nativeMode
@@ -82,19 +85,18 @@ export async function prepareSendView(args: PrepareSendViewInput): Promise<SendV
         hardTrigger: args.autoTrigger,
         contextWindow: args.contextWindow,
         reasoningReplay,
+        transcriptTokens: estLive,
       });
   if (midTurn) {
     history = midTurn.history;
     produced = [];
     compactedHistory = midTurn.history;
     lastInputTokens = 0;
+    // Hard trim must account for estimator lag vs gateway tokenizers.
+    // Re-estimate after compaction so calibration reflects the new history.
+    estLive = estimateEventTokens([...history, ...produced], estimateTokens, reasoningReplay);
   }
 
-  // Hard-trim for the provider prompt. Hard trim must account for estimator
-  // lag vs gateway tokenizers. Re-estimate AFTER any compaction above so the
-  // trim calibration reflects the (possibly compacted) history, not the
-  // pre-compaction size.
-  const estLive = estimateEventTokens([...history, ...produced], estimateTokens, reasoningReplay);
   const budgets = computeSendBudgets({
     estLive,
     lastInputTokens,

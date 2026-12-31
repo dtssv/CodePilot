@@ -9,9 +9,9 @@ import type { Event } from "@codepilot/contracts/events.js";
 import type { ForkOrigin } from "@codepilot/contracts/session.js";
 import { parseSessionForkOrigin, parseSessionFormatHeader } from "./format.js";
 import { migrateSessionEvents, SESSION_FORMAT_VERSION } from "./migrate.js";
-import { buildBranchPath, selectBranchLeaf } from "./treePath.js";
+import { type BranchTree, buildBranchPath, buildBranchTree, selectBranchLeafFromTree } from "./treePath.js";
 
-type ParsedSessionLines = {
+export type ParsedSessionLines = {
   events: Event[];
   formatVersion: number;
   forkOrigin?: ForkOrigin | undefined;
@@ -110,6 +110,8 @@ export type AssembledChain = {
   inheritedCount: number;
   corruptLines: number;
   schemaVersionMonotonic: boolean;
+  /** Branch graph of the merged log, reused by resume/read consumers. */
+  branchTree: BranchTree;
 };
 
 /** Compose a root-first chain of session files into one merged log. At every
@@ -142,7 +144,8 @@ export function assembleForkChain(links: ChainLink[], projectForkView: (events: 
         // parent-file byte cut alone cannot express a cut inside inherited history.
         if (childOrigin.atEventIndex !== undefined) acc = acc.slice(0, childOrigin.atEventIndex);
       } else {
-        const selected = buildBranchPath(acc, selectBranchLeaf(acc, link.leaf || undefined));
+        const parentTree = buildBranchTree(acc);
+        const selected = buildBranchPath(acc, selectBranchLeafFromTree(acc, parentTree, link.leaf || undefined));
         const source = childOrigin.fullHistory ? selected : remapLegacyParents(selected, projectForkView(selected));
         acc = childOrigin.atEventIndex === undefined ? source : source.slice(0, childOrigin.atEventIndex);
       }
@@ -151,7 +154,8 @@ export function assembleForkChain(links: ChainLink[], projectForkView: (events: 
   const own = links[links.length - 1]!;
   const inheritedCount = acc.length - own.parsed.events.length;
   const migrated = migrateSessionEvents(acc, own.parsed.formatVersion, SESSION_FORMAT_VERSION).events;
-  const leafNodeId = selectBranchLeaf(migrated, own.leaf || undefined);
+  const branchTree = buildBranchTree(migrated);
+  const leafNodeId = selectBranchLeafFromTree(migrated, branchTree, own.leaf || undefined);
   return {
     events: migrated,
     ...(leafNodeId !== undefined ? { leafNodeId } : {}),
@@ -159,6 +163,7 @@ export function assembleForkChain(links: ChainLink[], projectForkView: (events: 
     inheritedCount,
     corruptLines: own.parsed.corruptLines,
     schemaVersionMonotonic: links.every((l) => l.parsed.schemaVersionMonotonic),
+    branchTree,
   };
 }
 

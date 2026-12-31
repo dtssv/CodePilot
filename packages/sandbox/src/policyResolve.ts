@@ -7,13 +7,13 @@ import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, sep } from "node:path";
 import type { SandboxConfig } from "@codepilot/contracts/permissions.js";
+import { type ResolvedSandbox, SANDBOX_PROMPT_EXTRA_ROOTS_CAP, type SandboxBackend, type SandboxMode } from "@codepilot/contracts/sandbox.js";
 import { filterSpuriousWritablePaths } from "@codepilot/platform/deliveryRoots.js";
 import { projectStatePath } from "@codepilot/platform/projectState.js";
 import { detectSandboxBackend, jobObjectLauncherPath, slirp4netnsPath, winAclNetProvisioned } from "./backend.js";
-import { winPathToWsl } from "./pathUtils.js";
-import { isUnder, join2 } from "./pathUtils.js";
-import { codepilotControlRoots, CREDENTIAL_METADATA_DIRS } from "./sensitivePaths.js";
-import { type ResolvedSandbox, SANDBOX_PROMPT_EXTRA_ROOTS_CAP, type SandboxBackend, type SandboxMode } from "@codepilot/contracts/sandbox.js";
+import { isUnder, join2, winPathToWsl } from "./pathUtils.js";
+import { isBroadWritableRoot } from "./policyGeometry.js";
+import { CREDENTIAL_METADATA_DIRS, codepilotControlRoots } from "./sensitivePaths.js";
 
 /**
  * Lean sandbox posture for volatile session notes. Advertise mode/network and
@@ -171,7 +171,7 @@ export function resolveSandbox(
   const cleanedExtras = filterSpuriousWritablePaths(
     (config?.writablePaths ?? []).map((p) => resolve(p)),
     cwd,
-  );
+  ).filter((p) => !isBroadWritableRoot(p, cwd));
   const readableRoots = [...new Set((config?.readablePaths ?? []).map((p) => resolve(p)))];
   const tmpWrite = config?.tmpWrite ?? "private";
   const privateTmpDir = projectStatePath(cwd, "tmp");

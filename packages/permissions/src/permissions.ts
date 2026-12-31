@@ -21,7 +21,7 @@ export {
   type RuleBuckets,
   type RuleEffect,
 } from "./permissionEngine.js";
-export { buildPermissionRequest, sandboxEscalationPermissionInput } from "./permissionRequestBuilder.js";
+export { buildPermissionRequest, sandboxEscalationPermissionInput, writeDenialFolderGrant } from "./permissionRequestBuilder.js";
 export {
   listPersistedRules,
   persistRule,

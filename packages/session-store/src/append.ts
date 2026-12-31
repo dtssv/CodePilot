@@ -4,13 +4,14 @@
 // session passes through appendSessionEvent exactly once.
 
 import { mkdir, open, stat, truncate, writeFile } from "node:fs/promises";
-import { linkIdForEvent, readGitBranch, stampEventMeta } from "./eventMeta.js";
-import type { Event } from "@codepilot/contracts/events.js";
-import { formatSessionHeaderLine } from "./format.js";
 import { dirname } from "node:path";
-import { cwdSidecarPath, normalizeCwd, sessionPath } from "./paths.js";
-import { offloadEventImages, recordContentReplacements } from "./images.js";
+import type { Event } from "@codepilot/contracts/events.js";
+import { invalidateSessionIndex } from "./derivedIndex.js";
+import { linkIdForEvent, readGitBranch, stampEventMeta } from "./eventMeta.js";
+import { formatSessionHeaderLine } from "./format.js";
 import type { StoreWriteHost } from "./hostTypes.js";
+import { offloadEventImages, recordContentReplacements } from "./images.js";
+import { cwdSidecarPath, normalizeCwd, sessionPath } from "./paths.js";
 
 /** Write the format header for a session that has no events yet (a fresh fork
  * must carry its parent reference before the first appended event). */
@@ -24,6 +25,7 @@ export async function ensureSessionFormatHeader(host: StoreWriteHost): Promise<v
   await writeFile(path, `${formatSessionHeaderLine(host.forkedFrom)}\n`, {
     mode: 0o600,
   });
+  invalidateSessionIndex();
 }
 
 function reportPersistHalt(host: StoreWriteHost): void {
@@ -227,6 +229,7 @@ export async function sessionPersistEvent(host: StoreWriteHost, e: Event): Promi
     if (materializeNow) {
       await writeFile(cwdSidecarPath(host.id), normalizeCwd(host.cwd), "utf-8").catch(() => undefined);
     }
+    invalidateSessionIndex();
   });
   host._persistQueue = write.catch(() => undefined);
   // Insertion into the chain is synchronous from here back to the gate wait,

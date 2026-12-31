@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-
-import type { Codepilot } from "../state/useCodepilot.js";
+import { t } from "../i18n.js";
+import { loadReasoningEffort } from "../prefs.js";
 import type { ModelCapabilities, SelectableModelInfo } from "../protocol/client.js";
 import { describeError } from "../protocol/client.js";
-import { loadReasoningEffort } from "../prefs.js";
 import type { ReasoningEffort, ReasoningEffortCaps } from "../reasoningEffort.js";
-import { effortChoices } from "./thinkingEffortChoices.js";
-import { t } from "../i18n.js";
+import type { Codepilot } from "../state/useCodepilot.js";
 import { ChevronIcon } from "./Icons.js";
+import { effortChoices } from "./thinkingEffortChoices.js";
 import { useAnchoredMenu } from "./useAnchoredMenu.js";
 
 const modelKey = (m: SelectableModelInfo): string => `${m.providerId}::${m.model}`;
@@ -104,6 +103,7 @@ export function ModelPicker({ cp }: { cp: Codepilot }): React.ReactElement | nul
       <div
         ref={menuRef}
         role="listbox"
+        aria-label={t("Select model")}
         className="fixed z-[200] max-h-80 overflow-auto rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-raised)] py-1 shadow-lg"
         style={{ left: pos.left, bottom: pos.bottom, width: pos.width }}
       >

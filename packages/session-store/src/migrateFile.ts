@@ -5,8 +5,9 @@ import { copyFile, readFile, rename, unlink } from "node:fs/promises";
 import type { Event } from "@codepilot/contracts/events.js";
 import type { ForkOrigin } from "@codepilot/contracts/session.js";
 import { atomicWriteFile } from "@codepilot/platform/atomicWrite.js";
-import { formatSessionHeaderLine } from "./format.js";
+import { invalidateSessionIndex } from "./derivedIndex.js";
 import { parseSessionLines } from "./forkMerge.js";
+import { formatSessionHeaderLine } from "./format.js";
 import { migrateSessionEvents, SESSION_FORMAT_VERSION } from "./migrate.js";
 
 function serializeSessionFile(events: Event[], forkedFrom?: ForkOrigin): string {
@@ -39,4 +40,5 @@ export async function persistMigratedSessionFile(path: string, fromVersion: numb
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
   }
   await rename(migrating, path);
+  invalidateSessionIndex();
 }

@@ -593,6 +593,10 @@ export abstract class ClientSurfaceMethods {
     return clientPlugins.skillCreatorPrompt(this.rpcHost());
   }
 
+  async provisionSandboxNetwork(): Promise<{ ok: boolean; message: string }> {
+    return this.rpcHost().wire.sandboxProvision({});
+  }
+
   async listScheduledTasks(): Promise<{ tasks: unknown[] }> {
     return clientPlugins.listScheduledTasks(this.rpcHost());
   }
@@ -646,5 +650,15 @@ export abstract class ClientSurfaceMethods {
 
   async removeScheduledTask(id: string): Promise<{ removed: boolean }> {
     return clientPlugins.removeScheduledTask(this.rpcHost(), id);
+  }
+
+  async listMemory(cwd?: string): Promise<{
+    entries: Array<{ scope: "project" | "user" | "progressive"; name: string; size: number; updatedAt: number; preview: string }>;
+  }> {
+    return clientPlugins.listMemory(this.rpcHost(), cwd);
+  }
+
+  async deleteMemory(scope: "project" | "user" | "progressive", name: string, cwd?: string): Promise<{ removed: boolean }> {
+    return clientPlugins.deleteMemory(this.rpcHost(), scope, name, cwd);
   }
 }

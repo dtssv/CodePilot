@@ -64,10 +64,11 @@ export function CommandPalette({ commands, onClose }: { commands: PaletteCommand
     return scored.map((s) => s.cmd);
   }, [commands, query]);
 
-  // Reset the highlight to the top whenever the result set changes.
+  // If commands update while the palette stays open, keep the highlight inside
+  // the new result range. Query edits reset it to the top in onChange.
   useEffect(() => {
-    setActive(0);
-  }, []);
+    setActive((i) => Math.min(i, Math.max(0, results.length - 1)));
+  }, [results.length]);
 
   // Keep the active row visible as the user arrows through results.
   useEffect(() => {
@@ -116,7 +117,10 @@ export function CommandPalette({ commands, onClose }: { commands: PaletteCommand
         <input
           ref={inputRef}
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setActive(0);
+          }}
           onKeyDown={onKeyDown}
           placeholder={t("Search commands, sessions, workspaces…")}
           aria-label={t("Command palette")}

@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { buildDepsFacade, facadeToWire, reconstituteDeps, serializeDeps } from "../src/runtimeIpc.js";
+import { buildDepsFacade, facadeToWire, isAllowedDepsFn, reconstituteDeps, serializeDeps } from "../src/runtimeIpc.js";
 
 function fakeRealDeps() {
   return {
@@ -59,6 +59,26 @@ describe("runtime ipc protocol", () => {
     // permissions is not a data key — the override never lands.
     expect(out.permissions).toBe(real.permissions);
     expect(out.onEvent).toBe(real.onEvent);
+  });
+
+  it("worker RPC callback names are restricted to the known deps callbacks", () => {
+    expect(isAllowedDepsFn("onEvent")).toBe(true);
+    expect(isAllowedDepsFn("onPermissionRequest")).toBe(true);
+    for (const forged of ["constructor", "__proto__", "toString", "provider", "", undefined, 1]) {
+      expect(isAllowedDepsFn(forged)).toBe(false);
+    }
+  });
+
+  it("identity fields on the wire cannot redirect a reconstituted run", () => {
+    const real = fakeRealDeps();
+    const wire = serializeDeps(real as never);
+    wire.data.cwd = "/elsewhere";
+    wire.data.sessionId = "other-session";
+    wire.data.agentMode = "plan";
+    const out = reconstituteDeps(real as never, wire) as never as Record<string, unknown>;
+    expect(out.cwd).toBe("/ws");
+    expect(out.sessionId).toBe("s1");
+    expect(out.agentMode).toBe("agent");
   });
 
   it("facade spread-copy preserves all members (reference-runtime semantics)", async () => {

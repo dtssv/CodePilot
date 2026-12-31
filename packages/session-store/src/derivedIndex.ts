@@ -5,20 +5,17 @@
 
 import { join } from "node:path";
 import { getSessionsDir } from "./paths.js";
+import { type SessionIndex, SqliteSessionIndex } from "./sessionIndex.js";
 import { loadSqlite, type SqliteDriverName } from "./sqlite/driver.js";
-import { SqliteSessionIndex, type SessionIndex } from "./sessionIndex.js";
 
+export type { RichSessionSummary, SessionIndex, SessionListPage, SessionSearchPage } from "./sessionIndex.js";
 export type { SqliteDriverName } from "./sqlite/driver.js";
-export type { SessionIndex, RichSessionSummary } from "./sessionIndex.js";
-export type {
-  SessionListPage,
-  SessionSearchPage,
-} from "./sessionIndex.js";
 
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
-export function openSessionIndex(dir?: string, driver?: SqliteDriverName): SessionIndex | null {
+export function openSessionIndex(dir?: string, driver?: SqliteDriverName, opts?: { reconcileMinIntervalMs?: number | undefined }): SessionIndex | null {
   const sessionsDir = dir ?? getSessionsDir();
+  const reconcileMinIntervalMs = opts?.reconcileMinIntervalMs ?? 0;
   try {
     const DatabaseCtor = loadSqlite(driver);
     if (!DatabaseCtor) return null;
@@ -54,11 +51,14 @@ export function openSessionIndex(dir?: string, driver?: SqliteDriverName): Sessi
         parsed_bytes  INTEGER NOT NULL DEFAULT 0,
         prefix_sha    TEXT NOT NULL DEFAULT '',
         body          TEXT,
-        last_status   TEXT
+        last_status   TEXT,
+        goal_id       TEXT,
+        goal_status   TEXT
       );
       CREATE INDEX IF NOT EXISTS sessions_updated_idx ON sessions(updated_at DESC);
       CREATE INDEX IF NOT EXISTS sessions_cwd_idx ON sessions(cwd);
       CREATE INDEX IF NOT EXISTS sessions_status_idx ON sessions(last_status);
+      CREATE INDEX IF NOT EXISTS sessions_goal_status_idx ON sessions(goal_status);
     `);
     // FTS5 trigram — required for CJK substring search. Fail-soft when the
     // build lacks fts5 or trigram (metadata search still works).
@@ -75,7 +75,7 @@ export function openSessionIndex(dir?: string, driver?: SqliteDriverName): Sessi
     } catch {
       ftsEnabled = false;
     }
-    return new SqliteSessionIndex(db, sessionsDir, ftsEnabled);
+    return new SqliteSessionIndex(db, sessionsDir, ftsEnabled, reconcileMinIntervalMs);
   } catch (err) {
     // Fail-soft is the contract, but silence made a desktop-daemon regression
     // invisible for weeks: the index never opened and every list degenerated
@@ -112,11 +112,17 @@ export function getSessionIndex(): SessionIndex | null {
     // openSessionIndex loads better-sqlite3 behind its own createRequire and
     // returns null on any engine failure, so importing this module is cheap and
     // safe even when the native addon is missing.
-    cachedIndex = openSessionIndex();
+    cachedIndex = openSessionIndex(undefined, undefined, { reconcileMinIntervalMs: 5_000 });
   } catch {
     cachedIndex = null;
   }
   return cachedIndex;
+}
+
+/** Mark the shared index stale after a local session mutation so the next list
+ * or search reconciles immediately instead of waiting out the throttle. */
+export function invalidateSessionIndex(): void {
+  cachedIndex?.invalidate();
 }
 
 /** Test/shutdown hook: drop the cached index handle (closes the DB). */

@@ -6,10 +6,10 @@
 // - computeSendBudgets: pure calculation of the per-request hard budget,
 //   calibrated by the estimator-to-provider ratio once real usage arrives.
 
-import type { ReasoningReplayPolicy } from "@codepilot/contracts/chatProvider.js";
-import type { CompactionDiagnosticTrigger, Event } from "@codepilot/contracts/events.js";
 import { estimateEventTokens, midRunCompactPressure } from "@codepilot/context/compaction.js";
 import { estimateTokens } from "@codepilot/context/tokens.js";
+import type { ReasoningReplayPolicy } from "@codepilot/contracts/chatProvider.js";
+import type { CompactionDiagnosticTrigger, Event } from "@codepilot/contracts/events.js";
 
 interface MidTurnCompactionArgs {
   compactNow?: ((opts?: { trigger?: CompactionDiagnosticTrigger | undefined }) => Promise<Event[] | null>) | undefined;
@@ -20,6 +20,8 @@ interface MidTurnCompactionArgs {
   hardTrigger: number;
   contextWindow: number;
   reasoningReplay?: ReasoningReplayPolicy | undefined;
+  /** Precomputed estimate of history+produced; skips a duplicate full scan. */
+  transcriptTokens?: number | undefined;
 }
 
 /** Run the turn-top summary-compact trigger. Returns the replacement history
@@ -35,7 +37,7 @@ export async function runMidTurnCompaction(args: MidTurnCompactionArgs): Promise
   if (args.compactNow && args.autoCompactEnabled) {
     const hist = args.history;
     const prod = args.produced;
-    const transcriptTokens = estimateEventTokens([...hist, ...prod], estimateTokens, args.reasoningReplay);
+    const transcriptTokens = args.transcriptTokens ?? estimateEventTokens([...hist, ...prod], estimateTokens, args.reasoningReplay);
     const pressure = midRunCompactPressure({
       transcriptTokens,
       lastInputTokens: args.lastInputTokens,

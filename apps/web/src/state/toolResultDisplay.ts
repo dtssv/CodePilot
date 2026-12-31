@@ -845,7 +845,7 @@ export function formatToolResultForDisplay(
   // localized account of what happened to THEIR command.
   if (raw.startsWith("doom_loop:")) {
     return {
-      text: t("Repetition detected — the model was reminded to use the results it already has and move on"),
+      text: t("Repetition guard blocked this call — the model was told to change its approach"),
       kind: "harness_error",
       labelKey: "error",
     };

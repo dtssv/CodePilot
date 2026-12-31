@@ -16,7 +16,7 @@ function harnessCwd(input: unknown): string | undefined {
 export function workspaceBoundaryStep({ req, roots, primary, view, writes }: PolicyFacts): StepVerdict | undefined {
   const { tool, input, cwd } = req;
   const boundary = req.workspaceBoundary ?? "ask";
-  const boundaryRead = req.workspaceBoundaryRead ?? "ask";
+  const boundaryRead = req.workspaceBoundaryRead ?? "allow";
   const outside = (p: string): boolean => !isInsideWorkingSet(p, cwd, roots);
   const harnessTarget = tool.name === "harness_bridge" ? harnessCwd(input) : undefined;
   // An explicit one-command escalation is already adjudicated by the hard

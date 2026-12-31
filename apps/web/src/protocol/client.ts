@@ -535,6 +535,7 @@ export class CodepilotClient extends ClientSurfaceMethods {
     trusted: boolean;
     undecided: boolean;
     resourcesPresent: boolean;
+    broad?: boolean;
   }> {
     return this.rpcHost().wire.workspaceTrust({ cwd });
   }
@@ -546,6 +547,7 @@ export class CodepilotClient extends ClientSurfaceMethods {
     trusted: boolean;
     undecided: boolean;
     resourcesPresent: boolean;
+    broad?: boolean;
   }> {
     return this.rpcHost().wire.workspaceSetTrust({ cwd, trusted });
   }

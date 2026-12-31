@@ -272,6 +272,49 @@ describe("evaluateSandboxEscalation", () => {
     });
   });
 
+  describe("write denial folder authorization", () => {
+    const writeBase = {
+      ...base,
+      denialKind: "write" as const,
+      command: "echo x > /outside/out.txt",
+      target: "/outside/out.txt",
+      outputEvidence: "Read-only file system",
+    };
+
+    it.each(["ask", "auto-edit", "auto", "yolo"])("%s mode asks the human instead of auto-approving", async (mode) => {
+      let prompted = false;
+      const v = await evaluateSandboxEscalation({
+        ...writeBase,
+        deps: {
+          permissions: fakeEngine(mode),
+          escalationClassifier: { classify: async () => ({ decision: "allow" as const }) },
+          requestHuman: async () => {
+            prompted = true;
+            return "allow" as const;
+          },
+        },
+      });
+      expect(prompted).toBe(true);
+      expect(v).toMatchObject({ approved: true, source: "user" });
+    });
+
+    it("dont-ask denies without prompting", async () => {
+      let prompted = false;
+      const v = await evaluateSandboxEscalation({
+        ...writeBase,
+        deps: {
+          permissions: fakeEngine("dont-ask"),
+          requestHuman: async () => {
+            prompted = true;
+            return "allow" as const;
+          },
+        },
+      });
+      expect(prompted).toBe(false);
+      expect(v.approved).toBe(false);
+    });
+  });
+
   describe("raw network widening (ICMP / raw TCP / DNS)", () => {
     const rawBase = {
       ...base,

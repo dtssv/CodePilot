@@ -1,17 +1,15 @@
-import { BrowserWindow, app } from "electron";
-import net from "node:net";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
+import net from "node:net";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { existsSync } from "node:fs";
-
 import { BUILD_TIME } from "@codepilot/protocol/build-info";
+import { discoverOrSpawnDaemon, stopDaemonGracefully, stopRecordedDaemon } from "@codepilot/protocol/engine-connect";
 import { readLiveServeInfo, type ServeInfo } from "@codepilot/protocol/serve-info";
-import { discoverOrSpawnDaemon, stopRecordedDaemon } from "@codepilot/protocol/engine-connect";
-
-import { findWebRoot } from "./settings.js";
+import { app, BrowserWindow } from "electron";
 import { DAEMON_PORT, hostState, settings } from "./hostState.js";
 import { pageUrl } from "./pageUrl.js";
+import { findWebRoot } from "./settings.js";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const require = createRequire(import.meta.url);
@@ -168,7 +166,7 @@ export async function restartDaemon(): Promise<boolean> {
   if (!hostState.webRootPath) return false;
   const live = hostState.daemon ?? (await readLiveServeInfo());
   if (live) {
-    stopRecordedDaemon(live);
+    if (!(await stopDaemonGracefully(live))) stopRecordedDaemon(live);
     for (let i = 0; i < 75; i++) {
       await sleep(200);
       if (!(await portInUse(DAEMON_PORT))) break;

@@ -1,10 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { createSession } from "../src/sessionFactory.js";
 import type { QuestionRequest } from "@codepilot/contracts/permissions.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createSession } from "../src/sessionFactory.js";
 
 const tempHome = process.env.HOME ?? tmpdir();
 
@@ -63,7 +62,7 @@ describe("MCP elicitation through the session question UI", () => {
     const session = await createSession({
       cwd: workDir,
       config: {
-        mcpServers: { notes: { command: process.execPath, args: [mock.path] } },
+        mcpServers: { notes: { command: process.execPath, args: [mock.path], sandbox: false } },
       },
       onAskUser: async (req) => {
         seen.push(req);

@@ -1,13 +1,14 @@
 // glob: filesystem glob matching. Uses the packaged ripgrep `--files` binary
 // (same as grep) for .gitignore + modified sort.
 
-import { z } from "zod";
 import { spawn } from "node:child_process";
-import { resolve } from "node:path";
-import { toPosixPath } from "@codepilot/platform/posixPath.js";
+import { statSync } from "node:fs";
+import { join, resolve } from "node:path";
 import type { ToolDef } from "@codepilot/kernel/types.js";
-import { guardPath, rgDefaultDirExcludeArgs, rgRuntimeExcludeArgs, rgVcsExcludeArgs, sliceWithinCap, stripLeadingDotSlash } from "./shared.js";
+import { toPosixPath } from "@codepilot/platform/posixPath.js";
+import { z } from "zod";
 import { resolveRgBinary } from "./grepRipgrep.js";
+import { guardPath, rgDefaultDirExcludeArgs, rgRuntimeExcludeArgs, rgVcsExcludeArgs, sliceWithinCap, stripLeadingDotSlash } from "./shared.js";
 
 /** Wall-clock cap for ripgrep `--files` (aligned with grep). */
 const RG_TIMEOUT_MS = 30_000;
@@ -108,7 +109,10 @@ async function runRgFiles(cwd: string, pattern: string, cap: number, includeIgno
   const bin = await resolveRgBinary();
   if (!bin) return null;
   // `--no-config`: block host RIPGREP_CONFIG_PATH / `--pre` injection.
-  const args = ["--no-config", "--files", "--color=never", "--sort", "modified", "--glob", pattern];
+  // Streaming (no `--sort`) lets a capped search stop early instead of
+  // forcing a full-tree stat+sort before the first result; the collected
+  // page is ordered by mtime locally below.
+  const args = ["--no-config", "--files", "--color=never", "--glob", pattern];
   if (type) args.push("--type", type);
   // Match grep: always search hidden non-ignored paths (e.g. `.github/`).
   args.push("--hidden");
@@ -126,28 +130,61 @@ async function runRgFiles(cwd: string, pattern: string, cap: number, includeIgno
       return;
     }
     let settled = false;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    const sortByMtime = (list: string[]): string[] => {
+      if (list.length <= 1) return list;
+      return list
+        .map((file) => {
+          let mtime = 0;
+          try {
+            mtime = statSync(join(cwd, file)).mtimeMs;
+          } catch {
+            /* vanished between walk and sort */
+          }
+          return { file, mtime };
+        })
+        .sort((a, b) => b.mtime - a.mtime || a.file.localeCompare(b.file))
+        .map((entry) => entry.file);
+    };
     const finish = (v: string[] | null): void => {
       if (settled) return;
       settled = true;
-      resolveHits(v);
+      if (timer) clearTimeout(timer);
+      if (killTimer) {
+        clearTimeout(killTimer);
+        killTimer = undefined;
+      }
+      signal?.removeEventListener("abort", onAbort);
+      resolveHits(v === null ? null : sortByMtime(v));
+    };
+    const killChild = (): void => {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        /* already gone */
+      }
+      if (!killTimer) {
+        killTimer = setTimeout(() => {
+          killTimer = undefined;
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            /* ignore */
+          }
+        }, 3_000);
+        killTimer.unref?.();
+      }
     };
     const hits: string[] = [];
     let buf = "";
     const onAbort = (): void => {
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        /* already gone */
-      }
+      killChild();
       finish(hits.length > 0 ? hits : null);
     };
     signal?.addEventListener("abort", onAbort, { once: true });
-    const timer = setTimeout(() => {
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        /* already gone */
-      }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    timer = setTimeout(() => {
+      killChild();
       finish(hits.length > 0 ? hits : null);
     }, RG_TIMEOUT_MS);
     child.stdout?.setEncoding("utf-8");
@@ -160,26 +197,17 @@ async function runRgFiles(cwd: string, pattern: string, cap: number, includeIgno
         if (line.length === 0) continue;
         hits.push(toPosixPath(line));
         if (hits.length >= cap) {
-          try {
-            child.kill("SIGTERM");
-          } catch {
-            /* already gone */
-          }
-          clearTimeout(timer);
-          signal?.removeEventListener("abort", onAbort);
+          killChild();
           finish(hits);
           return;
         }
       }
     });
     child.on("error", () => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
       finish(null);
     });
     child.on("close", () => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
+      if (settled) return;
       if (buf.trim()) hits.push(toPosixPath(buf.trim()));
       finish(hits);
     });

@@ -1,32 +1,32 @@
 // biome-ignore-all lint/suspicious/noArrayIndexKey: positional rendered rows have no stable id; index preserves display order
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { errorRecoveryCopy, compactionAnnotation, compactionTitle, noticeKindLabel, formatCopy, attemptRowCopy, retryRowCopy } from "@codepilot/ui-kit";
 
 import type { ImageAttachment, PlanStep, SavedUpload } from "@codepilot/core";
+import { attemptRowCopy, compactionAnnotation, compactionTitle, errorRecoveryCopy, formatCopy, noticeKindLabel, retryRowCopy } from "@codepilot/ui-kit";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { getLocale, t } from "../../i18n.js";
+import { imageDataUrl } from "../../state/images.js";
+import { formatUserMessageTime } from "../../state/messageTime.js";
 import type { Activity } from "../../state/reducer.js";
 import type { MessageRow, TeamRow } from "../../state/rows.js";
-import { planProgress } from "../../state/selectors.js";
 import type { TurnPart } from "../../state/selectors.js";
-import { getLocale, t } from "../../i18n.js";
-import { formatUserMessageTime } from "../../state/messageTime.js";
-import { imageDataUrl } from "../../state/images.js";
+import { planProgress } from "../../state/selectors.js";
 import {
   AlertIcon,
   CheckIcon,
   ChevronIcon,
   CopyIcon,
-  ForkIcon,
-  PencilIcon,
   FileIcon,
+  ForkIcon,
   LayersIcon,
+  PencilIcon,
   RefreshIcon,
   SparkIcon,
   SpinnerIcon,
   UndoIcon,
   UsersIcon,
 } from "../Icons.js";
-import { Markdown } from "../Markdown.js";
 import { ImageLightbox, type PreviewImage } from "../ImageLightbox.js";
+import { Markdown } from "../Markdown.js";
 import { ThinkingText } from "../ThinkingText.js";
 import { EditUserMessageContext, ForkUserMessageContext, HistoryMediaFetchContext, MediaImageFetchContext, UndoUserMessageContext } from "./contexts.js";
 import { TrackRow } from "./Track.js";
@@ -376,7 +376,10 @@ export function CopyButton({ text }: { text: string }): React.ReactElement {
 export function ActivityRow({ activity, plan }: { activity?: Activity; plan?: PlanStep[] }): React.ReactElement {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000);
+    const id = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      setNow(Date.now());
+    }, 1000);
     return () => clearInterval(id);
   }, []);
   // Tie the live indicator to the current plan step so the user sees progress
@@ -483,9 +486,14 @@ function MediaImageCard({ paths, width, height, label }: { paths: string[]; widt
   );
 }
 
+const WEB_AUTH_RECOVERY_HINT = "Authentication failed — open Settings → Models to update your API key or sign in again, then retry.";
+
 function localizedRecoveryHint(message: string, recoveryHint: string | undefined): string | undefined {
   const raw = recoveryHint ?? errorRecoveryCopy(message);
-  return raw ? t(raw) : undefined;
+  if (!raw) return undefined;
+  // The shared hint points at the TUI's /connect command; the web client has
+  // no such command, so route the user to the provider settings instead.
+  return t(raw.includes("/connect") ? WEB_AUTH_RECOVERY_HINT : raw);
 }
 
 function localizedSystemNoticeText(noticeKind: string, text: string): string {

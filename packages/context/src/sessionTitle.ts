@@ -1,13 +1,14 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { stripThinking } from "./stripThinking.js";
-import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
 import type { UsageInfo } from "@codepilot/contracts/blocks.js";
+import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
-import { loadSessionEventsSync } from "@codepilot/session-store/forkChain.js";
 import { loadCwdFromDisk } from "@codepilot/session-store/cwdSidecar.js";
+import { invalidateSessionIndex } from "@codepilot/session-store/derivedIndex.js";
+import { loadSessionEventsSync } from "@codepilot/session-store/forkChain.js";
 import { titleSidecarPath } from "@codepilot/session-store/paths.js";
+import { stripThinking } from "./stripThinking.js";
 
 /** Strip any XML/HTML-ish tags (and stray half-tags). Small models fed a
  * prompt that contains tool-call markup sometimes echo fragments like
@@ -193,9 +194,11 @@ export async function renameSession(id: string, name: string): Promise<void> {
   await mkdir(dirname(titleSidecarPath(id)), { recursive: true });
   if (!trimmed) {
     await rm(titleSidecarPath(id), { force: true });
+    invalidateSessionIndex();
     return;
   }
   await writeFile(titleSidecarPath(id), trimmed, "utf-8");
+  invalidateSessionIndex();
 }
 
 export async function loadTitleFromDisk(id: string): Promise<string | null> {
@@ -223,6 +226,7 @@ export async function sessionSetTitleImpl(host: TitleHost, title: string): Promi
   try {
     await mkdir(dirname(titleSidecarPath(host.id)), { recursive: true });
     await writeFile(titleSidecarPath(host.id), title, "utf-8");
+    invalidateSessionIndex();
   } catch {
     /* ignore */
   }

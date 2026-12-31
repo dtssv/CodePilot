@@ -3,12 +3,13 @@ import { cpSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, stat
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import type { RuntimeFactory } from "@codepilot/kernel/runtimeContract.js";
-import { importFileUrl } from "./esmFileUrl.js";
 import { inProcessRuntimeRefusal, pluginSensitiveTrusted, runtimeIsolationOf } from "./capabilities.js";
 import { collectToolDefs } from "./declarativeTools.js";
 import { discoverPlugins, pluginDefaultRuntime } from "./discover.js";
+import { importFileUrl } from "./esmFileUrl.js";
 import { allowsCapability, untrustedPluginMessage } from "./gating.js";
 import { IsolatedPluginRuntime, isolatedRuntimeAvailable } from "./isolatedRuntime.js";
+import { isPluginRealPathInside, resolvePluginRelativePath } from "./pluginPath.js";
 import { PluginTrustStore } from "./pluginsTrust.js";
 import type { InitPluginRuntimesOptions, Plugin, PluginRuntimeInit, PluginRuntimeLoadResult, PluginRuntimeRegistry, PluginTrustGate } from "./types.js";
 import { resolvePluginUserConfig } from "./userConfig.js";
@@ -75,6 +76,12 @@ function pluginTreeHash(pluginPath: string): string {
  * the race simply uses the winner's identical bytes. Staged copies live in
  * the OS temp dir, which the operating system reclaims.
  */
+/** Load-probe results keyed by the content-addressed staging path. A probe
+ * starts a worker process to validate the module and learn its factory name;
+ * the staged tree is immutable for a given hash, so one successful probe per
+ * hash is enough across sessions in this process. */
+const isolatedProbeCache = new Map<string, Promise<string>>();
+
 function stagePluginTree(p: Plugin): string {
   const hash = pluginTreeHash(p.path);
   const safeName = p.manifest.name.replace(/[^a-zA-Z0-9._-]/g, "_");
@@ -136,11 +143,35 @@ export async function loadPluginRuntimes(
     const relModule = typeof rt === "string" ? rt : rt.module;
     const nameOverride = typeof rt === "object" ? rt.name : undefined;
     try {
-      const modulePath = join(p.path, relModule);
-      if (!existsSync(modulePath)) {
-        throw new Error(`runtime module not found: ${modulePath}`);
-      }
       const staged = stagePluginTree(p);
+      const stagedModule = resolvePluginRelativePath(staged, relModule);
+      if (!stagedModule) {
+        throw new Error(`runtime module path escapes the plugin directory: ${relModule}`);
+      }
+      if (!existsSync(stagedModule)) {
+        throw new Error(`runtime module not found: ${stagedModule}`);
+      }
+      if (!isPluginRealPathInside(staged, stagedModule)) {
+        throw new Error(`runtime module resolves outside the plugin directory: ${relModule}`);
+      }
+      const toolModulePaths: string[] = [];
+      for (const toolRel of (
+        p.manifest as {
+          contributes?: { tools?: string[] | undefined } | undefined;
+        }
+      ).contributes?.tools ?? []) {
+        const toolPath = resolvePluginRelativePath(staged, toolRel);
+        if (!toolPath) {
+          throw new Error(`contributed tool module path escapes the plugin directory: ${toolRel}`);
+        }
+        if (!existsSync(toolPath)) {
+          throw new Error(`contributed tool module not found: ${toolPath}`);
+        }
+        if (!isPluginRealPathInside(staged, toolPath)) {
+          throw new Error(`contributed tool module resolves outside the plugin directory: ${toolRel}`);
+        }
+        toolModulePaths.push(toolPath);
+      }
       // Isolation is the default posture: plugin code never executes in the
       // host process unless the manifest explicitly opts out with
       // `isolated: false`. Isolation is decided BEFORE any import: importing
@@ -173,30 +204,41 @@ export async function loadPluginRuntimes(
             `plugin "${p.manifest.name}" declares contributes.tools without the "tools" permission in its manifest — refused (capability enforcement)`,
           );
         }
-        const probe = new IsolatedPluginRuntime(
-          declaredName ?? p.manifest.name,
-          join(staged, relModule),
-          {
-            runDefault: async () => ({ events: [], stopReason: "end_turn" }),
-            runTool: async () => ({ content: "", isError: false }),
-            registerTool: () => {},
-          },
-          contributesProbe.map((t) => join(staged, t)),
-          {},
-          {
-            cwd: cwd ?? p.path,
-            pluginRoot: staged,
-            permissions: p.manifest.permissions,
-          },
-        );
-        try {
-          await probe.ready;
-          factoryName = nameOverride ?? declaredName ?? probe.loadedFactoryName;
-        } finally {
-          probe.dispose();
+        const probeKey = `${staged}\0${nameOverride ?? declaredName ?? p.manifest.name}`;
+        let probeResult = isolatedProbeCache.get(probeKey);
+        if (!probeResult) {
+          probeResult = (async () => {
+            const probe = new IsolatedPluginRuntime(
+              declaredName ?? p.manifest.name,
+              stagedModule,
+              {
+                runDefault: async () => ({ events: [], stopReason: "end_turn" }),
+                runTool: async () => ({ content: "", isError: false }),
+                registerTool: () => {},
+              },
+              toolModulePaths,
+              {},
+              {
+                cwd: cwd ?? p.path,
+                pluginRoot: staged,
+                permissions: p.manifest.permissions,
+              },
+            );
+            try {
+              await probe.ready;
+              return nameOverride ?? declaredName ?? (probe.loadedFactoryName as string);
+            } finally {
+              probe.dispose();
+            }
+          })();
+          isolatedProbeCache.set(probeKey, probeResult);
+          void probeResult.catch(() => {
+            if (isolatedProbeCache.get(probeKey) === probeResult) isolatedProbeCache.delete(probeKey);
+          });
         }
+        factoryName = await probeResult;
       } else {
-        const moduleUrl = importFileUrl(join(staged, relModule));
+        const moduleUrl = importFileUrl(stagedModule);
         const mod = (await import(moduleUrl)) as Record<string, unknown>;
         factory = (mod.default ?? mod.factory ?? mod.runtimeFactory) as RuntimeFactory | undefined;
         if (!factory || typeof factory !== "object") {
@@ -237,7 +279,8 @@ export async function loadPluginRuntimes(
           plugin: p,
           registry,
           staged,
-          relModule,
+          modulePath: stagedModule,
+          toolModulePaths,
           factoryName,
           strictPermissions,
         });
@@ -264,12 +307,12 @@ function registerIsolatedPluginRuntime(input: {
   plugin: Plugin;
   registry: PluginRuntimeRegistry;
   staged: string;
-  relModule: string;
+  modulePath: string;
+  toolModulePaths: string[];
   factoryName: string;
   strictPermissions: boolean;
 }): void {
-  const { plugin: p, registry, staged, relModule, factoryName, strictPermissions } = input;
-  const stagedModule = join(staged, relModule);
+  const { plugin: p, registry, staged, modulePath: stagedModule, toolModulePaths: stagedToolPaths, factoryName, strictPermissions } = input;
   const fname = factoryName;
   const declaredToolsIso = allowsCapability(p.manifest, "tools", strictPermissions);
   const pluginLabelIso = p.manifest.name;
@@ -286,7 +329,6 @@ function registerIsolatedPluginRuntime(input: {
   if (contributesIso.length > 0 && !declaredToolsIso) {
     throw new Error(`plugin "${pluginLabelIso}" declares contributes.tools without the "tools" permission in its manifest — refused (capability enforcement)`);
   }
-  const stagedToolPaths = contributesIso.map((t) => join(staged, t));
   registry.register({
     name: fname,
     create: (deps) => {
@@ -379,7 +421,11 @@ async function registerInProcessPluginRuntime(input: {
   }
   const declarativeDefs: Array<Record<string, unknown>> = [];
   for (const toolRel of contributesInproc) {
-    const toolUrl = importFileUrl(join(staged, toolRel));
+    const toolPath = resolvePluginRelativePath(staged, toolRel);
+    if (!toolPath) {
+      throw new Error(`contributed tool module path escapes the plugin directory: ${toolRel}`);
+    }
+    const toolUrl = importFileUrl(toolPath);
     const toolMod = (await import(toolUrl)) as Record<string, unknown>;
     const exported = collectToolDefs(toolMod);
     if (exported.length === 0) {

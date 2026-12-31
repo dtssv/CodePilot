@@ -3,10 +3,10 @@
  * ws.ts.
  */
 
-import { type IncomingMessage } from "node:http";
 import { timingSafeEqual } from "node:crypto";
+import { type IncomingMessage } from "node:http";
 import { type Duplex } from "node:stream";
-import { resolveRemoteGrant, type RemoteGrant } from "@codepilot/core";
+import { type RemoteGrant, resolveRemoteGrant } from "@codepilot/core";
 
 interface UpgradeCheck {
   token?: string | undefined;
@@ -53,7 +53,14 @@ export async function authorizeUpgrade(req: IncomingMessage, check: UpgradeCheck
   if (sync.status !== 401 || check.token === undefined) return sync;
   const presented = presentedToken(req);
   if (!presented) return sync;
-  const grant = await resolveRemoteGrant(presented);
+  let grant: RemoteGrant | null;
+  try {
+    grant = await resolveRemoteGrant(presented);
+  } catch {
+    // A corrupt/unreadable credential store must fail closed, not crash the
+    // upgrade handler or fall back to accepting the connection.
+    return { ok: false, status: 500, reason: "remote control credential store unavailable" };
+  }
   if (!grant) return sync;
   return { ok: true, remoteGrant: grant };
 }
@@ -85,12 +92,29 @@ export function originAllowed(
   const defaults = [`http://localhost:${port}`, `http://127.0.0.1:${port}`, `http://[::1]:${port}`];
   if (defaults.includes(origin) || (allowed?.includes(origin) ?? false)) return true;
   // Host the browser loaded the page from (e.g. http://192.168.x.x:18765).
-  if (requestHost) {
+  // Without auth, the Host header alone is attacker-controlled (DNS rebinding),
+  // so only loopback hosts may satisfy the origin check that way.
+  if (requestHost && (!requireOrigin || isLoopbackHostHeader(requestHost))) {
     if (origin === `http://${requestHost}` || origin === `https://${requestHost}`) {
       return true;
     }
   }
   return false;
+}
+
+function isLoopbackHostHeader(host: string): boolean {
+  const trimmed = host.trim().toLowerCase();
+  if (!trimmed) return false;
+  let hostname = trimmed;
+  if (trimmed.startsWith("[")) {
+    const end = trimmed.indexOf("]");
+    if (end < 0) return false;
+    hostname = trimmed.slice(1, end);
+  } else {
+    const colon = trimmed.lastIndexOf(":");
+    hostname = colon >= 0 ? trimmed.slice(0, colon) : trimmed;
+  }
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
 }
 
 function tokenMatches(req: IncomingMessage, expected: string): boolean {

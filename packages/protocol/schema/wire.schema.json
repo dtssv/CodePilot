@@ -4232,6 +4232,10 @@
       },
       "result": { "$ref": "#/methods/connectors/install/result" }
     },
+    "daemon/shutdown": {
+      "params": { "type": "object", "properties": {}, "additionalProperties": false },
+      "result": { "type": "object", "properties": { "ok": { "type": "boolean" } }, "required": ["ok"], "additionalProperties": true }
+    },
     "gateway/get": { "params": { "type": "object", "properties": {}, "additionalProperties": false }, "result": { "$ref": "#/definitions/GatewayGetResult" } },
     "gateway/set": {
       "params": { "type": "object", "properties": { "gateway": {} }, "additionalProperties": false },
@@ -4564,6 +4568,44 @@
       },
       "result": { "$ref": "#/methods/mcp/exposure-live/result" }
     },
+    "memory/delete": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "cwd": { "type": "string" },
+          "scope": { "type": "string", "enum": ["project", "user", "progressive"] },
+          "name": { "type": "string", "minLength": 1 }
+        },
+        "required": ["scope", "name"],
+        "additionalProperties": false
+      },
+      "result": { "type": "object", "properties": { "removed": { "type": "boolean" } }, "required": ["removed"], "additionalProperties": true }
+    },
+    "memory/list": {
+      "params": { "type": "object", "properties": { "cwd": { "type": "string" } }, "additionalProperties": false },
+      "result": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "scope": { "type": "string", "enum": ["project", "user", "progressive"] },
+                "name": { "type": "string" },
+                "size": { "type": "number" },
+                "updatedAt": { "type": "number" },
+                "preview": { "type": "string" }
+              },
+              "required": ["scope", "name", "size", "updatedAt", "preview"],
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": ["entries"],
+        "additionalProperties": true
+      }
+    },
     "permission/explain": {
       "params": {
         "type": "object",
@@ -4853,6 +4895,15 @@
     "remote/revoke-all": {
       "params": { "type": "object", "properties": {}, "additionalProperties": false },
       "result": { "type": "object", "properties": { "revoked": { "type": "boolean" } }, "required": ["revoked"], "additionalProperties": true }
+    },
+    "sandbox/provision": {
+      "params": { "type": "object", "properties": {}, "additionalProperties": false },
+      "result": {
+        "type": "object",
+        "properties": { "ok": { "type": "boolean" }, "message": { "type": "string" } },
+        "required": ["ok", "message"],
+        "additionalProperties": true
+      }
     },
     "schedule/add": {
       "params": {

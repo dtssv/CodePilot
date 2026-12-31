@@ -65,6 +65,7 @@ export function registerServer(peer: Peer, opts: ServerOptions = {}): ServerHand
     sessionSubs: new Map(),
     remoteGrant: opts.remoteGrant,
     ...(opts.lockIdentity ? { lockIdentity: opts.lockIdentity } : {}),
+    ...(opts.requestShutdown ? { requestShutdown: opts.requestShutdown } : {}),
     terminals: new TerminalHost(),
     completionAborts: new Map(),
   };
@@ -175,6 +176,8 @@ export interface ServerOptions {
         token?: string | undefined;
       }
     | undefined;
+  /** Graceful process shutdown hook used by daemon replacement. */
+  requestShutdown?: (() => void) | undefined;
 }
 
 /** Methods a scoped remote grant may call, keyed by required capability. */
@@ -217,9 +220,9 @@ export const REMOTE_METHOD_CAPS: Record<string, RemoteGrant["caps"][number] | "a
   "workspace/resolve": "follow",
   "workspace/stat": "follow",
   "workspace/trust": "follow",
-  "workspace/set-trust": "answer",
+  "workspace/set-trust": "manage",
   "session/project-trust": "follow",
-  "session/set-project-trust": "answer",
+  "session/set-project-trust": "manage",
   "workspace/git-status": "follow",
   "workspace/git-diff": "follow",
   "git/branches": "follow",

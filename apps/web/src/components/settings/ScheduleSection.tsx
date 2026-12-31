@@ -37,6 +37,7 @@ export type ScheduleSectionProps = {
   tasks: Task[];
   beginEditIdle: (task: Task) => void;
   removeTask: (id: string) => Promise<void>;
+  togglePaused: (task: Task) => Promise<void>;
 };
 
 function taskScheduleLabel(task: Task): string {
@@ -63,11 +64,13 @@ function ScheduleTaskList({
   busy,
   openEdit,
   removeTask,
+  togglePaused,
 }: {
   tasks: Task[];
   busy: boolean;
   openEdit: (task: Task) => void;
   removeTask: (id: string) => Promise<void>;
+  togglePaused: (task: Task) => Promise<void>;
 }): React.ReactElement {
   return (
     <div className="space-y-1.5">
@@ -85,7 +88,9 @@ function ScheduleTaskList({
                   {task.model ? ` · ${task.model}` : ""}
                   {task.agentMode && task.agentMode !== "agent" ? ` · ${task.agentMode}` : ""}]
                 </span>
-                {neverRun ? (
+                {task.paused ? (
+                  <span className="ml-1 text-[11px] text-[var(--color-warn)]">{t("Paused")}</span>
+                ) : neverRun ? (
                   <span className="ml-1 text-[11px] text-[var(--color-ink-dim)]">{t("pending")}</span>
                 ) : (
                   <span className={`ml-1 text-[11px] ${task.lastStatus === "error" ? "text-[var(--color-remove)]" : "text-[var(--color-ink-faint)]"}`}>
@@ -100,12 +105,21 @@ function ScheduleTaskList({
                   {task.lastStatus === "error" && task.lastError ? ` · ${task.lastError}` : ""}
                 </span>
               )}
+              {task.lastOutput ? (
+                <details className="mt-1 w-full text-[11px] text-[var(--color-ink-faint)]">
+                  <summary className="cursor-pointer select-none">{t("Last output")}</summary>
+                  <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-[var(--color-surface-sunken)] p-1.5 text-[var(--color-ink-dim)]">
+                    {task.lastOutput}
+                  </pre>
+                </details>
+              ) : null}
             </span>
-            {neverRun && (
-              <button type="button" className="cp-btn-ghost py-0.5 text-[11px]" disabled={busy} onClick={() => openEdit(task)}>
-                {t("Edit")}
-              </button>
-            )}
+            <button type="button" className="cp-btn-ghost py-0.5 text-[11px]" disabled={busy} onClick={() => openEdit(task)}>
+              {t("Edit")}
+            </button>
+            <button type="button" className="cp-btn-ghost py-0.5 text-[11px]" disabled={busy} onClick={() => void togglePaused(task)}>
+              {task.paused ? t("Resume") : t("Pause")}
+            </button>
             <button
               type="button"
               className="cp-btn-ghost py-0.5 text-[11px] text-[var(--color-remove)]"
@@ -330,7 +344,7 @@ function ScheduleTaskDialog({
 
 export function ScheduleSection(props: ScheduleSectionProps): React.ReactElement {
   const [formOpen, setFormOpen] = useState(false);
-  const { tasks, busy, editingTaskId, saveEditIdle, cancelEditIdle, addIdle, beginEditIdle, removeTask } = props;
+  const { tasks, busy, editingTaskId, saveEditIdle, cancelEditIdle, addIdle, beginEditIdle, removeTask, togglePaused } = props;
 
   const closeForm = (): void => {
     cancelEditIdle();
@@ -363,7 +377,7 @@ export function ScheduleSection(props: ScheduleSectionProps): React.ReactElement
         </button>
       </div>
 
-      <ScheduleTaskList tasks={tasks} busy={busy} openEdit={openEdit} removeTask={removeTask} />
+      <ScheduleTaskList tasks={tasks} busy={busy} openEdit={openEdit} removeTask={removeTask} togglePaused={togglePaused} />
 
       {formOpen && <ScheduleTaskDialog form={props} onClose={closeForm} onSubmit={submit} />}
     </div>

@@ -268,6 +268,9 @@ export interface CodepilotConfig {
               command: string;
               args?: string[] | undefined;
               languages: string[];
+              /** File extensions handled by this server (e.g. [".rb", ".vue"]).
+               * Lets custom servers cover file types outside the built-in map. */
+              extensions?: string[] | undefined;
               initializationOptions?: Record<string, unknown> | undefined;
             }>
           | undefined;

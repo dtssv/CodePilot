@@ -4,15 +4,14 @@
 // host forked this process). Everything the runtime needs from the host
 // crosses back as RPC — the worker never holds a live host object.
 
-import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
-
+import { pathToFileURL } from "node:url";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 // `.ts` import specifiers: node>=23 strip-types mode resolves them directly in
 // source checkouts, `rewriteRelativeImportExtensions` rewrites them to `.js`
 // in the dist emit, and esbuild resolves them statically for the bundled
 // artifact — one mechanism serving all three execution modes.
 import { buildDepsFacade, facadeToWire, type WireDeps } from "./runtimeIpc.ts";
-import { redactSecrets } from "@codepilot/trust/redact.js";
 
 interface RpcRequest {
   id: number;
@@ -49,6 +48,7 @@ let runtime: {
 } | null = null;
 
 const localTools = new Map<string, (input: unknown, ctx: unknown) => Promise<unknown>>();
+const activeControllers = new Set<AbortController>();
 let contextTransformImpl: ((view: unknown) => unknown) | null = null;
 let eventSinkImpl: {
   write: (sessionId: unknown, line: unknown) => unknown;
@@ -218,9 +218,14 @@ async function handle(req: RpcRequest): Promise<void> {
     if (!runtime) throw new Error("runtime not loaded");
     if (req.op === "prompt") {
       const ac = new AbortController();
-      const deps = buildDepsFacade(req.deps as WireDeps, callFn, req.hasSignal ? ac.signal : undefined);
-      const value = await runtime.prompt!(req.input, deps);
-      send({ kind: "result", id: req.id, ok: true, value });
+      activeControllers.add(ac);
+      try {
+        const deps = buildDepsFacade(req.deps as WireDeps, callFn, req.hasSignal ? ac.signal : undefined);
+        const value = await runtime.prompt!(req.input, deps);
+        send({ kind: "result", id: req.id, ok: true, value });
+      } finally {
+        activeControllers.delete(ac);
+      }
       return;
     }
     if (req.op === "transform") {
@@ -250,21 +255,33 @@ async function handle(req: RpcRequest): Promise<void> {
     if (req.op === "toolExec") {
       const exec = localTools.get(req.name as string);
       if (!exec) throw new Error(`unknown tool ${req.name as string}`);
-      const value = await exec(req.input, { cwd: req.cwd, signal: undefined });
-      send({ kind: "result", id: req.id, ok: true, value });
+      const ac = new AbortController();
+      activeControllers.add(ac);
+      try {
+        const value = await exec(req.input, { cwd: req.cwd, signal: ac.signal });
+        send({ kind: "result", id: req.id, ok: true, value });
+      } finally {
+        activeControllers.delete(ac);
+      }
       return;
     }
     if (req.op === "stream") {
       if (typeof runtime.stream !== "function") throw new Error("runtime has no stream()");
       const ac = new AbortController();
-      const deps = buildDepsFacade(req.deps as WireDeps, callFn, req.hasSignal ? ac.signal : undefined);
-      for await (const event of runtime.stream(req.input, deps)) {
-        send({ kind: "streamEvent", opId: req.id, event });
+      activeControllers.add(ac);
+      try {
+        const deps = buildDepsFacade(req.deps as WireDeps, callFn, req.hasSignal ? ac.signal : undefined);
+        for await (const event of runtime.stream(req.input, deps)) {
+          send({ kind: "streamEvent", opId: req.id, event });
+        }
+        send({ kind: "result", id: req.id, ok: true, value: null });
+      } finally {
+        activeControllers.delete(ac);
       }
-      send({ kind: "result", id: req.id, ok: true, value: null });
       return;
     }
     if (req.op === "cancel") {
+      for (const ac of activeControllers) ac.abort();
       runtime.cancel?.();
       send({ kind: "result", id: req.id, ok: true, value: null });
       return;

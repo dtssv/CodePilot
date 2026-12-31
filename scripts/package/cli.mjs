@@ -284,19 +284,35 @@ function packageBinaries() {
     // under a target-suffixed name for the installer to place next to the
     // executable as `session_flock.node`.
     const nativePlatform = t.family === "win" ? "win32" : t.family === "mac" ? "darwin" : "linux";
+    const flockTarget = `${nativePlatform}-${t.arch}`;
     const flockPrebuild = join(
       REPO_ROOT,
       "packages",
       "session-store",
       "prebuilds",
-      `${nativePlatform}-${t.arch}`,
+      flockTarget,
       "session_flock.node",
     );
-    if (existsSync(flockPrebuild)) {
-      const flockOut = join(outDir, `codepilot-${targetKey}-session_flock.node`);
-      copyFileSync(flockPrebuild, flockOut);
-      log(`session lock sidecar ready: ${flockOut}`);
+    if (!existsSync(flockPrebuild)) {
+      const build = spawnSync(
+        process.execPath,
+        [join(REPO_ROOT, "packages", "session-store", "native", "build.mjs")],
+        {
+          cwd: REPO_ROOT,
+          stdio: "inherit",
+          env: { ...buildEnv, CODEPILOT_FLOCK_TARGET: flockTarget, CODEPILOT_FLOCK_STRICT: "1" },
+        },
+      );
+      if (build.status !== 0 || !existsSync(flockPrebuild)) {
+        fail(
+          `session flock sidecar missing for ${flockTarget}; ` +
+            `build it with CODEPILOT_FLOCK_TARGET=${flockTarget} node packages/session-store/native/build.mjs`,
+        );
+      }
     }
+    const flockOut = join(outDir, `codepilot-${targetKey}-session_flock.node`);
+    copyFileSync(flockPrebuild, flockOut);
+    log(`session lock sidecar ready: ${flockOut}`);
     log(`binary ready: ${wanted}`);
   }
 }

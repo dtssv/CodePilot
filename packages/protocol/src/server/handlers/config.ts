@@ -26,7 +26,7 @@ import {
   writeUserConfigFile,
 } from "@codepilot/core";
 import { ErrorCode, RpcError } from "../../rpc.js";
-import { assertInitialized, requireSession, type ServerContext } from "../context.js";
+import { assertCwdInGrantScope, assertInitialized, requireSession, type ServerContext } from "../context.js";
 import { loadConfigSafe } from "../loadConfigSafe.js";
 import { probeSandboxStatusWire, type SandboxStatusWire, toSandboxStatusWire } from "../sandboxWire.js";
 import type { ConfigDeleteProviderParams, ConfigSetActiveParams, ConfigUpsertProviderParams } from "../wireTypes.js";
@@ -117,6 +117,7 @@ export async function handleConfigGet(
   statusLine?: unknown;
 }> {
   assertInitialized(ctx);
+  assertCwdInGrantScope(ctx, params?.cwd);
   const cwd = params?.cwd ?? ctx.defaultCwd;
   await refreshLocalRuntimes();
   let config: ResolvedCodepilotConfig;
@@ -133,9 +134,14 @@ export async function handleConfigGet(
         ...(ctx.configPatch !== undefined ? { patch: ctx.configPatch } : {}),
       })) as ResolvedCodepilotConfig) ?? {};
   }
+  const remoteClient = Boolean(ctx.remoteGrant);
   const providers: Record<string, ReturnType<typeof redactProviderPreset>> = {};
   for (const [id, preset] of Object.entries(config.providers ?? {})) {
-    providers[id] = redactProviderPreset(preset);
+    const redacted = redactProviderPreset(preset);
+    // Header values often carry raw authorization keys; they are editable only
+    // by the local operator.
+    if (remoteClient) delete redacted.headers;
+    providers[id] = redacted;
   }
   const { hasApiKey, apiKeyHint } = (() => {
     const key = config.apiKey;
@@ -185,12 +191,16 @@ export async function handleConfigGet(
     webSearch: {
       provider: config.webSearch?.provider,
       hasApiKey: !!config.webSearch?.apiKey,
-      customUrl: config.webSearch?.custom?.url,
+      ...(remoteClient ? {} : { customUrl: config.webSearch?.custom?.url }),
       engineId: config.webSearch?.engineId,
-      // Full template + env so settings can edit catalog/custom engines
+      // Full template + env so local settings can edit catalog/custom engines
       // without re-bundling the catalog shape. apiKey stays redacted.
-      custom: config.webSearch?.custom,
-      env: config.webSearch?.env,
+      ...(remoteClient
+        ? {}
+        : {
+            custom: config.webSearch?.custom,
+            env: config.webSearch?.env,
+          }),
       engines: searchEngines,
     },
     // Default mirrors core's resolveSandbox default (workspace-write).
@@ -668,6 +678,7 @@ export async function handleConfigResolveModelTarget(
   if (!params?.model?.trim()) {
     throw new RpcError(ErrorCode.InvalidParams, "model required");
   }
+  assertCwdInGrantScope(ctx, params?.cwd);
   const loaded = await loadConfigForCtx(ctx, params.cwd ?? ctx.defaultCwd);
   return resolveModelTarget(loaded.config, params.model);
 }
@@ -677,6 +688,7 @@ export async function handleConfigSelectableModels(
   params: { cwd?: string | undefined } = {},
 ): Promise<{ models: ReturnType<typeof listSelectableModels> }> {
   assertInitialized(ctx);
+  assertCwdInGrantScope(ctx, params?.cwd);
   const loaded = await loadConfigForCtx(ctx, params?.cwd ?? ctx.defaultCwd);
   return { models: listSelectableModels(loaded.config) };
 }

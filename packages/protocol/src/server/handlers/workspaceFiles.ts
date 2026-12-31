@@ -3,15 +3,23 @@
  * Split from handlers/workspace.ts.
  */
 
-import { readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
-import { createReadStream, watch, type FSWatcher } from "node:fs";
 import { createHash } from "node:crypto";
+import { createReadStream, type FSWatcher, watch } from "node:fs";
+import { lstat, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { maybeDownsampleImage, mediaTypeForImageBuffer } from "@codepilot/core";
 import { parseReference } from "../../paths.js";
 import { ErrorCode, RpcError } from "../../rpc.js";
-import { WORKSPACE_MAX_BYTES, assertInitialized, workspacePath, type ServerContext } from "../context.js";
+import {
+  assertCwdInGrantScope,
+  assertInitialized,
+  assertWorkspaceRealPathInGrantScope,
+  grantAllowedCwds,
+  type ServerContext,
+  WORKSPACE_MAX_BYTES,
+  workspacePath,
+} from "../context.js";
 import {
   type WorkspaceBrowseParams,
   type WorkspaceBrowseResult,
@@ -93,6 +101,7 @@ async function readDirEntries(abs: string, rel: string): Promise<WorkspaceEntry[
 export async function handleWorkspaceList(ctx: ServerContext, params: WorkspaceListParams): Promise<WorkspaceListResult> {
   assertInitialized(ctx);
   const target = workspacePath(ctx, params.path, params.cwd);
+  await assertWorkspaceRealPathInGrantScope(ctx, params.cwd, target.abs);
   return {
     path: target.rel,
     entries: await readDirEntries(target.abs, target.rel),
@@ -139,13 +148,17 @@ export async function handleWorkspacePickFolder(): Promise<WorkspacePickFolderRe
 export async function handleWorkspaceBrowse(ctx: ServerContext, params: WorkspaceBrowseParams): Promise<WorkspaceBrowseResult> {
   assertInitialized(ctx);
   const home = homedir();
-  const roots = [
-    { label: "Home", path: home },
-    { label: "Serve cwd", path: resolve(ctx.defaultCwd) },
-    { label: "/", path: "/" },
-  ];
-  const requested = (params.path ?? home).trim() || home;
+  const roots = ctx.remoteGrant
+    ? [...grantAllowedCwds(ctx.remoteGrant)].map((path) => ({ label: path, path }))
+    : [
+        { label: "Home", path: home },
+        { label: "Serve cwd", path: resolve(ctx.defaultCwd) },
+        { label: "/", path: "/" },
+      ];
+  const requested = (params.path ?? (ctx.remoteGrant ? ctx.defaultCwd : home)).trim() || (ctx.remoteGrant ? ctx.defaultCwd : home);
+  assertCwdInGrantScope(ctx, requested);
   const abs = resolve(requested);
+  await assertWorkspaceRealPathInGrantScope(ctx, requested, abs);
   const info = await stat(abs).catch(() => null);
   if (!info?.isDirectory()) {
     throw new RpcError(ErrorCode.InvalidRequest, `not a directory: ${abs}`);
@@ -154,7 +167,10 @@ export async function handleWorkspaceBrowse(ctx: ServerContext, params: Workspac
   const raw = await Promise.all(
     names.map(async (name) => {
       const child = join(abs, name);
-      const childInfo = await stat(child).catch(() => null);
+      const linkInfo = await lstat(child).catch(() => null);
+      if (!linkInfo) return null;
+      if (ctx.remoteGrant && linkInfo.isSymbolicLink()) return null;
+      const childInfo = linkInfo.isSymbolicLink() ? await stat(child).catch(() => null) : linkInfo;
       if (!childInfo) return null;
       return {
         name,
@@ -168,7 +184,7 @@ export async function handleWorkspaceBrowse(ctx: ServerContext, params: Workspac
     if (entry) entries.push(entry);
   }
   entries.sort((a, b) => Number(b.kind === "directory") - Number(a.kind === "directory") || a.name.localeCompare(b.name));
-  const parent = abs === "/" ? undefined : dirname(abs);
+  const parent = ctx.remoteGrant || abs === "/" ? undefined : dirname(abs);
   return { path: abs, parent, entries, roots };
 }
 
@@ -218,6 +234,7 @@ export async function handleWorkspaceRead(ctx: ServerContext, params: WorkspaceR
   });
   let abs = target.abs;
   let rel = target.rel;
+  await assertWorkspaceRealPathInGrantScope(ctx, params.cwd, abs);
   // A folder is a legitimate preview target (transcript links cite directories
   // like `apps/web/src`). Reading one would throw EISDIR, so answer with its
   // listing instead and let the client render that.
@@ -261,6 +278,7 @@ export async function handleWorkspaceRead(ctx: ServerContext, params: WorkspaceR
     const found = await resolveByBasename(root, params.path);
     if (!found) throw err;
     abs = found;
+    await assertWorkspaceRealPathInGrantScope(ctx, params.cwd, abs);
     rel = (relative(root, abs) || abs).replaceAll("\\", "/");
     payload = await readPayload();
   }
@@ -315,6 +333,7 @@ export async function handleWorkspaceResolve(ctx: ServerContext, params: Workspa
   const target = workspacePath(ctx, params.path, params.cwd, {
     allowOutside: true,
   });
+  await assertWorkspaceRealPathInGrantScope(ctx, params.cwd, target.abs);
   const direct = await stat(target.abs)
     .then(() => true)
     .catch(() => false);
@@ -323,6 +342,7 @@ export async function handleWorkspaceResolve(ctx: ServerContext, params: Workspa
   }
   const found = await resolveByBasename(root, params.path);
   if (found) {
+    await assertWorkspaceRealPathInGrantScope(ctx, params.cwd, found);
     return {
       path: (relative(root, found) || found).replaceAll("\\", "/"),
       absolute: found,
@@ -441,6 +461,7 @@ async function resolveByBasename(root: string, requested: string | undefined): P
 export async function handleWorkspaceSearch(ctx: ServerContext, params: WorkspaceSearchParams): Promise<WorkspaceSearchResult> {
   assertInitialized(ctx);
   const target = workspacePath(ctx, params.path, params.cwd);
+  await assertWorkspaceRealPathInGrantScope(ctx, params.cwd, target.abs);
   const root = target.abs;
   const rootInfo = await stat(root).catch(() => null);
   if (!rootInfo?.isDirectory()) {
@@ -467,7 +488,11 @@ export async function handleWorkspaceSearch(ctx: ServerContext, params: Workspac
       names.map(async (name) => {
         if (WORKSPACE_IGNORED_DIRS.has(name)) return null;
         const abs = join(dir, name);
-        const info = await stat(abs).catch(() => null);
+        const linkInfo = await lstat(abs).catch(() => null);
+        if (!linkInfo) return null;
+        // Remote grants never follow symlinks out of their workspace tree.
+        if (ctx.remoteGrant && linkInfo.isSymbolicLink()) return null;
+        const info = linkInfo.isSymbolicLink() ? await stat(abs).catch(() => null) : linkInfo;
         return info ? { name, abs, info } : null;
       }),
     );
@@ -518,6 +543,7 @@ export async function handleWorkspaceStat(ctx: ServerContext, params: WorkspaceS
   const target = workspacePath(ctx, params.path, params.cwd, {
     allowOutside: true,
   });
+  await assertWorkspaceRealPathInGrantScope(ctx, params.cwd, target.abs);
   try {
     const info = await stat(target.abs);
     if (!info.isFile()) return { path: target.rel, exists: false, size: 0, hash: "" };
@@ -564,6 +590,7 @@ export async function handleWorkspaceWatch(ctx: ServerContext, params: Workspace
   assertInitialized(ctx);
   stopWatcher(ctx);
   const target = workspacePath(ctx, params.path, params.cwd);
+  await assertWorkspaceRealPathInGrantScope(ctx, params.cwd, target.abs);
   const info = await stat(target.abs).catch(() => null);
   if (!info?.isDirectory()) {
     throw new RpcError(ErrorCode.InvalidRequest, `workspace watch path is not a directory: ${target.rel}`);
@@ -619,6 +646,7 @@ export async function handleWorkspaceWatch(ctx: ServerContext, params: Workspace
 export async function handleWorkspaceWrite(ctx: ServerContext, params: WorkspaceWriteParams): Promise<WorkspaceWriteResult> {
   assertInitialized(ctx);
   const target = workspacePath(ctx, params.path, params.cwd);
+  await assertWorkspaceRealPathInGrantScope(ctx, params.cwd, target.abs);
   if (Buffer.byteLength(params.content, "utf8") > WORKSPACE_MAX_BYTES) {
     throw new RpcError(ErrorCode.InvalidRequest, "workspace file exceeds 512 KiB");
   }

@@ -3,15 +3,14 @@
 // real objects. The worker executes plugin code with zero live host references;
 // everything it needs crosses as data or as a callback the host chooses to honor.
 
-import { spawn, type ChildProcess } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
+import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
-
-import { reconstituteDeps, serializeDeps, type WireDeps } from "./runtimeIpc.js";
+import { fileURLToPath } from "node:url";
+import { type PluginWorkerIsolation, pluginWorkerSpawnSpec } from "./pluginWorkerSandbox.js";
+import { isAllowedDepsFn, reconstituteDeps, serializeDeps, type WireDeps } from "./runtimeIpc.js";
 import { embeddedWorkerPath } from "./workerEmbed.ts";
-import { pluginWorkerSpawnSpec, type PluginWorkerIsolation } from "./pluginWorkerSandbox.js";
 
 function nodeExecutesTypeScript(): boolean {
   const ts = (process.features as { typescript?: boolean | string | undefined } | undefined)?.typescript;
@@ -43,9 +42,39 @@ export function isolatedRuntimeAvailable(): boolean {
   return existsSync(WORKER_PATH);
 }
 
+/** Wall-clock ceilings for isolated worker RPCs. Prompt runs may be long-lived
+ * and are cancellable through their AbortSignal; transforms, UI bridges, and
+ * tool execution are bounded so a wedged worker cannot stall the host loop. */
+export interface IsolatedRuntimeTimeouts {
+  loadMs: number;
+  promptMs: number;
+  transformMs: number;
+  toolMs: number;
+  uiMs: number;
+  streamIdleMs: number;
+  cancelMs: number;
+}
+
+export const ISOLATED_RUNTIME_TIMEOUTS: Readonly<IsolatedRuntimeTimeouts> = {
+  loadMs: 30_000,
+  promptMs: 30 * 60_000,
+  transformMs: 5_000,
+  toolMs: 60_000,
+  uiMs: 5_000,
+  streamIdleMs: 120_000,
+  cancelMs: 5_000,
+};
+
+function abortError(op: string): Error {
+  const err = new Error(`plugin op ${op} aborted`);
+  err.name = "AbortError";
+  return err;
+}
+
 interface Pending {
   resolve: (v: unknown) => void;
   reject: (e: Error) => void;
+  cleanup: () => void;
 }
 
 interface IsolatedRuntimeHost {
@@ -113,6 +142,7 @@ export class IsolatedPluginRuntime {
   private readonly modulePath: string;
   private readonly host: IsolatedRuntimeHost;
   private readonly isolation: PluginWorkerIsolation;
+  private readonly timeouts: IsolatedRuntimeTimeouts;
 
   constructor(
     name: string,
@@ -121,6 +151,7 @@ export class IsolatedPluginRuntime {
     toolModulePaths: string[] = [],
     userConfig: Record<string, string | number | boolean> = {},
     isolation: PluginWorkerIsolation = {},
+    timeouts: Partial<IsolatedRuntimeTimeouts> = {},
   ) {
     this.name = name;
     this.modulePath = modulePath;
@@ -128,6 +159,7 @@ export class IsolatedPluginRuntime {
     this.toolModulePaths = toolModulePaths;
     this.userConfig = userConfig;
     this.isolation = isolation;
+    this.timeouts = { ...ISOLATED_RUNTIME_TIMEOUTS, ...timeouts };
     this.ready = this.spawn();
     // Dispose-before-ready must not surface as an unhandled rejection.
     void this.ready.catch(() => {});
@@ -199,12 +231,17 @@ export class IsolatedPluginRuntime {
       const settleSpawn = (err?: Error) => {
         if (spawnSettled) return;
         spawnSettled = true;
-        if (err) reject(err);
-        else resolve();
+        if (err) {
+          try {
+            child.kill();
+          } catch {
+            /* child may already be gone */
+          }
+          reject(err);
+        } else resolve();
       };
       child.on("exit", () => {
-        for (const p of this.pending.values()) p.reject(new Error("worker exited"));
-        this.pending.clear();
+        this.settleAllPending(new Error("worker exited"));
         settleSpawn(new Error("worker exited"));
         try {
           this.host.onWorkerExit?.();
@@ -218,12 +255,16 @@ export class IsolatedPluginRuntime {
           const msg = JSON.parse(line) as { kind?: string | undefined };
           if (msg.kind === "ready") {
             lines.off("line", onReady);
-            this.callOp("load", {
-              modulePath: this.modulePath,
-              toolModulePaths: this.toolModulePaths,
-              userConfig: this.userConfig,
-              cwd: this.isolation.cwd,
-            }).then(
+            this.callOp(
+              "load",
+              {
+                modulePath: this.modulePath,
+                toolModulePaths: this.toolModulePaths,
+                userConfig: this.userConfig,
+                cwd: this.isolation.cwd,
+              },
+              { timeoutMs: this.timeouts.loadMs, cancelOnTimeout: false },
+            ).then(
               (value) => {
                 const rec = value as {
                   factoryName?: unknown | undefined;
@@ -243,25 +284,82 @@ export class IsolatedPluginRuntime {
     });
   }
 
-  private sendToWorker(msg: Record<string, unknown>): void {
+  private sendToWorker(msg: Record<string, unknown>): boolean {
     const stdin = this.child?.stdin;
-    if (!stdin || stdin.destroyed) return;
-    stdin.write(`${JSON.stringify(msg)}\n`);
+    if (!stdin || stdin.destroyed || !this.child || this.child.exitCode !== null) return false;
+    try {
+      stdin.write(`${JSON.stringify(msg)}\n`);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
-  private callOp(op: string, payload: Record<string, unknown>): Promise<unknown> {
+  private settleAllPending(err: Error): void {
+    for (const [id, p] of [...this.pending]) {
+      this.pending.delete(id);
+      p.cleanup();
+      p.reject(err);
+    }
+  }
+
+  /** Fire-and-forget cancellation for an in-flight worker op. The result
+   * frame arrives under a fresh id with no pending waiter and is ignored. */
+  private sendCancel(): void {
+    this.sendToWorker({ kind: "op", id: this.nextId++, op: "cancel" });
+  }
+
+  private callOp(
+    op: string,
+    payload: Record<string, unknown>,
+    opts: { timeoutMs?: number | undefined; signal?: AbortSignal | undefined; cancelOnTimeout?: boolean | undefined } = {},
+  ): Promise<unknown> {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.sendToWorker({ kind: "op", id, op, ...payload });
+      if (opts.signal?.aborted) {
+        reject(abortError(op));
+        return;
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let onAbort: (() => void) | undefined;
+      const cleanup = () => {
+        if (timer) clearTimeout(timer);
+        timer = undefined;
+        if (opts.signal && onAbort) opts.signal.removeEventListener("abort", onAbort);
+      };
+      const fail = (err: Error, cancelWorker: boolean) => {
+        if (!this.pending.has(id)) return;
+        this.pending.delete(id);
+        cleanup();
+        if (cancelWorker) this.sendCancel();
+        reject(err);
+      };
+      if (opts.signal) {
+        onAbort = () => fail(abortError(op), true);
+        opts.signal.addEventListener("abort", onAbort, { once: true });
+      }
+      if (opts.timeoutMs !== undefined && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0) {
+        timer = setTimeout(() => {
+          fail(new Error(`plugin op ${op} timed out after ${opts.timeoutMs}ms`), opts.cancelOnTimeout !== false);
+        }, opts.timeoutMs);
+        timer.unref?.();
+      }
+      this.pending.set(id, { resolve, reject, cleanup });
+      if (!this.sendToWorker({ kind: "op", id, op, ...payload })) {
+        this.pending.delete(id);
+        cleanup();
+        reject(new Error("plugin worker is not running"));
+      }
     });
   }
 
   private async onMessage(msg: Record<string, unknown>): Promise<void> {
     if (msg.kind === "result") {
-      const p = this.pending.get(msg.id as number);
+      const id = msg.id as number;
+      const p = this.pending.get(id);
       if (!p) return;
-      this.pending.delete(msg.id as number);
+      this.pending.delete(id);
+      p.cleanup();
       if (msg.ok) p.resolve(msg.value);
       else p.reject(new Error(msg.error as string));
       return;
@@ -290,9 +388,13 @@ export class IsolatedPluginRuntime {
     const real = this.currentDeps;
     switch (msg.op as string) {
       case "depsFn": {
-        const fn = real?.[msg.name as string];
+        if (!isAllowedDepsFn(msg.name)) {
+          throw new Error(`deps callback is not exposed to plugin workers: ${String(msg.name)}`);
+        }
+        const fn = real?.[msg.name];
         if (typeof fn !== "function") return undefined;
-        return (fn as (...a: unknown[]) => unknown)(...(msg.args as unknown[]));
+        const args = Array.isArray(msg.args) ? msg.args : [];
+        return (fn as (...a: unknown[]) => unknown)(...args);
       }
       case "runDefault": {
         if (!real) throw new Error("no active run");
@@ -305,13 +407,13 @@ export class IsolatedPluginRuntime {
         return this.host.runTool(msg.call, deps, msg.mode);
       }
       case "setContextTransform": {
-        this.host.setContextTransform?.(async (view: unknown) => this.callOp("transform", { view }));
+        this.host.setContextTransform?.(async (view: unknown) => this.callOp("transform", { view }, { timeoutMs: this.timeouts.transformMs }));
         return undefined;
       }
       case "registerEventSink": {
         this.host.registerEventSink?.({
           write: (sessionId: unknown, line: unknown) => {
-            void this.callOp("sinkEvent", { sessionId, line }).catch(() => {});
+            void this.callOp("sinkEvent", { sessionId, line }, { timeoutMs: this.timeouts.uiMs }).catch(() => {});
           },
         });
         return undefined;
@@ -319,7 +421,7 @@ export class IsolatedPluginRuntime {
       case "uiRender": {
         if (!this.host.uiBridge) return "no UI host on this session";
         return this.host.uiBridge.render(msg.frame, (panelId, event) => {
-          void this.callOp("uiEvent", { panelId, event }).catch(() => {});
+          void this.callOp("uiEvent", { panelId, event }, { timeoutMs: this.timeouts.uiMs }).catch(() => {});
         });
       }
       case "uiUpdate": {
@@ -333,11 +435,15 @@ export class IsolatedPluginRuntime {
       case "registerTool": {
         const def = msg.def as Record<string, unknown>;
         this.host.registerTool(def, async (input) =>
-          this.callOp("toolExec", {
-            name: def.name,
-            input,
-            cwd: this.currentDeps?.cwd,
-          }),
+          this.callOp(
+            "toolExec",
+            {
+              name: def.name,
+              input,
+              cwd: this.currentDeps?.cwd,
+            },
+            { timeoutMs: this.timeouts.toolMs },
+          ),
         );
         return undefined;
       }
@@ -349,12 +455,17 @@ export class IsolatedPluginRuntime {
   async prompt(input: unknown, deps: Record<string, unknown>): Promise<unknown> {
     await this.ready;
     this.currentDeps = deps;
+    const signal = (deps as { signal?: AbortSignal | undefined }).signal;
     try {
-      return await this.callOp("prompt", {
-        input,
-        deps: serializeDeps(deps),
-        hasSignal: deps.signal !== undefined,
-      });
+      return await this.callOp(
+        "prompt",
+        {
+          input,
+          deps: serializeDeps(deps),
+          hasSignal: deps.signal !== undefined,
+        },
+        { timeoutMs: this.timeouts.promptMs, signal },
+      );
     } finally {
       this.currentDeps = null;
     }
@@ -362,6 +473,8 @@ export class IsolatedPluginRuntime {
 
   async *stream(input: unknown, deps: Record<string, unknown>): AsyncIterable<unknown> {
     await this.ready;
+    const signal = (deps as { signal?: AbortSignal | undefined }).signal;
+    if (signal?.aborted) throw abortError("stream");
     this.currentDeps = deps;
     const id = this.nextId++;
     // Queue-backed handoff: worker pushes events faster than the consumer
@@ -370,37 +483,92 @@ export class IsolatedPluginRuntime {
     let done = false;
     let failure: Error | null = null;
     let wake: (() => void) | null = null;
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
     const notify = () => {
       wake?.();
     };
-    this.streamListeners.set(id, (event) => {
-      queue.push(event);
-      notify();
-    });
+    const clearIdle = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = undefined;
+    };
+    const armIdle = () => {
+      clearIdle();
+      const idleMs = this.timeouts.streamIdleMs;
+      if (Number.isFinite(idleMs) && idleMs > 0) {
+        idleTimer = setTimeout(() => {
+          this.sendCancel();
+          fail(new Error(`plugin stream idle timeout after ${idleMs}ms`));
+        }, idleMs);
+        idleTimer.unref?.();
+      }
+    };
+    let onAbort: (() => void) | undefined;
+    const cleanup = () => {
+      clearIdle();
+      if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+    };
+    const fail = (err: Error) => {
+      if (done) return;
+      const p = this.pending.get(id);
+      if (p) {
+        this.pending.delete(id);
+        p.cleanup();
+        p.reject(err);
+      } else {
+        failure = err;
+        done = true;
+        cleanup();
+        notify();
+      }
+    };
     const finish = new Promise<void>((resolve, reject) => {
       this.pending.set(id, {
         resolve: () => {
           done = true;
+          cleanup();
           notify();
           resolve();
         },
         reject: (e) => {
           failure = e;
           done = true;
+          cleanup();
           notify();
           reject(e);
         },
+        cleanup,
       });
     });
     finish.catch(() => {});
-    this.sendToWorker({
-      kind: "op",
-      id,
-      op: "stream",
-      input,
-      deps: serializeDeps(deps),
-      hasSignal: deps.signal !== undefined,
+    this.streamListeners.set(id, (event) => {
+      queue.push(event);
+      armIdle();
+      notify();
     });
+    armIdle();
+    if (signal) {
+      onAbort = () => {
+        this.sendCancel();
+        fail(abortError("stream"));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+    if (
+      !this.sendToWorker({
+        kind: "op",
+        id,
+        op: "stream",
+        input,
+        deps: serializeDeps(deps),
+        hasSignal: deps.signal !== undefined,
+      })
+    ) {
+      this.pending.delete(id);
+      cleanup();
+      this.streamListeners.delete(id);
+      this.currentDeps = null;
+      throw new Error("plugin worker is not running");
+    }
     try {
       for (;;) {
         while (queue.length > 0) yield queue.shift();
@@ -414,13 +582,18 @@ export class IsolatedPluginRuntime {
         wake = null;
       }
     } finally {
+      cleanup();
       this.streamListeners.delete(id);
+      if (this.pending.delete(id)) {
+        // Consumer stopped before the worker finished; stop the remote stream.
+        this.sendCancel();
+      }
       this.currentDeps = null;
     }
   }
 
   cancel(): void {
-    void this.ready.then(() => this.callOp("cancel", {})).catch(() => {});
+    void this.ready.then(() => this.callOp("cancel", {}, { timeoutMs: this.timeouts.cancelMs, cancelOnTimeout: false })).catch(() => {});
   }
 
   state(): unknown {
@@ -432,8 +605,7 @@ export class IsolatedPluginRuntime {
   dispose(): void {
     const child = this.child;
     this.child = null;
-    for (const p of this.pending.values()) p.reject(new Error("runtime disposed"));
-    this.pending.clear();
+    this.settleAllPending(new Error("runtime disposed"));
     this.streamListeners.clear();
     if (child && child.exitCode === null && !child.killed) {
       child.stdin?.end();

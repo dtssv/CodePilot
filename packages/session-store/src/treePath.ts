@@ -105,7 +105,11 @@ export function buildBranchTree(events: readonly Event[]): BranchTree {
  * of the JSONL and therefore win over the legacy leaf sidecar, which exists only
  * for sessions navigated before navigation became durable in the log. */
 export function selectBranchLeaf(events: readonly Event[], leafOverride?: string): string | undefined {
-  const tree = buildBranchTree(events);
+  return selectBranchLeafFromTree(events, buildBranchTree(events), leafOverride);
+}
+
+/** Leaf selection from an already-built tree (avoids rebuilding the graph). */
+export function selectBranchLeafFromTree(events: readonly Event[], tree: BranchTree, leafOverride?: string): string | undefined {
   const hasDurableNavigation = events.some((e) => e.type === "branch" || (e.type === "rewind" && (e.files !== undefined || e.undoTrail !== undefined)));
   if (!hasDurableNavigation && leafOverride && tree.nodes.has(leafOverride)) return leafOverride;
   return tree.lastId;
@@ -115,7 +119,12 @@ export function selectBranchLeaf(events: readonly Event[], leafOverride?: string
  * no leaf is supplied. Unknown leaf ids fall back to the last event. */
 export function buildBranchPath(events: readonly Event[], leafId?: string): Event[] {
   if (events.length === 0) return [];
-  const tree = buildBranchTree(events);
+  return buildBranchPathFromTree(events, buildBranchTree(events), leafId);
+}
+
+/** Branch path using a prebuilt tree (avoids rebuilding the graph per view). */
+export function buildBranchPathFromTree(events: readonly Event[], tree: BranchTree, leafId?: string): Event[] {
+  if (events.length === 0) return [];
   const leaf = leafId && tree.nodes.has(leafId) ? leafId : tree.lastId;
   if (!leaf) return [];
   const path: Event[] = [];

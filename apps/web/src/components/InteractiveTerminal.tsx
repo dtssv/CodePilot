@@ -1,17 +1,46 @@
 /**
  * Interactive PTY terminal (xterm.js) backed by protocol terminal/* RPCs.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Terminal } from "@xterm/xterm";
+
 import { FitAddon } from "@xterm/addon-fit";
+import { Terminal } from "@xterm/xterm";
+import { useCallback, useEffect, useRef, useState } from "react";
 import "@xterm/xterm/css/xterm.css";
 
+import { t } from "../i18n.js";
 import type { CodepilotClient } from "../protocol/client.js";
 import { describeError } from "../protocol/client.js";
-import { t } from "../i18n.js";
 
 type ShellInfo = { id: string; path: string; label: string };
 type HostPlatform = "darwin" | "linux" | "win32" | "other";
+
+/** A PTY survives UI unmounts (tab switches, panel closes): the server keeps
+ * it alive for the connection, and a bounded client-side buffer restores the
+ * recent screen when the terminal is shown again. */
+type TerminalSession = {
+  id: string;
+  shell: string;
+  cwd: string;
+  output: string;
+  running: boolean;
+};
+
+const OUTPUT_BUFFER_MAX = 256 * 1024;
+const sessionsByClient = new WeakMap<CodepilotClient, Map<string, TerminalSession>>();
+
+function sessionsFor(client: CodepilotClient): Map<string, TerminalSession> {
+  let map = sessionsByClient.get(client);
+  if (!map) {
+    map = new Map();
+    sessionsByClient.set(client, map);
+  }
+  return map;
+}
+
+function appendSessionOutput(session: TerminalSession, data: string): void {
+  const next = session.output + data;
+  session.output = next.length > OUTPUT_BUFFER_MAX ? next.slice(-OUTPUT_BUFFER_MAX) : next;
+}
 
 function platformLabel(platform: HostPlatform): string {
   if (platform === "darwin") return "macOS";
@@ -44,10 +73,43 @@ export function InteractiveTerminal({
   const [error, setError] = useState<string | undefined>();
   const [shellPath, setShellPath] = useState<string>("");
 
+  const installHandlers = useCallback(() => {
+    client.setTerminalHandlers({
+      onData: (p) => {
+        const session = [...sessionsFor(client).values()].find((s) => s.id === p.terminalId);
+        if (session) appendSessionOutput(session, p.data);
+        if (p.terminalId !== termIdRef.current) return;
+        termRef.current?.write(p.data);
+      },
+      onExit: (p) => {
+        const session = [...sessionsFor(client).values()].find((s) => s.id === p.terminalId);
+        if (session) session.running = false;
+        if (p.terminalId !== termIdRef.current) return;
+        termRef.current?.writeln(`\r\n[process exited: ${p.exitCode}]`);
+        setStatus("exited");
+        termIdRef.current = null;
+      },
+    });
+  }, [client]);
+
+  const detachTerm = useCallback(() => {
+    // Dispose the local renderer only; the PTY keeps running on the server.
+    termRef.current?.dispose();
+    termRef.current = null;
+    fitRef.current = null;
+    termIdRef.current = null;
+  }, []);
+
   const disposeTerm = useCallback(() => {
     const id = termIdRef.current;
     termIdRef.current = null;
-    if (id) void client.closeTerminal(id).catch(() => {});
+    if (id) {
+      const map = sessionsFor(client);
+      for (const [key, session] of map) {
+        if (session.id === id) map.delete(key);
+      }
+      void client.closeTerminal(id).catch(() => {});
+    }
     termRef.current?.dispose();
     termRef.current = null;
     fitRef.current = null;
@@ -67,10 +129,11 @@ export function InteractiveTerminal({
 
   useEffect(() => {
     return () => {
-      disposeTerm();
-      client.setTerminalHandlers(null);
+      // Keep PTYs and the data handler alive across unmounts; explicit Close
+      // (or connection teardown) is what terminates them.
+      detachTerm();
     };
-  }, [client, disposeTerm]);
+  }, [detachTerm]);
 
   const fitAndResize = useCallback(() => {
     const term = termRef.current;
@@ -113,21 +176,36 @@ export function InteractiveTerminal({
     fit.fit();
     termRef.current = term;
     fitRef.current = fit;
+    installHandlers();
 
-    client.setTerminalHandlers({
-      onData: (p) => {
-        if (p.terminalId !== termIdRef.current) return;
-        term.write(p.data);
-      },
-      onExit: (p) => {
-        if (p.terminalId !== termIdRef.current) return;
-        term.writeln(`\r\n[process exited: ${p.exitCode}]`);
-        setStatus("exited");
-        termIdRef.current = null;
-      },
-    });
-
+    const map = sessionsFor(client);
+    const key = cwd || ".";
     try {
+      const existing = map.get(key);
+      if (existing?.running) {
+        try {
+          // Proves the PTY is still alive on the server; unknown ids reject.
+          await client.writeTerminal(existing.id, "");
+          termIdRef.current = existing.id;
+          setShellPath(existing.shell);
+          if (existing.output) term.write(existing.output);
+          setStatus("running");
+          term.onData((data) => {
+            const id = termIdRef.current;
+            if (!id) return;
+            void client.writeTerminal(id, data).catch((err) => {
+              setError(describeError(err));
+            });
+          });
+          requestAnimationFrame(() => {
+            fitAndResize();
+            term.focus();
+          });
+          return;
+        } catch {
+          map.delete(key);
+        }
+      }
       const shell = shells.find((s) => s.id === shellId);
       const opened = await client.openTerminal({
         shell: shell?.path ?? (shellId || undefined),
@@ -136,6 +214,7 @@ export function InteractiveTerminal({
         rows: Math.max(term.rows, 12),
       });
       termIdRef.current = opened.terminalId;
+      map.set(key, { id: opened.terminalId, shell: opened.shell, cwd: key, output: "", running: true });
       setShellPath(opened.shell);
       setStatus("running");
       term.onData((data) => {
@@ -155,11 +234,10 @@ export function InteractiveTerminal({
       term.dispose();
       termRef.current = null;
       fitRef.current = null;
-      client.setTerminalHandlers(null);
     } finally {
       startingRef.current = false;
     }
-  }, [client, connected, cwd, disposeTerm, fitAndResize, shellId, shells]);
+  }, [client, connected, cwd, disposeTerm, fitAndResize, installHandlers, shellId, shells]);
 
   useEffect(() => {
     if (!autoStart || !connected || !shellId || shells.length === 0) return;
@@ -190,7 +268,6 @@ export function InteractiveTerminal({
         onClose={() => {
           disposeTerm();
           setStatus("idle");
-          client.setTerminalHandlers(null);
         }}
       />
       {error && <div className="shrink-0 border-b border-red-500/30 bg-red-950/40 px-3 py-1.5 text-[11px] text-red-300">{error}</div>}

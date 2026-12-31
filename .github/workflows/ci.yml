@@ -76,6 +76,57 @@ jobs:
         run: node scripts/check-i18n.mjs
 
   # ---------------------------------------------------------------------
+  # Packaging and installer gates: shell/PowerShell syntax, release verifier
+  # syntax, and the Go sandbox helper tests. Keep these close to the release
+  # packaging scripts so install/update regressions fail before a tag.
+  # ---------------------------------------------------------------------
+  packaging-gates:
+    name: packaging and helper gates
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Go (jobobject helper)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: packages/sandbox/helpers/jobobject/go.mod
+          cache: false
+
+      - name: Install Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Installer shell syntax
+        run: bash -n scripts/install.sh
+
+      - name: Installer PowerShell syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $env:GITHUB_WORKSPACE "scripts/install.ps1"),
+            [ref]$tokens,
+            [ref]$errors
+          ) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.Message }
+            exit 1
+          }
+
+      - name: Packaging and release verifier syntax
+        run: |
+          for f in scripts/package/*.mjs scripts/verify-release.mjs scripts/rebuild-whitelisted.mjs; do
+            node --check "$f"
+          done
+
+      - name: Go sandbox helper tests
+        working-directory: packages/sandbox/helpers/jobobject
+        run: go test ./...
+
+  # ---------------------------------------------------------------------
   # Mutations whose target, test or record this change touches. The full set
   # runs nightly (mutation-nightly.yml).
   # ---------------------------------------------------------------------

@@ -1,11 +1,12 @@
-import { useEffect, useState, type ReactElement } from "react";
-import { PROJECT_TRUST_COPY, projectTrustFailedCopy } from "@codepilot/ui-kit";
+import { projectTrustCopy, projectTrustFailedCopy } from "@codepilot/ui-kit";
+import { type ReactElement, useEffect, useState } from "react";
 import type { Codepilot } from "../state/useCodepilot.js";
 
 type TrustState = {
   trusted: boolean;
   undecided: boolean;
   resourcesPresent: boolean;
+  broad?: boolean | undefined;
 };
 
 /** Workspaces the user deferred this app session. Module scope survives
@@ -19,7 +20,7 @@ function trustKey(cwd: string): string {
 /** Desktop opens a project as an explicit user action, so an undecided project
  * is trusted automatically there; only the TUI prompts for new directories. */
 export function shouldAutoTrustProject(trust: TrustState | undefined, autoTrust: boolean): boolean {
-  return autoTrust && trust?.undecided === true && trust.resourcesPresent === true;
+  return autoTrust && trust?.undecided === true && trust.resourcesPresent === true && trust.broad !== true;
 }
 
 export function ProjectTrustBanner({ cp, autoTrust = false }: { cp: Codepilot; autoTrust?: boolean }): ReactElement | null {
@@ -59,7 +60,8 @@ export function ProjectTrustBanner({ cp, autoTrust = false }: { cp: Codepilot; a
     };
   }, [connected, cwd, cp.client, autoTrust, cp.notify]);
 
-  if (autoTrust || later || !trust?.undecided || !trust.resourcesPresent) return null;
+  if (!cwd || !trust || !trust.resourcesPresent) return null;
+  const copy = projectTrustCopy();
 
   const decide = (trusted: boolean): void => {
     setError(undefined);
@@ -69,17 +71,45 @@ export function ProjectTrustBanner({ cp, autoTrust = false }: { cp: Codepilot; a
     );
   };
 
+  // Trusted/declined projects keep a compact control so the decision is
+  // reversible, and a broad-folder warning stays visible while trusted.
+  if (!trust.undecided) {
+    return (
+      <div
+        className={`mb-2 flex flex-wrap items-center gap-2 rounded-sm px-3 py-1.5 text-[11px] ${
+          trust.broad ? "bg-[var(--color-warn-dim)] text-[var(--color-ink)]" : "text-[var(--color-ink-faint)]"
+        }`}
+      >
+        <span>{trust.trusted ? copy.trusted : copy.declined}</span>
+        {trust.broad ? <span className="text-[var(--color-warn)]">{copy.broadFolder}</span> : null}
+        {trust.trusted ? (
+          <button type="button" className="cp-btn px-2 py-0.5 text-[11px]" onClick={() => decide(false)}>
+            {copy.revoke}
+          </button>
+        ) : (
+          <button type="button" className="cp-btn px-2 py-0.5 text-[11px]" onClick={() => decide(true)}>
+            {copy.trust}
+          </button>
+        )}
+        {error ? <span className="text-[var(--color-warn)]">{error}</span> : null}
+      </div>
+    );
+  }
+
+  if (autoTrust || later) return null;
+
   return (
     <div className="mb-2 rounded-sm bg-[var(--color-warn-dim)] px-3 py-2 text-[12px] text-[var(--color-ink)]">
-      <div className="font-medium">{PROJECT_TRUST_COPY.question}</div>
-      <div className="mt-1 text-[var(--color-ink-faint)]">{PROJECT_TRUST_COPY.explanation}</div>
+      <div className="font-medium">{copy.question}</div>
+      <div className="mt-1 text-[var(--color-ink-faint)]">{copy.explanation}</div>
+      {trust.broad ? <div className="mt-1 text-[var(--color-warn)]">{copy.broadFolder}</div> : null}
       {error ? <div className="mt-1 text-[var(--color-warn)]">{error}</div> : null}
       <div className="mt-2 flex flex-wrap gap-2">
         <button type="button" className="cp-btn-primary px-2.5 py-0.5 text-[11px]" onClick={() => decide(true)}>
-          {PROJECT_TRUST_COPY.trust}
+          {copy.trust}
         </button>
         <button type="button" className="cp-btn px-2.5 py-0.5 text-[11px]" onClick={() => decide(false)}>
-          {PROJECT_TRUST_COPY.decline}
+          {copy.decline}
         </button>
         <button
           type="button"
@@ -89,7 +119,7 @@ export function ProjectTrustBanner({ cp, autoTrust = false }: { cp: Codepilot; a
             setLater(true);
           }}
         >
-          {PROJECT_TRUST_COPY.later}
+          {copy.later}
         </button>
       </div>
     </div>

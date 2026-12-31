@@ -709,8 +709,26 @@ export const METHOD_RESULT_SCHEMAS = {
     })
     .passthrough(),
   "system/lan-ips": z.object({ lanIps: stringArray, bindHostHint: z.string() }).passthrough(),
+  "sandbox/provision": z.object({ ok: z.boolean(), message: z.string() }).passthrough(),
+  "daemon/shutdown": z.object({ ok: z.boolean() }).passthrough(),
   "remote/pair-redeem": z.object({ token: z.string(), cwd: z.string(), sessionId: optionalString, caps: stringArray }).passthrough(),
   "remote/revoke-all": z.object({ revoked: z.boolean() }).passthrough(),
+  "memory/list": z
+    .object({
+      entries: z.array(
+        z
+          .object({
+            scope: z.enum(["project", "user", "progressive"]),
+            name: z.string(),
+            size: z.number(),
+            updatedAt: z.number(),
+            preview: z.string(),
+          })
+          .passthrough(),
+      ),
+    })
+    .passthrough(),
+  "memory/delete": z.object({ removed: z.boolean() }).passthrough(),
   "schedule/list": z.object({ tasks: z.array(ScheduledTaskSchema) }).passthrough(),
   "schedule/add": z.object({ task: ScheduledTaskSchema }).passthrough(),
   "schedule/update": z.object({ task: ScheduledTaskSchema }).passthrough(),

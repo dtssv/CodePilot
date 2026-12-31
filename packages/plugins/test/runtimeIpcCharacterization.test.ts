@@ -3,7 +3,7 @@
 // it wholesale, so reconstitution must accept ONLY data-member overrides —
 // a forged handle or function can never cross into host capabilities.
 import { describe, expect, test } from "vitest";
-import { serializeDeps, reconstituteDeps, buildDepsFacade, facadeToWire } from "../src/runtimeIpc.js";
+import { buildDepsFacade, facadeToWire, reconstituteDeps, serializeDeps } from "../src/runtimeIpc.js";
 
 describe("serializeDeps — shapes crossing the boundary", () => {
   test("data members serialize as values; live objects and functions degrade to names", () => {
@@ -33,21 +33,30 @@ describe("serializeDeps — shapes crossing the boundary", () => {
 });
 
 describe("reconstituteDeps — the adversarial-wire invariant", () => {
-  test("legitimate data overrides apply on top of host deps", () => {
+  test("mutable snapshot data overrides apply while host identity stays fixed", () => {
     const host = {
       cwd: "/host",
       sessionId: "s1",
+      agentMode: "agent",
+      systemPrompt: { full: "host" },
       provider: { host: true },
       onEvent: () => "host-fn",
     };
     const out = reconstituteDeps(host, {
-      data: { cwd: "/work" },
+      data: {
+        cwd: "/work",
+        sessionId: "forged",
+        agentMode: "plan",
+        systemPrompt: { full: "override" },
+      },
       handles: ["provider"],
       fns: ["onEvent"],
       hasSignal: false,
     });
-    expect(out.cwd).toBe("/work");
+    expect(out.systemPrompt).toEqual({ full: "override" });
+    expect(out.cwd).toBe("/host");
     expect(out.sessionId).toBe("s1");
+    expect(out.agentMode).toBe("agent");
     // Host live objects and functions survive untouched.
     expect((out.provider as { host: boolean }).host).toBe(true);
     expect((out.onEvent as () => string)()).toBe("host-fn");

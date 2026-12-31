@@ -15,7 +15,13 @@ import type {
  * runtime code) — the content a trust decision must cover. Skills, commands
  * and provider templates are data and stay outside this gate. */
 function pluginShipsSensitiveContent(m: PluginManifest): boolean {
-  return (!!m.hooks && Object.keys(m.hooks).length > 0) || (!!m.mcpServers && Object.keys(m.mcpServers).length > 0) || m.runtime !== undefined;
+  return (
+    (!!m.hooks && Object.keys(m.hooks).length > 0) ||
+    (!!m.mcpServers && Object.keys(m.mcpServers).length > 0) ||
+    m.runtime !== undefined ||
+    (m.contributes?.tools?.length ?? 0) > 0 ||
+    (m.contributes?.promptSections?.length ?? 0) > 0
+  );
 }
 
 /** Resolve a manifest runtime's execution posture. Anything other than an
@@ -105,6 +111,14 @@ const GATED_CAPABILITIES: ReadonlyArray<{
   {
     cap: "inProcessRuntime",
     present: (m) => runtimeIsolationOf(m) === "in-process",
+  },
+  {
+    cap: "tools",
+    present: (m) => (m.contributes?.tools?.length ?? 0) > 0,
+  },
+  {
+    cap: "promptSections",
+    present: (m) => (m.contributes?.promptSections?.length ?? 0) > 0,
   },
 ];
 

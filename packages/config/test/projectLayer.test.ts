@@ -2,10 +2,10 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getLocalConfigPath } from "@codepilot/platform/configPaths.js";
-import { projectLayer } from "../src/projectLayer.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadConfigWithSources } from "../src/load.js";
+import { projectLayer } from "../src/projectLayer.js";
 import { callerRestrictions, withCallerConfig } from "../src/sessionConfig.js";
 
 const read = (raw: unknown, trusted = true, reserved: string[] = []) => projectLayer(raw, { trusted, reservedServers: new Set(reserved) });
@@ -65,6 +65,21 @@ describe("projectLayer", () => {
       permissions: { allow: ["bash(npm test)"] },
     };
     expect(read(raw)).toEqual({ value: raw, ignored: [] });
+  });
+
+  it("keeps project writable paths inside the project tree", () => {
+    const raw = {
+      sandbox: {
+        writablePaths: ["within", "./nested", "/tmp/elsewhere", "~/home-path", "..\\escape"],
+      },
+    };
+    const layer = projectLayer(raw, { trusted: true, reservedServers: new Set(), cwd: "/project" });
+    expect(layer.value).toEqual({ sandbox: { writablePaths: ["within", "./nested"] } });
+    expect(layer.ignored).toEqual([
+      { path: "sandbox.writablePaths", reason: "user-only" },
+      { path: "sandbox.writablePaths", reason: "user-only" },
+      { path: "sandbox.writablePaths", reason: "user-only" },
+    ]);
   });
 
   it("keeps a trusted project from switching the walls off", () => {

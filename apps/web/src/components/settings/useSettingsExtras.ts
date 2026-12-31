@@ -1,19 +1,18 @@
 /**
  * Shared state, effects, and handlers for Settings extras panels.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { PermissionMode } from "@codepilot/core";
-
-import type { Codepilot } from "../../state/useCodepilot.js";
-import { describeError } from "../../protocol/client.js";
-import type { SearchEngineInfo } from "../../protocol/client.js";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../../i18n.js";
 import { loadPermissionMode } from "../../prefs.js";
+import type { SearchEngineInfo } from "../../protocol/client.js";
+import { describeError } from "../../protocol/client.js";
 import { sandboxStatusWarning } from "../../sandboxStatus.js";
+import type { Codepilot } from "../../state/useCodepilot.js";
 import { parseHeaderLines } from "./helpers.js";
+import { type Connector, type ListTab, type ManagedSkill, PAGE_SIZE, type SettingsExtraSection } from "./types.js";
 import { useEngineOps } from "./useEngineOps.js";
-import { PAGE_SIZE, type Connector, type ManagedSkill, type SettingsExtraSection, type ListTab } from "./types.js";
 
 export type UseSettingsExtrasParams = {
   cp: Codepilot;
@@ -660,6 +659,29 @@ function useSandboxLanSettings({ cp, shared }: { cp: Codepilot; shared: Settings
     }
   };
 
+  const provisionSandboxNetwork = async (): Promise<void> => {
+    setSandboxBusy(true);
+    setError(undefined);
+    setNotice(undefined);
+    try {
+      const r = await client.provisionSandboxNetwork();
+      if (!r.ok) {
+        setError(r.message);
+      } else {
+        setNotice(t("Sandbox network provisioning complete."));
+      }
+      const cfg = await client.getConfig();
+      if (cfg.sandbox) {
+        setSandboxMode(cfg.sandbox.mode);
+        setSandboxStatus(cfg.sandbox);
+      }
+    } catch (err) {
+      setError(describeError(err));
+    } finally {
+      setSandboxBusy(false);
+    }
+  };
+
   return {
     api: {
       lanAccess,
@@ -669,6 +691,7 @@ function useSandboxLanSettings({ cp, shared }: { cp: Codepilot; shared: Settings
       sandboxStatus,
       sandboxBusy,
       changeSandboxMode,
+      provisionSandboxNetwork,
     },
     setLanAccess,
     setSandboxMode,

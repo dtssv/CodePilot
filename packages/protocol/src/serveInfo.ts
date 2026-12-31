@@ -3,9 +3,9 @@
 // detect a live server and attach instead of starting a conflicting
 // in-process engine. Only loopback servers are advertised.
 
-import { chmod, mkdir, readFile, writeFile, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { chmod, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
+import { join } from "node:path";
 
 export interface ServeInfo {
   /** ws:// URL (without token). */
@@ -36,6 +36,9 @@ export interface ServeInfo {
   procStart?: string | undefined;
   /** Executable path or command name of the daemon process. */
   executable?: string | undefined;
+  /** Last heartbeat written by the daemon; stale records are not live even if
+   * the OS has since reused the pid. */
+  heartbeatAt?: number | undefined;
   /**
    * Unix domain socket path when the daemon listens on one instead of TCP.
    * UDS is local-only by construction, so its presence satisfies the
@@ -154,6 +157,8 @@ async function readServeInfoFile(): Promise<ServeInfo | null> {
   return null;
 }
 
+const HEARTBEAT_STALE_MS = 45_000;
+
 export async function readLiveServeInfo(): Promise<ServeInfo | null> {
   const info = await readServeInfoFile();
   if (!info) return null;
@@ -163,6 +168,26 @@ export async function readLiveServeInfo(): Promise<ServeInfo | null> {
   if (!loopback && typeof info.socketPath !== "string") return null;
   if (!pidAlive(info.pid)) {
     // Stale file from a crashed server — clean it up.
+    await clearServeInfo();
+    return null;
+  }
+  // Pid reuse: verify OS process identity where it is cheap to read. Windows
+  // skips the PowerShell start-stamp probe on this hot path and relies on the
+  // daemon's heartbeat instead.
+  if (process.platform !== "win32" && (info.procStart || info.executable)) {
+    try {
+      const { identityMatches, readProcessIdentity } = await import("./processIdentity.js");
+      const live = readProcessIdentity(info.pid);
+      if (!identityMatches(info, live)) {
+        await clearServeInfo();
+        return null;
+      }
+    } catch {
+      await clearServeInfo();
+      return null;
+    }
+  }
+  if (typeof info.heartbeatAt === "number" && Date.now() - info.heartbeatAt > HEARTBEAT_STALE_MS) {
     await clearServeInfo();
     return null;
   }

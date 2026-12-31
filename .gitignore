@@ -44,6 +44,9 @@ apps/idea/build/
 packages/*/node_modules/
 packages/*/dist/
 
+# Session flock prebuild source-hash sidecars
+packages/session-store/prebuilds/*/session_flock.node.sha256
+
 # Tooling caches
 .mypy_cache/
 .pytest_cache/

@@ -4,7 +4,6 @@
  */
 
 import {
-  PERMISSION_PRESETS,
   abortUserBash,
   describeAgents,
   describeHooks,
@@ -14,30 +13,29 @@ import {
   formatHooks,
   formatSkills,
   loadConfigWithSources,
-  projectCommandToolGrants,
-  shareSessionViaGist,
+  PERMISSION_PRESETS,
   type PermissionMode,
   type PermissionPresetName,
   type ProjectTrust,
+  projectCommandToolGrants,
   type ReasoningEffort,
   type Session,
+  shareSessionViaGist,
 } from "@codepilot/core";
 import { ErrorCode, RpcError } from "../../rpc.js";
+import { assertCwdInGrantScope, assertInitialized, requireSession, type ServerContext } from "../context.js";
+import { queueSessionGoal } from "../liveSessions.js";
+import { type SandboxStatusWire, toSandboxStatusWire } from "../sandboxWire.js";
 import { SUPPORTED_MODES } from "../supportedModes.js";
-import { assertInitialized, requireSession, type ServerContext } from "../context.js";
-import { liveSessions, queueSessionGoal } from "../liveSessions.js";
-import { toSandboxStatusWire, type SandboxStatusWire } from "../sandboxWire.js";
-import { type SessionSetModeParams, type SessionSetModelParams, type SessionSetReasoningEffortParams } from "../wireTypes.js";
-import { PERMISSION_MODES, assertSessionInGrantScope, isSupportedMode, liveSessionOrThrow } from "./sessionHandlerShared.js";
+import { type SessionSetModelParams, type SessionSetModeParams, type SessionSetReasoningEffortParams } from "../wireTypes.js";
+import { assertSessionInGrantScope, isSupportedMode, liveSessionOrThrow, PERMISSION_MODES } from "./sessionHandlerShared.js";
 
 export async function handleSessionUndo(ctx: ServerContext, params: { sessionId: string }): Promise<{ restored: string[]; deleted: string[]; label: string }> {
-  assertInitialized(ctx);
-  const live = liveSessions.get(params.sessionId);
-  if (!live) throw new RpcError(ErrorCode.InvalidParams, "session not found");
-  if (typeof live.session.history.undo !== "function") {
+  const session = liveSessionOrThrow(ctx, params.sessionId);
+  if (typeof session.history.undo !== "function") {
     throw new RpcError(ErrorCode.InvalidRequest, "undo not supported");
   }
-  return live.session.history.undo();
+  return session.history.undo();
 }
 
 /** Start a user shell command (`!`/`!!` prompt prefix) on the live session.
@@ -119,13 +117,11 @@ export function handleSessionAbortUserBash(ctx: ServerContext, params: { session
 }
 
 export async function handleSessionRedo(ctx: ServerContext, params: { sessionId: string }): Promise<{ restored: string[]; deleted: string[]; label: string }> {
-  assertInitialized(ctx);
-  const live = liveSessions.get(params.sessionId);
-  if (!live) throw new RpcError(ErrorCode.InvalidParams, "session not found");
-  if (typeof live.session.history.redo !== "function") {
+  const session = liveSessionOrThrow(ctx, params.sessionId);
+  if (typeof session.history.redo !== "function") {
     throw new RpcError(ErrorCode.InvalidRequest, "redo not supported");
   }
-  return live.session.history.redo();
+  return session.history.redo();
 }
 
 export async function handleSessionSetPermissionMode(
@@ -278,6 +274,7 @@ export async function handleSessionDescribeAgents(
     cwd = liveSessionOrThrow(ctx, params.sessionId).getCwd();
   }
   if (!cwd) cwd = ctx.defaultCwd;
+  assertCwdInGrantScope(ctx, cwd);
   return { text: formatAgents(await describeAgents(cwd)) };
 }
 
@@ -291,6 +288,7 @@ export async function handleSessionDescribeSkills(
     cwd = liveSessionOrThrow(ctx, params.sessionId).getCwd();
   }
   if (!cwd) cwd = ctx.defaultCwd;
+  assertCwdInGrantScope(ctx, cwd);
   return { text: formatSkills(await describeSkills(cwd)) };
 }
 
@@ -316,6 +314,7 @@ export async function handleSessionCommandGrants(
     cwd = liveSessionOrThrow(ctx, params.sessionId).getCwd();
   }
   if (!cwd) cwd = ctx.defaultCwd;
+  assertCwdInGrantScope(ctx, cwd);
   const grants = await projectCommandToolGrants(cwd);
   return {
     grants: grants.map((g) => ({
@@ -474,10 +473,7 @@ export async function handleSessionSetMode(ctx: ServerContext, params: SessionSe
   if (!isSupportedMode(params.mode)) {
     throw new RpcError(ErrorCode.InvalidParams, `unsupported mode: ${String(params.mode)}`, { supported: SUPPORTED_MODES });
   }
-  const session = ctx.sessions.get(params.sessionId);
-  if (!session) {
-    throw new RpcError(ErrorCode.SessionNotFound, `session not found: ${params.sessionId}`);
-  }
+  const session = requireSession(ctx, params.sessionId);
   await session.modes.setAgentMode(params.mode);
   return {};
 }

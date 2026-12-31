@@ -2,13 +2,13 @@
 // bridge lets the client's reconnect handler reach the current resume logic
 // without capturing a stale declaration.
 
+import { createEventCoalescer } from "@codepilot/ui-kit";
 import type { Dispatch, MutableRefObject } from "react";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { createEventCoalescer } from "@codepilot/ui-kit";
-import { eventsForLiveSession, type TaggedEvent } from "./liveEventGuard.js";
 import { loadDefaultAgentMode, loadPrefs } from "../prefs.js";
 import { CodepilotClient, describeError, type PendingPermission, type PendingQuestion } from "../protocol/client.js";
-import { initialState, reducer, type Action, type AppState } from "./reducer.js";
+import { eventsForLiveSession, type TaggedEvent } from "./liveEventGuard.js";
+import { type Action, type AppState, initialState, reducer } from "./reducer.js";
 import type { WsTarget } from "./useCodepilot.js";
 
 export interface CodepilotBridge {
@@ -126,40 +126,69 @@ export function useCodepilotFoundation(bridge: CodepilotBridge): CodepilotFounda
     if (state.connection !== "connected") return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const poll = async (): Promise<void> => {
-      try {
-        const waiting = await client.listWaitingSessions();
-        if (!cancelled) {
-          const sig = JSON.stringify(waiting);
-          if (sig !== lastWaitingSigRef.current) {
-            lastWaitingSigRef.current = sig;
-            dispatch({
-              type: "waiting",
-              waiting: Object.fromEntries(waiting.map((w) => [w.sessionId, w.kinds])),
-            });
-          }
-        }
-      } catch {
-        /* informational poll */
-      }
-      try {
-        const sessions = await client.listSessions();
-        if (!cancelled) {
-          const sig = JSON.stringify(sessions);
-          if (sig !== lastSessionsSigRef.current) {
-            lastSessionsSigRef.current = sig;
-            dispatch({ type: "sessions", sessions });
-          }
-        }
-      } catch {
-        /* informational poll */
-      }
-      if (!cancelled) timer = setTimeout(() => void poll(), 2500);
+    let running = false;
+    let tick = 0;
+    const isHidden = (): boolean => typeof document !== "undefined" && document.visibilityState !== "visible";
+    const schedule = (ms: number): void => {
+      if (cancelled) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => void poll(), ms);
     };
+    const poll = async (): Promise<void> => {
+      if (cancelled || running) return;
+      running = true;
+      const hidden = isHidden();
+      try {
+        let waitingChanged = false;
+        try {
+          const waiting = await client.listWaitingSessions();
+          if (!cancelled) {
+            const sig = JSON.stringify(waiting);
+            if (sig !== lastWaitingSigRef.current) {
+              lastWaitingSigRef.current = sig;
+              waitingChanged = true;
+              dispatch({
+                type: "waiting",
+                waiting: Object.fromEntries(waiting.map((w) => [w.sessionId, w.kinds])),
+              });
+            }
+          }
+        } catch {
+          /* informational poll */
+        }
+        // Attention prompts stay fast; the full session list is heavier and
+        // refreshes less often (or immediately when attention state changes).
+        // A hidden/minimized tab only polls attention slowly and skips the
+        // list refresh so background timers do not drive React renders.
+        if (waitingChanged || (!hidden && tick % 4 === 0)) {
+          try {
+            const sessions = await client.listSessions();
+            if (!cancelled) {
+              const sig = JSON.stringify(sessions);
+              if (sig !== lastSessionsSigRef.current) {
+                lastSessionsSigRef.current = sig;
+                dispatch({ type: "sessions", sessions });
+              }
+            }
+          } catch {
+            /* informational poll */
+          }
+        }
+        tick += 1;
+      } finally {
+        running = false;
+        schedule(isHidden() ? 15_000 : 2_500);
+      }
+    };
+    const onVisibility = (): void => {
+      if (!isHidden()) schedule(0);
+    };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
     void poll();
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [client, state.connection]);
 

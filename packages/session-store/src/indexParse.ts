@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync } from "node:fs";
 import { join } from "node:path";
-import type { AgentMode } from "@codepilot/contracts/modes.js";
 import type { Event } from "@codepilot/contracts/events.js";
-import { forkParentIdSync, loadSessionEventsSync } from "./forkChain.js";
+import type { AgentMode } from "@codepilot/contracts/modes.js";
+import { forkParentIdSync, loadSessionEventsSync, loadSessionEventsWithOwnTextSync } from "./forkChain.js";
 import { parseSessionLines } from "./forkMerge.js";
 import { normalizeCwd, resolveSessionDir } from "./paths.js";
 
@@ -83,6 +83,10 @@ export interface IndexRow {
    * mark a session whose owning process never wrote a trailing idle — i.e. a
    * crash-suspended run the recovery sweep must seal. */
   last_status: string | null;
+  /** Latest goal id and its status, so boot recovery can skip sessions that
+   * have no unfinished goal without reading their transcripts. */
+  goal_id?: string | null;
+  goal_status?: string | null;
 }
 
 /** A crash-suspended session: its JSONL tail is an in-flight status, so a prior
@@ -107,6 +111,8 @@ export type ParsedIndexMeta = {
   archived: number;
   parentId: string | null;
   lastStatus: string | null;
+  goalId: string | null;
+  goalStatus: string | null;
   body: string;
   parsedBytes: number;
   prefixSha: string;
@@ -120,6 +126,8 @@ export function foldEvents(
     model?: string | undefined;
     messageCount: number;
     lastStatus: string | null;
+    goalId?: string | null | undefined;
+    goalStatus?: string | null | undefined;
     bodyParts: string[];
     bodyChars: number;
   },
@@ -149,6 +157,16 @@ export function foldEvents(
       seed.mode = e.mode;
     } else if (e.type === "status") {
       seed.lastStatus = e.status;
+    } else if (e.type === "goal_request" && e.goalId) {
+      seed.goalId = e.goalId;
+      seed.goalStatus = "running";
+    } else if (e.type === "goal_progress" && e.goalId) {
+      seed.goalId = e.goalId;
+      seed.goalStatus = e.status;
+    } else if (e.type === "goal_status") {
+      if (seed.goalId && (!e.goalId || e.goalId === seed.goalId)) {
+        seed.goalStatus = e.status;
+      }
     }
   }
   return seed;
@@ -195,6 +213,18 @@ export function prefixSha256(path: string, bytes: number): string {
   } finally {
     closeSync(fd);
   }
+}
+
+function sha256Prefix(buf: Buffer, bytes: number): string {
+  if (bytes <= 0) return "";
+  return createHash("sha256").update(buf.subarray(0, bytes)).digest("hex");
+}
+
+function completeBytesInBuffer(buf: Buffer): number {
+  if (buf.length === 0) return 0;
+  if (buf[buf.length - 1] === 0x0a) return buf.length;
+  const idx = buf.lastIndexOf(0x0a);
+  return idx + 1;
 }
 
 export function completeFileBytes(path: string, size: number): number {
@@ -261,6 +291,8 @@ export function parseSession(
     model: string | null;
     messageCount: number;
     lastStatus: string | null;
+    goalId?: string | null | undefined;
+    goalStatus?: string | null | undefined;
     body: string;
   },
 ): ParsedIndexMeta {
@@ -271,51 +303,57 @@ export function parseSession(
     model: undefined as string | undefined,
     messageCount: 0,
     lastStatus: null as string | null,
+    goalId: null as string | null,
+    goalStatus: null as string | null,
     bodyParts: [] as string[],
     bodyChars: 0,
   };
   let parsedBytes = 0;
   let prefixSha = "";
-  let liveExists = false;
   const live = liveSessionPath(dir, id);
+  let liveBuf: Buffer | null = null;
   try {
-    statSync(live);
-    liveExists = true;
+    liveBuf = readFileSync(live);
   } catch {
-    liveExists = false;
+    liveBuf = null;
   }
+  const liveSize = liveBuf ? liveBuf.length : 0;
   const canIncrement =
-    liveExists &&
+    liveBuf !== null &&
     prev !== undefined &&
     !prev.parentChanged &&
     prev.parsedBytes > 0 &&
     prev.size >= prev.indexedSize &&
     prev.size >= prev.parsedBytes &&
+    prev.size <= liveSize &&
     prev.prefixSha.length > 0 &&
-    prefixSha256(live, prev.parsedBytes) === prev.prefixSha;
+    sha256Prefix(liveBuf, prev.parsedBytes) === prev.prefixSha;
   try {
-    if (canIncrement && prev) {
+    if (canIncrement && prev && liveBuf) {
       seed = {
         firstUserText: prev.firstUser ?? "",
         mode: (prev.mode as AgentMode | null) ?? undefined,
         model: prev.model ?? undefined,
         messageCount: prev.messageCount,
         lastStatus: prev.lastStatus,
+        goalId: prev.goalId ?? null,
+        goalStatus: prev.goalStatus ?? null,
         bodyParts: prev.body ? [prev.body] : [],
         bodyChars: prev.body.length,
       };
-      const delta = completePrefix(readFileFromOffset(live, prev.parsedBytes, prev.size));
-      foldEvents(parseSessionLines(delta.text).events, seed);
-      parsedBytes = prev.parsedBytes + delta.bytes;
+      const deltaBuf = liveBuf.subarray(prev.parsedBytes);
+      const deltaText = completePrefix(deltaBuf.toString("utf8"));
+      foldEvents(parseSessionLines(deltaText.text).events, seed);
+      parsedBytes = prev.parsedBytes + deltaText.bytes;
+      prefixSha = parsedBytes === prev.parsedBytes ? prev.prefixSha : sha256Prefix(liveBuf, parsedBytes);
+    } else if (liveBuf) {
+      foldEvents(loadSessionEventsWithOwnTextSync(dir, id, liveBuf.toString("utf8")), seed);
+      parsedBytes = completeBytesInBuffer(liveBuf);
+      if (parsedBytes > 0) prefixSha = sha256Prefix(liveBuf, parsedBytes);
     } else {
       foldEvents(loadSessionEventsSync(dir, id), seed);
-      try {
-        parsedBytes = completeFileBytes(live, statSync(live).size);
-      } catch {
-        parsedBytes = 0;
-      }
+      parsedBytes = 0;
     }
-    if (liveExists && parsedBytes > 0) prefixSha = prefixSha256(live, parsedBytes);
   } catch {
     /* unreadable → treated as untitled below */
   }
@@ -331,6 +369,8 @@ export function parseSession(
     archived: side.archived,
     parentId,
     lastStatus: seed.lastStatus,
+    goalId: seed.goalId ?? null,
+    goalStatus: seed.goalStatus ?? null,
     body: seed.bodyParts.join("\n"),
     parsedBytes,
     prefixSha,

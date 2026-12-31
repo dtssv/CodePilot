@@ -189,6 +189,11 @@ interface DoomLoopCheck {
 export const WARN_THRESHOLD = 3;
 export const REFUSE_THRESHOLD = 4;
 
+/** Polling tools whose identical repeated calls are expected waiting rather
+ * than a stuck loop. Excluded from layers 1/2 by default; user `exclude`
+ * patterns add to this set. */
+export const DEFAULT_DOOM_LOOP_EXCLUDES: readonly string[] = ["bash_output"];
+
 /** Path-level threshold for `read_file`. Only OVERLAPPING re-reads count toward
  * this; advancing/paging reads reset it. We WARN at this count and never refuse. */
 export const PATH_WARN_THRESHOLD = 3;
@@ -449,7 +454,7 @@ export class DoomLoopDetector {
     this.seqRefuse = options?.seqRefuse !== false;
     this.pathWarnAt = options?.pathWarnAt ?? PATH_WARN_THRESHOLD;
     this.pathOverlap = options?.pathOverlap ?? PATH_OVERLAP_THRESHOLD;
-    this.isExcluded = compileExclude(options?.exclude ?? []);
+    this.isExcluded = compileExclude([...DEFAULT_DOOM_LOOP_EXCLUDES, ...(options?.exclude ?? [])]);
   }
 
   /** Thresholds exposed as static constants for callers that need to
@@ -473,10 +478,10 @@ export class DoomLoopDetector {
     // warned/refused); results still dedupe via the cache. The ask_user_question
     // re-ask guard and read_file path layer still apply.
     const excluded = this.isExcluded(toolName, sig);
-    const count = excluded ? 0 : (this.counts.get(sig) ?? 0) + 1;
+    let count = 0;
     if (!excluded) {
+      count = (this.counts.get(sig) ?? 0) + 1;
       this.counts.set(sig, count);
-      this.seq.push(sig);
     }
 
     // Interactive-question guard: refuse re-asking a question the user already
@@ -530,9 +535,16 @@ export class DoomLoopDetector {
       }
     }
 
-    // Layer 1: per-signature repetition.
+    // Decide the outcome. Counts are recorded before deciding so a refused exact
+    // repeat keeps refusing; the sequence window records only calls that
+    // actually execute, so a refusal cannot poison the window and make follow-up
+    // calls with a new approach refuse too.
+    let result: DoomLoopCheck;
+
+    // Layer 1: per-signature repetition. Warn comes before layer 2 so the third
+    // identical call gets a steer, not a hard refusal from a window hit.
     if (count >= this.refuseAt) {
-      return {
+      result = {
         count,
         refuse: true,
         warn: false,
@@ -543,30 +555,8 @@ export class DoomLoopDetector {
           `fundamentally different approach. Re-read the relevant files, check your ` +
           `assumptions, or ask the user for guidance.`,
       };
-    }
-
-    // Layer 2: sequence-level (rotating) loop. Refuses by default; `seqRefuse:
-    // false` downgrades it to a warn-only steer (the layer-2 counterpart of
-    // `refuseAt: 0`) for deployments that prefer never to hard-brake the hot
-    // path on a rotating batch.
-    const seqHit = this.checkSequence();
-    if (seqHit) {
-      return {
-        count,
-        refuse: this.seqRefuse,
-        warn: !this.seqRefuse,
-        kind: "seq",
-        message:
-          `doom_loop: you're repeating a batch of tool calls you already made in the same ` +
-          `form (${seqHit} recent calls match earlier ones). You are re-exploring the same ` +
-          `ground without making progress. STOP re-calling tools you've already used with ` +
-          `the same arguments — use the results you already have, move on to the next step ` +
-          `of your plan, or summarize what you've learned so far.`,
-      };
-    }
-
-    if (count >= this.warnAt) {
-      return {
+    } else if (count >= this.warnAt) {
+      result = {
         count,
         refuse: false,
         warn: true,
@@ -576,36 +566,62 @@ export class DoomLoopDetector {
           `identical input. If the previous calls didn't solve the problem, repeating ` +
           `them won't either. Consider a different approach.`,
       };
+    } else {
+      // Layer 2: sequence-level (rotating) loop. Refuses by default; `seqRefuse:
+      // false` downgrades it to a warn-only steer (the layer-2 counterpart of
+      // `refuseAt: 0`) for deployments that prefer never to hard-brake the hot
+      // path on a rotating batch.
+      const seqHit = this.checkSequence(sig);
+      if (seqHit) {
+        result = {
+          count,
+          refuse: this.seqRefuse,
+          warn: !this.seqRefuse,
+          kind: "seq",
+          message:
+            `doom_loop: you're repeating a batch of tool calls you already made in the same ` +
+            `form (${seqHit} recent calls match earlier ones). You are re-exploring the same ` +
+            `ground without making progress. STOP re-calling tools you've already used with ` +
+            `the same arguments — use the results you already have, move on to the next step ` +
+            `of your plan, or summarize what you've learned so far.`,
+        };
+      } else if (pk && pathCount >= this.pathWarnAt) {
+        result = {
+          count,
+          refuse: false,
+          warn: true,
+          kind: "path",
+          message:
+            `doom_loop warning: you've re-read an OVERLAPPING window of the same file ` +
+            `${pathCount} times — you keep re-fetching lines you already have. Reading a ` +
+            `NEW (non-overlapping) part of the file is fine; re-reading the same region is ` +
+            `not. Use the earlier result (or read_artifact if it was folded) for lines you ` +
+            `already saw, or read a different range.`,
+        };
+      } else {
+        result = { count, refuse: false, warn: false, message: "" };
+      }
     }
 
-    if (pk && pathCount >= this.pathWarnAt) {
-      return {
-        count,
-        refuse: false,
-        warn: true,
-        kind: "path",
-        message:
-          `doom_loop warning: you've re-read an OVERLAPPING window of the same file ` +
-          `${pathCount} times — you keep re-fetching lines you already have. Reading a ` +
-          `NEW (non-overlapping) part of the file is fine; re-reading the same region is ` +
-          `not. Use the earlier result (or read_artifact if it was folded) for lines you ` +
-          `already saw, or read a different range.`,
-      };
-    }
-
-    return { count, refuse: false, warn: false, message: "" };
+    // Only executed calls enter the rotating-batch history.
+    if (!excluded && !result.refuse) this.seq.push(sig);
+    return result;
   }
 
   /** Sequence-level rotating-loop check. Looks at the most recent
    * SEQ_WINDOW signatures and counts how many also appear in the
-   * SEQ_WINDOW-window immediately preceding them. Returns the overlap
-   * count when it meets SEQ_REPEAT, else 0. */
-  private checkSequence(): number {
+   * SEQ_WINDOW-window immediately preceding them. The current call must
+   * itself repeat an earlier signature: older-window overlap while the model
+   * tries a brand-new call is not a loop. Returns the overlap count when it
+   * meets SEQ_REPEAT, else 0. */
+  private checkSequence(current: string): number {
     const w = this.seqWindow;
-    if (this.seq.length < w * 2) return 0;
-    const recent = this.seq.slice(this.seq.length - w);
-    const prior = this.seq.slice(this.seq.length - w * 2, this.seq.length - w);
+    if (this.seq.length + 1 < w * 2) return 0;
+    const candidate = [...this.seq, current];
+    const recent = candidate.slice(-w);
+    const prior = candidate.slice(-w * 2, -w);
     const priorSet = new Set(prior);
+    if (!priorSet.has(current)) return 0;
     let overlap = 0;
     for (const s of recent) if (priorSet.has(s)) overlap++;
     return overlap >= this.seqRepeat ? overlap : 0;
@@ -687,6 +703,20 @@ export class DoomLoopDetector {
       const tool = sig.slice(0, sig.indexOf("::"));
       if (this.cache.isDedupable(tool)) this.counts.delete(sig);
     }
+  }
+
+  /** A successful edit/write is durable progress: a verification command that
+   * repeats after it is a fresh attempt, not a loop. Clear every other call's
+   * repetition count and the sequence window, while keeping the editing
+   * call's own count so repeated no-op edits still trip the exact-repeat
+   * layer. */
+  noteProgress(toolName?: string, input?: unknown): void {
+    this.noteMutation();
+    const keep = toolName !== undefined && input !== undefined ? signature(toolName, input) : undefined;
+    for (const sig of [...this.counts.keys()]) {
+      if (sig !== keep) this.counts.delete(sig);
+    }
+    this.seq.length = 0;
   }
 
   /** Reset all counters (e.g. at the start of a new run). Does NOT clear the

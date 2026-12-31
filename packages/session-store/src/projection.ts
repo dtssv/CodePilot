@@ -3,8 +3,8 @@
 // ad hoc. io-free by construction — callers pass events, get data back.
 
 import type { Event } from "@codepilot/contracts/events.js";
-import { buildBranchTree, selectBranchLeaf, type BranchTree } from "./treePath.js";
 import { buildToolInvocationLedger, type ToolInvocationLedgerEntry } from "./invocationLedger.js";
+import { type BranchTree, buildBranchTree, selectBranchLeafFromTree } from "./treePath.js";
 
 type StatusEvent = Extract<Event, { type: "status" }>;
 
@@ -55,6 +55,21 @@ export interface SessionProjection {
     leafNodeId: string | undefined;
   };
   compaction: ProjectedCompaction;
+}
+
+/** Highest turn floor recorded by user messages / execution claims. Lightweight
+ * alternative to a full projection when only resume turn numbering is needed. */
+export function sessionTurnFloor(events: readonly Event[]): number {
+  let maxClaimTurn = 0;
+  let userTurns = 0;
+  for (const e of events) {
+    if (e.type === "status" && e.claim && typeof e.claim.turn === "number") {
+      maxClaimTurn = Math.max(maxClaimTurn, e.claim.turn);
+    } else if (e.type === "message" && e.role === "user") {
+      userTurns += 1;
+    }
+  }
+  return Math.max(maxClaimTurn, userTurns);
 }
 
 /** Transient rows skipped when judging what the log "ends with" — aligned
@@ -129,7 +144,7 @@ export function foldSessionProjection(events: readonly Event[]): SessionProjecti
   const ledger = buildToolInvocationLedger(events as Event[]);
   const unansweredCallIds = [...callIds].filter((id) => !answered.has(id));
   const tree = buildBranchTree(events);
-  const leafNodeId = selectBranchLeaf(events);
+  const leafNodeId = selectBranchLeafFromTree(events, tree);
 
   return {
     run: {

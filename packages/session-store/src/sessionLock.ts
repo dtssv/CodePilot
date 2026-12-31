@@ -9,9 +9,8 @@
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { pruneEmptyTierDirs, resolveSessionDir } from "./paths.js";
-import { assertValidSessionId } from "./paths.js";
-import { tryKernelLock, unlockKernelLock, type FlockHandle } from "./sessionFlock.js";
+import { assertValidSessionId, pruneEmptyTierDirs, resolveSessionDir } from "./paths.js";
+import { type FlockHandle, tryKernelLock, unlockKernelLock } from "./sessionFlock.js";
 
 /** Identity recorded in a session lock file. */
 interface SessionLockOwner {
@@ -29,12 +28,28 @@ interface SessionLockOwner {
   lockKind?: "kernel" | undefined;
   /** Host surface that took the lease (daemon / cli / tui …), advisory. */
   host?: string | undefined;
-  /** Daemon discovery url (ws://…, no token) so a second opener can attach to
+  /** Daemon discovery url without credentials so a second opener can attach to
    * the holder as a subscriber. Absent for non-daemon owners. */
   url?: string | undefined;
-  /** Daemon auth token for the attach url. Absent when the owner is not a
-   * discoverable daemon or runs with --no-auth. */
+  /** Legacy field ignored on read and never written: lock files are readable
+   * inside the sandbox tree, so bearer tokens must not live here. */
   token?: string | undefined;
+}
+
+/** Strip a bearer token query parameter from a URL before persisting or
+ * returning lock metadata. */
+export function stripLockUrlToken(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  try {
+    const parsed = new URL(url);
+    if (!parsed.searchParams.has("token")) return url;
+    parsed.searchParams.delete("token");
+    const out = parsed.toString();
+    return out.endsWith("?") ? out.slice(0, -1) : out;
+  } catch {
+    const out = url.replace(/([?&])token=[^&]*&?/g, "");
+    return out.replace(/[?&]$/, "") || undefined;
+  }
 }
 
 /** A held writer lease. Call release() on dispose. */
@@ -89,8 +104,7 @@ export function readSessionLock(id: string): SessionLockOwner | null {
       ...(typeof parsed.heartbeatAt === "number" ? { heartbeatAt: parsed.heartbeatAt } : {}),
       ...(parsed.lockKind === "kernel" ? { lockKind: "kernel" as const } : {}),
       ...(parsed.host ? { host: parsed.host } : {}),
-      ...(parsed.url ? { url: parsed.url } : {}),
-      ...(parsed.token ? { token: parsed.token } : {}),
+      ...(parsed.url ? { url: stripLockUrlToken(parsed.url) } : {}),
     };
   } catch {
     return null;
@@ -141,7 +155,10 @@ function writeOwner(path: string, owner: SessionLockOwner): void {
   // The lease is a kernel lock held on this inode, so the file is hardened in
   // place rather than atomically replaced; writeFileSync only applies `mode`
   // on create, so chmod also upgrades a pre-existing loose file.
-  writeFileSync(path, JSON.stringify(owner), { mode: 0o600 });
+  const safe: SessionLockOwner = { ...owner };
+  delete safe.token;
+  if (safe.url) safe.url = stripLockUrlToken(safe.url);
+  writeFileSync(path, JSON.stringify(safe), { mode: 0o600 });
   try {
     chmodSync(path, 0o600);
   } catch {
@@ -250,14 +267,14 @@ export function acquireSessionLock(
   }
 
   const leaseId = newLeaseId();
+  const safeUrl = stripLockUrlToken(identity.url);
   const owner: SessionLockOwner = {
     pid: identity.pid ?? process.pid,
     leaseId,
     acquiredAt: Date.now(),
     lockKind: "kernel",
     ...(identity.host ? { host: identity.host } : {}),
-    ...(identity.url ? { url: identity.url } : {}),
-    ...(identity.token ? { token: identity.token } : {}),
+    ...(safeUrl ? { url: safeUrl } : {}),
   };
   try {
     writeOwner(path, owner);

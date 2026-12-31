@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
 import { DoomLoopDetector } from "@codepilot/kernel/doomLoop.js";
+import { describe, expect, it } from "vitest";
 
 // Loop-detection thresholds and the per-tool exclusion list are configurable.
 // Defaults equal the built-in constants, so an empty/absent config is a no-op;
@@ -135,6 +135,55 @@ describe("DoomLoopDetector — exclude", () => {
     let refused = false;
     for (let i = 0; i < 6; i++) if (d.check("bash_jobs", inp).refuse) refused = true;
     expect(refused).toBe(true);
+  });
+});
+
+describe("DoomLoopDetector — polling exclusion and sequence safeguards", () => {
+  it("excludes repeated identical bash_output polls by default", () => {
+    const d = new DoomLoopDetector();
+    const poll = { job_id: "job_1", tail: 40 };
+    for (let i = 0; i < 20; i++) {
+      const r = d.check("bash_output", poll);
+      expect(r.warn).toBe(false);
+      expect(r.refuse).toBe(false);
+      expect(r.kind).toBeUndefined();
+    }
+  });
+
+  it("does not refuse a novel call whose window merely overlaps earlier calls", () => {
+    const d = new DoomLoopDetector();
+    for (const command of ["a", "b", "c", "d", "e", "f", "a", "b", "c", "d", "e"]) {
+      expect(d.check("bash", { command }).refuse).toBe(false);
+    }
+    const fresh = d.check("bash", { command: "x" });
+    expect(fresh.refuse).toBe(false);
+    expect(fresh.kind).toBeUndefined();
+  });
+
+  it("prefers the layer-1 warn over a sequence refusal on the third identical call", () => {
+    const d = new DoomLoopDetector(undefined, { seqWindow: 2, seqRepeat: 2 });
+    d.check("bash", { command: "a" });
+    d.check("bash", { command: "b" });
+    d.check("bash", { command: "a" });
+    const secondB = d.check("bash", { command: "b" });
+    expect(secondB.kind).toBe("seq");
+    expect(secondB.refuse).toBe(true);
+    const thirdA = d.check("bash", { command: "a" });
+    expect(thirdA.kind).toBe("warn");
+    expect(thirdA.warn).toBe(true);
+    expect(thirdA.refuse).toBe(false);
+  });
+
+  it("does not record a refused call, so the sequence refusal cannot chain", () => {
+    const d = new DoomLoopDetector(undefined, { warnAt: 1000, refuseAt: 1000 });
+    const alternating = ["a", "b", "a", "b", "a", "b", "a", "b", "a", "b", "a", "b"];
+    for (const command of alternating) d.check("bash", { command });
+    const refused = d.check("bash", { command: "a" });
+    expect(refused.kind).toBe("seq");
+    expect(refused.refuse).toBe(true);
+    const fresh = d.check("bash", { command: "c" });
+    expect(fresh.refuse).toBe(false);
+    expect(fresh.kind).toBeUndefined();
   });
 });
 

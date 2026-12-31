@@ -117,6 +117,7 @@ export function buildPaletteCommands({
     act("settings", t("Settings"), () => setShowSettings(true));
     act("skills-connectors", t("Skills · Connectors"), () => openFeature("skills"), "mcp skills");
     act("schedule", t("Schedule"), () => openFeature("schedule"), "idle");
+    act("memory", t("Memory"), () => openFeature("memory"), "remember");
     act("remote", t("Remote"), () => openFeature("remote"));
     act("toggle-theme", t("Toggle theme"), () => toggleTheme());
     act("agent-view", t("Switch to Agent view"), () => onSwitch());

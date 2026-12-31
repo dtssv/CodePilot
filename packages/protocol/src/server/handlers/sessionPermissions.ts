@@ -3,7 +3,7 @@
  */
 
 import { ErrorCode, RpcError } from "../../rpc.js";
-import { assertInitialized, requireSession, type ServerContext } from "../context.js";
+import { assertInitialized, assertSessionCwdInGrantScope, requireSession, type ServerContext } from "../context.js";
 import { liveForRequest, settlePrompt, toResolution, wasPromptSettled } from "../liveSessions.js";
 import {
   type PermissionRespondParams,
@@ -65,6 +65,7 @@ export async function handlePermissionsRemove(ctx: ServerContext, params: Permis
 
 export async function handlePermissionRespond(ctx: ServerContext, params: PermissionRespondParams): Promise<Record<string, never>> {
   const live = liveForRequest(params.requestId);
+  if (live) assertSessionCwdInGrantScope(ctx, live.session);
   if (live && settlePrompt(live, params.requestId, toResolution(params.decision, params.feedback), ctx)) return {};
   // Another client/notification already answered this prompt: the late
   // approval is an idempotent no-op, never an error toast.
@@ -74,6 +75,7 @@ export async function handlePermissionRespond(ctx: ServerContext, params: Permis
 
 export async function handleQuestionRespond(ctx: ServerContext, params: QuestionRespondParams): Promise<Record<string, never>> {
   const live = liveForRequest(params.requestId);
+  if (live) assertSessionCwdInGrantScope(ctx, live.session);
   if (live && settlePrompt(live, params.requestId, params.answers ?? {}, ctx)) return {};
   if (wasPromptSettled(params.requestId)) return {};
   throw new RpcError(ErrorCode.InvalidParams, `no pending question request: ${params.requestId}`);

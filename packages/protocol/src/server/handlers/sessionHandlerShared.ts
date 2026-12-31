@@ -4,20 +4,20 @@
  */
 
 import {
-  loadCwdFromDisk,
-  normalizeCwd,
   type AgentMode,
   type CodepilotConfig,
   type DiagnosticsProvider,
   type Event,
+  loadCwdFromDisk,
+  normalizeCwd,
   type PermissionMode,
   type Session,
 } from "@codepilot/core";
 import { ErrorCode, RpcError } from "../../rpc.js";
-import { SUPPORTED_MODES } from "../supportedModes.js";
-import { assertInitialized, grantAllowedCwds, type ServerContext } from "../context.js";
+import { assertInitialized, assertSessionCwdInGrantScope, grantAllowedCwds, type ServerContext } from "../context.js";
 import { offloadHistoryEventsMedia } from "../historyMedia.js";
 import { liveSessions } from "../liveSessions.js";
+import { SUPPORTED_MODES } from "../supportedModes.js";
 import {
   DEFAULT_RESUME_HISTORY_LIMIT,
   type DiagnosticsRequestParams,
@@ -52,7 +52,15 @@ export function liveSessionOrThrow(ctx: ServerContext, sessionId: string): Sessi
   assertInitialized(ctx);
   const live = liveSessions.get(sessionId);
   if (!live) throw new RpcError(ErrorCode.InvalidParams, "session not found");
+  assertSessionCwdInGrantScope(ctx, live.session);
   return live.session;
+}
+
+/** Check a live session's workspace before an RPC looks it up by id. A
+ * missing entry is left to the caller's reset/not-found path. */
+export function assertLiveSessionInGrantScope(ctx: ServerContext, sessionId: string): void {
+  const live = liveSessions.get(sessionId);
+  if (live) assertSessionCwdInGrantScope(ctx, live.session);
 }
 
 export const PERMISSION_MODES = new Set<PermissionMode>(["ask", "auto-edit", "yolo", "auto", "dont-ask"]);
@@ -152,12 +160,16 @@ export function mergeAgentMode(config: CodepilotConfig, mode: AgentMode | undefi
 export async function assertSessionInGrantScope(ctx: ServerContext, sessionId: string): Promise<void> {
   const grant = ctx.remoteGrant;
   if (!grant) return;
-  // A live session we already hold is in scope by construction (it was created
-  // or resumed through a scoped path). Only disk-backed ids need checking.
+  if (grant.sessionId && grant.sessionId !== sessionId) {
+    throw new RpcError(ErrorCode.InvalidRequest, "remote grant does not authorize this session");
+  }
   const live = liveSessions.get(sessionId)?.session ?? ctx.sessions.get(sessionId);
-  const cwd = live?.cwd ?? (await loadCwdFromDisk(sessionId));
-  const allowed = grantAllowedCwds(grant);
-  if (!cwd || !allowed.has(normalizeCwd(cwd))) {
-    throw new RpcError(ErrorCode.InvalidRequest, "Remote grant does not authorize this workspace");
+  if (live) {
+    assertSessionCwdInGrantScope(ctx, live);
+    return;
+  }
+  const cwd = await loadCwdFromDisk(sessionId);
+  if (!cwd || !grantAllowedCwds(grant).has(normalizeCwd(cwd))) {
+    throw new RpcError(ErrorCode.InvalidRequest, "remote grant does not authorize this workspace");
   }
 }

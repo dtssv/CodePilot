@@ -62,6 +62,8 @@ export {
   IGNORED_PROJECT_SETTING_REASONS,
   ignoredProjectSettingsCopy,
   PROJECT_TRUST_COPY,
+  type ProjectTrustCopy,
+  projectTrustCopy,
   projectTrustFailedCopy,
 } from "./projectTrustCopy.js";
 export { questionSourceCopy } from "./questionCopy.js";

@@ -10,10 +10,10 @@ import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { brotliDecompressSync } from "node:zlib";
 import type { Event } from "@codepilot/contracts/events.js";
+import { assembleForkChain, type ChainLink, parseSessionLines } from "./forkMerge.js";
 import { parseSessionForkOrigin, parseSessionFormatHeader } from "./format.js";
-import { buildBranchPath } from "./treePath.js";
-import { assembleForkChain, parseSessionLines, type ChainLink } from "./forkMerge.js";
 import { getSessionsDir, resolveSessionDir, scanSessionsDirSync } from "./paths.js";
+import { buildBranchPathFromTree } from "./treePath.js";
 
 /** Transcript paths of a session inside the store root `dir`, honouring
  * whichever layout (flat legacy / date-tiered) the family lives in. */
@@ -73,8 +73,8 @@ export function readSessionHeaderLineSync(dir: string, id: string): string {
 /** Walk the fork chain upward from `id` with synchronous IO, collecting
  * parsed links root-first (own session last). Stops at the first missing
  * ancestor or non-forking header; cycles and depth are capped. */
-function readChainLinksSync(dir: string, id: string): ChainLink[] {
-  const ownRaw = readSessionTextSync(dir, id);
+function readChainLinksSync(dir: string, id: string, ownText?: string): ChainLink[] {
+  const ownRaw = ownText ?? readSessionTextSync(dir, id);
   const ownParsed = parseSessionLines(ownRaw);
   const readLeaf = (linkId: string): string => {
     try {
@@ -107,7 +107,14 @@ function readChainLinksSync(dir: string, id: string): ChainLink[] {
  * atEventIndex cutoffs honoured, branch-filtered to the selected leaf. */
 export function loadSessionEventsSync(dir: string, id: string): Event[] {
   const assembled = assembleForkChain(readChainLinksSync(dir, id), (events) => events);
-  return buildBranchPath(assembled.events, assembled.leafNodeId);
+  return buildBranchPathFromTree(assembled.events, assembled.branchTree, assembled.leafNodeId);
+}
+
+/** Same as {@link loadSessionEventsSync} when the caller already read the
+ * session's own `.jsonl` text, avoiding a second full-file read. */
+export function loadSessionEventsWithOwnTextSync(dir: string, id: string, ownText: string): Event[] {
+  const assembled = assembleForkChain(readChainLinksSync(dir, id, ownText), (events) => events);
+  return buildBranchPathFromTree(assembled.events, assembled.branchTree, assembled.leafNodeId);
 }
 
 /** The session's fork parent id from its format header line, or undefined

@@ -5,35 +5,81 @@
  */
 
 import type { ChildProcess, SpawnOptions } from "node:child_process";
-import { createConnection } from "node:net";
 import { existsSync } from "node:fs";
-
-import {
-  readLiveServeInfo,
-  serveInfoWsUrl,
-  isDaemonBinaryStale,
-  shouldReplaceDaemonByBuildTime,
-  clearServeInfo,
-  installedDaemonBinaryPath,
-  type ServeInfo,
-} from "./serveInfo.js";
+import { createConnection } from "node:net";
+import { WebSocket } from "ws";
 import { spawnOrphanDaemon } from "./orphanDaemon.js";
 import { stopRecordedDaemon } from "./processIdentity.js";
+import {
+  clearServeInfo,
+  installedDaemonBinaryPath,
+  isDaemonBinaryStale,
+  readLiveServeInfo,
+  type ServeInfo,
+  serveInfoWsUrl,
+  shouldReplaceDaemonByBuildTime,
+} from "./serveInfo.js";
 
-export { readLiveServeInfo, serveInfoWsUrl, type ServeInfo };
-export { stopRecordedDaemon } from "./processIdentity.js";
 export {
-  spawnOrphanDaemon,
   buildOrphanLaunch,
+  type OrphanSpawnOptions,
   shellQuoteUnix,
   shellQuoteWin,
-  type OrphanSpawnOptions,
+  spawnOrphanDaemon,
 } from "./orphanDaemon.js";
+export { stopRecordedDaemon } from "./processIdentity.js";
+export { readLiveServeInfo, type ServeInfo, serveInfoWsUrl };
 
 export type Spawner = (command: string, args: readonly string[], options?: SpawnOptions) => ChildProcess;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+/** Ask a live daemon to shut down gracefully through its authenticated RPC.
+ * Returns false when the endpoint is unreachable or does not implement the
+ * shutdown hook, so callers can fall back to signalling the recorded process. */
+export async function stopDaemonGracefully(info: ServeInfo): Promise<boolean> {
+  if (!/^wss?:\/\//.test(info.url) && !info.url.startsWith("ws+unix://")) return false;
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    let ws: WebSocket | undefined;
+    const timer = setTimeout(() => finish(false), 4_000);
+    const finish = (value: boolean): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        ws?.close();
+      } catch {
+        /* ignore */
+      }
+      resolve(value);
+    };
+    try {
+      ws = new WebSocket(serveInfoWsUrl(info), { handshakeTimeout: 2_000 });
+    } catch {
+      finish(false);
+      return;
+    }
+    ws.on("open", () => {
+      try {
+        ws?.send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "daemon/shutdown", params: {} }));
+      } catch {
+        finish(false);
+      }
+    });
+    ws.on("message", (data: unknown) => {
+      try {
+        const msg = JSON.parse(String(data)) as { id?: number; result?: { ok?: boolean }; error?: unknown };
+        if (msg.id === 1) finish(msg.result?.ok === true);
+      } catch {
+        /* wait for the matching response */
+      }
+    });
+    ws.on("error", () => finish(false));
+    ws.on("close", () => finish(false));
+  });
 }
 
 /** The `--port N` value in a serve arg list, if present. */
@@ -306,7 +352,7 @@ export async function discoverOrSpawnDaemon(opts: DiscoverOrSpawnOptions): Promi
     // Install/upgrade put a newer build on disk than the live daemon hosts —
     // recycle so clients pick it up (schema, idle-exit, …).
     if (await shouldReplace(existing)) {
-      stopRecordedDaemon(existing);
+      if (!(await stopDaemonGracefully(existing))) stopRecordedDaemon(existing);
       await clearServeInfo();
       const port = portFromArgs(opts.args);
       // The daemon drains running turns before it exits, so replacement waits
@@ -332,7 +378,7 @@ export async function discoverOrSpawnDaemon(opts: DiscoverOrSpawnOptions): Promi
       if (!(await shouldReplace(republished))) {
         return { info: republished, owned: null };
       }
-      stopRecordedDaemon(republished);
+      if (!(await stopDaemonGracefully(republished))) stopRecordedDaemon(republished);
       await clearServeInfo();
       const deadline = Date.now() + (opts.waitMs ?? 15_000);
       while (Date.now() < deadline && (await portInUse(port))) {

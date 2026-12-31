@@ -7,10 +7,10 @@ import { useEffect, useRef, useState } from "react";
 
 import { t } from "../i18n.js";
 import { openFeature } from "./featureNav.js";
-import { BookIcon, BotIcon, ClockIcon, MoreHorizontalIcon, ShieldIcon, SignalIcon } from "./Icons.js";
+import { BookIcon, BotIcon, BrainIcon, ClockIcon, MoreHorizontalIcon, ShieldIcon, SignalIcon } from "./Icons.js";
 
 export type FeatureEntry = {
-  id: "hub" | "schedule" | "remote" | "subagents" | "permissions";
+  id: "hub" | "schedule" | "memory" | "remote" | "subagents" | "permissions";
   label: string;
   Icon: (p: { className?: string }) => React.ReactElement;
   run: () => void;
@@ -34,6 +34,12 @@ export const FEATURE_ENTRIES: readonly FeatureEntry[] = [
     label: "Schedule",
     Icon: ClockIcon,
     run: () => openFeature("schedule"),
+  },
+  {
+    id: "memory",
+    label: "Memory",
+    Icon: BrainIcon,
+    run: () => openFeature("memory"),
   },
   {
     id: "remote",
@@ -70,6 +76,8 @@ export function FeatureMenu({ disabled }: { disabled?: boolean }): React.ReactEl
 export function FeatureOverflowMenu({ disabled }: { disabled?: boolean }): React.ReactElement {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -78,11 +86,32 @@ export function FeatureOverflowMenu({ disabled }: { disabled?: boolean }): React
       setOpen(false);
     };
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setOpen(false);
+        buttonRef.current?.focus();
+        return;
+      }
+      if (!menuRef.current?.contains(document.activeElement)) return;
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+      const items = Array.from(menuRef.current.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])'));
+      if (items.length === 0) return;
+      e.preventDefault();
+      const current = items.indexOf(document.activeElement as HTMLElement);
+      let next = current;
+      if (e.key === "Home") next = 0;
+      else if (e.key === "End") next = items.length - 1;
+      else if (e.key === "ArrowDown") next = (current + 1 + items.length) % items.length;
+      else next = (current - 1 + items.length) % items.length;
+      items[next]?.focus();
     };
+    const focusTimer = window.setTimeout(() => {
+      menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    }, 0);
     const timer = window.setTimeout(() => document.addEventListener("mousedown", onDoc), 0);
     window.addEventListener("keydown", onKey);
     return () => {
+      window.clearTimeout(focusTimer);
       window.clearTimeout(timer);
       document.removeEventListener("mousedown", onDoc);
       window.removeEventListener("keydown", onKey);
@@ -92,6 +121,7 @@ export function FeatureOverflowMenu({ disabled }: { disabled?: boolean }): React
   return (
     <div ref={rootRef} className="relative">
       <button
+        ref={buttonRef}
         type="button"
         className="cp-icon-btn"
         disabled={disabled}
@@ -105,6 +135,7 @@ export function FeatureOverflowMenu({ disabled }: { disabled?: boolean }): React
       </button>
       {open && (
         <div
+          ref={menuRef}
           role="menu"
           className="absolute right-0 top-full z-[60] mt-1 min-w-[11.5rem] overflow-hidden rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-raised)] py-1 shadow-lg"
         >

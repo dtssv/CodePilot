@@ -1,22 +1,23 @@
 // Permission fixes: read-only classification, escalation order, bash write
 // targets feeding the .git / sensitive / boundary checks,
 // and the dedup cache keyed on the permission policy version.
-import { homedir, tmpdir } from "node:os";
+
 import { mkdtemp, stat, utimes, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { z } from "zod";
-import { extractBashWriteTargets, isReadOnlyCommand } from "@codepilot/permissions/commandSafety.js";
-import { evaluatePermissionPolicy } from "@codepilot/permissions/policyDecision.js";
-import { PermissionEngine } from "@codepilot/permissions/permissions.js";
-import { bashTool } from "@codepilot/tools/bash.js";
-import { writeFileTool } from "@codepilot/tools/writeFile.js";
-import { assertPathAllowed, controlPathHit, resolveSandbox, sensitivePathHit } from "@codepilot/sandbox/sandbox.js";
 import { runOneTool } from "@codepilot/agentloop/agentTools.js";
 import type { AgentDeps } from "@codepilot/kernel/agentTypes.js";
 import { DedupCache, DoomLoopDetector } from "@codepilot/kernel/doomLoop.js";
-import { ToolRegistry, type ToolDef } from "@codepilot/kernel/types.js";
+import { type ToolDef, ToolRegistry } from "@codepilot/kernel/types.js";
+import { extractBashWriteTargets, isReadOnlyCommand } from "@codepilot/permissions/commandSafety.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import { evaluatePermissionPolicy } from "@codepilot/permissions/policyDecision.js";
+import { assertPathAllowed, controlPathHit, resolveSandbox, sensitivePathHit } from "@codepilot/sandbox/sandbox.js";
+import { bashTool } from "@codepilot/tools/bash.js";
+import { writeFileTool } from "@codepilot/tools/writeFile.js";
 import { FileObservationStore } from "@codepilot/workspace/fsObservation.js";
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
 
 const cwd = process.cwd();
 
@@ -364,7 +365,9 @@ describe("PermissionEngine.policyVersion", () => {
     expect(changed()).toBe(true);
     e.setWorkspaceBoundary("deny-write");
     expect(changed()).toBe(true);
-    e.setWorkspaceBoundaryRead("allow"); // non-default now: the engine default is ask
+    e.setWorkspaceBoundaryRead("ask");
+    expect(changed()).toBe(true);
+    e.setWorkspaceBoundaryRead("allow"); // back to the default
     expect(changed()).toBe(true);
     e.addWorkingDirectory("/var/tmp/m1-extra");
     expect(changed()).toBe(true);

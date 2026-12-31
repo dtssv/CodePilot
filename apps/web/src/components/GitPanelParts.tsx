@@ -194,6 +194,8 @@ export function GitCommitBox({
   onCommit,
   onPull,
   onPush,
+  onReview,
+  onCreatePr,
 }: {
   message: string;
   busy: string | null;
@@ -203,6 +205,8 @@ export function GitCommitBox({
   onCommit(): void;
   onPull(): void;
   onPush(): void;
+  onReview?: (() => void) | undefined;
+  onCreatePr?: (() => void) | undefined;
 }): React.ReactElement {
   return (
     <div className="border-t border-[var(--color-edge-subtle)] p-2">
@@ -244,6 +248,20 @@ export function GitCommitBox({
           {busy === "push" ? `${t("Pushing")}…` : t("Push")}
         </button>
       </div>
+      {(onReview || onCreatePr) && (
+        <div className="mt-1.5 flex items-center gap-1.5">
+          {onReview && (
+            <button type="button" className="cp-btn-ghost flex-1 py-1.5 text-[12px]" disabled={!!busy} onClick={onReview}>
+              {t("Review changes")}
+            </button>
+          )}
+          {onCreatePr && (
+            <button type="button" className="cp-btn-ghost flex-1 py-1.5 text-[12px]" disabled={!!busy} onClick={onCreatePr}>
+              {t("Create PR")}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

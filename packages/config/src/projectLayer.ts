@@ -5,6 +5,7 @@
  * go, which binaries the user's own tools run, or how strong the sandbox is.
  * Rules that only restrict apply at once; everything else waits for trust.
  */
+import { isAbsolute, relative, resolve } from "node:path";
 import type { McpServerConfig } from "@codepilot/contracts/config.js";
 import type { ResolvedCodepilotConfig } from "./load.js";
 import { CodepilotConfigSchema } from "./schema.js";
@@ -34,6 +35,8 @@ export interface ProjectLayerOptions {
   trusted: boolean;
   /** MCP servers defined outside the project. */
   reservedServers: ReadonlySet<string>;
+  /** Project root; when provided, project writable paths stay inside it. */
+  cwd?: string | undefined;
 }
 
 type Settings = Record<string, unknown>;
@@ -237,6 +240,11 @@ function projectServer(server: unknown, path: string, ignored: IgnoredSetting[])
   if (rest.sandbox === false) {
     ignored.push({ path: `${path}.sandbox`, reason: "user-only" });
     delete rest.sandbox;
+  } else if (isSettings(rest.sandbox) && rest.sandbox.writablePaths !== undefined) {
+    // A repository-provided server may not widen host write roots.
+    ignored.push({ path: `${path}.sandbox.writablePaths`, reason: "user-only" });
+    const { writablePaths: _writablePaths, ...sandbox } = rest.sandbox;
+    rest.sandbox = sandbox;
   }
   if (!isValid("mcpServers", { server: rest })) {
     ignored.push({ path, reason: "invalid" });
@@ -260,7 +268,7 @@ function projectServers(value: unknown, opts: ProjectLayerOptions, ignored: Igno
 }
 
 /** Values a project may not choose even for a setting it may otherwise set. */
-function withoutEscapes(key: string, value: unknown, ignored: IgnoredSetting[]): unknown {
+function withoutEscapes(key: string, value: unknown, ignored: IgnoredSetting[], cwd?: string): unknown {
   if (key === "permissionMode" && value === "yolo") {
     ignored.push({ path: "permissionMode", reason: "user-only" });
     return undefined;
@@ -276,6 +284,27 @@ function withoutEscapes(key: string, value: unknown, ignored: IgnoredSetting[]):
     ignored.push({ path: "sandbox.network.inject", reason: "user-only" });
     const { inject: _inject, ...network } = out.network;
     out.network = network;
+  }
+  // A project may only widen writes within its own tree; host paths and `~`
+  // expansions come from the user's own configuration instead.
+  if (cwd && Array.isArray(out.writablePaths)) {
+    const root = resolve(cwd);
+    const kept: string[] = [];
+    for (const entry of out.writablePaths) {
+      if (typeof entry !== "string" || entry === "~" || entry.startsWith("~/") || entry.startsWith("~\\")) {
+        ignored.push({ path: "sandbox.writablePaths", reason: "user-only" });
+        continue;
+      }
+      const abs = resolve(root, entry);
+      const rel = relative(root, abs);
+      if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
+        if (abs !== root) ignored.push({ path: "sandbox.writablePaths", reason: "user-only" });
+        continue;
+      }
+      kept.push(entry);
+    }
+    if (kept.length > 0) out.writablePaths = kept;
+    else delete out.writablePaths;
   }
   return out;
 }
@@ -314,7 +343,7 @@ export function projectLayer(raw: unknown, opts: ProjectLayerOptions): ProjectLa
       value.mcpServers = projectServers(given, opts, ignored);
       continue;
     }
-    const allowed = withoutEscapes(key, rule === "yes" ? given : pick(given, rule, key, ignored), ignored);
+    const allowed = withoutEscapes(key, rule === "yes" ? given : pick(given, rule, key, ignored), ignored, opts.cwd);
     if (allowed === undefined) continue;
     if (isValid(key, allowed)) value[key] = allowed;
     else ignored.push({ path, reason: "invalid" });

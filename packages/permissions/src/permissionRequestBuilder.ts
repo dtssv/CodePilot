@@ -4,9 +4,10 @@
 import type { PermissionRequest, PolicyProvenance, SandboxEscalationScope } from "@codepilot/contracts/permissions.js";
 import type { ToolPermissionDescriptor } from "@codepilot/contracts/toolDescriptor.js";
 import type { ResolvedSandbox } from "@codepilot/sandbox/sandbox.js";
-import { checkDangerousCommand, checkNetworkUpload, gitMetadataWriteHit, sensitivePathHit } from "@codepilot/sandbox/sandbox.js";
+import { checkDangerousCommand, checkNetworkUpload, gitMetadataWriteHit, sensitivePathHit, writableRootForTarget } from "@codepilot/sandbox/sandbox.js";
 import { describeReason, extractPrimaryArg, extractWritePaths, firstMatch, firstSegmentMatch, isSandboxEscalation, literalRule } from "./bashRules.js";
 import { bashGrantText, bashViewOf, possibleBashWrites } from "./bashView.js";
+import { analyzeCodeModeInput, codeModeCapabilityRule } from "./codeModeRisk.js";
 import { gitConfigMutationHit } from "./commandSafety.js";
 import { deriveBashAlwaysRules } from "./deriveAlways.js";
 import { describeSandboxEscalationScope, escalationScopeFromInput } from "./escalationScope.js";
@@ -14,7 +15,6 @@ import type { NetworkTarget } from "./networkDomains.js";
 import { domainRuleFor } from "./networkDomains.js";
 import type { RuleBuckets } from "./permissionEngine.js";
 import { suggestPermissionRule } from "./suggestRule.js";
-import { analyzeCodeModeInput, codeModeCapabilityRule } from "./codeModeRisk.js";
 
 /** Everything request construction needs from the live engine — evaluation
  * reads only, never mutation. */
@@ -63,6 +63,16 @@ export function sandboxEscalationPermissionInput(
   };
 }
 
+/** Folder grant for a sandbox write denial. Sensitive and repository-metadata
+ * targets keep their command-level floor instead of becoming a reusable root. */
+export function writeDenialFolderGrant(target: string, cwd: string): { path: string } | undefined {
+  if (!target) return undefined;
+  if (sensitivePathHit(target, "write", cwd) || gitMetadataWriteHit(target, cwd)) return undefined;
+  const path = writableRootForTarget(target, cwd);
+  if (!path || sensitivePathHit(path, "write", cwd) || gitMetadataWriteHit(path, cwd)) return undefined;
+  return { path };
+}
+
 function codeModeEffectsNote(profile: NonNullable<ReturnType<typeof analyzeCodeModeInput>>): string {
   return profile.opaque
     ? " Detected script effects: dynamic or obfuscated calls; always-allow is unavailable for this script."
@@ -75,8 +85,11 @@ export function buildPermissionRequest(
   tool: ToolPermissionDescriptor,
   input: unknown,
   details?: { provenance: PolicyProvenance; reason?: string | undefined },
+  overrides?: { sandboxExpand?: { path: string } },
 ): PermissionRequest {
   const primary = extractPrimaryArg(tool.name, input);
+  const cwd = deps.sandbox?.cwd ?? process.cwd();
+  const view = bashViewOf(tool.name, input, cwd);
   const writePaths = extractWritePaths(tool.name, input);
   const codeModeProfile = tool.name === "code_mode" ? analyzeCodeModeInput(input) : undefined;
   let reason = describeReason(tool.permission, tool.name, input);
@@ -113,8 +126,6 @@ export function buildPermissionRequest(
   }
   let sandboxEscalation: true | undefined;
   let sandboxEscalationScope: SandboxEscalationScope | undefined;
-  const cwd = deps.sandbox?.cwd ?? process.cwd();
-  const view = bashViewOf(tool.name, input, cwd);
   const bash = view?.parsed;
   const matchedAsk = bash ? firstSegmentMatch(deps.rules().ask, primary!, bash) : firstMatch(deps.rules().ask, tool.name, primary, input);
   if (matchedAsk) {
@@ -187,11 +198,13 @@ export function buildPermissionRequest(
   if (tool.name === "apply_patch" && writePaths.length > 0) {
     reason = `Apply patch to ${writePaths.length} file(s):\n${writePaths.map((p) => `  ${p}`).join("\n")}`;
   }
-  let sandboxExpand: { path: string } | undefined;
-  const expandCandidates = writePaths.length > 0 ? writePaths : primary ? [primary] : [];
-  for (const p of expandCandidates) {
-    sandboxExpand = deps.sandboxExpandFor(tool, p);
-    if (sandboxExpand) break;
+  let sandboxExpand: { path: string } | undefined = overrides?.sandboxExpand;
+  if (!sandboxExpand) {
+    const expandCandidates = writePaths.length > 0 ? writePaths : tool.name === "bash" ? [] : primary ? [primary] : [];
+    for (const p of expandCandidates) {
+      sandboxExpand = deps.sandboxExpandFor(tool, p);
+      if (sandboxExpand) break;
+    }
   }
   if (sandboxExpand) {
     reason =

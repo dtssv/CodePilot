@@ -16,6 +16,7 @@ export {
 export {
   addWritableRoot,
   cloneSandbox,
+  isBroadWritableRoot,
   isInsideWorkingSet,
   isWriteOutsideSandbox,
   writableRootForTarget,
@@ -29,13 +30,13 @@ export {
   resolveSandbox,
 } from "./policyResolve.js";
 export {
+  controlPathHit,
   gitMetadataWriteHit,
   isCodepilotKeyConfigFile,
   isDotenvSecretFile,
   SENSITIVE_READ_PATHS,
   SENSITIVE_READ_TOOL_PATHS,
   SENSITIVE_WRITE_PATHS,
-  controlPathHit,
   sensitivePathHit,
   sensitiveReadPathsForJail,
 } from "./sensitivePaths.js";

@@ -1,14 +1,14 @@
 import { mkdir, mkdir as mkdirIo, stat } from "node:fs/promises";
 import { dirname } from "node:path";
+import { extractTitleAndMeta } from "@codepilot/context/sessionTitle.js";
 import type { Event } from "@codepilot/contracts/events.js";
-import { getSessionIndex } from "@codepilot/session-store/derivedIndex.js";
-import { loadSessionState, readSessionSearchCorpus, type SessionState } from "@codepilot/session-store/sessionIo.js";
+import { atomicWriteFile } from "@codepilot/platform/atomicWrite.js";
 import { loadCwdFromDisk } from "@codepilot/session-store/cwdSidecar.js";
+import type { RichSessionSummary } from "@codepilot/session-store/derivedIndex.js";
+import { getSessionIndex, invalidateSessionIndex } from "@codepilot/session-store/derivedIndex.js";
 import { forkParentIdSync } from "@codepilot/session-store/forkChain.js";
 import { SESSIONS_DIR, sameCwd, scanSessionsDir, sessionPath, stateSidecarPath } from "@codepilot/session-store/paths.js";
-import { extractTitleAndMeta } from "@codepilot/context/sessionTitle.js";
-import type { RichSessionSummary } from "@codepilot/session-store/derivedIndex.js";
-import { atomicWriteFile } from "@codepilot/platform/atomicWrite.js";
+import { loadSessionState, readSessionSearchCorpus, type SessionState } from "@codepilot/session-store/sessionIo.js";
 
 export function countMessages(events: ReadonlyArray<Event>): number {
   let n = 0;
@@ -30,6 +30,7 @@ async function writeSessionState(id: string, state: SessionState): Promise<void>
   // write silently resets pin/archive flags across every client. Multi-client
   // concurrent writers can still lost-update (last-writer-wins), but never corrupt.
   await atomicWriteFile(stateSidecarPath(id), JSON.stringify(clean), "utf-8");
+  invalidateSessionIndex();
 }
 
 /** Archive / unarchive a session. Archiving also clears its pin (a hidden
@@ -67,13 +68,13 @@ export async function setSessionPinned(id: string, pinned: boolean): Promise<voi
  * List session summaries (title, model, mode, message count, mtime).
  * Filter by cwd or search via `searchSessions`.
  */
-export async function listSessions(cwd?: string): Promise<RichSessionSummary[]> {
+export async function listSessions(cwd?: string, opts?: { fresh?: boolean | undefined }): Promise<RichSessionSummary[]> {
   await mkdir(SESSIONS_DIR, { recursive: true });
   // Fast path: SQLite metadata index (reconciles only changed sessions).
   const index = getSessionIndex();
   if (index) {
     try {
-      return index.list(cwd);
+      return index.list(cwd, opts);
     } catch {
       // Any index error → fall through to the authoritative full scan.
     }
@@ -81,7 +82,25 @@ export async function listSessions(cwd?: string): Promise<RichSessionSummary[]> 
   return listSessionsFullScan(cwd);
 }
 
-export async function listSessionsPage(opts: { cwd?: string | undefined; limit?: number | undefined; cursor?: string | undefined } = {}): Promise<{
+/** Sessions whose latest persisted goal is still running. Boot recovery uses
+ * this so it only opens transcripts that can actually need resuming. Without
+ * a usable index it falls back to all sessions (the full scan remains correct). */
+export async function listActiveGoalSessions(): Promise<Array<{ id: string; cwd: string }>> {
+  await mkdir(SESSIONS_DIR, { recursive: true });
+  const index = getSessionIndex();
+  if (index) {
+    try {
+      return index.activeGoalSessions();
+    } catch {
+      /* fall through to the authoritative scan */
+    }
+  }
+  return (await listSessionsFullScan()).map((s) => ({ id: s.id, cwd: s.cwd }));
+}
+
+export async function listSessionsPage(
+  opts: { cwd?: string | undefined; limit?: number | undefined; cursor?: string | undefined; fresh?: boolean | undefined } = {},
+): Promise<{
   sessions: RichSessionSummary[];
   nextCursor?: string | undefined;
 }> {
@@ -160,6 +179,7 @@ export async function searchSessions(
     cwd?: string | undefined;
     limit?: number | undefined;
     cursor?: string | undefined;
+    fresh?: boolean | undefined;
   } = {},
 ): Promise<RichSessionSummary[]> {
   const page = await searchSessionsPage(query, opts);
@@ -172,6 +192,7 @@ export async function searchSessionsPage(
     cwd?: string | undefined;
     limit?: number | undefined;
     cursor?: string | undefined;
+    fresh?: boolean | undefined;
   } = {},
 ): Promise<{
   sessions: RichSessionSummary[];

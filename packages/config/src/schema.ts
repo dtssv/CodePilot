@@ -307,6 +307,7 @@ export const CodepilotConfigSchema: z.ZodType<unknown> = z
               command: z.string().min(1),
               args: z.array(z.string()).optional(),
               languages: z.array(z.string().min(1)).min(1),
+              extensions: z.array(z.string().min(1)).optional(),
               initializationOptions: z.record(z.string(), z.unknown()).optional(),
             }),
           )

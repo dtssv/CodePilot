@@ -178,3 +178,27 @@ export function notifyPermissionPending(opts: {
     onAction: opts.onAction,
   });
 }
+
+/** Notify that a question prompt needs the user's answer while away. */
+export function notifyQuestionPending(opts: { requestId: string; title: string; body: string; onClick?: () => void }): void {
+  if (!isWindowUnfocused()) return;
+  present({
+    title: opts.title,
+    body: opts.body,
+    tag: `codepilot-question-${notificationTagPart(opts.requestId)}`,
+    requireInteraction: true,
+    onClick: opts.onClick,
+  });
+}
+
+/** Notify that a background session is blocked waiting for attention. */
+export function notifySessionWaiting(opts: { sessionId: string; kind: "permission" | "question"; title: string; body: string; onClick?: () => void }): void {
+  if (!isWindowUnfocused()) return;
+  present({
+    title: opts.title,
+    body: opts.body,
+    tag: `codepilot-waiting-${opts.kind}-${notificationTagPart(opts.sessionId)}`,
+    requireInteraction: true,
+    onClick: opts.onClick,
+  });
+}

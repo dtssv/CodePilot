@@ -1,9 +1,9 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync, utimesSync, unlinkSync } from "node:fs";
+import { mkdtempSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRequire } from "node:module";
 import { openSessionIndex, type SessionIndex } from "@codepilot/session-store/derivedIndex.js";
+import { afterEach, describe, expect, it } from "vitest";
 import { compressSessionText } from "../src/sessionUtils.js";
 
 function writeSession(
@@ -157,6 +157,52 @@ describe("sessionIndex (SQLite metadata index)", () => {
     const run = i.suspended().find((s) => s.id === "running")!;
     expect(run.lastStatus).toBe("running");
     expect(run.cwd).toBe("/work/x");
+  });
+
+  it("indexes the latest goal status so boot recovery skips finished goals", () => {
+    const i = open();
+    const writeGoalSession = (id: string, status: "running" | "completed" | "blocked") => {
+      const lines = [
+        JSON.stringify({ type: "message", id: "u1", role: "user", content: [{ type: "text", text: "goal" }] }),
+        JSON.stringify({ type: "goal_request", goalId: `g-${id}`, objective: "ship it" }),
+        JSON.stringify({ type: "goal_progress", goalId: `g-${id}`, objective: "ship it", round: 1, status }),
+      ];
+      writeFileSync(join(dir!, `${id}.jsonl`), `${lines.join("\n")}\n`, "utf-8");
+    };
+    writeGoalSession("active", "running");
+    writeGoalSession("done", "completed");
+    writeGoalSession("blocked", "blocked");
+    const active = i.activeGoalSessions();
+    expect(active.map((s) => s.id)).toEqual(["active"]);
+    expect(active[0]!.cwd).toBeDefined();
+  });
+
+  it("throttles stale list reads until invalidated or the interval elapses", () => {
+    dir = mkdtempSync(join(tmpdir(), "sidx-throttle-"));
+    const throttled = openSessionIndex(dir, undefined, { reconcileMinIntervalMs: 60_000 });
+    expect(throttled).not.toBeNull();
+    idx = throttled;
+    writeSession(dir, "first", { user: "first" });
+    expect(idx!.list().map((s) => s.id)).toEqual(["first"]);
+    writeSession(dir, "second", { user: "second" });
+    // Throttled polling read keeps the last reconciled snapshot.
+    expect(idx!.list(undefined, { fresh: false }).map((s) => s.id)).toEqual(["first"]);
+    // A known local mutation clears the throttle.
+    idx!.invalidate();
+    expect(
+      idx!
+        .list(undefined, { fresh: false })
+        .map((s) => s.id)
+        .sort(),
+    ).toEqual(["first", "second"]);
+    // Fresh reads always reconcile regardless of the interval.
+    writeSession(dir, "third", { user: "third" });
+    expect(
+      idx!
+        .list()
+        .map((s) => s.id)
+        .sort(),
+    ).toEqual(["first", "second", "third"]);
   });
 
   it("indexes a cold (compressed) session so it stays listable/searchable", () => {

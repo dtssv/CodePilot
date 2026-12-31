@@ -75,6 +75,30 @@ function Resolve-Tag {
   return $json.tag_name
 }
 
+function Read-Checksums([string]$Path) {
+  $map = @{}
+  foreach ($line in Get-Content -Path $Path) {
+    $trimmed = $line.Trim()
+    if (-not $trimmed) { continue }
+    if ($trimmed -match '^([0-9a-fA-F]{64})\s+\*?(.+)$') {
+      $map[$Matches[2].Trim()] = $Matches[1].ToLowerInvariant()
+    } else {
+      Fail "Malformed line in SHA256SUMS.txt: $trimmed"
+    }
+  }
+  return $map
+}
+
+function Assert-Checksum([string]$Path, [hashtable]$Sums) {
+  $name = Split-Path $Path -Leaf
+  if (-not $Sums.ContainsKey($name)) { Fail "No SHA-256 entry for $name in SHA256SUMS.txt" }
+  $actual = (Get-FileHash -Path $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($actual -ne $Sums[$name]) {
+    Fail "Checksum mismatch for $name (expected $($Sums[$name]), got $actual)"
+  }
+  Write-Host "  verified $name"
+}
+
 function Install-FromDist {
   $target = Resolve-Target
   $cliSrc = Join-Path $DistDir "cli\codepilot-$target.exe"
@@ -101,18 +125,23 @@ function Install-FromRelease {
   try {
     Write-Host "Installing CodePilot $tag ($target) -> $Prefix"
     $base = "$GithubDl/$Repo/releases/download/$tag"
-    $assets = @{
-      "$base/codepilot-$target.exe" = Join-Path $tmp "codepilot.exe"
+    $sumsPath = Join-Path $tmp "SHA256SUMS.txt"
+    Write-Host "  downloading SHA256SUMS.txt"
+    try {
+      Invoke-WebRequest -Uri "$base/SHA256SUMS.txt" -OutFile $sumsPath -UseBasicParsing
+    } catch {
+      Fail "Download failed: $base/SHA256SUMS.txt`nSee $GithubDl/$Repo/releases"
     }
-    foreach ($url in $assets.Keys) {
-      $out = $assets[$url]
-      Write-Host "  downloading $(Split-Path $url -Leaf)"
-      try {
-        Invoke-WebRequest -Uri $url -OutFile $out -UseBasicParsing
-      } catch {
-        Fail "Download failed: $url`nSee $GithubDl/$Repo/releases"
-      }
+    $sums = Read-Checksums $sumsPath
+
+    $mainOut = Join-Path $tmp "codepilot.exe"
+    Write-Host "  downloading codepilot-$target.exe"
+    try {
+      Invoke-WebRequest -Uri "$base/codepilot-$target.exe" -OutFile $mainOut -UseBasicParsing
+    } catch {
+      Fail "Download failed: $base/codepilot-$target.exe`nSee $GithubDl/$Repo/releases"
     }
+    Assert-Checksum $mainOut $sums
 
     # Native Windows sandbox helper: download next to the main binary's
     # canonical install name. Best-effort like install.sh so an older release
@@ -121,7 +150,9 @@ function Install-FromRelease {
     try {
       Write-Host "  downloading codepilot-jobobject-$target.exe"
       Invoke-WebRequest -Uri "$base/codepilot-jobobject-$target.exe" -OutFile $helperTmp -UseBasicParsing
+      Assert-Checksum $helperTmp $sums
     } catch {
+      if ($helperTmp -and (Test-Path $helperTmp) -and $_.Exception.Message -like "Checksum mismatch*") { throw }
       Write-Warning "Jobobject sandbox helper not available for $target; native Windows sandbox will be unavailable unless WSL bwrap is installed."
       $helperTmp = $null
     }
@@ -130,8 +161,12 @@ function Install-FromRelease {
     # so an older release without it still installs.
     $flockTmp = Join-Path $tmp "session_flock.node"
     try {
+      Write-Host "  downloading codepilot-$target-session_flock.node"
       Invoke-WebRequest -Uri "$base/codepilot-$target-session_flock.node" -OutFile $flockTmp -UseBasicParsing
+      Assert-Checksum $flockTmp $sums
     } catch {
+      if ($flockTmp -and (Test-Path $flockTmp) -and $_.Exception.Message -like "Checksum mismatch*") { throw }
+      Write-Warning "Session lock addon not available for $target; install continues without it."
       $flockTmp = $null
     }
 
@@ -170,6 +205,39 @@ function Add-ToUserPath {
 
 $script:DaemonWasRunning = $false
 $script:DaemonRestartPort = 18765
+$script:DaemonRestartHost = ""
+
+function Send-DaemonShutdown($Info) {
+  try {
+    $url = [string]$Info.url
+    if (-not $url) { return $false }
+    if ($Info.token) {
+      $sep = if ($url.Contains("?")) { "&" } else { "?" }
+      $url = "$url$sep" + "token=" + [uri]::EscapeDataString([string]$Info.token)
+    }
+    $ws = New-Object System.Net.WebSockets.ClientWebSocket
+    $cts = New-Object System.Threading.CancellationTokenSource
+    try {
+      $cts.CancelAfter(4000)
+      $ws.ConnectAsync([Uri]$url, $cts.Token).GetAwaiter().GetResult()
+      $payload = [System.Text.Encoding]::UTF8.GetBytes('{"jsonrpc":"2.0","id":1,"method":"daemon/shutdown","params":{}}')
+      $segment = New-Object 'System.ArraySegment[byte]' -ArgumentList (,$payload)
+      $ws.SendAsync($segment, [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $cts.Token).GetAwaiter().GetResult()
+      $buffer = New-Object byte[] 8192
+      $recvSegment = New-Object 'System.ArraySegment[byte]' -ArgumentList (,$buffer)
+      while (-not $cts.IsCancellationRequested) {
+        $res = $ws.ReceiveAsync($recvSegment, $cts.Token).GetAwaiter().GetResult()
+        if ($res.MessageType -eq [System.Net.WebSockets.WebSocketMessageType]::Close) { break }
+        $text = [System.Text.Encoding]::UTF8.GetString($buffer, 0, $res.Count)
+        if ($text -match '"id"\s*:\s*1' -and $text -match '"ok"\s*:\s*true') { return $true }
+      }
+    } finally {
+      try { $ws.Dispose() } catch { }
+      try { $cts.Dispose() } catch { }
+    }
+  } catch { }
+  return $false
+}
 
 function Stop-Daemon {
   $infoPath = Join-Path $Prefix "serve.json"
@@ -177,13 +245,26 @@ function Stop-Daemon {
     try {
       $info = Get-Content $infoPath -Raw | ConvertFrom-Json
       if ($info.port) { $script:DaemonRestartPort = [int]$info.port }
+      if ($info.host -and $info.host -ne "127.0.0.1" -and $info.host -ne "localhost") {
+        $script:DaemonRestartHost = [string]$info.host
+      }
       if ($info.pid) {
         $proc = Get-Process -Id $info.pid -ErrorAction SilentlyContinue
         if ($proc) {
           $script:DaemonWasRunning = $true
           Write-Host "Stopping running daemon (pid $($info.pid))..."
-          Stop-Process -Id $info.pid -Force -ErrorAction SilentlyContinue
-          Start-Sleep -Milliseconds 500
+          if (Send-DaemonShutdown $info) {
+            Write-Host "  requested graceful shutdown; waiting for active work to drain..."
+            for ($i = 0; $i -lt 150; $i++) {
+              if (-not (Get-Process -Id $info.pid -ErrorAction SilentlyContinue)) { break }
+              Start-Sleep -Milliseconds 200
+            }
+          }
+          if (Get-Process -Id $info.pid -ErrorAction SilentlyContinue) {
+            Write-Host "  daemon did not stop in time; forcing stop..."
+            Stop-Process -Id $info.pid -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Milliseconds 500
+          }
         }
       }
     } catch { }
@@ -203,7 +284,9 @@ function Restart-DaemonIfNeeded {
   $cli = Join-Path $BinDir "codepilot.exe"
   if (-not (Test-Path $cli)) { return }
   Write-Host "Restarting shared daemon..."
-  Start-Process -FilePath $cli -ArgumentList @("serve", "--daemon", "--port", "$script:DaemonRestartPort") -WindowStyle Hidden
+  $startArgs = @("serve", "--daemon", "--port", "$script:DaemonRestartPort")
+  if ($script:DaemonRestartHost) { $startArgs += @("--host", $script:DaemonRestartHost) }
+  Start-Process -FilePath $cli -ArgumentList $startArgs -WindowStyle Hidden
 }
 
 Stop-Daemon

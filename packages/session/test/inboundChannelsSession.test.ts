@@ -3,12 +3,11 @@
 // Default off (no inboundChannels config) means the same notification is
 // ignored.
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
 import { createSession } from "@codepilot/session/session.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 const tempHome = process.env.HOME ?? tmpdir();
 
@@ -80,7 +79,7 @@ describe("inbound channels (session end-to-end)", () => {
     const session = await createSession({
       cwd: workDir,
       config: {
-        mcpServers: { mock: { command: process.execPath, args: [mock.path] } },
+        mcpServers: { mock: { command: process.execPath, args: [mock.path], sandbox: false } },
         inboundChannels: {
           enabled: true,
           allow: ["mock:notifications/message"],
@@ -103,7 +102,7 @@ describe("inbound channels (session end-to-end)", () => {
     const session = await createSession({
       cwd: workDir,
       config: {
-        mcpServers: { mock: { command: process.execPath, args: [mock.path] } },
+        mcpServers: { mock: { command: process.execPath, args: [mock.path], sandbox: false } },
         // no inboundChannels → default off
       },
     });
@@ -121,7 +120,7 @@ describe("inbound channels (session end-to-end)", () => {
     const session = await createSession({
       cwd: workDir,
       config: {
-        mcpServers: { mock: { command: process.execPath, args: [mock.path] } },
+        mcpServers: { mock: { command: process.execPath, args: [mock.path], sandbox: false } },
         inboundChannels: { enabled: true, allow: ["mock:notifications/other"] },
       },
     });

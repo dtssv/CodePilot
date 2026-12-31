@@ -329,6 +329,8 @@ export const ZH_BASE: Record<string, string> = {
   "The provider rejected the conversation's reasoning blocks — starting a new session is the reliable fix.":
     "服务商拒绝了对话中的推理块——新建会话是最可靠的解决办法。",
   "Authentication failed — check your API key or log in again (/connect), then retry.": "认证失败——请检查 API Key 或重新登录（/connect）后重试。",
+  "Authentication failed — open Settings → Models to update your API key or sign in again, then retry.":
+    "认证失败——请打开“设置 → 模型”更新 API Key 或重新登录，然后重试。",
   "Account quota is exhausted — top up the plan or switch to another provider; waiting does not help.": "账户配额已用尽——请充值或切换到其他服务商；等待无效。",
   "Rate limited — wait a moment and retry, or switch to another provider.": "触发速率限制——请稍后重试，或切换到其他服务商。",
   "The provider is having trouble — retry in a moment; the request itself was fine.": "服务商暂时故障——请稍后重试；请求本身没有问题。",

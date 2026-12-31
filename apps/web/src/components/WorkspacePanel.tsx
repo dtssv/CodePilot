@@ -2,8 +2,8 @@
 import { useEffect, useState } from "react";
 import type { CodepilotClient } from "../protocol/client.js";
 import type { Row } from "../state/rows.js";
-import { WorkspaceFileArea, WorkspaceGitBar, WorkspacePanelHeader, WorkspaceSearchArea, WorkspaceTerminalDock } from "./WorkspacePanelParts.js";
 import { useWorkspacePanel } from "./useWorkspacePanel.js";
+import { WorkspaceFileArea, WorkspaceGitBar, WorkspacePanelHeader, WorkspaceSearchArea, WorkspaceTerminalDock } from "./WorkspacePanelParts.js";
 
 /** Track the active light/dark palette from the <html data-theme> attribute. */
 function useIsDark(): boolean {
@@ -27,6 +27,7 @@ export function WorkspacePanel({
   maximized = false,
   onToggleMaximize,
   onClose,
+  onHandoff,
 }: {
   client: CodepilotClient;
   cwd: string;
@@ -35,6 +36,7 @@ export function WorkspacePanel({
   maximized?: boolean;
   onToggleMaximize?: () => void;
   onClose?: () => void;
+  onHandoff?: ((prompt: string) => void) | undefined;
 }): React.ReactElement {
   const dark = useIsDark();
   const {
@@ -103,6 +105,7 @@ export function WorkspacePanel({
         onCloseSelected={closeSelected}
         onToggleDiff={() => setShowDiff((v) => !v)}
         onChangeContent={changeContent}
+        onAskAgent={onHandoff}
       />
       {terminalOpen && (
         <WorkspaceTerminalDock

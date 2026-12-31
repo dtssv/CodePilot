@@ -116,6 +116,49 @@ download() {
   fi
 }
 
+download_optional() {
+  local url="$1" out="$2"
+  echo -e "${MUTED}↓ ${NC}$(basename "$out")"
+  curl -fsSL -o "$out" "$url" 2>/dev/null
+}
+
+sha256_file() {
+  local file="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$file" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$file" | awk '{print $1}'
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 "$file" | awk '{print $NF}'
+  else
+    return 1
+  fi
+}
+
+verify_checksum() {
+  local file="$1" sums="$2" name expected actual
+  name=$(basename "$file")
+  expected=$(awk -v name="$name" '{
+    f=$2; sub(/^\*/, "", f);
+    if (f == name) { print $1; exit }
+  }' "$sums")
+  if [[ -z "$expected" ]]; then
+    echo -e "${RED}No checksum entry for ${name} in SHA256SUMS.txt${NC}" >&2
+    exit 1
+  fi
+  if ! actual=$(sha256_file "$file"); then
+    echo -e "${RED}No SHA-256 tool found (need sha256sum, shasum, or openssl)${NC}" >&2
+    exit 1
+  fi
+  if [[ "$actual" != "$expected" ]]; then
+    echo -e "${RED}Checksum mismatch for ${name}${NC}" >&2
+    echo -e "  expected: ${expected}" >&2
+    echo -e "  actual:   ${actual}" >&2
+    exit 1
+  fi
+  echo -e "${MUTED}Verified ${NC}${name}"
+}
+
 # Copy the unified binary from a local dist/release tree.
 install_from_dist() {
   detect_target
@@ -152,9 +195,12 @@ resign_macos() {
 # an install failure.
 install_jobobject_helper() {
   [[ "$OS_FAMILY" == "win" ]] || return 0
-  local url=$1 tmpfile=$2
+  local url=$1 tmpfile=$2 sums=$3
   if [[ -n "$url" ]]; then
-    download "$url" "$tmpfile" 2>/dev/null || return 0
+    download_optional "$url" "$tmpfile" || return 0
+  fi
+  if [[ -n "$sums" && -f "$tmpfile" ]]; then
+    verify_checksum "$tmpfile" "$sums"
   fi
   if [[ -f "$tmpfile" ]]; then
     mkdir -p "$BIN_DIR"
@@ -173,15 +219,21 @@ install_from_release() {
 
   echo -e "${MUTED}Installing CodePilot ${NC}${TAG} ${MUTED}(${TARGET}) → ${NC}${PREFIX}"
   local base="${GITHUB_DL}/${REPO}/releases/download/${TAG}"
+  local sums="$tmp/SHA256SUMS.txt"
+  download "${base}/SHA256SUMS.txt" "$sums"
   download "${base}/codepilot-${TARGET}${EXE}" "$tmp/codepilot${EXE}"
+  verify_checksum "$tmp/codepilot${EXE}" "$sums"
 
   mkdir -p "$BIN_DIR"
   cp "$tmp/codepilot${EXE}" "$BIN_DIR/codepilot${EXE}"
   chmod +x "$BIN_DIR/codepilot${EXE}" 2>/dev/null || true
   resign_macos
-  install_jobobject_helper "${base}/codepilot-jobobject-win-${CPU_ARCH}.exe" "$tmp/codepilot-jobobject.exe"
-  if download "${base}/codepilot-${TARGET}-session_flock.node" "$tmp/session_flock.node" 2>/dev/null; then
+  install_jobobject_helper "${base}/codepilot-jobobject-win-${CPU_ARCH}.exe" "$tmp/codepilot-jobobject.exe" "$sums"
+  if download_optional "${base}/codepilot-${TARGET}-session_flock.node" "$tmp/session_flock.node"; then
+    verify_checksum "$tmp/session_flock.node" "$sums"
     cp "$tmp/session_flock.node" "$BIN_DIR/session_flock.node"
+  else
+    echo -e "${MUTED}Warning: session lock addon not published for ${TARGET}; install continues without it.${NC}" >&2
   fi
 }
 
@@ -280,9 +332,12 @@ stop_daemon() {
       DAEMON_WAS_RUNNING=true
       echo -e "${MUTED}Stopping running daemon ${NC}(pid $pid)…"
       kill "$pid" 2>/dev/null || true
-      for _ in 1 2 3 4 5 6 7 8 9 10; do
-        kill -0 "$pid" 2>/dev/null || break
+      # SIGTERM requests the same drain path as the RPC shutdown hook: wait
+      # for active turns to finish before falling back to a hard kill.
+      local waited=0
+      while kill -0 "$pid" 2>/dev/null && [[ "$waited" -lt 150 ]]; do
         sleep 0.2
+        waited=$((waited + 1))
       done
       kill -9 "$pid" 2>/dev/null || true
     fi

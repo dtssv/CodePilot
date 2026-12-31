@@ -75,6 +75,7 @@ function formatGenerated(text, filePath) {
       encoding: "utf8",
       cwd: repoRoot,
       maxBuffer: 64 * 1024 * 1024,
+      shell: process.platform === "win32",
     });
     if (res.status !== 0 || typeof res.stdout !== "string" || res.stdout.length === 0) {
       process.stderr.write(`biome format failed for ${filePath}: ${res.stderr ?? res.error ?? "unknown error"}\n`);

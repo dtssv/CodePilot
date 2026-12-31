@@ -1,7 +1,8 @@
+import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
 import { buildSingleProvider, userMessage } from "@codepilot/core";
 import { ErrorCode, RpcError } from "../../rpc.js";
+import { assertInitialized, assertSessionCwdInGrantScope, type ServerContext } from "../context.js";
 import { liveSessions } from "../liveSessions.js";
-import { assertInitialized, type ServerContext } from "../context.js";
 import type {
   EventParams,
   PromptCancelParams,
@@ -13,7 +14,6 @@ import type {
   PromptSendParams,
   PromptSendResult,
 } from "../wireTypes.js";
-import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
 
 export async function handlePromptSend(ctx: ServerContext, params: PromptSendParams): Promise<PromptSendResult> {
   assertInitialized(ctx);
@@ -174,6 +174,7 @@ export async function handlePermissionExplain(
   const live = liveSessions.get(params.sessionId);
   const session = live?.session ?? ctx.sessions.get(params.sessionId);
   if (!session) throw new RpcError(ErrorCode.SessionNotFound, `session not found: ${params.sessionId}`);
+  assertSessionCwdInGrantScope(ctx, session);
 
   const patientRetry = {
     retryAbortOnDelayMs: 0,

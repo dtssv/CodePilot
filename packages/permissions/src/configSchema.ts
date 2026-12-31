@@ -13,8 +13,8 @@ export const PermissionRulesSchema = z
      * hard-denies writes only; `deny-read-write` denies reads AND writes. */
     workspaceBoundary: z.enum(["ask", "deny-write", "deny-read-write"]).optional(),
     /** Outside-workspace reads on file tools, shell read targets/cwd, and
-     * harness_bridge cwd. Default `ask`; set `allow` to restore silent
-     * outside reads. Independent of `workspaceBoundary` write policy. */
+     * harness_bridge cwd. Default `allow`; set `ask` to prompt for every
+     * outside read. Independent of `workspaceBoundary` write policy. */
     workspaceBoundaryRead: z.enum(["allow", "ask"]).optional(),
     readOnlyPrograms: z.array(z.string().min(1)).optional(), // org read-only binaries joining the built-in table; deny still wins
     /** Extra directories treated as in-boundary in addition to cwd; UI

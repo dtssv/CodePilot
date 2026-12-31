@@ -130,6 +130,9 @@ export const SENSITIVE_READ_PATHS: string[] = [
   "/etc/shadow",
   "/etc/sudoers",
   ...CODEPILOT_CREDENTIAL_FILES.map((n) => join2(homedir(), ".codepilot", n)),
+  // Session transcripts and lock files hold prompts, tool output, and daemon
+  // discovery metadata; a sandboxed command must not read other sessions.
+  join2(homedir(), ".codepilot", "sessions"),
   // The credential broker's local CA private key: lifting it out of the jail
   // would let a sandboxed process mint trusted leaves for arbitrary hosts and
   // impersonate them to any client that trusts the broker CA. The public cert
